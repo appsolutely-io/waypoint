@@ -620,3 +620,34 @@ for (const skin of ["neutral", "antd"]) {
     await expect(latest(page)).toBeVisible();
   });
 }
+
+// The last reply's bubble, on a page whose last reply has the given status.
+async function lastBubble(page: Page, query: string) {
+  await page.goto(`/tests/browser/transcript.html?skin=neutral&${query}`, {
+    waitUntil: "domcontentloaded",
+  });
+  await expect(page.locator("article[data-message-id]")).toHaveCount(10);
+  return page.locator('article[data-message-id="m10"] [data-part="bubble"]');
+}
+test("a writingIndicator slot that returns null leaves the bubble as tall as the same reply finished", async ({
+  page,
+}) => {
+  const writing = await lastBubble(page, "last=writing&indicator=none");
+  await expect(
+    page.locator('article[data-message-id="m10"][aria-busy="true"]'),
+  ).toHaveCount(1);
+  const without = (await writing.boundingBox())!.height;
+  const finished = await lastBubble(page, "last=completed");
+  expect((await finished.boundingBox())!.height).toBe(without);
+});
+for (const status of ["completed", "stopped", "failed", "writing"])
+  test(`the writingIndicator Part is drawn only for a reply being written: ${status}`, async ({
+    page,
+  }) => {
+    await lastBubble(page, `last=${status}`);
+    await expect(
+      page.locator(
+        'article[data-message-id="m10"] [data-part="writingIndicator"]',
+      ),
+    ).toHaveCount(status === "writing" ? 1 : 0);
+  });

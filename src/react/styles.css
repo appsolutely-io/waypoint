@@ -290,6 +290,10 @@
 }
 /* A reply still streaming in says so under its text, with a dot that
    pulses (still under reduced motion); the reply row says it once. */
+/* A host's indicator that draws nothing leaves no space in the bubble. */
+.waypoint [data-part="writingIndicator"]:empty {
+  display: none;
+}
 .waypoint [data-writing] {
   display: block;
   color: var(--wp-muted);

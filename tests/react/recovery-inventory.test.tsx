@@ -732,7 +732,6 @@ describe("every part boundary on the chat", () => {
     "flowTabs",
     "quotaStrip",
     "emptyState",
-    "messageActions",
     "extraPanels",
     "actionBar",
     "fieldAdornment",
@@ -752,9 +751,12 @@ describe("every part boundary on the chat", () => {
     composer: [["sending"]],
     stepUpPrompt: [["stepUpCount"]],
     rail: [["placement"]],
+    writingIndicator: [["overdue", "phase"]],
+    messageActions: [["message"]],
   };
-  // Parts drawn only in a narrow chat (the conversation drawer): a second
-  // render, so their data is checked by the same allowlist.
+  // Parts drawn only in a narrow chat (the conversation drawer) or for a
+  // reply being written: a second render, so their data is checked by the
+  // same allowlist.
   async function narrowChat(slots: object) {
     const restore = installResizeObserver();
     try {
@@ -762,6 +764,24 @@ describe("every part boundary on the chat", () => {
       const client = createWaypointClient({
         ...base,
         conversationId: "conversation-a",
+        transport: {
+          ...base.transport,
+          read: async () => ({
+            protocol: "1.0",
+            id: "conversation-a",
+            title: "Chat",
+            messages: [
+              {
+                id: "a",
+                role: "assistant",
+                content: "Writing",
+                blocks: [],
+                createdAt: 1,
+                status: "writing",
+              },
+            ],
+          }),
+        },
       });
       const { container } = render(
         <WaypointChat
@@ -822,6 +842,7 @@ describe("every part boundary on the chat", () => {
         Object.fromEntries(partNames.map((name) => [name, capture(name)])),
       );
       expect(seen.rail).toContainEqual({ placement: "drawer" });
+      expect(seen.writingIndicator?.length).toBeGreaterThan(0);
       narrow.dispose();
       for (const name of Object.keys(seen)) {
         if (NO_DATA.includes(name)) {

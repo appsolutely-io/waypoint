@@ -2032,6 +2032,11 @@ export interface PartDataMap {
     widgetFrame: {
         block: BlockSummary;
     };
+    writingIndicator: {
+        phase: "writing" | "waiting" | "expected";
+        overdue: boolean;
+        label?: string;
+    };
 }
 
 // @public
@@ -2053,7 +2058,7 @@ export interface PartMessage {
 }
 
 // @public (undocumented)
-export type PartName = "bubble" | "composer" | "transcript" | "replyRow" | "stepRow" | "planNode" | "widgetFrame" | "confirmBar" | "confirmation" | "topBar" | "rail" | "flowTabs" | "quotaStrip" | "failedSendControls" | "emptyState" | "messageActions" | "extraPanels" | "actionBar" | "stepUpPrompt" | "fieldAdornment" | "recoveryPanel" | "stepStatusRow" | "recoveryActions";
+export type PartName = "bubble" | "composer" | "transcript" | "replyRow" | "stepRow" | "planNode" | "widgetFrame" | "confirmBar" | "confirmation" | "topBar" | "rail" | "flowTabs" | "quotaStrip" | "failedSendControls" | "emptyState" | "messageActions" | "extraPanels" | "actionBar" | "stepUpPrompt" | "fieldAdornment" | "recoveryPanel" | "stepStatusRow" | "recoveryActions" | "writingIndicator";
 
 // @public (undocumented)
 export const partNames: readonly PartName[];

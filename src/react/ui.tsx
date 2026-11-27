@@ -281,7 +281,8 @@ export type PartName =
   | "fieldAdornment"
   | "recoveryPanel"
   | "stepStatusRow"
-  | "recoveryActions";
+  | "recoveryActions"
+  | "writingIndicator";
 /** A file a message carries, as a part sees it. */
 export type PartAttachment = PendingAttachment & Pick<MessageAttachment, "url">;
 /** A message as a bubble or its actions see it. */
@@ -338,6 +339,17 @@ export interface PartDataMap {
   recoveryActions: { actions: ActionEntry[] };
   /** Where the conversation list is drawn: beside the chat, or in the narrow drawer. */
   rail: { placement: "aside" | "drawer" };
+  /**
+   * The marker in a reply's bubble while it is awaited or being written:
+   * `phase` says which, `overdue` whether the reply row says it is taking
+   * longer than expected, and `label` is the host's words for an announced
+   * reply.
+   */
+  writingIndicator: {
+    phase: "writing" | "waiting" | "expected";
+    overdue: boolean;
+    label?: string;
+  };
 }
 /** Each part's data, `undefined` for a part that is given none. */
 export type PartData = {
@@ -883,6 +895,7 @@ export const partNames: readonly PartName[] = [
   "recoveryPanel",
   "stepStatusRow",
   "recoveryActions",
+  "writingIndicator",
 ];
 /** One action as a button; an unavailable one is described and inert. */
 export function ActionButton({
@@ -1744,6 +1757,7 @@ const MessageRow = memo(function MessageRow({
   slots,
   anchorId,
   writing,
+  overdue,
   bodyUnavailable,
   disabled,
   answered,
@@ -1758,6 +1772,8 @@ const MessageRow = memo(function MessageRow({
   anchorId: string;
   // Still streaming in: what it says is not final.
   writing: boolean;
+  // Being written, and the reply row says it is taking longer than expected.
+  overdue: boolean;
   // Its stock rendering failed.
   bodyUnavailable: boolean;
   disabled: boolean;
@@ -1850,9 +1866,15 @@ const MessageRow = memo(function MessageRow({
         ) : null}
         {/* Seen in the bubble; said once, by the reply row. */}
         {failure ? null : writing ? (
-          <span data-writing="" aria-hidden="true">
-            {t("reply.writing")}
-          </span>
+          <Part
+            name="writingIndicator"
+            slots={slots}
+            data={{ phase: "writing", overdue }}
+          >
+            <span data-writing="" aria-hidden="true">
+              {t("reply.writing")}
+            </span>
+          </Part>
         ) : message.status === "stopped" ? (
           <span data-stopped="">{t("reply.stopped")}</span>
         ) : message.status === "failed" || message.status === "unavailable" ? (
@@ -3172,6 +3194,9 @@ function ChatBody({
                                 slots={slots}
                                 anchorId={anchor(message.id)}
                                 writing={message.id === writingId}
+                                overdue={
+                                  message.id === writingId && row === "overdue"
+                                }
                                 bodyUnavailable={
                                   failedBodies.has(message.id) &&
                                   !message.blocks.length

@@ -39,6 +39,16 @@ export type TopBarHasNone = Assert<Equal<PartData["topBar"], undefined>>;
 export type RailData = Assert<
   Equal<PartData["rail"], { placement: "aside" | "drawer" }>
 >;
+export type WritingIndicatorData = Assert<
+  Equal<
+    PartData["writingIndicator"],
+    {
+      phase: "writing" | "waiting" | "expected";
+      overdue: boolean;
+      label?: string;
+    }
+  >
+>;
 
 export const slots: Slots = {
   stepRow: ({ data }: PartProps<"stepRow">) => data?.step.resource ?? null,

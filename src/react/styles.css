@@ -694,7 +694,7 @@
   .waypoint .wp-shell:not([data-has-rail])[data-has-aside] {
     grid-template-columns: minmax(0, 1fr);
   }
-  .waypoint [data-part="rail"] {
+  .waypoint .wp-shell > [data-part="rail"] {
     order: 2;
   }
 }

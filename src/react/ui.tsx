@@ -336,6 +336,8 @@ export interface PartDataMap {
   recoveryPanel: { view: PlanView };
   stepStatusRow: { step: StepStatus };
   recoveryActions: { actions: ActionEntry[] };
+  /** Where the conversation list is drawn: beside the chat, or in the narrow drawer. */
+  rail: { placement: "aside" | "drawer" };
 }
 /** Each part's data, `undefined` for a part that is given none. */
 export type PartData = {
@@ -356,6 +358,12 @@ export interface PartProps<N extends PartName = PartName> {
   describedBy?: string;
   /** The part's own data (see `PartData`); absent while there is none. */
   data?: PartData[N];
+  /**
+   * Given only to the rail, and only in the narrow drawer: call it after
+   * your list opened a conversation; it closes the drawer and returns focus
+   * to its toggle. Other parts are never given it.
+   */
+  onChoose?: () => void;
 }
 export interface InputProps {
   value: string;
@@ -2352,7 +2360,13 @@ function ChatBody({
   });
   // The narrow conversation list (Table N): below 40rem of the chat's own
   // width the rail moves behind a toggle into a drawer.
-  const hasRail = conversations.length > 0 || !!conversationSource;
+  // A host's rail, from a slot or a provider part, counts as a rail: the
+  // toggle, the drawer and the grid all follow this one condition.
+  const hasRail =
+    conversations.length > 0 ||
+    !!conversationSource ||
+    !!slots?.rail ||
+    !!provider.parts?.rail;
   const [narrow, setNarrow] = useState(false);
   const [railOpen, setRailOpen] = useState(false);
   const railId = useDomId("rail");
@@ -2374,6 +2388,20 @@ function ChatBody({
     const skip = choosing.current || widening.current;
     choosing.current = false;
     return skip;
+  };
+  // A choice in the drawer, the built-in list's or a host rail's.
+  const chooseInRail = () => {
+    // In the press: back to the toggle while the drawer's owner is still
+    // current, then the switch may move focus on to the composer once its
+    // read loads.
+    const origin = chatFocus.value.originFor("rail-choice");
+    choosing.current = true;
+    focusFor(
+      chatFocus.value,
+      root.current?.querySelector<HTMLElement>("[data-rail-toggle] button"),
+      { origin, owner: chatFocus.value.owner() },
+    );
+    setRailOpen(false);
   };
   useLayoutEffect(() => {
     const element = root.current;
@@ -2398,24 +2426,34 @@ function ChatBody({
     wasNarrow.current = narrow;
   }, [narrow, railOpen]);
   // N2: the drawer closed because the chat became wide while focus was in
-  // it: on to the same conversation in the page rail, else the rail, else
-  // the transcript box.
+  // it: on to the same conversation in the page rail, else the rail (the
+  // built-in navigation, or a host rail's first control), else the
+  // transcript box.
   useLayoutEffect(() => {
     if (!widening.current || railOpen) return;
     widening.current = false;
     const was = railFocused.current;
     railFocused.current = undefined;
     if (!was || was.element.isConnected) return;
-    const rail = root.current?.querySelector<HTMLElement>(
-      '[data-part="rail"] nav',
+    const page = root.current?.querySelector<HTMLElement>(
+      '.wp-shell > [data-part="rail"]',
     );
+    const firstControl = (within: HTMLElement | null | undefined) =>
+      within
+        ? [within, ...within.querySelectorAll<HTMLElement>(FOCUSABLE)].find(
+            focusable,
+          )
+        : undefined;
+    const rail = page?.querySelector<HTMLElement>("nav") ?? firstControl(page);
+    // Ids are compared, never put into a selector: a host's id may hold
+    // any character.
     const item = was.id
-      ? [
-          ...(rail?.querySelectorAll<HTMLElement>("[data-conversation-id]") ??
-            []),
-        ]
-          .find((row) => row.getAttribute("data-conversation-id") === was.id)
-          ?.querySelector<HTMLElement>("button")
+      ? firstControl(
+          [
+            ...(page?.querySelectorAll<HTMLElement>("[data-conversation-id]") ??
+              []),
+          ].find((row) => row.getAttribute("data-conversation-id") === was.id),
+        )
       : undefined;
     focusFor(chatFocus.value, item ?? rail ?? transcript.current, {
       owner: was.owner,
@@ -2957,12 +2995,10 @@ function ChatBody({
           data-has-aside={
             (enabled("plans") && plan) || extraPanels ? "" : undefined
           }
-          data-has-rail={
-            hasRail || slots?.rail || provider.parts?.rail ? "" : undefined
-          }
+          data-has-rail={hasRail ? "" : undefined}
         >
           {narrow ? null : (
-            <Part name="rail" slots={slots}>
+            <Part name="rail" slots={slots} data={{ placement: "aside" }}>
               <ConversationRail
                 conversations={conversations}
                 source={conversationSource}
@@ -3000,25 +3036,18 @@ function ChatBody({
                 }}
               >
                 <div id={railId}>
-                  <ConversationRail
-                    conversations={conversations}
-                    source={conversationSource}
-                    onChoose={() => {
-                      // In the press: back to the toggle while the drawer's
-                      // owner is still current, then the switch may move
-                      // focus on to the composer once its read loads.
-                      const origin = chatFocus.value.originFor("rail-choice");
-                      choosing.current = true;
-                      focusFor(
-                        chatFocus.value,
-                        root.current?.querySelector<HTMLElement>(
-                          "[data-rail-toggle] button",
-                        ),
-                        { origin, owner: chatFocus.value.owner() },
-                      );
-                      setRailOpen(false);
-                    }}
-                  />
+                  <Part
+                    name="rail"
+                    slots={slots}
+                    data={{ placement: "drawer" }}
+                    onChoose={chooseInRail}
+                  >
+                    <ConversationRail
+                      conversations={conversations}
+                      source={conversationSource}
+                      onChoose={chooseInRail}
+                    />
+                  </Part>
                 </div>
               </RailDrawer>
             ) : null}

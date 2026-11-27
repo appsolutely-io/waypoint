@@ -191,6 +191,7 @@ Each part receives a copy of its own data as `data`, typed by its name (`PartDat
 | `recoveryPanel`      | `{ view }`                                                                                                                                           |
 | `stepStatusRow`      | `{ step }` (`stepId`, `index`, `resource`, `truth`, `textKey`): name it with `stepName(format, planLabels, step)`                                    |
 | `recoveryActions`    | `{ actions }`                                                                                                                                        |
+| `rail`               | `{ placement }`: `"aside"`, or `"drawer"` in the narrow drawer, which also gives `onChoose` (call it after a choice to close the drawer)             |
 
 `FlowSource` defaults to favourites, most-used, recent, presets, in that order, and initially chooses the first nonempty tab. An explicit selection survives subsequent reads. The source owns favourite status and usage; the client does not infer them. `load` optionally returns a parsed `Flow` matching `schema.json`. Both YAML and JSON paths use `validateFlowDocument`; `bindFlow` binds parameters, and `run` asks the host for a proposal. This path never bypasses confirmation or executes arbitrary flow requests directly.
 

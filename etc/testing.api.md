@@ -2005,6 +2005,9 @@ export interface PartDataMap {
     planNode: {
         view: PlanView;
     };
+    rail: {
+        placement: "aside" | "drawer";
+    };
     // (undocumented)
     recoveryActions: {
         actions: ActionEntry[];
@@ -2086,6 +2089,7 @@ export interface PartProps<N extends PartName = PartName> {
     label?: string;
     // (undocumented)
     onChange?: (value: string) => void;
+    onChoose?: () => void;
     // (undocumented)
     onKeyDown?: React.KeyboardEventHandler<HTMLTextAreaElement>;
     // (undocumented)

@@ -36,6 +36,9 @@ export type ComposerData = Assert<
   Equal<PartData["composer"], { sending: boolean }>
 >;
 export type TopBarHasNone = Assert<Equal<PartData["topBar"], undefined>>;
+export type RailData = Assert<
+  Equal<PartData["rail"], { placement: "aside" | "drawer" }>
+>;
 
 export const slots: Slots = {
   stepRow: ({ data }: PartProps<"stepRow">) => data?.step.resource ?? null,

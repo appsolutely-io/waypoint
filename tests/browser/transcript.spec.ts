@@ -651,3 +651,34 @@ for (const status of ["completed", "stopped", "failed", "writing"])
       ),
     ).toHaveCount(status === "writing" ? 1 : 0);
   });
+const shortcutHint = (page: Page) =>
+  page.locator("[data-back-to-latest] [data-shortcut-hint]");
+for (const skin of ["neutral", "antd"])
+  test(`the shortcut hint sits beside Back to latest on a fine pointer, on its line: ${skin}`, async ({
+    page,
+  }) => {
+    await open(page, skin);
+    await unpinAtTop(page);
+    await expect(shortcutHint(page)).toBeVisible();
+    const button = (await latest(page).boundingBox())!;
+    const hint = (await shortcutHint(page).boundingBox())!;
+    // Beside the button, not under it: their vertical extents overlap.
+    expect(hint.y).toBeLessThan(button.y + button.height);
+    expect(hint.y + hint.height).toBeGreaterThan(button.y);
+    expect(hint.x).toBeGreaterThanOrEqual(button.x + button.width);
+  });
+test.describe("on a coarse pointer", () => {
+  test.use({ hasTouch: true });
+  test("the shortcut hint is hidden", async ({ page }) => {
+    await page.goto("/tests/browser/transcript.html?skin=neutral", {
+      waitUntil: "domcontentloaded",
+    });
+    expect(
+      await page.evaluate(() => matchMedia("(pointer: coarse)").matches),
+    ).toBe(true);
+    await expect(page.locator("article[data-message-id]")).toHaveCount(10);
+    await unpinAtTop(page);
+    await expect(shortcutHint(page)).toHaveCount(1);
+    await expect(shortcutHint(page)).toBeHidden();
+  });
+});

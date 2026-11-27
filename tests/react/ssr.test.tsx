@@ -29,6 +29,11 @@ it("renders the real fixture client shell without touching browser globals", asy
     const html = renderToString(<WaypointChat client={client} />);
     for (const part of ["rail", "transcript", "composer"])
       expect(html).toContain(`data-part="${part}"`);
+    // A shortcut binding is resolved after mount, never while rendering.
+    for (const latest of ["Mod+ArrowDown", "Alt+End", false] as const)
+      expect(
+        renderToString(<WaypointChat client={client} shortcuts={{ latest }} />),
+      ).toContain('data-part="transcript"');
   } finally {
     for (const [name, descriptor] of descriptors) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);

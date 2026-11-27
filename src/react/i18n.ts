@@ -91,6 +91,8 @@ export const english = {
   "chat.historyLoading": "Loading older messages…",
   "chat.historyFailed": "Earlier messages could not be loaded.",
   "chat.latest": "Back to latest",
+  // The key binding of Back to latest, shown beside it.
+  "chat.latestShortcut": "{keys}",
   "chat.latestNew":
     "{count, plural, one {Back to latest, # new reply} other {Back to latest, # new replies}}",
   "chat.outline": "Message outline",
@@ -251,6 +253,7 @@ export const simplifiedChinese: Record<keyof typeof english, string> = {
   "chat.historyLoading": "正在加载更早的消息…",
   "chat.historyFailed": "未能加载更早的消息。",
   "chat.latest": "回到最新消息",
+  "chat.latestShortcut": "{keys}",
   "chat.latestNew": "{count, plural, other {回到最新消息，# 条新回复}}",
   "chat.outline": "消息大纲",
   "chat.outlineFilter": "筛选消息",

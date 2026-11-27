@@ -39,6 +39,14 @@ import { excerpt } from "./excerpt";
 import { ExcerptCache, ShownCache } from "./excerpt-cache";
 import { foldForSearch, SearchIndex } from "./outline-search";
 import { useTranscriptPosition } from "./transcript";
+import {
+  ariaKeyShortcuts,
+  matchesShortcut,
+  parseShortcut,
+  shortcutHint,
+  shortcutPlatform,
+  type ShortcutPlatform,
+} from "./shortcut-keys";
 import { useTranscriptWindow } from "./windowing";
 import { useAnnouncements, useHeldWhileInert } from "./announcements";
 import {
@@ -407,6 +415,8 @@ export interface ButtonProps {
   // Guarded actions stay focusable and are described, never natively disabled.
   "aria-disabled"?: boolean;
   "aria-describedby"?: string;
+  /** The key binding that also presses it (WAI-ARIA `aria-keyshortcuts`). */
+  "aria-keyshortcuts"?: string;
   "aria-busy"?: boolean;
   "aria-current"?: "page";
   /** A toggle's state. */
@@ -1475,6 +1485,14 @@ export interface WaypointChatProps extends Partial<
     focusComposer?: string | false;
     send?: string | false;
     /**
+     * Goes to the latest message while the transcript is scrolled up, as
+     * Back to latest does, and is shown beside it. Modifiers and a key
+     * joined by "+": `Mod` (Command on Apple platforms, Control elsewhere),
+     * `Ctrl`, `Alt`, `Shift`, `Meta`. Ignored in fields and while a modal
+     * drawer is open. Defaults to `"Mod+ArrowDown"`; `false` binds nothing.
+     */
+    latest?: string | false;
+    /**
      * @deprecated Ignored: a shortcut never moves focus from outside the
      * chat, so there is no page-wide shortcut.
      */
@@ -2154,6 +2172,24 @@ function ChatBody({
     messages.length,
     state,
   );
+  // Back to latest, pressed or by its key: the end, pinned, focus on the box.
+  const toLatest = () => {
+    const origin = chatFocus.value.originFor("latest");
+    position.toLatest();
+    focusFor(chatFocus.value, transcript.current, {
+      origin,
+      owner: chatFocus.value.owner(),
+    });
+  };
+  // Read after mount: rendering never reads browser globals, so the server
+  // and the first client render agree on the Control form.
+  const [platform, setPlatform] = useState<ShortcutPlatform>("other");
+  useLayoutEffect(() => setPlatform(shortcutPlatform()), []);
+  const latestKeys =
+    shortcuts?.latest === false
+      ? undefined
+      : parseShortcut(shortcuts?.latest ?? "Mod+ArrowDown", platform);
+  const latestHintId = useDomId("latest-keys");
   const messageIds = useMemo(
     () => messages.map((message) => message.id),
     [messages],
@@ -2994,11 +3030,17 @@ function ChatBody({
         }
         {...chatFocus.captureProps}
         onKeyDown={(event) => {
+          const composerKey =
+            shortcuts?.focusComposer !== false &&
+            event.key === (shortcuts?.focusComposer ?? "/");
+          const latestKey =
+            !!latestKeys &&
+            !position.pinned &&
+            matchesShortcut(latestKeys, event.nativeEvent);
           // Only a key pressed inside this chat's own DOM, with focus resting
-          // here and not in a field, moves focus to the composer.
+          // here and not in a field, is a shortcut.
           if (
-            shortcuts?.focusComposer === false ||
-            event.key !== (shortcuts?.focusComposer ?? "/") ||
+            !(composerKey || latestKey) ||
             !composedContains(
               event.currentTarget,
               deepTarget(event.nativeEvent) as Node | null,
@@ -3009,7 +3051,8 @@ function ChatBody({
           )
             return;
           event.preventDefault();
-          field.current?.focus();
+          if (composerKey) field.current?.focus();
+          else toLatest();
         }}
       >
         <div
@@ -3421,19 +3464,29 @@ function ChatBody({
                 {position.pinned ? null : (
                   <div data-back-to-latest="">
                     <B
-                      onPress={() => {
-                        const origin = chatFocus.value.originFor("latest");
-                        position.toLatest();
-                        focusFor(chatFocus.value, transcript.current, {
-                          origin,
-                          owner: chatFocus.value.owner(),
-                        });
-                      }}
+                      onPress={toLatest}
+                      aria-keyshortcuts={
+                        latestKeys ? ariaKeyShortcuts(latestKeys) : undefined
+                      }
+                      aria-describedby={latestKeys ? latestHintId : undefined}
                     >
                       {newReplies
                         ? t("chat.latestNew", { count: newReplies })
                         : t("chat.latest")}
                     </B>
+                    {latestKeys ? (
+                      // Beside the button, not in it: its name stays its
+                      // label. Said once, as the button's description.
+                      <span
+                        id={latestHintId}
+                        data-shortcut-hint=""
+                        aria-hidden="true"
+                      >
+                        {t("chat.latestShortcut", {
+                          keys: shortcutHint(latestKeys, platform),
+                        })}
+                      </span>
+                    ) : null}
                   </div>
                 )}
               </div>

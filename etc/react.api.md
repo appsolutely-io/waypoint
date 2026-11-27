@@ -339,6 +339,7 @@ export interface ButtonProps {
     // (undocumented)
     "aria-disabled"?: boolean;
     "aria-expanded"?: boolean;
+    "aria-keyshortcuts"?: string;
     "aria-pressed"?: boolean;
     // (undocumented)
     "aria-selected"?: boolean;
@@ -883,6 +884,7 @@ export const english: {
     readonly "chat.historyLoading": "Loading older messages…";
     readonly "chat.historyFailed": "Earlier messages could not be loaded.";
     readonly "chat.latest": "Back to latest";
+    readonly "chat.latestShortcut": "{keys}";
     readonly "chat.latestNew": "{count, plural, one {Back to latest, # new reply} other {Back to latest, # new replies}}";
     readonly "chat.outline": "Message outline";
     readonly "chat.outlineFilter": "Filter messages";
@@ -3153,6 +3155,7 @@ export interface WaypointChatProps extends Partial<Omit<WaypointProviderProps, "
     shortcuts?: {
         focusComposer?: string | false;
         send?: string | false;
+        latest?: string | false;
         global?: boolean;
     };
     // (undocumented)

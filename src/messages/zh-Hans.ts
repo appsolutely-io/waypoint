@@ -77,6 +77,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.historyLoading": "正在加载更早的消息…",
   "chat.historyFailed": "未能加载更早的消息。",
   "chat.latest": "回到最新消息",
+  "chat.latestShortcut": "{keys}",
   "chat.latestNew": "{count, plural, other {回到最新消息，# 条新回复}}",
   "chat.outline": "消息大纲",
   "chat.outlineFilter": "筛选消息",

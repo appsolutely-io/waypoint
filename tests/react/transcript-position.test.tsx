@@ -21,6 +21,7 @@ import { keptOrigins } from "../../src/react/focus";
 import {
   installGeometry,
   installResizeObserver,
+  notifyResize,
   type Geometry,
 } from "../support/transcript-geometry";
 
@@ -677,5 +678,151 @@ describe("CK-FU13 the count's plural forms", () => {
       "Back to latest, 3 new replies",
     );
     expect(zh("chat.latestNew", { count: 3 })).toBe("回到最新消息，3 条新回复");
+  });
+});
+
+describe.each(skins)("the Back to latest shortcut (%s)", (_, skin) => {
+  const latestButton = () =>
+    document.querySelector<HTMLElement>("[data-back-to-latest] button");
+  const hint = () =>
+    document.querySelector<HTMLElement>(
+      "[data-back-to-latest] [data-shortcut-hint]",
+    );
+  const down = (target: Element, modifiers: object = { ctrlKey: true }) =>
+    fireEvent.keyDown(target, { key: "ArrowDown", ...modifiers });
+  it("Mod+ArrowDown in the chat goes to the latest message, pinned, focus on the box, as Back to latest does", async () => {
+    await unpinnedAtTop(skin);
+    article("m1").focus();
+    // Handled: the page's own use of the key does not run as well.
+    expect(down(article("m1"))).toBe(false);
+    await settle();
+    expect(geometry.end()).toBe(0);
+    expect(latest()).toBeNull();
+    expect(document.activeElement).toBe(box());
+    // Pinned, the key does nothing.
+    expect(down(box())).toBe(true);
+  });
+  it("on Apple platforms Mod is Command: Meta+ArrowDown binds and the hint is ⌘↓", async () => {
+    const own = Object.getOwnPropertyDescriptor(navigator, "platform");
+    Object.defineProperty(navigator, "platform", {
+      configurable: true,
+      get: () => "MacIntel",
+    });
+    try {
+      await unpinnedAtTop(skin);
+      expect(hint()!.textContent).toBe("⌘↓");
+      expect(latestButton()!.getAttribute("aria-keyshortcuts")).toBe(
+        "Meta+ArrowDown",
+      );
+      article("m1").focus();
+      expect(down(article("m1"))).toBe(true);
+      await settle();
+      expect(latest()).not.toBeNull();
+      expect(down(article("m1"), { metaKey: true })).toBe(false);
+      await settle();
+      expect(latest()).toBeNull();
+    } finally {
+      if (own) Object.defineProperty(navigator, "platform", own);
+      else Reflect.deleteProperty(navigator, "platform");
+    }
+  });
+  it("the binding does nothing inside the composer or another field, or while a modal drawer is open", async () => {
+    const view = await chat(many(10), {
+      ...skin,
+      conversations: [{ id: "a", title: "First" }],
+    });
+    await user("wheel", -1000);
+    await settle(200);
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    composer.focus();
+    expect(down(composer)).toBe(true);
+    fireEvent.click(
+      screen.getByRole("button", { name: english["chat.outline"] }),
+    );
+    const filter = screen.getByRole("searchbox", {
+      name: english["chat.outlineFilter"],
+    });
+    filter.focus();
+    expect(down(filter)).toBe(true);
+    await settle();
+    expect(geometry.top()).toBe(0);
+    expect(latestButton()).not.toBeNull();
+    // Narrow, with the conversation drawer open.
+    const root = document.querySelector<HTMLElement>(".waypoint")!;
+    Object.defineProperty(root, "getBoundingClientRect", {
+      configurable: true,
+      value: () => DOMRect.fromRect({ width: 300, height: 600 }),
+    });
+    await act(async () => {
+      notifyResize();
+    });
+    fireEvent.click(screen.getByRole("button", { name: english["chat.rail"] }));
+    await settle();
+    const dialog = document.querySelector('[aria-modal="true"]')!;
+    expect(dialog).not.toBeNull();
+    const inside = document.activeElement!;
+    expect(dialog.contains(inside)).toBe(true);
+    expect(down(inside)).toBe(true);
+    await settle();
+    expect(geometry.top()).toBe(0);
+    expect(latestButton()).not.toBeNull();
+    view.client.dispose();
+  });
+  it("shortcuts.latest false removes the binding, the hint, aria-keyshortcuts and aria-describedby", async () => {
+    await unpinnedAtTop({ ...skin, shortcuts: { latest: false } });
+    expect(hint()).toBeNull();
+    expect(latestButton()!.hasAttribute("aria-keyshortcuts")).toBe(false);
+    expect(latestButton()!.hasAttribute("aria-describedby")).toBe(false);
+    article("m1").focus();
+    expect(down(article("m1"))).toBe(true);
+    await settle();
+    expect(geometry.top()).toBe(0);
+  });
+  it("a custom shortcuts.latest binds and is the hint", async () => {
+    await unpinnedAtTop({ ...skin, shortcuts: { latest: "Alt+End" } });
+    expect(hint()!.textContent).toBe("Alt+End");
+    expect(latestButton()!.getAttribute("aria-keyshortcuts")).toBe("Alt+End");
+    article("m1").focus();
+    expect(down(article("m1"))).toBe(true);
+    expect(fireEvent.keyDown(article("m1"), { key: "End", altKey: true })).toBe(
+      false,
+    );
+    await settle();
+    expect(latest()).toBeNull();
+  });
+  it("Back to latest carries aria-keyshortcuts and is described by the hint beside it, outside the button", async () => {
+    await unpinnedAtTop(skin);
+    const button = screen.getByRole("button", {
+      name: english["chat.latest"],
+      description: "Ctrl+↓",
+    });
+    expect(button).toBe(latestButton());
+    expect(button.getAttribute("aria-keyshortcuts")).toBe("Control+ArrowDown");
+    expect(button.getAttribute("aria-describedby")).toBe(hint()!.id);
+    expect(button.contains(hint())).toBe(false);
+    expect(hint()!.getAttribute("aria-hidden")).toBe("true");
+    expect(button.textContent).toBe(english["chat.latest"]);
+  });
+  it("the hint's words come from chat.latestShortcut", async () => {
+    const en = createFormatter("en");
+    await unpinnedAtTop({
+      ...skin,
+      format: ((key, values) =>
+        key === "chat.latestShortcut"
+          ? `Press ${String(values?.keys)}`
+          : en(key, values)) as typeof en,
+    });
+    expect(hint()!.textContent).toBe("Press Ctrl+↓");
+  });
+});
+
+describe("the shortcut hint's message", () => {
+  it("in English and Simplified Chinese is the keys alone", () => {
+    expect(
+      createFormatter("en")("chat.latestShortcut", { keys: "Ctrl+↓" }),
+    ).toBe("Ctrl+↓");
+    expect(
+      createFormatter("zh-CN")("chat.latestShortcut", { keys: "⌘↓" }),
+    ).toBe("⌘↓");
   });
 });

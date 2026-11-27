@@ -185,8 +185,16 @@
   overflow-anchor: none;
 }
 .waypoint [data-back-to-latest] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wp-space);
   flex-shrink: 0;
   margin-block-start: var(--wp-space);
+}
+.waypoint [data-shortcut-hint] {
+  color: var(--wp-muted);
+  font-size: var(--wp-font-size-sm);
 }
 .waypoint textarea {
   inline-size: 100%;
@@ -669,6 +677,10 @@
   }
   .waypoint .ant-btn {
     --wp-target: 44px;
+  }
+  /* A touch screen has no key to show; the button still names it. */
+  .waypoint [data-shortcut-hint] {
+    display: none;
   }
   /* An inline citation is a few characters wide: its touch area grows to
      44 by 44 around it, and the text it sits in does not move. */

@@ -1,4 +1,3 @@
-import { BUILT_IN_RAIL } from "./built-in-rail";
 import type { ReactNode } from "react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type {
@@ -112,12 +111,7 @@ export function ConversationRail({
     </>
   );
   return (
-    <nav
-      className="wp-rail"
-      {...{ [BUILT_IN_RAIL]: "" }}
-      aria-label={t("chat.rail")}
-      tabIndex={-1}
-    >
+    <nav className="wp-rail" aria-label={t("chat.rail")} tabIndex={-1}>
       {topics.size > 0 && (
         <label>
           {t("form.filter")}

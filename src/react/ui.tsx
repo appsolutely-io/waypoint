@@ -1,7 +1,6 @@
 import { MODAL_SELECTOR } from "./dialog-selectors";
 import type { ConfirmationRecord, Step } from "../protocol/generated";
 import { ConversationRail } from "./conversation-rail";
-import { BUILT_IN_RAIL } from "./built-in-rail";
 import type {
   ConversationSource,
   ConversationSummary,
@@ -2526,11 +2525,8 @@ function ChatBody({
             focusable,
           )
         : undefined;
-    // The built-in list's navigation takes focus; a host's own <nav> may
-    // not, so a host rail gets its first control.
-    const rail =
-      page?.querySelector<HTMLElement>(`nav[${BUILT_IN_RAIL}]`) ??
-      firstControl(page);
+    // The built-in list's nav is found here because it carries tabIndex={-1}.
+    const rail = firstControl(page);
     // Ids are compared, never put into a selector: a host's id may hold
     // any character.
     const item = was.id

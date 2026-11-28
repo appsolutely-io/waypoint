@@ -139,9 +139,9 @@ const budgets = [
     name: "react",
     path: "dist/react/index.js",
     // Reply recovery, host activity, named senders, notice rows and paged navigation retain synchronous UI behavior.
-    // Node 22 maximum across lockfile/lowest peers: 46,755 B;
-    // add 5% and round up to 100 B.
-    limit: "49.1 KB",
+    // Node 22, lockfile and lowest peers alike, when the limit last
+    // changed: 49,270 B; add 5% and round up to 100 B.
+    limit: "51.8 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -241,7 +241,9 @@ const budgets = [
     // A pick that settles after the conversation changed says only what it
     // dropped, a form under a read counts as gone, and the attach button's
     // state is described by the picker's status region.
-    limit: "2.2 KB",
+    // Node 22, lockfile and lowest peers alike, when the limit last
+    // changed: 2,207 B; add 5% and round up to 100 B.
+    limit: "2.4 KB",
     gzip: true,
     brotli: false,
     ignore: ["react", "react-dom", "./chunk-*"],

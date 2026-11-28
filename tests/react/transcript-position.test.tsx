@@ -768,7 +768,50 @@ describe.each(skins)("the Back to latest shortcut (%s)", (_, skin) => {
     expect(latestButton()).not.toBeNull();
     view.client.dispose();
   });
-  it("shortcuts.latest false removes the binding, the hint, aria-keyshortcuts and aria-describedby", async () => {
+  it.each(["listbox", "grid", "slider", "spinbutton", "combobox"])(
+    "the binding does nothing inside a %s, which keeps its own keys",
+    async (role) => {
+      await unpinnedAtTop({
+        ...skin,
+        quota: <div role={role} aria-label="Widget" tabIndex={0} />,
+      });
+      const widget = screen.getByRole(role, { name: "Widget" });
+      widget.focus();
+      expect(down(widget)).toBe(true);
+      await settle();
+      expect(geometry.top()).toBe(0);
+      expect(latestButton()).not.toBeNull();
+    },
+  );
+  it("the binding does nothing when something inside the chat already handled the key", async () => {
+    await unpinnedAtTop({
+      ...skin,
+      quota: (
+        <button type="button" onKeyDown={(event) => event.preventDefault()}>
+          Handles its keys
+        </button>
+      ),
+    });
+    const own = screen.getByRole("button", { name: "Handles its keys" });
+    own.focus();
+    expect(down(own)).toBe(false);
+    await settle();
+    expect(geometry.top()).toBe(0);
+    expect(latestButton()).not.toBeNull();
+  });
+  it("the hint is hidden while focus is in a field, where the key does nothing, and shown again when it leaves", async () => {
+    await unpinnedAtTop(skin);
+    expect(hint()!.hidden).toBe(false);
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    act(() => composer.focus());
+    expect(hint()!.hidden).toBe(true);
+    act(() => article("m1").focus());
+    expect(hint()!.hidden).toBe(false);
+    act(() => composer.focus());
+    act(() => composer.blur());
+    expect(hint()!.hidden).toBe(false);
+  });
+  it("shortcuts.latest false removes the binding, the hint and aria-keyshortcuts", async () => {
     await unpinnedAtTop({ ...skin, shortcuts: { latest: false } });
     expect(hint()).toBeNull();
     expect(latestButton()!.hasAttribute("aria-keyshortcuts")).toBe(false);
@@ -777,6 +820,21 @@ describe.each(skins)("the Back to latest shortcut (%s)", (_, skin) => {
     expect(down(article("m1"))).toBe(true);
     await settle();
     expect(geometry.top()).toBe(0);
+  });
+  it("an unreadable shortcuts.latest binds nothing and says so once, outside production", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await unpinnedAtTop({ ...skin, shortcuts: { latest: "Cmd+ArrowDown" } });
+      expect(hint()).toBeNull();
+      expect(latestButton()!.hasAttribute("aria-keyshortcuts")).toBe(false);
+      const said = warn.mock.calls.filter((call) =>
+        String(call[0]).includes("Cmd+ArrowDown"),
+      );
+      expect(said).toHaveLength(1);
+      expect(String(said[0]![0])).toContain("shortcuts.latest");
+    } finally {
+      warn.mockRestore();
+    }
   });
   it("a custom shortcuts.latest binds and is the hint", async () => {
     await unpinnedAtTop({ ...skin, shortcuts: { latest: "Alt+End" } });
@@ -790,15 +848,15 @@ describe.each(skins)("the Back to latest shortcut (%s)", (_, skin) => {
     await settle();
     expect(latest()).toBeNull();
   });
-  it("Back to latest carries aria-keyshortcuts and is described by the hint beside it, outside the button", async () => {
+  it("Back to latest carries aria-keyshortcuts once, and the hint beside it, outside the button, is not said again", async () => {
     await unpinnedAtTop(skin);
     const button = screen.getByRole("button", {
       name: english["chat.latest"],
-      description: "Ctrl+↓",
+      description: "",
     });
     expect(button).toBe(latestButton());
     expect(button.getAttribute("aria-keyshortcuts")).toBe("Control+ArrowDown");
-    expect(button.getAttribute("aria-describedby")).toBe(hint()!.id);
+    expect(button.hasAttribute("aria-describedby")).toBe(false);
     expect(button.contains(hint())).toBe(false);
     expect(hint()!.getAttribute("aria-hidden")).toBe("true");
     expect(button.textContent).toBe(english["chat.latest"]);

@@ -63,9 +63,16 @@ describe("shortcut keys", () => {
     const letter = parseShortcut("Shift+k", "other")!;
     expect(matchesShortcut(letter, press("K", { shiftKey: true }))).toBe(true);
   });
+  it("Space is written Space for assistive technology and for the eye", () => {
+    const space = parseShortcut("Shift+ ", "other")!;
+    expect(ariaKeyShortcuts(space)).toBe("Shift+Space");
+    expect(shortcutHint(space, "other")).toBe("Shift+Space");
+  });
   it("an unknown modifier or an empty key is refused", () => {
     expect(parseShortcut("Hyper+ArrowDown", "other")).toBeUndefined();
     expect(parseShortcut("Ctrl+", "other")).toBeUndefined();
     expect(parseShortcut("", "other")).toBeUndefined();
+    // "+" joins the parts, so the + key itself cannot be bound.
+    expect(parseShortcut("Mod++", "other")).toBeUndefined();
   });
 });

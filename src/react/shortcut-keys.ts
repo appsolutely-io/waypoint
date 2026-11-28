@@ -55,7 +55,10 @@ export function shortcutPlatform(): ShortcutPlatform {
   return /Mac|iPhone|iPad|iPod/.test(name) ? "apple" : "other";
 }
 
-/** The binding, or `undefined` for an unknown modifier or an empty key. */
+/**
+ * The binding, or `undefined` for an unknown modifier or an empty key. The
+ * `+` key cannot be bound: `+` joins the parts.
+ */
 export function parseShortcut(
   binding: string,
   platform: ShortcutPlatform,
@@ -124,7 +127,7 @@ const active = (shortcut: Shortcut) =>
 export function ariaKeyShortcuts(shortcut: Shortcut): string {
   return [
     ...active(shortcut).map((modifier) => ARIA[modifier]),
-    shortcut.key,
+    shortcut.key === " " ? "Space" : shortcut.key,
   ].join("+");
 }
 

@@ -39,6 +39,7 @@ import { excerpt } from "./excerpt";
 import { ExcerptCache, ShownCache } from "./excerpt-cache";
 import { foldForSearch, SearchIndex } from "./outline-search";
 import { useTranscriptPosition } from "./transcript";
+import { production } from "./production";
 import {
   ariaKeyShortcuts,
   matchesShortcut,
@@ -1488,8 +1489,14 @@ export interface WaypointChatProps extends Partial<
      * Goes to the latest message while the transcript is scrolled up, as
      * Back to latest does, and is shown beside it. Modifiers and a key
      * joined by "+": `Mod` (Command on Apple platforms, Control elsewhere),
-     * `Ctrl`, `Alt`, `Shift`, `Meta`. Ignored in fields and while a modal
-     * drawer is open. Defaults to `"Mod+ArrowDown"`; `false` binds nothing.
+     * `Ctrl`, `Alt`, `Shift`, `Meta`; the `+` key itself cannot be bound.
+     * Ignored in fields, in widgets that handle their own keys (listbox,
+     * grid, slider, spinbutton, combobox), when something in the chat has
+     * already handled the key, and while a modal drawer is open. It must
+     * differ from `focusComposer`, which wins when both match. Defaults to
+     * `"Mod+ArrowDown"`; `false` binds nothing, and so does a binding that
+     * does not parse, which is named in a console warning outside
+     * production builds.
      */
     latest?: string | false;
     /**
@@ -1522,6 +1529,10 @@ export function WaypointChat(props: WaypointChatProps) {
 // What keeps its own Page Up, Page Down, Home and End inside a message.
 const OWN_KEYS =
   'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="listbox"], [role="grid"], [role="slider"], [role="spinbutton"]';
+// A field, or a widget that handles its own keys: a chat shortcut leaves
+// the key to it.
+const keepsKeys = (target: EventTarget | null) =>
+  !!(target as Element | null)?.closest?.(OWN_KEYS);
 // Shown in the place of the excerpt while formatting, then split around.
 const EXCERPT_SLOT = "\u{E000}";
 // How long the outline's filter waits for typing to pause.
@@ -2185,11 +2196,22 @@ function ChatBody({
   // and the first client render agree on the Control form.
   const [platform, setPlatform] = useState<ShortcutPlatform>("other");
   useLayoutEffect(() => setPlatform(shortcutPlatform()), []);
+  const latestBinding = shortcuts?.latest ?? "Mod+ArrowDown";
   const latestKeys =
-    shortcuts?.latest === false
+    latestBinding === false
       ? undefined
-      : parseShortcut(shortcuts?.latest ?? "Mod+ArrowDown", platform);
-  const latestHintId = useDomId("latest-keys");
+      : parseShortcut(latestBinding, platform);
+  // A binding that does not parse binds nothing; the host is told once.
+  const unreadableBinding =
+    latestBinding !== false && !latestKeys ? latestBinding : undefined;
+  useEffect(() => {
+    if (unreadableBinding !== undefined && !production())
+      console.warn(
+        `waypoint: shortcuts.latest "${unreadableBinding}" is not a key binding, so Back to latest has none.`,
+      );
+  }, [unreadableBinding]);
+  // Focus is where the key does nothing, so its hint is not shown.
+  const [keysHeld, setKeysHeld] = useState(false);
   const messageIds = useMemo(
     () => messages.map((message) => message.id),
     [messages],
@@ -3032,6 +3054,13 @@ function ChatBody({
           } as CSSProperties
         }
         {...chatFocus.captureProps}
+        onFocus={(event) =>
+          setKeysHeld(keepsKeys(deepTarget(event.nativeEvent)))
+        }
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+            setKeysHeld(false);
+        }}
         onKeyDown={(event) => {
           const composerKey =
             shortcuts?.focusComposer !== false &&
@@ -3039,6 +3068,8 @@ function ChatBody({
           const latestKey =
             !!latestKeys &&
             !position.pinned &&
+            !event.defaultPrevented &&
+            !keepsKeys(deepTarget(event.nativeEvent)) &&
             matchesShortcut(latestKeys, event.nativeEvent);
           // Only a key pressed inside this chat's own DOM, with focus resting
           // here and not in a field, is a shortcut.
@@ -3471,7 +3502,6 @@ function ChatBody({
                       aria-keyshortcuts={
                         latestKeys ? ariaKeyShortcuts(latestKeys) : undefined
                       }
-                      aria-describedby={latestKeys ? latestHintId : undefined}
                     >
                       {newReplies
                         ? t("chat.latestNew", { count: newReplies })
@@ -3479,11 +3509,11 @@ function ChatBody({
                     </B>
                     {latestKeys ? (
                       // Beside the button, not in it: its name stays its
-                      // label. Said once, as the button's description.
+                      // label. Seen only: aria-keyshortcuts says it once.
                       <span
-                        id={latestHintId}
                         data-shortcut-hint=""
                         aria-hidden="true"
+                        hidden={keysHeld}
                       >
                         {t("chat.latestShortcut", {
                           keys: shortcutHint(latestKeys, platform),

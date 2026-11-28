@@ -18,6 +18,7 @@ import { createWaypointClient } from "../../src/core/client";
 import type { Conversation, Message } from "../../src/protocol/generated";
 import { config } from "../support/client";
 import { keptOrigins } from "../../src/react/focus";
+import { useState } from "react";
 import {
   installGeometry,
   installResizeObserver,
@@ -769,14 +770,16 @@ describe.each(skins)("the Back to latest shortcut (%s)", (_, skin) => {
     view.client.dispose();
   });
   it.each(["listbox", "grid", "slider", "spinbutton", "combobox"])(
-    "the binding does nothing inside a %s, which keeps its own keys",
+    "the binding does nothing, and its hint is hidden, inside a %s, which keeps its own keys",
     async (role) => {
       await unpinnedAtTop({
         ...skin,
         quota: <div role={role} aria-label="Widget" tabIndex={0} />,
       });
       const widget = screen.getByRole(role, { name: "Widget" });
-      widget.focus();
+      expect(hint()!.hidden).toBe(false);
+      act(() => widget.focus());
+      expect(hint()!.hidden).toBe(true);
       expect(down(widget)).toBe(true);
       await settle();
       expect(geometry.top()).toBe(0);
@@ -820,6 +823,29 @@ describe.each(skins)("the Back to latest shortcut (%s)", (_, skin) => {
     expect(down(article("m1"))).toBe(true);
     await settle();
     expect(geometry.top()).toBe(0);
+  });
+  it("a focused field that is removed leaves the hint hidden only until focus next comes into the chat", async () => {
+    function Removable() {
+      const [shown, setShown] = useState(true);
+      return shown ? (
+        <input
+          aria-label="Host field"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setShown(false);
+          }}
+        />
+      ) : null;
+    }
+    await unpinnedAtTop({ ...skin, quota: <Removable /> });
+    const field = screen.getByRole("textbox", { name: "Host field" });
+    act(() => field.focus());
+    expect(hint()!.hidden).toBe(true);
+    act(() => {
+      fireEvent.keyDown(field, { key: "Escape" });
+    });
+    expect(screen.queryByRole("textbox", { name: "Host field" })).toBeNull();
+    act(() => article("m1").focus());
+    expect(hint()!.hidden).toBe(false);
   });
   it("an unreadable shortcuts.latest binds nothing and says so once, outside production", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

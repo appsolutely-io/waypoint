@@ -352,7 +352,8 @@ export interface PartDataMap {
    * The marker in a reply's bubble while it is awaited or being written:
    * `phase` says which, `overdue` whether the reply row says it is taking
    * longer than expected, and `label` is the host's words for an announced
-   * reply.
+   * reply. The reply row announces the state, so mark a replacement that
+   * draws text `aria-hidden`, as the default marker is.
    */
   writingIndicator: {
     phase: "writing" | "waiting" | "expected";

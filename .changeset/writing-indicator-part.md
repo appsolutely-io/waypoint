@@ -2,7 +2,7 @@
 "@appsolutely-io/waypoint": minor
 ---
 
-Add a `writingIndicator` part: the marker in a reply's bubble while it is being written. A host can replace or remove the marker alone, without replacing the bubble or rendering the message's markdown itself. The part is given `{ phase, overdue, label? }`; `phase` is `"writing"` for a reply being written, and `overdue` follows the reply row. A slot that returns `null` removes the marker and leaves no space; the reply row still says the reply is being written to assistive technology. The default look does not change.
+Add a `writingIndicator` part: the marker in a reply's bubble while it is being written. A host can replace or remove the marker alone, without replacing the bubble or rendering the message's markdown itself. The part is given `{ phase, overdue, label? }`; `phase` is `"writing"` for a reply being written, and `overdue` follows the reply row. A slot that returns `null` removes the marker and leaves no space; the reply row still says the reply is being written to assistive technology, so a replacement that draws text should be `aria-hidden`, as the default marker is. The default look does not change.
 
 ### Upgrading
 

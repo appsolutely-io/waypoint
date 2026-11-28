@@ -344,8 +344,8 @@ const budgets = [
     name: "testing",
     path: "dist/testing/index.js",
     // The scripted host and React test fixtures include reply recovery, reconciliation and the expanded presentation contracts.
-    // Node 22 maximum across lockfile/lowest peers: 74,471 B;
-    // add 5% and round up to 100 B.
+    // Node 22, lockfile and lowest peers alike, when the limit last
+    // changed: 74,471 B; add 5% and round up to 100 B.
     limit: "78.2 KB",
     gzip: true,
     brotli: false,

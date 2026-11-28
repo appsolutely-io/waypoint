@@ -844,6 +844,7 @@ describe.each(skins)("the Back to latest shortcut (%s)", (_, skin) => {
       fireEvent.keyDown(field, { key: "Escape" });
     });
     expect(screen.queryByRole("textbox", { name: "Host field" })).toBeNull();
+    expect(hint()!.hidden).toBe(true);
     act(() => article("m1").focus());
     expect(hint()!.hidden).toBe(false);
   });

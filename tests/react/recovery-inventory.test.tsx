@@ -3,7 +3,13 @@
 // status row, action cell, modifier, Keep sheet state and part boundary,
 // in both skins.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
 import type { ReactNode } from "react";
 import {
   WaypointChat,
@@ -34,6 +40,10 @@ import {
 } from "../../src/core/client";
 import type { IntentKind, PlanRecord } from "../../src/protocol/generated";
 import { config } from "../support/client";
+import {
+  installResizeObserver,
+  notifyResize,
+} from "../support/transcript-geometry";
 import { acceptedReadback, protectedHost } from "../support/protected";
 import {
   completed,
@@ -719,11 +729,9 @@ describe("every part boundary on the chat", () => {
     "transcript",
     "replyRow",
     "topBar",
-    "rail",
     "flowTabs",
     "quotaStrip",
     "emptyState",
-    "messageActions",
     "extraPanels",
     "actionBar",
     "fieldAdornment",
@@ -742,7 +750,68 @@ describe("every part boundary on the chat", () => {
     failedSendControls: [["pending"]],
     composer: [["sending"]],
     stepUpPrompt: [["stepUpCount"]],
+    rail: [["placement"]],
+    writingIndicator: [["overdue", "phase"]],
+    messageActions: [["message"]],
   };
+  // Parts drawn only in a narrow chat (the conversation drawer) or for a
+  // reply being written: a second render, so their data is checked by the
+  // same allowlist.
+  async function narrowChat(slots: object) {
+    const restore = installResizeObserver();
+    try {
+      const base = config();
+      const client = createWaypointClient({
+        ...base,
+        conversationId: "conversation-a",
+        transport: {
+          ...base.transport,
+          read: async () => ({
+            protocol: "1.0",
+            id: "conversation-a",
+            title: "Chat",
+            messages: [
+              {
+                id: "a",
+                role: "assistant",
+                content: "Writing",
+                blocks: [],
+                createdAt: 1,
+                status: "writing",
+              },
+            ],
+          }),
+        },
+      });
+      const { container } = render(
+        <WaypointChat
+          client={client}
+          slots={slots}
+          conversations={[{ id: "conversation-a", title: "First" }]}
+        />,
+      );
+      await act(async () => {
+        await client.ready;
+      });
+      const root = container.querySelector<HTMLElement>(".waypoint")!;
+      Object.defineProperty(root, "getBoundingClientRect", {
+        configurable: true,
+        value: () => DOMRect.fromRect({ width: 300, height: 600 }),
+      });
+      await act(async () => {
+        notifyResize();
+      });
+      fireEvent.click(
+        container.querySelector<HTMLElement>("[data-rail-toggle] button")!,
+      );
+      await waitFor(() =>
+        expect(document.querySelector('[role="dialog"]')).not.toBeNull(),
+      );
+      return client;
+    } finally {
+      restore();
+    }
+  }
   it("CK-inv-P every data-bearing part receives only its allowlisted keys and no-data parts receive none", async () => {
     const h = await protectedHost();
     try {
@@ -769,6 +838,12 @@ describe("every part boundary on the chat", () => {
       );
       // The plan's steps render from their own chunk.
       await waitFor(() => expect(seen.stepRow?.length).toBeGreaterThan(0));
+      const narrow = await narrowChat(
+        Object.fromEntries(partNames.map((name) => [name, capture(name)])),
+      );
+      expect(seen.rail).toContainEqual({ placement: "drawer" });
+      expect(seen.writingIndicator?.length).toBeGreaterThan(0);
+      narrow.dispose();
       for (const name of Object.keys(seen)) {
         if (NO_DATA.includes(name)) {
           expect([

@@ -83,6 +83,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.historyLoading": "Loading older messages…",
   "chat.historyFailed": "Earlier messages could not be loaded.",
   "chat.latest": "Back to latest",
+  "chat.latestShortcut": "{keys}",
   "chat.latestNew":
     "{count, plural, one {Back to latest, # new reply} other {Back to latest, # new replies}}",
   "chat.outline": "Message outline",

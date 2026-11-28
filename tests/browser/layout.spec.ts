@@ -411,6 +411,21 @@ for (const skin of ["neutral", "antd"])
       .evaluate((element) => getComputedStyle(element).backgroundColor);
     expect(surface).not.toBe("rgba(0, 0, 0, 0)");
   });
+for (const skin of ["neutral", "antd"])
+  test(`R4 in the open narrow drawer the rail wrapper has the default order: ${skin}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, `skin=${skin}`);
+    await page.getByRole("button", { name: "Conversations" }).click();
+    const wrapper = page.getByRole("dialog").locator('[data-part="rail"]');
+    await expect(wrapper).toHaveCount(1);
+    // The narrow page rule orders the page's own rail; the drawer's list
+    // keeps its place.
+    expect(
+      await wrapper.evaluate((element) => getComputedStyle(element).order),
+    ).toBe("0");
+  });
 test("R4 the neutral toggle looks pressed while the drawer is open", async ({
   page,
 }) => {

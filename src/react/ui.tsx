@@ -39,6 +39,15 @@ import { excerpt } from "./excerpt";
 import { ExcerptCache, ShownCache } from "./excerpt-cache";
 import { foldForSearch, SearchIndex } from "./outline-search";
 import { useTranscriptPosition } from "./transcript";
+import { production } from "./production";
+import {
+  ariaKeyShortcuts,
+  matchesShortcut,
+  parseShortcut,
+  shortcutHint,
+  shortcutPlatform,
+  type ShortcutPlatform,
+} from "./shortcut-keys";
 import { useTranscriptWindow } from "./windowing";
 import { useAnnouncements, useHeldWhileInert } from "./announcements";
 import {
@@ -281,7 +290,8 @@ export type PartName =
   | "fieldAdornment"
   | "recoveryPanel"
   | "stepStatusRow"
-  | "recoveryActions";
+  | "recoveryActions"
+  | "writingIndicator";
 /** A file a message carries, as a part sees it. */
 export type PartAttachment = PendingAttachment & Pick<MessageAttachment, "url">;
 /** A message as a bubble or its actions see it. */
@@ -336,6 +346,20 @@ export interface PartDataMap {
   recoveryPanel: { view: PlanView };
   stepStatusRow: { step: StepStatus };
   recoveryActions: { actions: ActionEntry[] };
+  /** Where the conversation list is drawn: beside the chat, or in the narrow drawer. */
+  rail: { placement: "aside" | "drawer" };
+  /**
+   * The marker in a reply's bubble while it is awaited or being written:
+   * `phase` says which, `overdue` whether the reply row says it is taking
+   * longer than expected, and `label` is the host's words for an announced
+   * reply. The reply row announces the state, so mark a replacement that
+   * draws text `aria-hidden`, as the default marker is.
+   */
+  writingIndicator: {
+    phase: "writing" | "waiting" | "expected";
+    overdue: boolean;
+    label?: string;
+  };
 }
 /** Each part's data, `undefined` for a part that is given none. */
 export type PartData = {
@@ -356,6 +380,12 @@ export interface PartProps<N extends PartName = PartName> {
   describedBy?: string;
   /** The part's own data (see `PartData`); absent while there is none. */
   data?: PartData[N];
+  /**
+   * Given only to the rail, and only in the narrow drawer: call it after
+   * your list opened a conversation; it closes the drawer and returns focus
+   * to its toggle. Other parts are never given it.
+   */
+  onChoose?: () => void;
 }
 export interface InputProps {
   value: string;
@@ -387,6 +417,8 @@ export interface ButtonProps {
   // Guarded actions stay focusable and are described, never natively disabled.
   "aria-disabled"?: boolean;
   "aria-describedby"?: string;
+  /** The key binding that also presses it (WAI-ARIA `aria-keyshortcuts`). */
+  "aria-keyshortcuts"?: string;
   "aria-busy"?: boolean;
   "aria-current"?: "page";
   /** A toggle's state. */
@@ -875,6 +907,7 @@ export const partNames: readonly PartName[] = [
   "recoveryPanel",
   "stepStatusRow",
   "recoveryActions",
+  "writingIndicator",
 ];
 /** One action as a button; an unavailable one is described and inert. */
 export function ActionButton({
@@ -1454,6 +1487,20 @@ export interface WaypointChatProps extends Partial<
     focusComposer?: string | false;
     send?: string | false;
     /**
+     * Goes to the latest message while the transcript is scrolled up, as
+     * Back to latest does, and is shown beside it. Modifiers and a key
+     * joined by "+": `Mod` (Command on Apple platforms, Control elsewhere),
+     * `Ctrl`, `Alt`, `Shift`, `Meta`; the `+` key itself cannot be bound.
+     * Ignored in fields, in widgets that handle their own keys (listbox,
+     * grid, slider, spinbutton, combobox), when something in the chat has
+     * already handled the key, and while a modal drawer is open. It must
+     * differ from `focusComposer`, which wins when both match. Defaults to
+     * `"Mod+ArrowDown"`; `false` binds nothing, and so does a binding that
+     * does not parse, which is named in a console warning outside
+     * production builds.
+     */
+    latest?: string | false;
+    /**
      * @deprecated Ignored: a shortcut never moves focus from outside the
      * chat, so there is no page-wide shortcut.
      */
@@ -1483,6 +1530,10 @@ export function WaypointChat(props: WaypointChatProps) {
 // What keeps its own Page Up, Page Down, Home and End inside a message.
 const OWN_KEYS =
   'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="listbox"], [role="grid"], [role="slider"], [role="spinbutton"]';
+// A field, or a widget that handles its own keys: the chat's shortcuts and
+// the feed's keys leave the key to it.
+const keepsKeys = (target: EventTarget | null) =>
+  !!(target as Element | null)?.closest?.(OWN_KEYS);
 // Shown in the place of the excerpt while formatting, then split around.
 const EXCERPT_SLOT = "\u{E000}";
 // How long the outline's filter waits for typing to pause.
@@ -1736,6 +1787,7 @@ const MessageRow = memo(function MessageRow({
   slots,
   anchorId,
   writing,
+  overdue,
   bodyUnavailable,
   disabled,
   answered,
@@ -1750,6 +1802,8 @@ const MessageRow = memo(function MessageRow({
   anchorId: string;
   // Still streaming in: what it says is not final.
   writing: boolean;
+  // Being written, and the reply row says it is taking longer than expected.
+  overdue: boolean;
   // Its stock rendering failed.
   bodyUnavailable: boolean;
   disabled: boolean;
@@ -1842,9 +1896,15 @@ const MessageRow = memo(function MessageRow({
         ) : null}
         {/* Seen in the bubble; said once, by the reply row. */}
         {failure ? null : writing ? (
-          <span data-writing="" aria-hidden="true">
-            {t("reply.writing")}
-          </span>
+          <Part
+            name="writingIndicator"
+            slots={slots}
+            data={{ phase: "writing", overdue }}
+          >
+            <span data-writing="" aria-hidden="true">
+              {t("reply.writing")}
+            </span>
+          </Part>
         ) : message.status === "stopped" ? (
           <span data-stopped="">{t("reply.stopped")}</span>
         ) : message.status === "failed" || message.status === "unavailable" ? (
@@ -2124,6 +2184,35 @@ function ChatBody({
     messages.length,
     state,
   );
+  // Back to latest, pressed or by its key: the end, pinned, focus on the box.
+  const toLatest = () => {
+    const origin = chatFocus.value.originFor("latest");
+    position.toLatest();
+    focusFor(chatFocus.value, transcript.current, {
+      origin,
+      owner: chatFocus.value.owner(),
+    });
+  };
+  // Read after mount: rendering never reads browser globals, so the server
+  // and the first client render agree on the Control form.
+  const [platform, setPlatform] = useState<ShortcutPlatform>("other");
+  useLayoutEffect(() => setPlatform(shortcutPlatform()), []);
+  const latestBinding = shortcuts?.latest ?? "Mod+ArrowDown";
+  const latestKeys =
+    latestBinding === false
+      ? undefined
+      : parseShortcut(latestBinding, platform);
+  // A binding that does not parse binds nothing, and the host is told.
+  const unreadableBinding =
+    latestBinding !== false && !latestKeys ? latestBinding : undefined;
+  useEffect(() => {
+    if (unreadableBinding !== undefined && !production())
+      console.warn(
+        `waypoint: shortcuts.latest "${unreadableBinding}" is not a key binding, so Back to latest has none.`,
+      );
+  }, [unreadableBinding]);
+  // Focus is where the key does nothing, so its hint is not shown.
+  const [keysHeld, setKeysHeld] = useState(false);
   const messageIds = useMemo(
     () => messages.map((message) => message.id),
     [messages],
@@ -2208,7 +2297,7 @@ function ChatBody({
     const article = target.closest(
       "article[data-message-id], article[data-pending-id]",
     );
-    if (!article || target.closest(OWN_KEYS)) return;
+    if (!article || keepsKeys(target)) return;
     const feed = event.currentTarget;
     const origin = chatFocus.value.originFor("feed");
     const owner = chatFocus.value.owner();
@@ -2352,7 +2441,13 @@ function ChatBody({
   });
   // The narrow conversation list (Table N): below 40rem of the chat's own
   // width the rail moves behind a toggle into a drawer.
-  const hasRail = conversations.length > 0 || !!conversationSource;
+  // A host's rail, from a slot or a provider part, counts as a rail: the
+  // toggle, the drawer and the grid all follow this one condition.
+  const hasRail =
+    conversations.length > 0 ||
+    !!conversationSource ||
+    !!slots?.rail ||
+    !!provider.parts?.rail;
   const [narrow, setNarrow] = useState(false);
   const [railOpen, setRailOpen] = useState(false);
   const railId = useDomId("rail");
@@ -2374,6 +2469,20 @@ function ChatBody({
     const skip = choosing.current || widening.current;
     choosing.current = false;
     return skip;
+  };
+  // A choice in the drawer, the built-in list's or a host rail's.
+  const chooseInRail = () => {
+    // In the press: back to the toggle while the drawer's owner is still
+    // current, then the switch may move focus on to the composer once its
+    // read loads.
+    const origin = chatFocus.value.originFor("rail-choice");
+    choosing.current = true;
+    focusFor(
+      chatFocus.value,
+      root.current?.querySelector<HTMLElement>("[data-rail-toggle] button"),
+      { origin, owner: chatFocus.value.owner() },
+    );
+    setRailOpen(false);
   };
   useLayoutEffect(() => {
     const element = root.current;
@@ -2398,24 +2507,35 @@ function ChatBody({
     wasNarrow.current = narrow;
   }, [narrow, railOpen]);
   // N2: the drawer closed because the chat became wide while focus was in
-  // it: on to the same conversation in the page rail, else the rail, else
-  // the transcript box.
+  // it: on to the same conversation in the page rail, else the rail (the
+  // built-in navigation, or a host rail's first control), else the
+  // transcript box.
   useLayoutEffect(() => {
     if (!widening.current || railOpen) return;
     widening.current = false;
     const was = railFocused.current;
     railFocused.current = undefined;
     if (!was || was.element.isConnected) return;
-    const rail = root.current?.querySelector<HTMLElement>(
-      '[data-part="rail"] nav',
+    const page = root.current?.querySelector<HTMLElement>(
+      '.wp-shell > [data-part="rail"]',
     );
+    const firstControl = (within: HTMLElement | null | undefined) =>
+      within
+        ? [within, ...within.querySelectorAll<HTMLElement>(FOCUSABLE)].find(
+            focusable,
+          )
+        : undefined;
+    // The built-in list's nav is found here because it carries tabIndex={-1}.
+    const rail = firstControl(page);
+    // Ids are compared, never put into a selector: a host's id may hold
+    // any character.
     const item = was.id
-      ? [
-          ...(rail?.querySelectorAll<HTMLElement>("[data-conversation-id]") ??
-            []),
-        ]
-          .find((row) => row.getAttribute("data-conversation-id") === was.id)
-          ?.querySelector<HTMLElement>("button")
+      ? firstControl(
+          [
+            ...(page?.querySelectorAll<HTMLElement>("[data-conversation-id]") ??
+              []),
+          ].find((row) => row.getAttribute("data-conversation-id") === was.id),
+        )
       : undefined;
     focusFor(chatFocus.value, item ?? rail ?? transcript.current, {
       owner: was.owner,
@@ -2933,12 +3053,27 @@ function ChatBody({
           } as CSSProperties
         }
         {...chatFocus.captureProps}
+        onFocus={(event) =>
+          setKeysHeld(keepsKeys(deepTarget(event.nativeEvent)))
+        }
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+            setKeysHeld(false);
+        }}
         onKeyDown={(event) => {
+          const composerKey =
+            shortcuts?.focusComposer !== false &&
+            event.key === (shortcuts?.focusComposer ?? "/");
+          const latestKey =
+            !!latestKeys &&
+            !position.pinned &&
+            !event.defaultPrevented &&
+            !keepsKeys(deepTarget(event.nativeEvent)) &&
+            matchesShortcut(latestKeys, event.nativeEvent);
           // Only a key pressed inside this chat's own DOM, with focus resting
-          // here and not in a field, moves focus to the composer.
+          // here and not in a field, is a shortcut.
           if (
-            shortcuts?.focusComposer === false ||
-            event.key !== (shortcuts?.focusComposer ?? "/") ||
+            !(composerKey || latestKey) ||
             !composedContains(
               event.currentTarget,
               deepTarget(event.nativeEvent) as Node | null,
@@ -2949,7 +3084,8 @@ function ChatBody({
           )
             return;
           event.preventDefault();
-          field.current?.focus();
+          if (composerKey) field.current?.focus();
+          else toLatest();
         }}
       >
         <div
@@ -2957,12 +3093,10 @@ function ChatBody({
           data-has-aside={
             (enabled("plans") && plan) || extraPanels ? "" : undefined
           }
-          data-has-rail={
-            hasRail || slots?.rail || provider.parts?.rail ? "" : undefined
-          }
+          data-has-rail={hasRail ? "" : undefined}
         >
           {narrow ? null : (
-            <Part name="rail" slots={slots}>
+            <Part name="rail" slots={slots} data={{ placement: "aside" }}>
               <ConversationRail
                 conversations={conversations}
                 source={conversationSource}
@@ -3000,25 +3134,18 @@ function ChatBody({
                 }}
               >
                 <div id={railId}>
-                  <ConversationRail
-                    conversations={conversations}
-                    source={conversationSource}
-                    onChoose={() => {
-                      // In the press: back to the toggle while the drawer's
-                      // owner is still current, then the switch may move
-                      // focus on to the composer once its read loads.
-                      const origin = chatFocus.value.originFor("rail-choice");
-                      choosing.current = true;
-                      focusFor(
-                        chatFocus.value,
-                        root.current?.querySelector<HTMLElement>(
-                          "[data-rail-toggle] button",
-                        ),
-                        { origin, owner: chatFocus.value.owner() },
-                      );
-                      setRailOpen(false);
-                    }}
-                  />
+                  <Part
+                    name="rail"
+                    slots={slots}
+                    data={{ placement: "drawer" }}
+                    onChoose={chooseInRail}
+                  >
+                    <ConversationRail
+                      conversations={conversations}
+                      source={conversationSource}
+                      onChoose={chooseInRail}
+                    />
+                  </Part>
                 </div>
               </RailDrawer>
             ) : null}
@@ -3143,6 +3270,9 @@ function ChatBody({
                                 slots={slots}
                                 anchorId={anchor(message.id)}
                                 writing={message.id === writingId}
+                                overdue={
+                                  message.id === writingId && row === "overdue"
+                                }
                                 bodyUnavailable={
                                   failedBodies.has(message.id) &&
                                   !message.blocks.length
@@ -3367,19 +3497,28 @@ function ChatBody({
                 {position.pinned ? null : (
                   <div data-back-to-latest="">
                     <B
-                      onPress={() => {
-                        const origin = chatFocus.value.originFor("latest");
-                        position.toLatest();
-                        focusFor(chatFocus.value, transcript.current, {
-                          origin,
-                          owner: chatFocus.value.owner(),
-                        });
-                      }}
+                      onPress={toLatest}
+                      aria-keyshortcuts={
+                        latestKeys ? ariaKeyShortcuts(latestKeys) : undefined
+                      }
                     >
                       {newReplies
                         ? t("chat.latestNew", { count: newReplies })
                         : t("chat.latest")}
                     </B>
+                    {latestKeys ? (
+                      // Beside the button, not in it: its name stays its
+                      // label. Seen only: aria-keyshortcuts says it once.
+                      <span
+                        data-shortcut-hint=""
+                        aria-hidden="true"
+                        hidden={keysHeld}
+                      >
+                        {t("chat.latestShortcut", {
+                          keys: shortcutHint(latestKeys, platform),
+                        })}
+                      </span>
+                    ) : null}
                   </div>
                 )}
               </div>

@@ -8,6 +8,7 @@ import {
   type Conversation,
   type ConversationPage,
   type ConversationPageInput,
+  type Message,
 } from "../../src/index";
 import { WaypointChat } from "../../src/react/index";
 import { createTestPlatform } from "../../src/testing/transport";
@@ -20,6 +21,9 @@ const pageSnapshots = new Map<string, Conversation>();
 let releasePage: (() => void) | undefined;
 let contents: string[] = Array.from({ length: 10 }, () => "100");
 let ids: string[] | undefined;
+// last=<status>: the last reply's status (writing, completed, stopped,
+// failed); every other reply is completed.
+const lastStatus = params.get("last");
 const conversation = (): Conversation => ({
   protocol: "1.0",
   id: "transcript",
@@ -30,7 +34,10 @@ const conversation = (): Conversation => ({
     content,
     createdAt: index,
     blocks: [],
-    status: "completed",
+    status:
+      lastStatus && index === contents.length - 1
+        ? (lastStatus as Message["status"])
+        : "completed",
   })),
 });
 const client = createWaypointClient({
@@ -122,6 +129,12 @@ createRoot(document.getElementById("root")!).render(
     layout={pageLayout ? "page" : "panel"}
     dir={params.get("dir") === "rtl" ? "rtl" : "ltr"}
     colorScheme={scheme}
+    // indicator=none: a host slot that removes the writing marker.
+    slots={
+      params.get("indicator") === "none"
+        ? { writingIndicator: () => null }
+        : undefined
+    }
     // waypoint's own tokens on the antd skin (a theme prop wins over the
     // host's antd theme), unless the page asks for the host's (host=1).
     {...(skin === "antd"

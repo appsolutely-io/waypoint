@@ -19,6 +19,7 @@ import { english } from "../../src/react/i18n";
 import { keptOrigins } from "../../src/react/focus";
 import { createWaypointClient } from "../../src/core/client";
 import type { Conversation } from "../../src/protocol/generated";
+import type { PartProps } from "../../src/react/index";
 import { config } from "../support/client";
 import {
   installResizeObserver,
@@ -59,6 +60,7 @@ async function chat(
     { id: "conversation-a", title: "First" },
     { id: "conversation-b", title: "Second" },
   ],
+  props: object = {},
 ) {
   const base = config();
   const client = createWaypointClient({
@@ -67,7 +69,12 @@ async function chat(
     transport: { ...base.transport, read },
   });
   render(
-    <WaypointChat client={client} {...skin} conversations={conversations} />,
+    <WaypointChat
+      client={client}
+      {...skin}
+      conversations={conversations}
+      {...props}
+    />,
   );
   await act(async () => {
     await client.ready;
@@ -314,3 +321,235 @@ describe.each(skins)(
     });
   },
 );
+
+// A host's own conversation list, given through a rail slot or a provider
+// part: one item per id, each marked with its conversation id.
+function hostRail(
+  seen: PartProps<"rail">[],
+  ids: (placement: string | undefined) => readonly string[] = () => [
+    "conversation-a",
+    "conversation-b",
+  ],
+) {
+  return function HostRail(props: PartProps<"rail">) {
+    seen.push(props);
+    return (
+      <ul aria-label="Host list">
+        {ids(props.data?.placement).map((id) => (
+          <li key={id} data-conversation-id={id}>
+            <button type="button" onClick={() => props.onChoose?.()}>
+              {"Host " + id}
+            </button>
+          </li>
+        ))}
+      </ul>
+    );
+  };
+}
+const hostItem = (id: string, within: ParentNode = document) =>
+  within.querySelector<HTMLElement>(`[data-conversation-id="${id}"] button`);
+async function openDrawer() {
+  toggle()!.focus();
+  fireEvent.click(toggle()!);
+  await waitFor(() => expect(dialog()).not.toBeNull());
+}
+async function widen() {
+  await measure(1000);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+}
+
+describe.each(skins)("a host's rail in the narrow drawer (%s)", (_, skin) => {
+  it("a rail slot draws the narrow drawer's list, given placement drawer and onChoose", async () => {
+    const seen: PartProps<"rail">[] = [];
+    const client = await chat(skin, undefined, undefined, {
+      slots: { rail: hostRail(seen) },
+    });
+    await measure(300);
+    await openDrawer();
+    expect(
+      within(dialog()!).getByRole("list", { name: "Host list" }),
+    ).toBeTruthy();
+    expect(
+      within(dialog()!).queryByRole("button", { name: "Second" }),
+    ).toBeNull();
+    const drawer = seen.filter((props) => props.data?.placement === "drawer");
+    expect(drawer.length).toBeGreaterThan(0);
+    for (const props of drawer) {
+      expect(Object.keys(props.data!).sort()).toEqual(["placement"]);
+      expect(typeof props.onChoose).toBe("function");
+    }
+    client.dispose();
+  });
+  it("onChoose from a rail slot closes the drawer and returns focus to the toggle", async () => {
+    const client = await chat(skin, undefined, undefined, {
+      slots: { rail: hostRail([]) },
+    });
+    await measure(300);
+    await openDrawer();
+    const item = hostItem("conversation-b", dialog()!)!;
+    item.focus();
+    fireEvent.click(item);
+    await waitFor(() => expect(dialog()).toBeNull());
+    expect(document.activeElement).toBe(toggle());
+    client.dispose();
+  });
+  it("a rail slot with no conversations and no source still shows the narrow toggle", async () => {
+    const client = await chat(skin, undefined, [], {
+      slots: { rail: hostRail([]) },
+    });
+    await measure(300);
+    expect(toggle()).not.toBeNull();
+    await openDrawer();
+    expect(
+      within(dialog()!).getByRole("list", { name: "Host list" }),
+    ).toBeTruthy();
+    client.dispose();
+  });
+  it("a provider parts.rail replacement is used in the drawer too", async () => {
+    const seen: PartProps<"rail">[] = [];
+    const client = await chat(skin, undefined, undefined, {
+      parts: { rail: hostRail(seen) },
+    });
+    await measure(300);
+    await openDrawer();
+    expect(
+      within(dialog()!).getByRole("list", { name: "Host list" }),
+    ).toBeTruthy();
+    expect(seen.some((props) => props.data?.placement === "drawer")).toBe(true);
+    client.dispose();
+  });
+  it("with only provider parts.rail, data-has-rail is set and the narrow toggle shows", async () => {
+    const client = await chat(skin, undefined, [], {
+      parts: { rail: hostRail([]) },
+    });
+    await measure(1000);
+    expect(
+      document.querySelector(".wp-shell")!.hasAttribute("data-has-rail"),
+    ).toBe(true);
+    await measure(300);
+    expect(toggle()).not.toBeNull();
+    client.dispose();
+  });
+  it("the wide rail slot is given placement aside and no onChoose", async () => {
+    const seen: PartProps<"rail">[] = [];
+    const client = await chat(skin, undefined, undefined, {
+      slots: { rail: hostRail(seen) },
+    });
+    await measure(1000);
+    expect(seen.length).toBeGreaterThan(0);
+    for (const props of seen) {
+      expect(props.data).toEqual({ placement: "aside" });
+      expect(Object.keys(props.data!).sort()).toEqual(["placement"]);
+      expect(props.onChoose).toBeUndefined();
+    }
+    client.dispose();
+  });
+  it("widening with focus in a host's drawer list keeps focus on the same conversation's item in the wide host rail", async () => {
+    const client = await chat(skin, undefined, undefined, {
+      slots: { rail: hostRail([]) },
+    });
+    await measure(300);
+    await openDrawer();
+    hostItem("conversation-b", dialog()!)!.focus();
+    await widen();
+    expect(dialog()).toBeNull();
+    const wide = document.querySelector<HTMLElement>(
+      '.wp-shell > [data-part="rail"]',
+    )!;
+    expect(document.activeElement).toBe(hostItem("conversation-b", wide));
+    client.dispose();
+  });
+  it.each([
+    [
+      "an item that is gone from the wide rail",
+      (placement: string | undefined) =>
+        placement === "drawer" ? ["conversation-c"] : ["conversation-a"],
+      "conversation-c",
+    ],
+  ])(
+    "widening with focus on %s moves focus to the wide rail's first focusable element",
+    async (_, ids, focused) => {
+      const client = await chat(skin, undefined, undefined, {
+        slots: { rail: hostRail([], ids) },
+      });
+      await measure(300);
+      await openDrawer();
+      hostItem(focused, dialog()!)!.focus();
+      await widen();
+      const wide = document.querySelector<HTMLElement>(
+        '.wp-shell > [data-part="rail"]',
+      )!;
+      expect(document.activeElement).toBe(hostItem("conversation-a", wide));
+      client.dispose();
+    },
+  );
+  it("widening with focus in a host list without data-conversation-id moves focus to the wide rail's first focusable element", async () => {
+    const plain = (props: PartProps<"rail">) => (
+      <div>
+        <button type="button" onClick={() => props.onChoose?.()}>
+          {"Plain " + (props.data?.placement ?? "")}
+        </button>
+      </div>
+    );
+    const client = await chat(skin, undefined, undefined, {
+      slots: { rail: plain },
+    });
+    await measure(300);
+    await openDrawer();
+    within(dialog()!).getByRole("button", { name: "Plain drawer" }).focus();
+    await widen();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Plain aside" }),
+    );
+    client.dispose();
+  });
+  it.each([
+    ["a nav", undefined],
+    ["a nav styled with the built-in list's class", "wp-rail"],
+  ])(
+    "widening with focus in a host list drawn as %s moves focus to the nav's first focusable element, never the body",
+    async (_, className) => {
+      const navRail = (props: PartProps<"rail">) => (
+        <nav aria-label="Host conversations" className={className}>
+          <button type="button">
+            {"Nav " + (props.data?.placement ?? "")}
+          </button>
+        </nav>
+      );
+      const client = await chat(skin, undefined, undefined, {
+        slots: { rail: navRail },
+      });
+      await measure(300);
+      await openDrawer();
+      within(dialog()!).getByRole("button", { name: "Nav drawer" }).focus();
+      await widen();
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Nav aside" }),
+      );
+      client.dispose();
+    },
+  );
+  it("widening with focus in a host list when the wide rail has nothing focusable moves focus to the transcript box", async () => {
+    const sometimes = (props: PartProps<"rail">) =>
+      props.data?.placement === "drawer" ? (
+        <button type="button">Only in the drawer</button>
+      ) : (
+        <p>No list here</p>
+      );
+    const client = await chat(skin, undefined, undefined, {
+      slots: { rail: sometimes },
+    });
+    await measure(300);
+    await openDrawer();
+    within(dialog()!)
+      .getByRole("button", { name: "Only in the drawer" })
+      .focus();
+    await widen();
+    expect(document.activeElement).toBe(
+      screen.getByRole("region", { name: english["chat.transcript"] }),
+    );
+    client.dispose();
+  });
+});

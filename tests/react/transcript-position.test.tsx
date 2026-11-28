@@ -847,7 +847,7 @@ describe.each(skins)("the Back to latest shortcut (%s)", (_, skin) => {
     act(() => article("m1").focus());
     expect(hint()!.hidden).toBe(false);
   });
-  it("an unreadable shortcuts.latest binds nothing and says so once, outside production", async () => {
+  it("an unreadable shortcuts.latest binds nothing and says so, outside production", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       await unpinnedAtTop({ ...skin, shortcuts: { latest: "Cmd+ArrowDown" } });

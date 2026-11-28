@@ -2203,7 +2203,7 @@ function ChatBody({
     latestBinding === false
       ? undefined
       : parseShortcut(latestBinding, platform);
-  // A binding that does not parse binds nothing; the host is told once.
+  // A binding that does not parse binds nothing, and the host is told.
   const unreadableBinding =
     latestBinding !== false && !latestKeys ? latestBinding : undefined;
   useEffect(() => {

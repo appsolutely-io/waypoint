@@ -2502,7 +2502,10 @@ function ChatBody({
             focusable,
           )
         : undefined;
-    const rail = page?.querySelector<HTMLElement>("nav") ?? firstControl(page);
+    // The built-in list's navigation takes focus; a host's own <nav> may
+    // not, so a host rail gets its first control.
+    const rail =
+      page?.querySelector<HTMLElement>("nav.wp-rail") ?? firstControl(page);
     // Ids are compared, never put into a selector: a host's id may hold
     // any character.
     const item = was.id

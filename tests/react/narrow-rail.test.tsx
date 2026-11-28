@@ -505,6 +505,24 @@ describe.each(skins)("a host's rail in the narrow drawer (%s)", (_, skin) => {
     );
     client.dispose();
   });
+  it("widening with focus in a host list drawn as a nav moves focus to the nav's first focusable element, never the body", async () => {
+    const navRail = (props: PartProps<"rail">) => (
+      <nav aria-label="Host conversations">
+        <button type="button">{"Nav " + (props.data?.placement ?? "")}</button>
+      </nav>
+    );
+    const client = await chat(skin, undefined, undefined, {
+      slots: { rail: navRail },
+    });
+    await measure(300);
+    await openDrawer();
+    within(dialog()!).getByRole("button", { name: "Nav drawer" }).focus();
+    await widen();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Nav aside" }),
+    );
+    client.dispose();
+  });
   it("widening with focus in a host list when the wide rail has nothing focusable moves focus to the transcript box", async () => {
     const sometimes = (props: PartProps<"rail">) =>
       props.data?.placement === "drawer" ? (

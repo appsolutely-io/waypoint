@@ -1531,8 +1531,8 @@ export function WaypointChat(props: WaypointChatProps) {
 // What keeps its own Page Up, Page Down, Home and End inside a message.
 const OWN_KEYS =
   'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="listbox"], [role="grid"], [role="slider"], [role="spinbutton"]';
-// A field, or a widget that handles its own keys: a chat shortcut leaves
-// the key to it.
+// A field, or a widget that handles its own keys: the chat's shortcuts and
+// the feed's keys leave the key to it.
 const keepsKeys = (target: EventTarget | null) =>
   !!(target as Element | null)?.closest?.(OWN_KEYS);
 // Shown in the place of the excerpt while formatting, then split around.
@@ -2298,7 +2298,7 @@ function ChatBody({
     const article = target.closest(
       "article[data-message-id], article[data-pending-id]",
     );
-    if (!article || target.closest(OWN_KEYS)) return;
+    if (!article || keepsKeys(target)) return;
     const feed = event.currentTarget;
     const origin = chatFocus.value.originFor("feed");
     const owner = chatFocus.value.owner();

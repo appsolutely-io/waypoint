@@ -40,12 +40,15 @@ export interface AwaitedReply {
     id: string;
     messageId?: string;
     state: AwaitedState;
-    status: "sending" | "sent" | "stored";
+    status: AwaitedStatus;
     streamedAs?: string;
 }
 
-// @public (undocumented)
+// @public
 export type AwaitedState = "waiting" | "overdue" | "failed" | "unavailable" | "answered" | "ended";
+
+// @public
+export type AwaitedStatus = "sending" | "sent" | "stored";
 
 // @public (undocumented)
 export function bindFlow(flow: Flow, values: Record<string, unknown>): {

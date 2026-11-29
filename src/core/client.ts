@@ -342,7 +342,7 @@ export interface AwaitedReply {
    * `sending` until the host accepts the message, `sent` until a read
    * holds its stored copy, then `stored`.
    */
-  status: "sending" | "sent" | "stored";
+  status: AwaitedStatus;
   content: string;
   attachments?: readonly PendingAttachment[];
   /** The stored copy's id, once a read holds it. */
@@ -362,6 +362,8 @@ export interface AwaitedReply {
   streamedAs?: string;
 }
 export type { AwaitedState };
+/** Where a sent message is on its way to the conversation's store. */
+export type AwaitedStatus = "sending" | "sent" | "stored";
 export type ReplyState =
   | "none"
   | "writing"
@@ -398,8 +400,9 @@ export interface ClientSnapshot {
   sending: boolean;
   /**
    * True while an edit, a regenerate, a Resend or a message sent through
-   * `reply` is in flight, until its read settles; `send` waits for none of
-   * them and returns false meanwhile. Present while the host answers with
+   * `reply` is in flight, until its read settles; a send in flight shows
+   * as `sending` instead. `send` does not queue behind either: it returns
+   * false meanwhile. Present while the host answers with
    * `client-message-ids`.
    */
   replying?: boolean;
@@ -948,7 +951,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const gateWaiters: ((ungated: boolean) => void)[] = [];
   const echoes = () =>
     negotiated && state.capabilities.includes("client-message-ids");
-  const gateBusy = () => state.sending || gateHeld > 0;
+  // A send, or under client-message-ids a request holding the gate, is in
+  // flight: a new reply request waits, and send and retry refuse.
+  const gateBusy = () => state.sending || (echoes() && gateHeld > 0);
   const forgetAwaited = () => {
     entries = [];
     unread = [];
@@ -3228,8 +3233,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         !negotiated ||
         isDisposed() ||
         state.conversationUnavailable ||
-        state.sending ||
-        (echoes() && gateHeld > 0) ||
+        gateBusy() ||
         !state.draft.trim()
       )
         return false;
@@ -3373,8 +3377,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         !negotiated ||
         isDisposed() ||
         state.conversationUnavailable ||
-        state.sending ||
-        (echoes() && gateHeld > 0)
+        gateBusy()
       )
         return;
       const row = viewRow(id);

@@ -267,6 +267,7 @@ export function frameDeadline(
   };
 }
 
+/** What the latest read shows for a sent message's reply. */
 export type AwaitedState =
   "waiting" | "overdue" | "failed" | "unavailable" | "answered" | "ended";
 /** What the latest adopted read said, as it said it, before any overlay. */

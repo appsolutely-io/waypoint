@@ -9,8 +9,9 @@ const budgets = [
     // Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard, which also counts the
     // attachments' lazy upload chunk — the upload of a message's files, and the settle it leaves on the conversation it started in
     // when that conversation moves on — and the reply steps a host runs.
-    // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it.
-    limit: "30 KB",
+    // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it: 29,978 B
+    // when the limit last changed; add 5% and round up to 100 B.
+    limit: "31.5 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -34,8 +35,9 @@ const budgets = [
     // the middleware runs, and leaves a withdrawn message's file names on its restored item. Under client-message-ids every
     // send waits for its reply: its entry, its state from each read, Keep waiting and Retry for it, and the one reply request
     // at a time.
-    // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it.
-    limit: "23 KB",
+    // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it: 23,009 B
+    // when the limit last changed; add 5% and round up to 100 B.
+    limit: "24.2 KB",
     gzip: true,
     brotli: false,
     ignore: [

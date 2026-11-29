@@ -202,9 +202,10 @@ export interface TransportPort {
     input: ConversationPageInput,
   ): Promise<ConversationPage>;
   /**
-   * `signal`, passed for `client.reply`, is aborted when the conversation
-   * the reply was made in is left; the client then no longer waits on the
-   * answer, so a transport may cancel the request.
+   * `signal`, passed only for a `client.reply` message under
+   * `client-message-ids`, is aborted when the conversation it was made in
+   * is left; the client then no longer waits on the answer, so a transport
+   * may cancel the request.
    */
   send(
     reply: Reply & { extensions?: Record<string, unknown> },
@@ -3852,6 +3853,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (!negotiated || state.conversationUnavailable || !current())
       return notSent;
     if (restricted() && reply.kind !== "form-fill") return notSent;
+    // Only a message under client-message-ids holds the reply gate: it ends
+    // with its conversation. Every other reply settles as the host answers.
+    const held = reply.kind === "message" && echoes();
     if (
       reply.kind === "form-fill" &&
       (!formMode() ||
@@ -3879,10 +3883,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         { ...reply, protocol: state.protocol! },
         conversationId,
         requestContext(bound),
-        scope,
+        ...(held ? [scope] : []),
       );
       // An answer after the conversation was left is not this attempt's.
-      if (scope.aborted) return notSent;
+      if (held && scope.aborted) return notSent;
       if (current()) delivered?.(delivery);
       if (current()) boundResponse(bound);
       if (reply.kind === "message") acceptEntry(reply.clientMessageId);

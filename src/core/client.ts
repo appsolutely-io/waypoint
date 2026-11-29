@@ -352,13 +352,13 @@ export interface AwaitedReply {
    * or completes the turn, `failed` or `unavailable` while it reports that
    * failure for the turn, otherwise `waiting`, `overdue` past `at`.
    */
-  state:
-    "waiting" | "overdue" | "failed" | "unavailable" | "answered" | "ended";
+  state: AwaitedState;
   /** When a waiting message goes overdue. */
   at?: number;
   /** As on `PendingSend`. */
   streamedAs?: string;
 }
+export type { AwaitedState };
 export type ReplyState =
   | "none"
   | "writing"

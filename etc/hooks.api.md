@@ -60,10 +60,13 @@ export interface AwaitedReply {
     content: string;
     id: string;
     messageId?: string;
-    state: "waiting" | "overdue" | "failed" | "unavailable" | "answered" | "ended";
+    state: AwaitedState;
     status: "sending" | "sent" | "stored";
     streamedAs?: string;
 }
+
+// @public (undocumented)
+export type AwaitedState = "waiting" | "overdue" | "failed" | "unavailable" | "answered" | "ended";
 
 // @public (undocumented)
 export type Block = BlockMarkdown | BlockCard | BlockDetails | BlockList | BlockTable | BlockForm | BlockChoice | BlockButtons | BlockDiff | BlockPlan | BlockRouteLink | BlockNotice | BlockFormFill | ExtensionBlock;

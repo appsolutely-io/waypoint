@@ -45,8 +45,11 @@ export interface FixtureTurn {
   sources?: Source[];
   /** Accept the message and never start a reply. */
   silent?: boolean;
-  /** The accepted message was asked this many ms ago. */
-  askedAgo?: number;
+  /**
+   * The host reports the reply to the accepted message overdue since this
+   * many ms ago, as a deadline it owns for that message.
+   */
+  overdueAgo?: number;
 }
 export type FixtureFault =
   | "version"
@@ -531,8 +534,18 @@ export async function createFixtureServer(options: {
         clientMessageId: String(body.clientMessageId),
         content: String(body.content),
         blocks: [],
-        createdAt: Date.now() - (turn?.askedAgo ?? 0),
+        createdAt: Date.now(),
       };
+      // A deadline names one message; a later message is not timed by it.
+      delete conversation.replyOverdueAt;
+      delete conversation.replyOverdueFor;
+      delete conversation.replyOverdueVersion;
+      if (turn?.overdueAgo !== undefined)
+        Object.assign(conversation, {
+          replyOverdueAt: Date.now() - turn.overdueAgo,
+          replyOverdueFor: message.id,
+          replyOverdueVersion: 1,
+        });
       const check = message.content === CLIENT_ID_CHECK_CONTENT;
       if (check) readsAfterCheck.set(conversation.id, 0);
       if (!check || options.fault !== "no-store")

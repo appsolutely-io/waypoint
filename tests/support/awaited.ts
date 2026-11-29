@@ -6,6 +6,7 @@ import {
   type ReaderRequestContext,
   type TransportEvent,
 } from "../../src/core/client";
+import type { ScopeSignal } from "../../src/core/scope";
 import type {
   Conversation,
   Frame,
@@ -84,6 +85,8 @@ export function awaitedHost(options: HostOptions = {}) {
     pageInputs: [] as { clientMessageIds?: readonly string[] }[],
     reads: 0,
     sends: [] as Reply[],
+    /** The signal each send was given, in send order. */
+    sendSignals: [] as (ScopeSignal | undefined)[],
     recovers: [] as unknown[],
     edits: [] as unknown[],
     regenerates: [] as unknown[],
@@ -231,8 +234,10 @@ export function awaitedHost(options: HostOptions = {}) {
         reply: Reply,
         id: string,
         context?: ReaderRequestContext,
+        signal?: ScopeSignal,
       ) => {
         log.sends.push(reply);
+        log.sendSignals.push(signal);
         if (context?.agreementId && expired.has(context.agreementId))
           throw { code: "agreement-expired", id: reply.clientReplyId };
         const scripted = scriptedSends.shift();

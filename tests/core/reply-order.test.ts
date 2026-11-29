@@ -200,3 +200,57 @@ it("a waiting request is not sent after a conversation change", async () => {
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(h.log.edits).toEqual([]);
 });
+it("a client.reply message whose port has not answered when the conversation changes holds nothing in the next conversation: its port's signal is aborted, send and a failed send's retry go at once, and its late answer is not accepted and changes nothing", async () => {
+  const h = host({ messages: earlier });
+  await h.ready();
+  h.holdSends();
+  const message = h.client.reply({
+    kind: "message",
+    clientReplyId: "own-1",
+    clientMessageId: "own-1",
+    content: "Through reply",
+  });
+  await flush(20);
+  expect(h.snapshot().replying).toBe(true);
+  const signal = h.log.sendSignals[0];
+  expect(signal?.aborted).toBe(false);
+  await h.client.switchConversation("conversation-b");
+  await flush(20);
+  expect(signal?.aborted).toBe(true);
+  expect(h.snapshot().replying).toBe(false);
+  h.script(() => ({ code: "retryable", id: "send-refused" }));
+  expect(await h.send("Next")).toBe(true);
+  await flush(20);
+  const failed = h.snapshot().pending[0]!.id;
+  expect(h.snapshot().pending[0]!.failure?.code).toBe("retryable");
+  const sends = h.log.sends.length;
+  await h.client.retry(failed);
+  await flush(20);
+  expect(h.log.sends).toHaveLength(sends + 1);
+  const before = {
+    reads: h.log.reads,
+    awaited: h.snapshot().awaitedReplies,
+    replying: h.snapshot().replying,
+  };
+  h.releaseSend();
+  expect(await message).toBe(false);
+  await flush(20);
+  expect({
+    reads: h.log.reads,
+    awaited: h.snapshot().awaitedReplies,
+    replying: h.snapshot().replying,
+  }).toEqual(before);
+  // The late answer released no hold of B's: a new request here holds it.
+  h.holdSends();
+  const next = h.client.reply({
+    kind: "message",
+    clientReplyId: "own-2",
+    clientMessageId: "own-2",
+    content: "In B",
+  });
+  await flush(20);
+  expect(h.snapshot().replying).toBe(true);
+  expect(await h.send("Blocked")).toBe(false);
+  h.releaseSend();
+  expect(await next).toBe(true);
+});

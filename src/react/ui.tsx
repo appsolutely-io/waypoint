@@ -1844,6 +1844,7 @@ const MessageRow = memo(function MessageRow({
   posInSet,
   setSize,
   waiting,
+  describedBy,
 }: {
   // None while the row stands for a reply that has not started.
   message?: Message;
@@ -1867,6 +1868,8 @@ const MessageRow = memo(function MessageRow({
   setSize?: number;
   // The awaited reply this row stands for until the reply starts.
   waiting?: PartDataMap["writingIndicator"] & { phase: "waiting" | "expected" };
+  // What the reply row says, which describes the reply not started yet.
+  describedBy?: string;
 }) {
   const { format: t, markdownImages, extraUrlSchemes } = context();
   const parse = useMemo(() => {
@@ -1892,6 +1895,7 @@ const MessageRow = memo(function MessageRow({
       aria-setsize={setSize}
       // Named by its sender, whatever the bubble renders.
       aria-label={sender}
+      aria-describedby={message ? undefined : describedBy}
       // Nothing to show: the bubble is not drawn empty.
       data-body-unavailable={bodyUnavailable ? "" : undefined}
     >
@@ -2189,6 +2193,7 @@ function ChatBody({
   const extraPanels = !!(slots?.extraPanels || provider.parts?.extraPanels);
   const hintId = useDomId("hint");
   const pendingId = useDomId("pending");
+  const rowWordsId = useDomId("reply-words");
   const alertId = useDomId("alert");
   const pickerStatusId = useDomId("picker-status");
   const pickerReasonId = useDomId("picker-reason");
@@ -3331,6 +3336,13 @@ function ChatBody({
     ...(announced &&
       state.replyBusy?.label !== undefined && { label: state.replyBusy.label }),
   };
+  const rowWords = !(
+    heldRow === "none" ||
+    heldRow === "expected" ||
+    heldRow === "expected-overdue" ||
+    endedInReply ||
+    activeFailure
+  );
   return (
     <ChatFocusContext.Provider value={chatFocus.value}>
       <section
@@ -3584,6 +3596,7 @@ function ChatBody({
                                 actions={false}
                                 rows={rows}
                                 waiting={placeholderWaiting}
+                                describedBy={rowWords ? rowWordsId : undefined}
                               />
                             );
                           // A Sent message: the host took it, and no read has
@@ -3855,12 +3868,9 @@ function ChatBody({
             </Part>
             <Part name="replyRow" slots={slots}>
               <div ref={replyRow} role="status" data-reply-state={row}>
-                {heldRow === "none" ||
-                heldRow === "expected" ||
-                heldRow === "expected-overdue" ||
-                endedInReply ||
-                activeFailure ? null : (
+                {rowWords ? (
                   <p
+                    id={rowWordsId}
                     // A reply being written, or awaited in the feed, shows it
                     // in its bubble: the row says it once, to assistive
                     // technology only.
@@ -3872,7 +3882,7 @@ function ChatBody({
                   >
                     {rowView.key ? t(rowView.key) : null}
                   </p>
-                )}
+                ) : null}
               </div>
               {unanchoredFailure ? (
                 <ReplyFailureText failure={unanchoredFailure} announce />

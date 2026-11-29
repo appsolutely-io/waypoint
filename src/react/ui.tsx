@@ -2668,13 +2668,16 @@ function ChatBody({
       }
       return undefined;
     };
-    // A message not read back yet hands focus to the streamed copy drawn in
-    // its place, when there is one.
+    // A message not read back yet hands focus to the copy drawn in its
+    // place: the streamed one, or the stored one a read brought.
     const streamed = (id: string) => {
       const snapshot = client.getSnapshot();
       const as =
         snapshot.pending.find((pending) => pending.id === id)?.streamedAs ??
-        snapshot.awaitedReplies?.find((entry) => entry.id === id)?.streamedAs;
+        snapshot.awaitedReplies?.find((entry) => entry.id === id)?.streamedAs ??
+        snapshot.conversation?.messages.find(
+          (message) => message.clientMessageId === id,
+        )?.id;
       return as === undefined
         ? undefined
         : [

@@ -326,3 +326,21 @@ it("revisiting the current conversation counts as leaving it for a held client.r
       ),
   ).toBe(true);
 });
+
+it("a held client.reply message whose transport rejects once the conversation is left resolves not sent, with no problem", async () => {
+  const h = host({ messages: earlier });
+  await h.ready();
+  h.holdSends();
+  const outcome = h.client.replyOutcome({
+    kind: "message",
+    clientReplyId: "own-1",
+    clientMessageId: "own-1",
+    content: "Through reply",
+  });
+  await flush(20);
+  await h.client.switchConversation("conversation-b");
+  await flush(20);
+  expect(h.log.sendSignals[0]?.aborted).toBe(true);
+  h.failSend(new DOMException("The request was cancelled.", "AbortError"));
+  expect(await outcome).toEqual({ accepted: false });
+});

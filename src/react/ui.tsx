@@ -2698,8 +2698,10 @@ function ChatBody({
     };
     const copy = was.kind === "unshown" ? copyOf(was.id!) : undefined;
     // A copy the window has not mounted is mounted first, then focused.
+    // The core names only a copy the conversation shows, so this pages no
+    // history; a copy the window cannot place goes to the box at once.
     if (copy !== undefined && !mountedMessage(copy)) {
-      revealMessage(copy, () =>
+      transcriptWindow.reveal(copy, () =>
         focusFor(chatFocus.value, position.toMessage(copy), guard),
       );
       return;

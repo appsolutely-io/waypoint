@@ -37,8 +37,9 @@ async function run(options: Selection = {}) {
   const offers: string[][] = [];
   const planRequests: string[] = [];
   const formRequests: string[] = [];
+  const streams: string[] = [];
   try {
-    const result = await runConformance({
+    const config = {
       baseUrl: host.url,
       ...(options.profile && { profile: options.profile }),
       ...(options.clientIdDeadlineMs !== undefined && {
@@ -47,12 +48,20 @@ async function run(options: Selection = {}) {
       ...(options.clientIdPollMs !== undefined && {
         clientIdPollMs: options.clientIdPollMs,
       }),
-      request: async (path, init) =>
+      request: async (path: string, init?: HttpInit) =>
         options.wrap
           ? options.wrap(path, init, () => send(path, init))
           : send(path, init),
-    });
-    return { result, offers, planRequests, formRequests };
+      stream: async (
+        path: string,
+        init: { headers?: Record<string, string>; signal: AbortSignal },
+      ) => {
+        streams.push(path);
+        return text(await fetch(host.url + path, init));
+      },
+    };
+    const result = await runConformance(config);
+    return { result, offers, planRequests, formRequests, streams };
   } finally {
     await host.close();
   }
@@ -191,6 +200,15 @@ it("legacy default fixture runs all its existing scenarios", async () => {
   );
   expect(h.result.skipped).toEqual([]);
 });
+async function* text(response: Response) {
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    yield decoder.decode(value, { stream: true });
+  }
+}
 const CLIENT_ID_SCENARIO = "client message ids";
 // A short bound keeps each run inside the default test timeout.
 const FAST = { clientIdDeadlineMs: 300, clientIdPollMs: 25 };
@@ -231,6 +249,7 @@ it("a host with client-message-ids passes the client id check", async () => {
   expect(h.offers[0]).toContain("client-message-ids");
   expect(h.result.passed, h.result.failures.join(", ")).toBe(true);
   expect(h.result.scenarios).toContain(CLIENT_ID_SCENARIO);
+  expect(h.streams).toHaveLength(1);
 });
 it("a host without client-message-ids skips the client id check and passes", async () => {
   const counter = readsAfterPost();
@@ -243,10 +262,12 @@ it("a host without client-message-ids skips the client id check and passes", asy
   expect(h.result.scenarios).not.toContain(CLIENT_ID_SCENARIO);
   expect(h.result.skipped).toContain(CLIENT_ID_SCENARIO);
   expect(counter.reads()).toBe(0);
+  expect(h.streams).toEqual([]);
 });
 it.each<[FixtureFault, boolean]>([
   ["store-late", true],
   ["no-client-id-read", false],
+  ["no-client-id-start", false],
   ["no-store", false],
   ["reads-fail-after-post", false],
   ["reads-without-messages-after-post", false],

@@ -98,6 +98,8 @@ export type FixtureFault =
   | "reads-without-messages-after-post"
   // Returns the stored copy without its clientMessageId.
   | "no-client-id-read"
+  // Streams the message's user start without its clientMessageId.
+  | "no-client-id-start"
   // Leaves the copy out of the first such read, and stores it before the next.
   | "store-late"
   // Accepts the message and never stores it.
@@ -535,6 +537,17 @@ export async function createFixtureServer(options: {
       if (check) readsAfterCheck.set(conversation.id, 0);
       if (!check || options.fault !== "no-store")
         conversation.messages.push(message);
+      // The check's message is streamed as a host that streams user starts
+      // does; other messages are not, so the chat draws them as before.
+      if (check && options.fault !== "no-store")
+        publish(conversation.id, {
+          type: "message.start",
+          messageId: message.id,
+          role: "user",
+          ...(options.fault !== "no-client-id-start" && {
+            clientMessageId: message.clientMessageId,
+          }),
+        });
       if (turn?.chunks && options.fault !== "refetch") {
         const answer: Message = {
           id: `message-${++next}`,

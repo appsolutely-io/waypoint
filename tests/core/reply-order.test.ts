@@ -254,3 +254,44 @@ it("a client.reply message whose port has not answered when the conversation cha
   h.releaseSend();
   expect(await next).toBe(true);
 });
+it("a reply the gate does not hold is sent without a signal and resolves as on base across a conversation change: a confirm, a card action and a stop to an echoing host, and a client.reply message to a host without client-message-ids, each accepted after the switch, resolve accepted", async () => {
+  const answers = [
+    {
+      kind: "confirm",
+      clientReplyId: "confirm-1",
+      planId: "plan-1",
+      confirmationToken: "token-1",
+    },
+    {
+      kind: "action",
+      clientReplyId: "action-1",
+      blockId: "block-1",
+      actionId: "yes",
+    },
+    { kind: "stop", clientReplyId: "stop-1", messageId: "a0" },
+  ] as const;
+  const cases = [
+    ...answers.map((reply) => ({ capability: true, reply })),
+    {
+      capability: false,
+      reply: {
+        kind: "message",
+        clientReplyId: "own-1",
+        clientMessageId: "own-1",
+        content: "Without the capability",
+      } as const,
+    },
+  ];
+  for (const { capability, reply } of cases) {
+    const h = host({ messages: earlier, capability });
+    await h.ready();
+    h.holdSends();
+    const outcome = h.client.replyOutcome(reply);
+    await flush(20);
+    expect(h.log.sends.map((sent) => sent.kind)).toEqual([reply.kind]);
+    await h.client.switchConversation("conversation-b");
+    h.releaseSend();
+    expect(await outcome).toEqual({ accepted: true });
+    expect(h.log.sendSignals).toEqual([undefined]);
+  }
+});

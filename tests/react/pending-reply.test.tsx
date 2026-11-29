@@ -1939,3 +1939,48 @@ it("a send made while one of them is in flight returns false and keeps the draft
   await step(() => accept());
   expect(sendButton().disabled).toBe(false);
 });
+it("a client.reply message is drawn above the reply placeholder from the moment it is sent, as a composer send is: sending, then Sent in the same element once the host accepts it; after a refusal a composer send's failed row stands in its place, and a client.reply message, which keeps no outbox row, is no longer drawn", async () => {
+  const sentThrough = (h: AwaitedHost, id: string) =>
+    h.client.reply({
+      kind: "message",
+      clientReplyId: id,
+      clientMessageId: id,
+      content: "Through reply",
+    });
+  const h = await chat({ store: false });
+  h.holdSends();
+  let message!: Promise<unknown>;
+  await step(() => {
+    message = sentThrough(h, "own-1");
+  });
+  expect(rowsOf()).toEqual(["pending:sending", "placeholder"]);
+  const drawn = feed()[0]!;
+  expect(drawn.dataset.pendingId).toBe("own-1");
+  expect(drawn.querySelector('[data-part="bubble"] p')!.textContent).toBe(
+    "Through reply",
+  );
+  await step(() => h.releaseSend());
+  await step(() => message);
+  expect(rowsOf()).toEqual(["pending:sent", "placeholder"]);
+  expect(feed()[0]).toBe(drawn);
+  cleanup();
+
+  const g = await chat({ store: false });
+  g.holdSends();
+  await step(() => g.send("Question"));
+  expect(rowsOf()).toEqual(["pending:sending", "placeholder"]);
+  await step(() => g.failSend(refused));
+  expect(rowsOf()).toEqual(["pending:failed"]);
+  cleanup();
+
+  const r = await chat({ store: false });
+  r.holdSends();
+  let refusedReply!: Promise<unknown>;
+  await step(() => {
+    refusedReply = sentThrough(r, "own-2");
+  });
+  expect(rowsOf()).toEqual(["pending:sending", "placeholder"]);
+  await step(() => r.failSend(refused));
+  expect(await refusedReply).toBe(false);
+  expect(rowsOf()).toEqual([]);
+});

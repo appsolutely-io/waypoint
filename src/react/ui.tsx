@@ -2671,21 +2671,40 @@ function ChatBody({
     };
     // A message not read back yet hands focus to the copy drawn in its
     // place: the streamed one, or the stored one a read brought.
-    const streamed = (id: string) => {
+    const copyOf = (id: string) => {
       const snapshot = client.getSnapshot();
-      const as =
+      return (
         snapshot.pending.find((pending) => pending.id === id)?.streamedAs ??
         snapshot.awaitedReplies?.find((entry) => entry.id === id)?.streamedAs ??
         snapshot.conversation?.messages.find(
           (message) => message.clientMessageId === id,
-        )?.id;
-      return as === undefined
-        ? undefined
-        : [
-            ...(box?.querySelectorAll<HTMLElement>(
-              "article[data-message-id]",
-            ) ?? []),
-          ].find((element) => element.getAttribute("data-message-id") === as);
+        )?.id
+      );
+    };
+    const mountedMessage = (id: string) =>
+      [
+        ...(box?.querySelectorAll<HTMLElement>("article[data-message-id]") ??
+          []),
+      ].find((element) => element.getAttribute("data-message-id") === id);
+    const guard = {
+      owner: was.owner,
+      stillCurrent: () =>
+        chatFocus.value.owner() === was.owner &&
+        client.getSnapshot().conversation?.id === was.shown,
+      removed: was.element,
+      fallback: box,
+    };
+    const copy = was.kind === "unshown" ? copyOf(was.id!) : undefined;
+    // A copy the window has not mounted is mounted first, then focused.
+    if (copy !== undefined && !mountedMessage(copy)) {
+      revealMessage(copy, () =>
+        focusFor(chatFocus.value, position.toMessage(copy), guard),
+      );
+      return;
+    }
+    const streamed = (id: string) => {
+      const as = copyOf(id);
+      return as === undefined ? undefined : mountedMessage(as);
     };
     const target =
       was.kind === "message"
@@ -2699,14 +2718,7 @@ function ChatBody({
               ) ??
               box)
             : box;
-    focusFor(chatFocus.value, target, {
-      owner: was.owner,
-      stillCurrent: () =>
-        chatFocus.value.owner() === was.owner &&
-        client.getSnapshot().conversation?.id === was.shown,
-      removed: was.element,
-      fallback: box,
-    });
+    focusFor(chatFocus.value, target, guard);
   });
   // The narrow conversation list (Table N): below 40rem of the chat's own
   // width the rail moves behind a toggle into a drawer.

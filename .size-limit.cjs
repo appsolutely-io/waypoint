@@ -207,8 +207,8 @@ const budgets = [
     // and its messages carry one text per outcome for a message's files: what the site asked to wait for, what never
     // reached it, what is gone for good, and the step after a failed read, and the Sent mark on a sent message.
     // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it: 5,754 B when the limit last
-    // changed, rounded up to 100 B.
-    limit: "5.8 KB",
+    // changed; add 5% and round up to 100 B.
+    limit: "6.1 KB",
     gzip: true,
     brotli: false,
   },

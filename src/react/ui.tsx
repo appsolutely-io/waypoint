@@ -58,6 +58,7 @@ import {
   type WaypointClient,
   type AttachmentUpload,
   type AwaitedReply,
+  type ClientSnapshot,
   type PendingAttachment,
   type PendingSend,
 } from "../core/client";
@@ -824,6 +825,10 @@ export function WaypointProvider(props: WaypointProviderProps) {
 export function useColorScheme(): "light" | "dark" {
   return useContext(Context)?.colorScheme ?? "light";
 }
+/** A send, or a request the reply gate holds, is in flight: Send waits. */
+export const replyInFlight = (
+  snapshot: Pick<ClientSnapshot, "sending" | "replying">,
+) => snapshot.sending || !!snapshot.replying;
 export function context() {
   const value = useContext(Context);
   if (!value) throw new Error("WaypointProvider is required");
@@ -2133,8 +2138,7 @@ function ChatBody({
         ? t("composer.tooMany", { max: String(MAX_ATTACHMENTS) })
         : undefined;
   const send = () => {
-    if (!state.draft.trim() || state.sending || state.replying || reading)
-      return;
+    if (!state.draft.trim() || replyInFlight(state) || reading) return;
     setFormDropped(false);
     if (state.conversation?.mode === "form-fill") {
       void client.send();
@@ -2675,9 +2679,12 @@ function ChatBody({
     // place: the streamed one, or the stored one a read brought.
     const copyOf = (id: string) => {
       const snapshot = client.getSnapshot();
+      const entry = snapshot.awaitedReplies?.find((entry) => entry.id === id);
       return (
         snapshot.pending.find((pending) => pending.id === id)?.streamedAs ??
-        snapshot.awaitedReplies?.find((entry) => entry.id === id)?.streamedAs ??
+        entry?.streamedAs ??
+        entry?.messageId ??
+        // No entry remains (a newer send replaced it): the copy by its id.
         snapshot.conversation?.messages.find(
           (message) => message.clientMessageId === id,
         )?.id
@@ -3807,8 +3814,7 @@ function ChatBody({
                                       // base and follows its Stop instead.
                                       disabled={
                                         state.conversationUnavailable ||
-                                        state.sending ||
-                                        !!state.replying
+                                        replyInFlight(state)
                                       }
                                       onPress={() => {
                                         void client.retry(pending.id);
@@ -4144,9 +4150,9 @@ function ChatBody({
                 disabled={
                   state.conversationUnavailable ||
                   !state.draft.trim() ||
-                  state.sending ||
-                  // An edit, a regenerate or a resend waits for its read.
-                  !!state.replying ||
+                  // A send, or an edit, a regenerate, a Resend or a
+                  // client.reply message, waits for its read.
+                  replyInFlight(state) ||
                   reading
                 }
                 aria-describedby={

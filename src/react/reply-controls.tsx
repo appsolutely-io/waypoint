@@ -12,7 +12,7 @@ import {
 } from "./problem-view";
 import { conversationTail } from "../core/reply-recovery";
 import { replyEnglish, replySimplifiedChinese } from "./reply-messages";
-import { context } from "./ui";
+import { context, replyInFlight } from "./ui";
 
 addMessages(replyEnglish, replySimplifiedChinese);
 const STATUS = {
@@ -125,8 +125,7 @@ export function ReplyControls({
   // in the Tab order, marked aria-disabled, while a send or request is in
   // flight, as the host stop beside it does. A failed send's Retry keeps
   // the native disabled it has while a send is in flight.
-  const gated =
-    snapshot.replying !== undefined && (snapshot.sending || snapshot.replying);
+  const gated = snapshot.replying !== undefined && replyInFlight(snapshot);
   const press = (action: ReplyRowAction) =>
     action.id === "stop"
       ? () => void client.stopReply()

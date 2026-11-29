@@ -201,9 +201,9 @@ const budgets = [
     path: "dist/messages/en/index.js",
     // English reply recovery, host activity and named-sender/notice text is available to renderer-neutral hosts,
     // and its messages carry one text per outcome for a message's files: what the site asked to wait for, what never
-    // reached it, what is gone for good, and the step after a failed read.
+    // reached it, what is gone for good, and the step after a failed read, and the Sent mark on a sent message.
     // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it.
-    limit: "5.75 KB",
+    limit: "5.8 KB",
     gzip: true,
     brotli: false,
   },
@@ -276,10 +276,11 @@ const budgets = [
   {
     name: "lazy reply controls",
     path: "dist/reply-controls-*.js",
-    // Independent recovery and host-activity controls retain their focus handoffs in the optional reply chunk.
-    // Node 22 maximum across lockfile/lowest peers: 1,600 B;
+    // Independent recovery and host-activity controls retain their focus handoffs in the optional reply chunk; the host's
+    // words move to assistive technology while the feed shows them, and Retry waits for a reply request in flight.
+    // Node 22 maximum across lockfile/lowest peers: 1,714 B;
     // add 5% and round up to 100 B.
-    limit: "1.7 KB",
+    limit: "1.8 KB",
     gzip: true,
     brotli: false,
     ignore: ["react", "react-dom", "./chunk-*"],
@@ -350,11 +351,11 @@ const budgets = [
     name: "testing",
     path: "dist/testing/index.js",
     // The scripted host and React test fixtures include reply recovery, reconciliation and the expanded presentation contracts.
-    // Node 22 lockfile install when the limit last changed: 74,471 B; add
+    // Node 22 lockfile install when the limit last changed: 78,759 B; add
     // 5% and round up to 100 B. Lowest peers measure the same: the entry's
     // peer imports are react and @testing-library/react, which this budget
     // ignores, and it does not import antd.
-    limit: "78.2 KB",
+    limit: "82.7 KB",
     gzip: true,
     brotli: false,
     ignore: [

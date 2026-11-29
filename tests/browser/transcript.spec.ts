@@ -682,3 +682,107 @@ test.describe("on a coarse pointer", () => {
     await expect(shortcutHint(page)).toBeHidden();
   });
 });
+
+// A send to a host with client-message-ids (send=1): the page holds the
+// send and the read after it until the test releases them.
+const sendFixture = (page: Page, name: string, arg?: unknown) =>
+  page.evaluate(
+    ([method, value]) =>
+      (
+        window as unknown as {
+          fixture: Record<string, (value?: unknown) => unknown>;
+        }
+      ).fixture[method as string]!(value),
+    [name, arg] as const,
+  );
+const feedArticles = (page: Page) =>
+  page.locator('.wp-transcript [role="feed"] > article');
+const placeholderBubble = (page: Page) =>
+  page.locator('article[data-reply-placeholder] [data-part="bubble"]');
+const replyBubble = (page: Page) =>
+  page.locator('article[data-message-id="a1"] [data-part="bubble"]');
+/** Where an element is drawn: its block start, inline start and size. */
+const placeOf = (locator: ReturnType<Page["locator"]>) =>
+  locator.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return {
+      top: rect.top,
+      left: rect.left,
+      width: rect.width,
+      height: rect.height,
+    };
+  });
+/** The user's message and the assistant article below it, after the
+ * earlier reply. */
+const twoPlaces = async (page: Page) => {
+  await expect(feedArticles(page)).toHaveCount(3);
+  const [user, reply] = [feedArticles(page).nth(1), feedArticles(page).nth(2)];
+  const at = async (locator: ReturnType<Page["locator"]>) => {
+    const { top, left } = await placeOf(locator);
+    return { top, left };
+  };
+  return { user: await at(user), reply: await at(reply) };
+};
+async function openSend(page: Page, skin: string, dir: string) {
+  await page.goto(
+    `/tests/browser/transcript.html?send=1&prose=1&skin=${skin}&dir=${dir}`,
+    { waitUntil: "domcontentloaded" },
+  );
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+  // The earlier reply rendered, not its loading label: nothing above the
+  // send changes height afterwards.
+  await expect(
+    page.locator("article[data-message-id] .wp-markdown"),
+  ).toHaveText("Earlier reply");
+  await sendFixture(page, "send", "Question");
+  await expect(page.locator("article[data-reply-placeholder]")).toHaveCount(1);
+}
+const start = (page: Page) =>
+  sendFixture(page, "frame", {
+    type: "message.start",
+    messageId: "a1",
+    role: "assistant",
+  });
+const sentRead = async (page: Page) => {
+  await sendFixture(page, "releaseSend");
+  await expect(page.locator('[data-pending-status="sent"]')).toHaveCount(1);
+  await expect
+    .poll(() => sendFixture(page, "held"))
+    .toEqual({ send: false, read: true });
+};
+for (const skin of ["neutral", "antd"])
+  for (const dir of ["ltr", "rtl"]) {
+    test(`the bubble's block start, inline start, inline size and block size do not change from the placeholder to the reply at message.start: ${skin} ${dir}`, async ({
+      page,
+    }) => {
+      await openSend(page, skin, dir);
+      await sentRead(page);
+      const before = await placeOf(placeholderBubble(page));
+      await start(page);
+      await expect(replyBubble(page)).toHaveCount(1);
+      await expect(page.locator("article[data-reply-placeholder]")).toHaveCount(
+        0,
+      );
+      expect(await placeOf(replyBubble(page))).toEqual(before);
+      await sendFixture(page, "releaseRead");
+    });
+    for (const when of ["before", "after"])
+      test(`the user's message and the placeholder do not move while the send has returned and the read is in flight: message.start ${when} the acknowledgement, ${skin} ${dir}`, async ({
+        page,
+      }) => {
+        await openSend(page, skin, dir);
+        if (when === "before") {
+          await start(page);
+          await expect(replyBubble(page)).toHaveCount(1);
+        }
+        const sending = await twoPlaces(page);
+        await sentRead(page);
+        expect(await twoPlaces(page)).toEqual(sending);
+        if (when === "after") {
+          await start(page);
+          await expect(replyBubble(page)).toHaveCount(1);
+          expect(await twoPlaces(page)).toEqual(sending);
+        }
+        await sendFixture(page, "releaseRead");
+      });
+  }

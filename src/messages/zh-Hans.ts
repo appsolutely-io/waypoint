@@ -30,6 +30,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.sending": "正在发送",
   "chat.pendingSending": "正在发送……",
   "chat.pendingUploading": "正在上传……",
+  "chat.pendingSent": "已发送",
   "chat.attachmentFailed": "本站未接受 {names}。请撤回后另选文件。",
   "chat.attachmentLost": "这些文件未被保留。请撤回消息后重新选择 {names}。",
   "chat.attachmentNotUploaded": "{names} 未上传，请重试。",

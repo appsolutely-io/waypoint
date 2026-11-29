@@ -6,6 +6,29 @@ import {
   createScriptedTransport,
   createTestPlatform,
 } from "../../src/testing/transport";
+import { awaitedHost, flush } from "../support/awaited";
+
+// Every DOM global throws while `render` runs.
+function withoutBrowser<T>(render: () => T): T {
+  const descriptors = new Map<string, PropertyDescriptor | undefined>();
+  try {
+    for (const name of ["window", "document", "navigator"]) {
+      descriptors.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+      Object.defineProperty(globalThis, name, {
+        configurable: true,
+        get() {
+          throw new Error(`DOM access: ${name}`);
+        },
+      });
+    }
+    return render();
+  } finally {
+    for (const [name, descriptor] of descriptors) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
+}
 it("renders the real fixture client shell without touching browser globals", async () => {
   const fixture = createScriptedTransport();
   const client = createWaypointClient({
@@ -40,5 +63,25 @@ it("renders the real fixture client shell without touching browser globals", asy
       else Reflect.deleteProperty(globalThis, name);
     }
     client.dispose();
+  }
+});
+it("renders a chat with a send in flight without touching browser globals, and with no placeholder", async () => {
+  const h = awaitedHost();
+  try {
+    await h.ready();
+    h.holdSends();
+    void h.send("Question");
+    await flush(20);
+    expect(h.snapshot().pending).toHaveLength(1);
+    const html = withoutBrowser(() =>
+      renderToString(<WaypointChat client={h.client} />),
+    );
+    expect(html).toContain("Question");
+    expect(html).toContain("data-pending-id");
+    expect(html).not.toContain("data-reply-placeholder");
+    h.releaseSend();
+    await flush(20);
+  } finally {
+    h.client.dispose();
   }
 });

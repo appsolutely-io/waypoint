@@ -59,10 +59,14 @@ export function ReplyControls({
   client,
   row,
   expectedReplyStop,
+  shownInFeed = false,
 }: {
   client: WaypointClient;
   row: ReplyState;
   expectedReplyStop?: HostBusyStopControl;
+  // The feed draws the awaited reply, with the host's words in its bubble:
+  // the row says them to assistive technology only.
+  shownInFeed?: boolean;
 }) {
   const { format: t, primitives } = context();
   const B = primitives.button;
@@ -125,10 +129,15 @@ export function ReplyControls({
         : then(() =>
             action.id === "retry" ? client.retryReply() : client.keepWaiting(),
           );
+  // Under client-message-ids one reply request goes at a time: Retry waits
+  // for the send or request in flight.
+  const gated =
+    snapshot.replying !== undefined && (snapshot.sending || snapshot.replying);
   const button = (action: ReplyRowAction) => (
     <B
       key={action.id}
       onPress={press(action)}
+      disabled={action.id === "retry" && gated ? true : undefined}
       aria-disabled={
         action.id === "hostStop"
           ? !!expectedReplyStop?.disabled || !!expectedReplyStop?.busy
@@ -167,12 +176,28 @@ export function ReplyControls({
           aria-label={t("chat.reply.hostActivityGroup")}
           data-host-activity=""
         >
-          <p role="status" data-host-busy="">
-            {view.busy.label ?? t(view.busy.key)}
+          <p
+            role="status"
+            data-host-busy=""
+            className={
+              shownInFeed && view.busy.kind !== "expected-overdue"
+                ? "wp-sr-only"
+                : undefined
+            }
+          >
             {view.busy.label !== undefined &&
             view.busy.kind === "expected-overdue" ? (
-              <> {t(view.busy.key)}</>
-            ) : null}
+              <>
+                {shownInFeed ? (
+                  <span className="wp-sr-only">{view.busy.label}</span>
+                ) : (
+                  view.busy.label
+                )}{" "}
+                {t(view.busy.key)}
+              </>
+            ) : (
+              (view.busy.label ?? t(view.busy.key))
+            )}
           </p>
           {view.busy.actions.length ? (
             <div data-reply-controls="">{view.busy.actions.map(button)}</div>

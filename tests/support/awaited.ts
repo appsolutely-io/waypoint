@@ -30,6 +30,8 @@ export interface HostOptions {
   /** The host stores a sent message as soon as it accepts it; on by default. */
   store?: boolean;
   paged?: boolean;
+  /** A paged host has these messages before the first page. */
+  older?: Message[];
   messages?: Message[];
   replies?: boolean;
   config?: Partial<ClientConfig>;
@@ -106,12 +108,13 @@ export function awaitedHost(options: HostOptions = {}) {
     return message;
   };
   const snapshotOf = (): HostConversation => structuredClone(current);
+  const older = options.older ?? [];
   const page = (conversation: HostConversation) => ({
     conversation,
     snapshotId: JSON.stringify(conversation),
-    olderCursor: null,
+    olderCursor: older.length ? "older" : null,
     heldClientMessageIds: [] as string[],
-    outline: conversation.messages.map((message) => ({
+    outline: [...older, ...conversation.messages].map((message) => ({
       id: message.id,
       role: message.role,
       sender: message.sender,
@@ -182,9 +185,21 @@ export function awaitedHost(options: HostOptions = {}) {
         ? {
             readPage: async (id: string, input: unknown) => {
               const asked = input as {
+                cursor?: string | null;
                 clientMessageIds?: readonly string[];
                 context?: ReaderRequestContext;
               };
+              if (asked.cursor) {
+                const result = page(snapshotOf());
+                return {
+                  ...result,
+                  conversation: {
+                    ...result.conversation,
+                    messages: structuredClone(older),
+                  },
+                  olderCursor: null,
+                };
+              }
               log.pageInputs.push({
                 clientMessageIds: asked.clientMessageIds,
               });

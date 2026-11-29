@@ -57,7 +57,9 @@ import {
   type ReplyFailureRecord,
   type WaypointClient,
   type AttachmentUpload,
+  type AwaitedReply,
   type PendingAttachment,
+  type PendingSend,
 } from "../core/client";
 import type { Capability } from "../protocol/index";
 import {
@@ -183,6 +185,7 @@ function ReplyControls(props: {
   client: WaypointClient;
   row: ReplyState;
   expectedReplyStop?: HostBusyStopControl;
+  shownInFeed?: boolean;
 }) {
   const active =
     props.row !== "none" || props.client.getSnapshot().toolSteps.length > 0;
@@ -304,10 +307,12 @@ export interface PartMessage {
   versionCount?: number;
   attachments?: readonly PartAttachment[];
 }
-/** A message still being sent, or not sent. */
+/** A message still being sent, sent and not yet read back, or not sent. */
 export interface PartPending {
   id: string;
   content: string;
+  /** What its row says: the value of its `data-pending-status`. */
+  status: "sending" | "uploading" | "failed" | "sent";
   failure: {
     code: Problem["code"];
     id?: string;
@@ -333,7 +338,20 @@ export interface PartDataMap {
           blocks: BlockSummary[];
         };
       }
-    | { pending: PartPending };
+    | { pending: PartPending }
+    /**
+     * The reply a sent message waits for, before it starts: `phase` says
+     * whether the host announced it, `overdue` whether the reply row says
+     * it is taking longer than expected, and `label` is the host's words.
+     * The same instance is given `{ message }` once the reply starts.
+     */
+    | {
+        reply: {
+          phase: "waiting" | "expected";
+          overdue: boolean;
+          label?: string;
+        };
+      };
   widgetFrame: { block: BlockSummary };
   messageActions: { message: PartMessage };
   composer: { sending: boolean };
@@ -1098,15 +1116,19 @@ function attachmentsOf(
     ? files.filter((file) => attachmentWellFormed(file, stored))
     : [];
 }
-function pendingSummary(pending: {
-  id: string;
-  content: string;
-  failure: Problem | null;
-  attachments?: readonly PendingAttachment[];
-}) {
+function pendingSummary(
+  pending: {
+    id: string;
+    content: string;
+    failure: Problem | null;
+    attachments?: readonly PendingAttachment[];
+  },
+  status: PartPending["status"],
+): PartPending {
   return {
     id: pending.id,
     content: pending.content,
+    status,
     ...(pending.attachments
       ? {
           attachments: attachmentsOf(pending.attachments, false).map(
@@ -1227,6 +1249,9 @@ function StockMarkdown({
     // unrelated renders of the chat do not.
     markdownChunk.request(true);
   }, [text]);
+  // Nothing to render yet (a reply that has not written anything): the
+  // wrapper alone, so the bubble does not change shape when text arrives.
+  if (text === "") return <div className="wp-markdown" />;
   if (load.status === "failed") return failed;
   if (load.status !== "ready") return <p>{t("chat.messageLoading")}</p>;
   const Rendered = load.module.default;
@@ -1781,6 +1806,27 @@ function ReplyFailureText({
 // One message of the transcript. It renders again only when one of its
 // props changes: a delta into another message, or a keystroke in the
 // composer, leaves it as it is.
+// What the feed draws, in order.
+type FeedRow =
+  | { kind: "message"; key: string; message: Message }
+  | { kind: "pending"; key: string; pending: PendingSend }
+  | { kind: "sent"; key: string; entry: AwaitedReply }
+  | { kind: "placeholder"; key: string };
+// The keys of the awaited replies' placeholders in one visit: a message that
+// takes a placeholder's element keeps its key, and the next placeholder is
+// a new element.
+interface LiveKeys {
+  visit?: string;
+  owners: Map<string, string>;
+  // The placeholder drawn at the last commit, and the messages then.
+  drawn?: string;
+  messages: readonly Message[];
+}
+const liveKeys = (visit: string | undefined): LiveKeys => ({
+  visit,
+  owners: new Map(),
+  messages: [],
+});
 const MessageRow = memo(function MessageRow({
   message,
   failure,
@@ -1795,8 +1841,10 @@ const MessageRow = memo(function MessageRow({
   rows,
   posInSet,
   setSize,
+  waiting,
 }: {
-  message: Message;
+  // None while the row stands for a reply that has not started.
+  message?: Message;
   failure?: FailurePresentation;
   slots?: Slots;
   anchorId: string;
@@ -1815,20 +1863,27 @@ const MessageRow = memo(function MessageRow({
   // Its place among all messages, while only a window of them is mounted.
   posInSet?: number;
   setSize?: number;
+  // The awaited reply this row stands for until the reply starts.
+  waiting?: PartDataMap["writingIndicator"] & { phase: "waiting" | "expected" };
 }) {
   const { format: t, markdownImages, extraUrlSchemes } = context();
   const parse = useMemo(() => {
+    if (!message) return undefined;
     const source = bodySource(message);
     return (made: () => ReactNode) => rows.parses.get(message.id, source, made);
   }, [rows, message]);
-  const sender = senderName(message, t);
+  // The placeholder has every child a reply has, in the same order, so the
+  // reply that takes it keeps the bubble, the body and the indicator.
+  const sender = message ? senderName(message, t) : t("chat.roleAssistant");
+  const awaiting = !message && waiting ? waiting : undefined;
   return (
     <article
-      id={anchorId}
+      id={message ? anchorId : undefined}
       tabIndex={-1}
-      data-message-id={message.id}
-      data-role={message.role}
-      aria-busy={writing ? true : undefined}
+      data-message-id={message?.id}
+      data-reply-placeholder={message ? undefined : ""}
+      data-role={message?.role ?? "assistant"}
+      aria-busy={writing || !message ? true : undefined}
       // With only some messages mounted, each says where it stands among
       // all of them, as the articles of a feed do (WAI-ARIA 1.2, "feed").
       aria-posinset={posInSet}
@@ -1841,47 +1896,60 @@ const MessageRow = memo(function MessageRow({
       <Part
         name="bubble"
         slots={slots}
-        data={{
-          message: {
-            id: message.id,
-            role: message.role,
-            sender: normalizeSender(message.sender),
-            content: message.content,
-            status: message.status,
-            versionIndex: message.versionIndex,
-            versionCount: message.versionCount,
-            blocks: message.blocks.map(blockSummary),
-            ...(message.attachments
-              ? {
-                  attachments: attachmentsOf(message.attachments, true).map(
-                    (file) => ({ ...file }),
-                  ),
-                }
-              : {}),
-          },
-        }}
+        data={
+          message
+            ? {
+                message: {
+                  id: message.id,
+                  role: message.role,
+                  sender: normalizeSender(message.sender),
+                  content: message.content,
+                  status: message.status,
+                  versionIndex: message.versionIndex,
+                  versionCount: message.versionCount,
+                  blocks: message.blocks.map(blockSummary),
+                  ...(message.attachments
+                    ? {
+                        attachments: attachmentsOf(
+                          message.attachments,
+                          true,
+                        ).map((file) => ({ ...file })),
+                      }
+                    : {}),
+                },
+              }
+            : {
+                reply: {
+                  phase: awaiting?.phase ?? "waiting",
+                  overdue: awaiting?.overdue ?? false,
+                  ...(awaiting?.label !== undefined && {
+                    label: awaiting.label,
+                  }),
+                },
+              }
+        }
       >
         {/* Seen first in the bubble; said once, as the article's name. */}
         <span data-sender="" aria-hidden="true">
           <SenderAvatar
-            src={message.sender?.avatarUrl}
+            src={message?.sender?.avatarUrl}
             images={markdownImages}
             extraSchemes={extraUrlSchemes}
           />
           {sender}
         </span>
-        <BodyOf.Provider value={message.id}>
+        <BodyOf.Provider value={message?.id}>
           <ParseOf.Provider value={parse}>
             <Markdown
-              text={message.content}
+              text={message?.content ?? ""}
               writing={writing}
-              sources={message.sources}
+              sources={message?.sources}
             />
           </ParseOf.Provider>
         </BodyOf.Provider>
-        {attachmentsOf(message.attachments, true).length ? (
+        {attachmentsOf(message?.attachments, true).length ? (
           <ul className="wp-attachments">
-            {attachmentsOf(message.attachments, true).map((file, index) => (
+            {attachmentsOf(message?.attachments, true).map((file, index) => (
               <li key={`${file.id ?? file.name}-${index}`}>
                 {isSafeUrl(file.url, extraUrlSchemes) ? (
                   <a className="wp-attachment-name" href={file.url}>
@@ -1895,26 +1963,44 @@ const MessageRow = memo(function MessageRow({
           </ul>
         ) : null}
         {/* Seen in the bubble; said once, by the reply row. */}
-        {failure ? null : writing ? (
+        {failure ? null : writing || awaiting ? (
           <Part
             name="writingIndicator"
             slots={slots}
-            data={{ phase: "writing", overdue }}
+            data={
+              awaiting
+                ? {
+                    phase: awaiting.phase,
+                    overdue: awaiting.overdue,
+                    ...(awaiting.label !== undefined && {
+                      label: awaiting.label,
+                    }),
+                  }
+                : { phase: "writing", overdue }
+            }
           >
             <span data-writing="" aria-hidden="true">
-              {t("reply.writing")}
+              {awaiting
+                ? (awaiting.label ??
+                  t(
+                    awaiting.phase === "expected"
+                      ? "reply.expected"
+                      : "reply.waiting",
+                  ))
+                : t("reply.writing")}
             </span>
           </Part>
-        ) : message.status === "stopped" ? (
+        ) : message?.status === "stopped" ? (
           <span data-stopped="">{t("reply.stopped")}</span>
-        ) : message.status === "failed" || message.status === "unavailable" ? (
+        ) : message?.status === "failed" ||
+          message?.status === "unavailable" ? (
           // Seen in the reply it is about; said once, by the message region,
           // not the reply row.
           <span data-reply-ended={message.status}>
             {t(`reply.${message.status}`)}
           </span>
         ) : null}
-        {message.blocks.map((block, index) => {
+        {(message?.blocks ?? []).map((block, index) => {
           const isAnswered = answered[index] === "1";
           return (
             <Part
@@ -1931,7 +2017,7 @@ const MessageRow = memo(function MessageRow({
                 <Widget
                   block={block}
                   disabled={disabled || isAnswered}
-                  onReply={rows.respond(block, message.id)}
+                  onReply={rows.respond(block, message!.id)}
                 />
                 {block.answered ? <Answered block={block} /> : null}
               </div>
@@ -1939,13 +2025,15 @@ const MessageRow = memo(function MessageRow({
           );
         })}
       </Part>
-      {failure ? (
+      {failure && message ? (
         <ReplyFailureText
           failure={failure}
           announce={message.role !== "assistant"}
         />
       ) : null}
-      {actions ? <RowActions slots={slots} message={message} /> : null}
+      {actions && message ? (
+        <RowActions slots={slots} message={message} />
+      ) : null}
     </article>
   );
 });
@@ -2038,7 +2126,8 @@ function ChatBody({
         ? t("composer.tooMany", { max: String(MAX_ATTACHMENTS) })
         : undefined;
   const send = () => {
-    if (!state.draft.trim() || state.sending || reading) return;
+    if (!state.draft.trim() || state.sending || state.replying || reading)
+      return;
     setFormDropped(false);
     if (state.conversation?.mode === "form-fill") {
       void client.send();
@@ -2228,10 +2317,134 @@ function ChatBody({
         : undefined,
     [indexed, outlineIds],
   );
+  // Under client-message-ids (the snapshot then lists awaitedReplies) the
+  // feed has three parts: the conversation's messages; the messages not
+  // read back yet (being sent, Sent, or not sent), where a streamed copy of
+  // one is drawn in its place; and at the end the reply in progress or,
+  // while the newest send waits, a placeholder for its reply. Without it
+  // the feed is the messages, then the pending rows.
+  const awaited = state.awaitedReplies;
+  const echo = awaited !== undefined;
+  const newest = awaited?.at(-1);
+  const waitingFor =
+    newest && (newest.state === "waiting" || newest.state === "overdue")
+      ? newest
+      : undefined;
+  // The placeholder is drawn from mount on: a server render, and the first
+  // client render it hydrates, end at the user's message.
+  const [mountedFeed, setMountedFeed] = useState(false);
+  useLayoutEffect(() => setMountedFeed(true), []);
+  const live = useRef<LiveKeys>(liveKeys(shownId));
+  if (live.current.visit !== shownId) live.current = liveKeys(shownId);
+  const byId = new Map(messages.map((message) => [message.id, message]));
+  {
+    // A placeholder drawn at the last commit becomes the reply in place:
+    // the first reply that started since, or the first reply a read shows
+    // after the answered send's copy, if it was not drawn yet.
+    const was = live.current;
+    if (echo && was.drawn) {
+      let taker = state.unreadReplies?.find((id) => !was.owners.has(id));
+      if (!taker && newest?.state === "answered" && newest.messageId) {
+        const at = messages.findIndex((m) => m.id === newest.messageId);
+        for (const message of at < 0 ? [] : messages.slice(at + 1)) {
+          if (message.role === "user") break;
+          if (message.role !== "assistant") continue;
+          if (
+            !was.owners.has(message.id) &&
+            !was.messages.some((shown) => shown.id === message.id)
+          )
+            taker = message.id;
+          break;
+        }
+      }
+      if (taker) {
+        was.owners.set(taker, was.drawn);
+        was.drawn = undefined;
+      }
+    }
+  }
+  const keyOf = (id: string) => live.current.owners.get(id) ?? `message:${id}`;
+  // Messages drawn in the second or third part are not drawn in the first.
+  const drawnLater = new Set<string>();
+  const tail: FeedRow[] = [];
+  {
+    const placed = new Set<string>();
+    const unshown = (id: string, as: string | undefined, row: FeedRow) => {
+      if (placed.has(id)) return;
+      placed.add(id);
+      const message = as === undefined ? undefined : byId.get(as);
+      if (message) drawnLater.add(message.id);
+      tail.push(
+        message ? { kind: "message", key: keyOf(message.id), message } : row,
+      );
+    };
+    const order = new Map(
+      (awaited ?? []).map((entry, index) => [entry.id, index]),
+    );
+    const sent = (awaited ?? []).filter((entry) => entry.status === "sent");
+    let next = 0;
+    const sentRow = (entry: AwaitedReply) =>
+      unshown(entry.id, entry.streamedAs, {
+        kind: "sent",
+        key: `pending:${entry.id}`,
+        entry,
+      });
+    // In send order: a Sent message before the rows sent after it.
+    for (const pending of state.pending) {
+      const at = order.get(pending.id);
+      while (
+        at !== undefined &&
+        next < sent.length &&
+        order.get(sent[next]!.id)! < at
+      )
+        sentRow(sent[next++]!);
+      unshown(
+        pending.id,
+        pending.streamedAs ??
+          (at === undefined ? undefined : awaited![at]!.streamedAs),
+        { kind: "pending", key: `pending:${pending.id}`, pending },
+      );
+    }
+    while (next < sent.length) sentRow(sent[next++]!);
+    for (const id of state.unreadReplies ?? []) {
+      const message = byId.get(id);
+      if (!message || drawnLater.has(id)) continue;
+      drawnLater.add(id);
+      tail.push({ kind: "message", key: keyOf(id), message });
+    }
+  }
+  const placeholderRow: FeedRow | undefined =
+    mountedFeed &&
+    echo &&
+    waitingFor &&
+    !state.unreadReplies?.some((id) => byId.has(id))
+      ? { kind: "placeholder", key: `live:${live.current.owners.size}` }
+      : undefined;
+  if (placeholderRow) tail.push(placeholderRow);
+  const shownMessages = drawnLater.size
+    ? messages.filter((message) => !drawnLater.has(message.id))
+    : messages;
+  const shownIds = drawnLater.size
+    ? shownMessages.map((message) => message.id)
+    : messageIds;
+  const firstOrder = drawnLater.size
+    ? outlineIds.filter((id) => !drawnLater.has(id))
+    : outlineIds;
+  const feedSize = firstOrder.length + tail.length;
+  const firstPositions = drawnLater.size
+    ? new Map(firstOrder.map((id, index) => [id, index + 1]))
+    : outlinePositions;
+  // The feed counts every article under client-message-ids; without it,
+  // the messages, as before.
+  const feedCount = echo ? feedSize : messages.length;
+  useLayoutEffect(() => {
+    live.current.drawn = placeholderRow?.key;
+    live.current.messages = messages;
+  });
   const transcriptWindow = useTranscriptWindow(
     transcript,
     transcriptContent,
-    messageIds,
+    shownIds,
     position.pinned,
     position.anchorId(),
   );
@@ -2295,7 +2508,7 @@ function ChatBody({
   const feedKey = (event: ReactKeyboardEvent<HTMLElement>) => {
     const target = event.target as Element;
     const article = target.closest(
-      "article[data-message-id], article[data-pending-id]",
+      "article[data-message-id], article[data-pending-id], article[data-reply-placeholder]",
     );
     if (!article || keepsKeys(target)) return;
     const feed = event.currentTarget;
@@ -2327,37 +2540,42 @@ function ChatBody({
     if (event.key !== "PageDown" && event.key !== "PageUp") return;
     if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey)
       return;
-    // The messages, then the ones still being sent, as the feed lists them.
-    const pendingIds = state.pending.map((pending) => pending.id);
+    // The first part's messages, then the rows after them, as the feed
+    // lists them. The rows after them are always mounted, after the window.
+    const articles = [
+      ...feed.querySelectorAll<HTMLElement>(":scope > article"),
+    ];
+    const after = tail.length ? articles.slice(-tail.length) : [];
+    const inTail = after.indexOf(article as HTMLElement);
     const messageId = article.getAttribute("data-message-id");
     const at =
-      messageId !== null
-        ? outlineIds.indexOf(messageId)
-        : outlineIds.length +
-          pendingIds.indexOf(article.getAttribute("data-pending-id")!);
+      inTail >= 0
+        ? firstOrder.length + inTail
+        : messageId !== null
+          ? firstOrder.indexOf(messageId)
+          : -1;
     const next = at + (event.key === "PageDown" ? 1 : -1);
-    if (at < 0 || next < 0 || next >= outlineIds.length + pendingIds.length)
-      return;
+    if (at < 0 || next < 0 || next >= firstOrder.length + after.length) return;
     event.preventDefault();
-    if (next >= outlineIds.length) {
-      // A message being sent is always mounted, after the window.
-      const id = pendingIds[next - outlineIds.length];
-      const row = [
-        ...feed.querySelectorAll<HTMLElement>("article[data-pending-id]"),
-      ].find((element) => element.getAttribute("data-pending-id") === id);
-      if (row) focusFor(chatFocus.value, row, { origin, owner });
+    if (next >= firstOrder.length) {
+      focusFor(chatFocus.value, after[next - firstOrder.length]!, {
+        origin,
+        owner,
+      });
       return;
     }
-    const id = outlineIds[next]!;
+    const id = firstOrder[next]!;
     revealMessage(id, () =>
       focusFor(chatFocus.value, position.toMessage(id), { origin, owner }),
     );
   };
   // F6: the message, outline link or Back to latest that had focus, so its
-  // removal can hand focus on within the same shown conversation.
+  // removal can hand focus on within the same shown conversation; under
+  // client-message-ids also the placeholder, and a message not read back
+  // yet, by its client id.
   const transcriptFocus = useRef<
     | {
-        kind: "message" | "link" | "latest";
+        kind: "message" | "link" | "latest" | "placeholder" | "unshown";
         id?: string;
         element: Element;
         owner: string;
@@ -2377,6 +2595,10 @@ function ChatBody({
     const link = target.closest("[data-outline-link]");
     const latest = target.closest("[data-back-to-latest]");
     const article = target.closest("article[data-message-id]");
+    const waiting = target.closest("article[data-reply-placeholder]");
+    const unshown = echo ? target.closest("article[data-pending-id]") : null;
+    const inFeed = (element: Element | null): element is Element =>
+      !!element && composedContains(transcript.current!, element);
     transcriptFocus.current = link
       ? {
           ...base,
@@ -2386,18 +2608,39 @@ function ChatBody({
         }
       : latest
         ? { ...base, kind: "latest", element: latest }
-        : article && composedContains(transcript.current!, article)
+        : inFeed(article)
           ? {
               ...base,
               kind: "message",
               id: article.getAttribute("data-message-id")!,
               element: article,
             }
-          : undefined;
+          : inFeed(waiting)
+            ? { ...base, kind: "placeholder", element: waiting }
+            : inFeed(unshown)
+              ? {
+                  ...base,
+                  kind: "unshown",
+                  id: unshown.getAttribute("data-pending-id")!,
+                  element: unshown,
+                }
+              : undefined;
   };
   useLayoutEffect(() => {
     const was = transcriptFocus.current;
-    if (!was || was.element.isConnected) return;
+    if (!was) return;
+    if (was.element.isConnected) {
+      // A placeholder a message took is that message from now on.
+      const id = was.element.getAttribute("data-message-id");
+      if (was.kind === "placeholder" && id !== null)
+        transcriptFocus.current = {
+          ...was,
+          kind: "message",
+          id,
+          order: messages.map((message) => message.id),
+        };
+      return;
+    }
     transcriptFocus.current = undefined;
     const box = transcript.current;
     const scope = box?.parentElement;
@@ -2420,16 +2663,33 @@ function ChatBody({
       }
       return undefined;
     };
+    // A message not read back yet hands focus to the streamed copy drawn in
+    // its place, when there is one.
+    const streamed = (id: string) => {
+      const snapshot = client.getSnapshot();
+      const as =
+        snapshot.pending.find((pending) => pending.id === id)?.streamedAs ??
+        snapshot.awaitedReplies?.find((entry) => entry.id === id)?.streamedAs;
+      return as === undefined
+        ? undefined
+        : [
+            ...(box?.querySelectorAll<HTMLElement>(
+              "article[data-message-id]",
+            ) ?? []),
+          ].find((element) => element.getAttribute("data-message-id") === as);
+    };
     const target =
       was.kind === "message"
         ? (nearest("data-message-id", box) ?? box)
-        : was.kind === "link"
-          ? (nearest("data-outline-link", scope) ??
-            scope?.querySelector<HTMLElement>(
-              "nav[data-outline] [aria-expanded]",
-            ) ??
-            box)
-          : box;
+        : was.kind === "unshown"
+          ? (streamed(was.id!) ?? box)
+          : was.kind === "link"
+            ? (nearest("data-outline-link", scope) ??
+              scope?.querySelector<HTMLElement>(
+                "nav[data-outline] [aria-expanded]",
+              ) ??
+              box)
+            : box;
     focusFor(chatFocus.value, target, {
       owner: was.owner,
       stillCurrent: () =>
@@ -3034,6 +3294,35 @@ function ChatBody({
     message.blocks
       .map((block) => (isAnswered(block, message.id) ? "1" : "0"))
       .join("");
+  const messageRow = (message: Message, key: string, posInSet: number) => (
+    <MessageRow
+      key={key}
+      posInSet={posInSet}
+      setSize={feedSize}
+      message={message}
+      failure={failuresByMessage.get(message.id)}
+      slots={slots}
+      anchorId={anchor(message.id)}
+      writing={message.id === writingId}
+      overdue={message.id === writingId && row === "overdue"}
+      bodyUnavailable={failedBodies.has(message.id) && !message.blocks.length}
+      disabled={state.conversationUnavailable}
+      answered={answeredOf(message)}
+      actions={message !== actionsAfterPlan}
+      rows={rows}
+    />
+  );
+  // The placeholder says what the reply row says: an announced reply in the
+  // host's words, else a reply being waited for.
+  const announced = row === "expected" || row === "expected-overdue";
+  const placeholderWaiting = {
+    phase: announced ? ("expected" as const) : ("waiting" as const),
+    overdue: announced
+      ? row === "expected-overdue"
+      : waitingFor?.state === "overdue",
+    ...(announced &&
+      state.replyBusy?.label !== undefined && { label: state.replyBusy.label }),
+  };
   return (
     <ChatFocusContext.Provider value={chatFocus.value}>
       <section
@@ -3227,257 +3516,288 @@ function ChatBody({
                         mounted to be shown leaves the feed busy. */}
                     <div
                       ref={transcriptContent}
-                      role={messages.length ? "feed" : undefined}
+                      role={feedCount ? "feed" : undefined}
                       aria-busy={transcriptWindow.busy ? true : undefined}
                       onKeyDown={
-                        messages.length ? (event) => feedKey(event) : undefined
+                        feedCount ? (event) => feedKey(event) : undefined
                       }
                     >
                       {!state.conversation &&
                       !state.conversationUnavailable &&
                       !state.problem ? (
                         <p>{t("chat.startupLoading")}</p>
-                      ) : !messages.length ? (
+                      ) : !feedCount ? (
                         <Part name="emptyState" slots={slots}>
                           <p>{t("chat.empty")}</p>
                         </Part>
                       ) : null}
                       {/* One flat list: a row keeps its identity, and so its
-                          focus, as the spacers around it change. */}
-                      {transcriptWindow.segments.flatMap((segment) =>
-                        segment.kind === "gap" ? (
-                          <div
-                            key={`gap-${segment.from}`}
-                            data-transcript-gap=""
-                            aria-hidden="true"
-                            style={{ blockSize: segment.height }}
-                          />
-                        ) : (
-                          messages
-                            .slice(segment.from, segment.to + 1)
-                            .map((message, offset) => (
-                              <MessageRow
-                                key={message.id}
-                                posInSet={
-                                  outlinePositions?.get(message.id) ??
-                                  segment.from + offset + 1
-                                }
-                                setSize={
-                                  outlineMessages.length + state.pending.length
-                                }
-                                message={message}
-                                failure={failuresByMessage.get(message.id)}
-                                slots={slots}
-                                anchorId={anchor(message.id)}
-                                writing={message.id === writingId}
-                                overdue={
-                                  message.id === writingId && row === "overdue"
-                                }
-                                bodyUnavailable={
-                                  failedBodies.has(message.id) &&
-                                  !message.blocks.length
-                                }
-                                disabled={state.conversationUnavailable}
-                                answered={answeredOf(message)}
-                                actions={message !== actionsAfterPlan}
-                                rows={rows}
-                              />
-                            ))
+                          focus, as the spacers around it change and as it
+                          moves between the parts of the feed. */}
+                      {[
+                        ...transcriptWindow.segments.flatMap((segment) =>
+                          segment.kind === "gap" ? (
+                            <div
+                              key={`gap-${segment.from}`}
+                              data-transcript-gap=""
+                              aria-hidden="true"
+                              style={{ blockSize: segment.height }}
+                            />
+                          ) : (
+                            shownMessages
+                              .slice(segment.from, segment.to + 1)
+                              .map((message, offset) =>
+                                messageRow(
+                                  message,
+                                  keyOf(message.id),
+                                  firstPositions?.get(message.id) ??
+                                    segment.from + offset + 1,
+                                ),
+                              )
+                          ),
                         ),
-                      )}
-                      {state.pending.map((pending, index) => {
-                        const rowProblem = pendingProblem(
-                          pending,
-                          shownProblem,
-                        );
-                        // A file the host has not stored yet is still on its
-                        // way to the host.
-                        const uploading = (pending.attachments ?? []).some(
-                          (file) => !file.id,
-                        );
-                        // The store met these files: a failure that never
-                        // reached them does not name them. The words follow
-                        // the outcome, one text per code.
-                        const failureCode =
-                          pending.failure &&
-                          isStoreFailure(pending.failure.code)
-                            ? pending.failure.code
-                            : undefined;
-                        const unstoredFiles = (
-                          pending.attachments ?? []
-                        ).filter((file) => !file.id);
-                        const unstored = failureCode
-                          ? new Intl.ListFormat(provider.lang).format(
-                              unstoredFiles.map((file) => file.name),
-                            )
-                          : "";
-                        const filesLine =
-                          unstored && failureCode
-                            ? t(STORE_FAILURE_TEXT[failureCode], {
-                                names: unstored,
-                              })
-                            : "";
-                        // A row whose files are gone says so in its own live
-                        // element: the files line is then the row's words.
-                        const filesLost =
-                          !!filesLine &&
-                          pending.failure?.code === "attachments-lost";
-                        const restored =
-                          state.pendingRestoration?.ids.includes(pending.id) ??
-                          false;
-                        // The row's buttons name the status line, and the
-                        // files line when it is there.
-                        const describedBy = unstored
-                          ? `${pendingId}-${pending.id} ${pendingId}-${pending.id}-files`
-                          : `${pendingId}-${pending.id}`;
-                        // A row whose files are gone for good says it once:
-                        // the files line names the files. Without it the row
-                        // keeps its own words, or it would say nothing.
-                        const rowText =
-                          rowProblem && !filesLost
-                            ? (provider.problemText?.(rowProblem, {
-                                answeredElsewhere:
-                                  rowProblem === answeredElsewhere.current,
-                              }) ?? defaultProblemText(rowProblem, t))
-                            : undefined;
-                        return (
-                          <article
-                            key={pending.id}
-                            data-role="pending"
-                            data-pending-id={pending.id}
-                            tabIndex={-1}
-                            aria-posinset={outlineMessages.length + index + 1}
-                            aria-setsize={
-                              outlineMessages.length + state.pending.length
-                            }
-                            aria-label={t("chat.roleUser")}
-                          >
-                            <Part
-                              name="bubble"
-                              slots={slots}
-                              data={{ pending: pendingSummary(pending) }}
-                            >
-                              <span data-sender="" aria-hidden="true">
-                                {t("chat.roleUser")}
-                              </span>
-                              <p>{pending.content}</p>
-                              {pending.attachments?.length ? (
-                                <ul className="wp-attachments">
-                                  {pending.attachments.map((file, index) => (
-                                    <li
-                                      key={`${file.id ?? file.name}-${index}`}
-                                    >
-                                      <span className="wp-attachment-name">
-                                        {file.name}
-                                      </span>
-                                    </li>
-                                  ))}
-                                </ul>
-                              ) : null}
-                            </Part>
-                            <p
-                              id={`${pendingId}-${pending.id}`}
-                              data-pending-status={
-                                pending.failure
-                                  ? "failed"
-                                  : uploading
-                                    ? "uploading"
-                                    : "sending"
-                              }
-                            >
-                              {t(
-                                pending.failure
-                                  ? "chat.pendingFailed"
-                                  : uploading
-                                    ? "chat.pendingUploading"
-                                    : "chat.pendingSending",
-                              )}
-                            </p>
-                            {filesLine && !filesLost ? (
-                              <p
-                                id={`${pendingId}-${pending.id}-files`}
-                                className="wp-attachment-line"
-                              >
-                                {filesLine}
-                              </p>
-                            ) : null}
-                            <PendingProblemText
-                              key={`problem-${state.pendingRestoration?.visit ?? 0}`}
-                              id={
-                                filesLost
-                                  ? `${pendingId}-${pending.id}-files`
-                                  : undefined
-                              }
-                              className={
-                                filesLost ? "wp-attachment-line" : undefined
-                              }
-                              text={
-                                rowText?.text ??
-                                (filesLost ? filesLine : undefined)
-                              }
-                              restored={restored}
-                            >
-                              {rowText?.action ??
-                                (!provider.problemText &&
-                                rowProblem &&
-                                problemAction(rowProblem) === "refresh" ? (
-                                  <ProblemAction
-                                    problem={rowProblem}
-                                    refresh={retrying}
-                                  />
-                                ) : null)}
-                            </PendingProblemText>
-                            {pending.failure ? (
-                              <Part
-                                name="failedSendControls"
+                        ...tail.map((item, index) => {
+                          const posInSet = firstOrder.length + index + 1;
+                          if (item.kind === "message")
+                            return messageRow(item.message, item.key, posInSet);
+                          if (item.kind === "placeholder")
+                            return (
+                              <MessageRow
+                                key={item.key}
+                                posInSet={posInSet}
+                                setSize={feedSize}
                                 slots={slots}
-                                data={{ pending: pendingSummary(pending) }}
+                                anchorId=""
+                                writing={false}
+                                overdue={false}
+                                bodyUnavailable={false}
+                                disabled={state.conversationUnavailable}
+                                answered=""
+                                actions={false}
+                                rows={rows}
+                                waiting={placeholderWaiting}
+                              />
+                            );
+                          // A Sent message: the host took it, and no read has
+                          // shown it yet.
+                          const sent = item.kind === "sent";
+                          const pending =
+                            item.kind === "pending"
+                              ? item.pending
+                              : {
+                                  id: item.entry.id,
+                                  content: item.entry.content,
+                                  failure: null,
+                                  ...(item.entry.attachments && {
+                                    attachments: item.entry.attachments,
+                                  }),
+                                };
+
+                          const rowProblem = pendingProblem(
+                            pending,
+                            shownProblem,
+                          );
+                          // A file the host has not stored yet is still on its
+                          // way to the host.
+                          const uploading =
+                            !sent &&
+                            (pending.attachments ?? []).some(
+                              (file) => !file.id,
+                            );
+                          const status: PartPending["status"] = pending.failure
+                            ? "failed"
+                            : sent
+                              ? "sent"
+                              : uploading
+                                ? "uploading"
+                                : "sending";
+                          // The store met these files: a failure that never
+                          // reached them does not name them. The words follow
+                          // the outcome, one text per code.
+                          const failureCode =
+                            pending.failure &&
+                            isStoreFailure(pending.failure.code)
+                              ? pending.failure.code
+                              : undefined;
+                          const unstoredFiles = (
+                            pending.attachments ?? []
+                          ).filter((file) => !file.id);
+                          const unstored = failureCode
+                            ? new Intl.ListFormat(provider.lang).format(
+                                unstoredFiles.map((file) => file.name),
+                              )
+                            : "";
+                          const filesLine =
+                            unstored && failureCode
+                              ? t(STORE_FAILURE_TEXT[failureCode], {
+                                  names: unstored,
+                                })
+                              : "";
+                          // A row whose files are gone says so in its own live
+                          // element: the files line is then the row's words.
+                          const filesLost =
+                            !!filesLine &&
+                            pending.failure?.code === "attachments-lost";
+                          const restored =
+                            !sent &&
+                            (state.pendingRestoration?.ids.includes(
+                              pending.id,
+                            ) ??
+                              false);
+                          // The row's buttons name the status line, and the
+                          // files line when it is there.
+                          const describedBy = unstored
+                            ? `${pendingId}-${pending.id} ${pendingId}-${pending.id}-files`
+                            : `${pendingId}-${pending.id}`;
+                          // A row whose files are gone for good says it once:
+                          // the files line names the files. Without it the row
+                          // keeps its own words, or it would say nothing.
+                          const rowText =
+                            rowProblem && !filesLost
+                              ? (provider.problemText?.(rowProblem, {
+                                  answeredElsewhere:
+                                    rowProblem === answeredElsewhere.current,
+                                }) ?? defaultProblemText(rowProblem, t))
+                              : undefined;
+                          return (
+                            <article
+                              key={item.key}
+                              data-role="pending"
+                              data-pending-id={pending.id}
+                              tabIndex={-1}
+                              aria-posinset={posInSet}
+                              aria-setsize={feedSize}
+                              aria-label={t("chat.roleUser")}
+                            >
+                              <Part
+                                name="bubble"
+                                slots={slots}
+                                data={{
+                                  pending: pendingSummary(pending, status),
+                                }}
                               >
-                                {pending.failure.code !== "attachments-lost" &&
-                                !(
-                                  failureCode === "refused" &&
-                                  unstoredFiles.length
-                                ) ? (
+                                <span data-sender="" aria-hidden="true">
+                                  {t("chat.roleUser")}
+                                </span>
+                                <p>{pending.content}</p>
+                                {pending.attachments?.length ? (
+                                  <ul className="wp-attachments">
+                                    {pending.attachments.map((file, index) => (
+                                      <li
+                                        key={`${file.id ?? file.name}-${index}`}
+                                      >
+                                        <span className="wp-attachment-name">
+                                          {file.name}
+                                        </span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                ) : null}
+                              </Part>
+                              <p
+                                id={`${pendingId}-${pending.id}`}
+                                data-pending-status={status}
+                              >
+                                {t(
+                                  status === "failed"
+                                    ? "chat.pendingFailed"
+                                    : status === "sent"
+                                      ? "chat.pendingSent"
+                                      : status === "uploading"
+                                        ? "chat.pendingUploading"
+                                        : "chat.pendingSending",
+                                )}
+                              </p>
+                              {filesLine && !filesLost ? (
+                                <p
+                                  id={`${pendingId}-${pending.id}-files`}
+                                  className="wp-attachment-line"
+                                >
+                                  {filesLine}
+                                </p>
+                              ) : null}
+                              <PendingProblemText
+                                key={`problem-${state.pendingRestoration?.visit ?? 0}`}
+                                id={
+                                  filesLost
+                                    ? `${pendingId}-${pending.id}-files`
+                                    : undefined
+                                }
+                                className={
+                                  filesLost ? "wp-attachment-line" : undefined
+                                }
+                                text={
+                                  rowText?.text ??
+                                  (filesLost ? filesLine : undefined)
+                                }
+                                restored={restored}
+                              >
+                                {rowText?.action ??
+                                  (!provider.problemText &&
+                                  rowProblem &&
+                                  problemAction(rowProblem) === "refresh" ? (
+                                    <ProblemAction
+                                      problem={rowProblem}
+                                      refresh={retrying}
+                                    />
+                                  ) : null)}
+                              </PendingProblemText>
+                              {pending.failure ? (
+                                <Part
+                                  name="failedSendControls"
+                                  slots={slots}
+                                  data={{
+                                    pending: pendingSummary(pending, status),
+                                  }}
+                                >
+                                  {pending.failure.code !==
+                                    "attachments-lost" &&
+                                  !(
+                                    failureCode === "refused" &&
+                                    unstoredFiles.length
+                                  ) ? (
+                                    <B
+                                      aria-describedby={describedBy}
+                                      disabled={
+                                        state.conversationUnavailable ||
+                                        state.sending ||
+                                        !!state.replying
+                                      }
+                                      onPress={() => {
+                                        void client.retry(pending.id);
+                                      }}
+                                    >
+                                      {t("chat.retry")}
+                                    </B>
+                                  ) : null}
                                   <B
                                     aria-describedby={describedBy}
-                                    disabled={
-                                      state.conversationUnavailable ||
-                                      state.sending
-                                    }
+                                    disabled={state.withdrawing.includes(
+                                      pending.id,
+                                    )}
                                     onPress={() => {
-                                      void client.retry(pending.id);
+                                      void client.withdraw(pending.id);
                                     }}
                                   >
-                                    {t("chat.retry")}
+                                    {t("chat.withdraw")}
                                   </B>
-                                ) : null}
-                                <B
-                                  aria-describedby={describedBy}
-                                  disabled={state.withdrawing.includes(
-                                    pending.id,
-                                  )}
-                                  onPress={() => {
-                                    void client.withdraw(pending.id);
-                                  }}
-                                >
-                                  {t("chat.withdraw")}
-                                </B>
-                                <B
-                                  aria-describedby={describedBy}
-                                  onPress={() => {
-                                    void client.dismiss(pending.id);
-                                  }}
-                                >
-                                  {t("chat.dismiss")}
-                                </B>
-                              </Part>
-                            ) : null}
-                            {rowProblem ? (
-                              <ProblemDetails problem={rowProblem} />
-                            ) : null}
-                          </article>
-                        );
-                      })}
+                                  <B
+                                    aria-describedby={describedBy}
+                                    onPress={() => {
+                                      void client.dismiss(pending.id);
+                                    }}
+                                  >
+                                    {t("chat.dismiss")}
+                                  </B>
+                                </Part>
+                              ) : null}
+                              {rowProblem ? (
+                                <ProblemDetails problem={rowProblem} />
+                              ) : null}
+                            </article>
+                          );
+                        }),
+                      ]}
                     </div>
                   </RenderFailures.Provider>
                 </div>
@@ -3531,10 +3851,11 @@ function ChatBody({
                 endedInReply ||
                 activeFailure ? null : (
                   <p
-                    // A reply being written shows it in its bubble: the row
-                    // says it once, to assistive technology only.
+                    // A reply being written, or awaited in the feed, shows it
+                    // in its bubble: the row says it once, to assistive
+                    // technology only.
                     className={
-                      heldRow === "writing" && writingId
+                      heldRow === "writing" && (writingId || placeholderRow)
                         ? "wp-sr-only"
                         : undefined
                     }
@@ -3550,6 +3871,7 @@ function ChatBody({
                 client={client}
                 row={row}
                 expectedReplyStop={provider.expectedReplyStop}
+                shownInFeed={!!placeholderRow}
               />
             </Part>
             {narrow ? planPanel : null}
@@ -3778,6 +4100,8 @@ function ChatBody({
                   state.conversationUnavailable ||
                   !state.draft.trim() ||
                   state.sending ||
+                  // An edit, a regenerate or a resend waits for its read.
+                  !!state.replying ||
                   reading
                 }
                 aria-describedby={

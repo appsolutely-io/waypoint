@@ -23,6 +23,7 @@ import {
   windowRange,
 } from "../../src/react/windowing";
 import { config } from "../support/client";
+import { assistant, awaitedHost, flush, user } from "../support/awaited";
 import {
   installGeometry,
   installResizeObserver,
@@ -777,4 +778,66 @@ it("a field inside a message keeps its own Page Down", async () => {
   expect(document.activeElement).toBe(field);
   field.remove();
   client.dispose();
+});
+
+it("scrolled up while waiting: the Sent message and the pending item stay mounted; a Sent message whose copy never comes does not keep later rows mounted; a reply outside the window unmounts unless it holds focus", async () => {
+  // A host with client-message-ids that never stores a send by itself.
+  const h = awaitedHost({ store: false, messages: many(1000) });
+  await renderChat(h.client);
+  deliverScrollTask();
+  readWindowFrame();
+  measureLayout();
+  deliverScrollTask();
+  readWindowFrame();
+  const settle = (run: () => unknown) =>
+    act(async () => {
+      await run();
+      await flush(20);
+    });
+  const sentId = (index: number) =>
+    (
+      h.log.sends.filter((reply) => reply.kind === "message")[index] as {
+        clientMessageId: string;
+      }
+    ).clientMessageId;
+  await settle(() => h.send("Question"));
+  geometry.user("wheel", -50_000);
+  deliverScrollTask();
+  readWindowFrame();
+  expect(mounted()).not.toContain("m1000");
+  expect(document.querySelector('[data-pending-status="sent"]')).not.toBeNull();
+  expect(document.querySelector("article[data-reply-placeholder]")).not.toBe(
+    null,
+  );
+  // The reply is the pending item at the end, mounted while it is there.
+  await settle(() =>
+    h.frame({ type: "message.start", messageId: "a1", role: "assistant" }),
+  );
+  expect(mounted()).toContain("a1");
+  // The read that holds the copy and the reply moves them out of the window.
+  h.push(
+    user("m-copy", "Question", sentId(0), 1000),
+    assistant("a1", "Answer", "completed", 1001),
+  );
+  await settle(() => h.client.refresh());
+  deliverScrollTask();
+  readWindowFrame();
+  expect(mounted()).not.toContain("a1");
+  expect(mounted()).not.toContain("m1000");
+  // A reply that holds focus stays mounted when it moves.
+  await settle(() => h.send("Again"));
+  await settle(() =>
+    h.frame({ type: "message.start", messageId: "a2", role: "assistant" }),
+  );
+  const reply = document.querySelector<HTMLElement>('[data-message-id="a2"]')!;
+  act(() => reply.focus());
+  h.push(
+    user("m-copy-2", "Again", sentId(1), 1002),
+    assistant("a2", "Answer again", "completed", 1003),
+  );
+  await settle(() => h.client.refresh());
+  deliverScrollTask();
+  readWindowFrame();
+  expect(document.querySelector('[data-message-id="a2"]')).toBe(reply);
+  expect(document.activeElement).toBe(reply);
 });

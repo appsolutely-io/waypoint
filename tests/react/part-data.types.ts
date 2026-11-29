@@ -50,10 +50,38 @@ export type WritingIndicatorData = Assert<
   >
 >;
 
+export type PendingStatus = Assert<
+  Equal<
+    NonNullable<PartData["bubble"]> extends infer D
+      ? D extends { pending: { status: infer S } }
+        ? S
+        : never
+      : never,
+    "sending" | "uploading" | "failed" | "sent"
+  >
+>;
+export type ReplyBubbleData = Assert<
+  Equal<
+    Extract<NonNullable<PartData["bubble"]>, { reply: unknown }>,
+    {
+      reply: {
+        phase: "waiting" | "expected";
+        overdue: boolean;
+        label?: string;
+      };
+    }
+  >
+>;
+
 export const slots: Slots = {
   stepRow: ({ data }: PartProps<"stepRow">) => data?.step.resource ?? null,
+  // A bubble is given a message, a message being sent, or the reply awaited.
   bubble: ({ data }) =>
-    data && "message" in data ? data.message.role : data?.pending.content,
+    data && "message" in data
+      ? data.message.role
+      : data && "pending" in data
+        ? data.pending.content
+        : data?.reply.phase,
   // @ts-expect-error A step row is given no message.
   widgetFrame: ({ data }: PartProps<"widgetFrame">) => data?.message,
 };

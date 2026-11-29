@@ -855,6 +855,7 @@ export const english: {
     readonly "chat.sending": "Sending";
     readonly "chat.pendingSending": "Sending…";
     readonly "chat.pendingUploading": "Uploading…";
+    readonly "chat.pendingSent": "Sent";
     readonly "chat.attachmentFailed": "The site did not accept {names}. Withdraw, then pick another file.";
     readonly "chat.attachmentLost": "Files not kept. Withdraw, then pick {names} again.";
     readonly "chat.attachmentNotUploaded": "{names} not uploaded. Retry.";
@@ -1955,6 +1956,19 @@ export interface PartDataMap {
         };
     } | {
         pending: PartPending;
+    }
+    /**
+    * The reply a sent message waits for, before it starts: `phase` says
+    * whether the host announced it, `overdue` whether the reply row says
+    * it is taking longer than expected, and `label` is the host's words.
+    * The same instance is given `{ message }` once the reply starts.
+    */
+    | {
+        reply: {
+            phase: "waiting" | "expected";
+            overdue: boolean;
+            label?: string;
+        };
     };
     // (undocumented)
     composer: {
@@ -2053,6 +2067,7 @@ export interface PartPending {
     } | null;
     // (undocumented)
     id: string;
+    status: "sending" | "uploading" | "failed" | "sent";
 }
 
 // @public (undocumented)

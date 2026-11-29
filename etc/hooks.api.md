@@ -732,6 +732,7 @@ export const english: {
     readonly "chat.sending": "Sending";
     readonly "chat.pendingSending": "Sending…";
     readonly "chat.pendingUploading": "Uploading…";
+    readonly "chat.pendingSent": "Sent";
     readonly "chat.attachmentFailed": "The site did not accept {names}. Withdraw, then pick another file.";
     readonly "chat.attachmentLost": "Files not kept. Withdraw, then pick {names} again.";
     readonly "chat.attachmentNotUploaded": "{names} not uploaded. Retry.";

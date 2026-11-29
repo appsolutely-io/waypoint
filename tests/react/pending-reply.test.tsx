@@ -856,6 +856,23 @@ it("focus on a Sent message that a streamed copy takes the place of moves to tha
   await step(() => h.releaseRead());
 });
 
+it("focus on a Sent message whose stored copy a read brings moves to that copy", async () => {
+  const h = await chat({ store: false });
+  await step(() => h.send("Question"));
+  const sent = feed()[0]!;
+  expect(sent.querySelector("[data-pending-status]")!.textContent).toBe(
+    english["chat.pendingSent"],
+  );
+  act(() => sent.focus());
+  h.storeUser(h.log.sends[0] as Extract<Reply, { kind: "message" }>);
+  await refresh(h);
+  const copy = copyOf(h);
+  expect(rowsOf()).toEqual([`user:${copy}`, "placeholder"]);
+  expect(document.activeElement).toBe(
+    document.querySelector(`[data-message-id="${copy}"]`),
+  );
+});
+
 it("client-message-ids is offered in every negotiation; an entry exists only when the host answered with it; a renegotiation that drops it during a send clears awaitedReplies and unreadReplies, makes replying absent, sends an edit that was waiting behind the send at once, and moves focus from the placeholder to the box; one that adds it starts entries at the next send; a host that echoes the id in reads but does not negotiate the capability gets no entry", async () => {
   const h = await chat();
   await step(() => h.send("Question"));

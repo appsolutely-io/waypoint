@@ -2001,3 +2001,45 @@ it("a client.reply message is drawn above the reply placeholder from the moment 
   expect(await refusedReply).toBe(false);
   expect(rowsOf()).toEqual([]);
 });
+it("while a request is in flight the reply row's Retry stays in the Tab order, marked aria-disabled, and pressing it does nothing; it is enabled again once the request settles", async () => {
+  const h = await chat({
+    messages: [
+      user("u0", "Earlier", "earlier-0", 0),
+      assistant("a0", "Earlier answer", "completed", 1),
+    ],
+    store: false,
+  });
+  await step(() => h.send("Question"));
+  await step(() => h.manual.advance(15000));
+  await waitFor(() => expect(controls()).toContain(english["chat.retry"]));
+  const rowRetry = () =>
+    [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[data-part="replyRow"] [data-reply-controls] button',
+      ),
+    ].find((button) => button.textContent === english["chat.retry"])!;
+  h.holdReads();
+  let edit!: Promise<unknown>;
+  await step(() => {
+    edit = h.client.editMessage("u0", "Changed");
+  });
+  expect(h.snapshot().replying).toBe(true);
+  const retry = rowRetry();
+  expect(retry.disabled).toBe(false);
+  expect(retry.getAttribute("aria-disabled")).toBe("true");
+  const counts = () =>
+    Object.fromEntries(
+      Object.entries(h.log).map(([name, value]) => [
+        name,
+        Array.isArray(value) ? value.length : value,
+      ]),
+    );
+  const before = counts();
+  await step(() => retry.click());
+  expect(counts()).toEqual(before);
+  await step(() => h.releaseRead());
+  await step(() => edit);
+  expect(h.snapshot().replying).toBe(false);
+  expect(counts()).toMatchObject({ sends: before.sends });
+  expect(rowRetry().getAttribute("aria-disabled")).toBeNull();
+});

@@ -682,3 +682,213 @@ test.describe("on a coarse pointer", () => {
     await expect(shortcutHint(page)).toBeHidden();
   });
 });
+
+// A send to a host with client-message-ids (send=1): the page holds the
+// send and the read after it until the test releases them.
+const sendFixture = (page: Page, name: string, arg?: unknown) =>
+  page.evaluate(
+    ([method, value]) =>
+      (
+        window as unknown as {
+          fixture: Record<string, (value?: unknown) => unknown>;
+        }
+      ).fixture[method as string]!(value),
+    [name, arg] as const,
+  );
+const feedArticles = (page: Page) =>
+  page.locator('.wp-transcript [role="feed"] > article');
+const placeholderBubble = (page: Page) =>
+  page.locator('article[data-reply-placeholder] [data-part="bubble"]');
+const replyBubble = (page: Page) =>
+  page.locator('article[data-message-id="a1"] [data-part="bubble"]');
+/** Where an element is drawn: its block start, inline start and size. */
+const placeOf = (locator: ReturnType<Page["locator"]>) =>
+  locator.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return {
+      top: rect.top,
+      left: rect.left,
+      width: rect.width,
+      height: rect.height,
+    };
+  });
+/** The user's message and the assistant article below it, after the
+ * earlier reply. */
+const twoPlaces = async (page: Page) => {
+  await expect(feedArticles(page)).toHaveCount(3);
+  const [user, reply] = [feedArticles(page).nth(1), feedArticles(page).nth(2)];
+  const at = async (locator: ReturnType<Page["locator"]>) => {
+    const { top, left } = await placeOf(locator);
+    return { top, left };
+  };
+  return { user: await at(user), reply: await at(reply) };
+};
+async function openSend(page: Page, skin: string, dir: string) {
+  await page.goto(
+    `/tests/browser/transcript.html?send=1&prose=1&skin=${skin}&dir=${dir}`,
+    { waitUntil: "domcontentloaded" },
+  );
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+  // The earlier reply rendered, not its loading label: nothing above the
+  // send changes height afterwards.
+  await expect(
+    page.locator("article[data-message-id] .wp-markdown"),
+  ).toHaveText("Earlier reply");
+  await sendFixture(page, "send", "Question");
+  await expect(page.locator("article[data-reply-placeholder]")).toHaveCount(1);
+}
+const start = (page: Page) =>
+  sendFixture(page, "frame", {
+    type: "message.start",
+    messageId: "a1",
+    role: "assistant",
+  });
+const sentRead = async (page: Page) => {
+  await sendFixture(page, "releaseSend");
+  await expect(page.locator('[data-pending-status="sent"]')).toHaveCount(1);
+  await expect
+    .poll(() => sendFixture(page, "held"))
+    .toEqual({ send: false, read: true });
+};
+/** Every measured number within half a pixel of the expected one: layout
+ * floats differ in their last digits between frames. */
+const near = (actual: unknown, expected: unknown) => {
+  if (typeof expected === "number")
+    expect(actual as number).toBeCloseTo(expected, 0);
+  else
+    for (const [key, value] of Object.entries(expected as object))
+      near((actual as Record<string, unknown>)[key], value);
+};
+async function sendLayout(page: Page, skin: string) {
+  await page.goto(
+    `/tests/browser/transcript.html?send=1&prose=1&skin=${skin}&dir=ltr`,
+    { waitUntil: "domcontentloaded" },
+  );
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await expect(composer).toBeVisible();
+  await expect(
+    page.locator("article[data-message-id] .wp-markdown"),
+  ).toHaveText("Earlier reply");
+  const replyRow = page.locator("[data-reply-state]");
+  const transcript = page.locator(".wp-transcript");
+  // The page grows with the feed, so the composer is measured from the
+  // transcript's block end: what lies between them is the reply row and
+  // the host activity below it.
+  const measure = async () => {
+    const box = await placeOf(transcript);
+    return {
+      composer: (await placeOf(composer)).top - (box.top + box.height),
+      replyRow: (await placeOf(replyRow)).height,
+    };
+  };
+  const before = await measure();
+  await sendFixture(page, "send", "Question");
+  await expect(page.locator("article[data-reply-placeholder]")).toHaveCount(1);
+  await expect(replyRow).toHaveAttribute("data-reply-state", "writing");
+  near(await measure(), before);
+  return { before, measure, replyRow };
+}
+const placeholder = (page: Page) =>
+  page.locator("article[data-reply-placeholder]");
+for (const skin of ["neutral", "antd"]) {
+  test(`the composer's block start and the reply row's block size are the same before a send, while its placeholder is drawn and after the host refuses it: ${skin}`, async ({
+    page,
+  }) => {
+    const { before, measure } = await sendLayout(page, skin);
+    await sendFixture(page, "releaseSend", {
+      code: "retryable",
+      id: "send-refused",
+    });
+    await expect(page.locator('[data-pending-status="failed"]')).toHaveCount(1);
+    await expect(placeholder(page)).toHaveCount(0);
+    near(await measure(), before);
+  });
+  for (const [ending, status] of [
+    ["a read reports the reply failed", "failed"],
+    ["a read ends the turn with no reply", "complete"],
+  ] as const)
+    test(`the composer's block start and the reply row's block size are the same before a send and while it waits once stored; when the placeholder leaves because ${ending}, they are those of the same turn opened with no send in the visit: ${skin}`, async ({
+      page,
+      browser,
+    }) => {
+      const { before, measure } = await sendLayout(page, skin);
+      await sentRead(page);
+      await sendFixture(page, "releaseRead");
+      await expect(page.locator('[data-pending-status="sent"]')).toHaveCount(0);
+      await expect(placeholder(page)).toHaveCount(1);
+      near(await measure(), before);
+      await sendFixture(page, "report", { replyStatus: status });
+      await expect(placeholder(page)).toHaveCount(0);
+      const left = await measure();
+      // The same stored message and status, read on a fresh page: no
+      // placeholder was ever drawn there.
+      const fresh = await browser.newPage();
+      await fresh.goto(
+        `/tests/browser/transcript.html?send=1&prose=1&skin=${skin}&dir=ltr&stored=Question&status=${status}`,
+        { waitUntil: "domcontentloaded" },
+      );
+      await expect(
+        fresh.locator("article[data-message-id] .wp-markdown"),
+      ).toHaveText(["Earlier reply", "Question"]);
+      const freshComposer = fresh.getByRole("textbox", { name: "Message" });
+      await expect(freshComposer).toBeVisible();
+      const box = await placeOf(fresh.locator(".wp-transcript"));
+      near(left, {
+        composer: (await placeOf(freshComposer)).top - (box.top + box.height),
+        replyRow: (await placeOf(fresh.locator("[data-reply-state]"))).height,
+      });
+      await fresh.close();
+    });
+  test(`the composer's block start and the reply row's block size are the same before a send and while the host announces the reply in the placeholder: ${skin}`, async ({
+    page,
+  }) => {
+    const { before, measure, replyRow } = await sendLayout(page, skin);
+    await sentRead(page);
+    await sendFixture(page, "releaseRead");
+    await sendFixture(page, "report", {
+      replyStatus: "expected",
+      replyExpectedId: "episode-1",
+      replyLabel: "Checking the order",
+    });
+    await expect(replyRow).toHaveAttribute("data-reply-state", "expected");
+    await expect(placeholder(page)).toContainText("Checking the order");
+    near(await measure(), before);
+  });
+}
+
+for (const skin of ["neutral", "antd"])
+  for (const dir of ["ltr", "rtl"]) {
+    test(`the bubble's block start, inline start, inline size and block size do not change from the placeholder to the reply at message.start: ${skin} ${dir}`, async ({
+      page,
+    }) => {
+      await openSend(page, skin, dir);
+      await sentRead(page);
+      const before = await placeOf(placeholderBubble(page));
+      await start(page);
+      await expect(replyBubble(page)).toHaveCount(1);
+      await expect(page.locator("article[data-reply-placeholder]")).toHaveCount(
+        0,
+      );
+      near(await placeOf(replyBubble(page)), before);
+      await sendFixture(page, "releaseRead");
+    });
+    for (const when of ["before", "after"])
+      test(`the user's message and the placeholder do not move while the send has returned and the read is in flight: message.start ${when} the acknowledgement, ${skin} ${dir}`, async ({
+        page,
+      }) => {
+        await openSend(page, skin, dir);
+        if (when === "before") {
+          await start(page);
+          await expect(replyBubble(page)).toHaveCount(1);
+        }
+        const sending = await twoPlaces(page);
+        await sentRead(page);
+        near(await twoPlaces(page), sending);
+        if (when === "after") {
+          await start(page);
+          await expect(replyBubble(page)).toHaveCount(1);
+          near(await twoPlaces(page), sending);
+        }
+        await sendFixture(page, "releaseRead");
+      });
+  }

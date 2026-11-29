@@ -31,6 +31,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.sending": "Sending",
   "chat.pendingSending": "Sending…",
   "chat.pendingUploading": "Uploading…",
+  "chat.pendingSent": "Sent",
   "chat.attachmentFailed":
     "The site did not accept {names}. Withdraw, then pick another file.",
   "chat.attachmentLost": "Files not kept. Withdraw, then pick {names} again.",

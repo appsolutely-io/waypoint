@@ -20,10 +20,14 @@ import {
   frameDeadline,
   normalizeReplyConversation,
   normalizeReplyFrame,
+  awaitedState,
   replyDecision,
   sameReplyOwner,
   REPLY_STALL_MS,
+  type AwaitedRead,
+  type AwaitedState,
   type ReplyBusy,
+  type ReplyDecision,
   type ReplyDecisionInput,
   type ReplyOwner,
   type ReplyPresentation,
@@ -37,6 +41,8 @@ import {
   conversationTail,
   replyFailures,
   recoveryRequest,
+  type RecoverHooks,
+  type RecoverOutcome,
   type RecoveryRequest,
   type RetainedReplyFailure,
   type ReplyFailureRecord,
@@ -195,10 +201,17 @@ export interface TransportPort {
     conversationId: string,
     input: ConversationPageInput,
   ): Promise<ConversationPage>;
+  /**
+   * `signal`, passed only for a `client.reply` message under
+   * `client-message-ids`, is aborted when the conversation it was made in
+   * is left; the client then no longer waits on the answer, so a transport
+   * may cancel the request.
+   */
   send(
     reply: Reply & { extensions?: Record<string, unknown> },
     conversationId: string,
     context?: ReaderRequestContext,
+    signal?: ScopeSignal,
   ): Promise<ReplyDelivery>;
   subscribe(
     conversationId: string,
@@ -311,7 +324,48 @@ export interface PendingSend {
   extensions?: Record<string, unknown>;
   /** The files the message carries, as the host stored them. */
   attachments?: readonly PendingAttachment[];
+  /**
+   * The id of a message the host streamed for this one, carrying its id
+   * (`client-message-ids`): a transcript draws that message in this row's
+   * place until a read holds the message's body or drops it.
+   */
+  streamedAs?: string;
 }
+/**
+ * A message this client sent whose reply the chat waits on, kept in memory
+ * for the visit while the host answers with `client-message-ids`.
+ */
+export interface AwaitedReply {
+  /** The message's client id. */
+  id: string;
+  /**
+   * `sending` until the host accepts the message, `sent` until a read
+   * holds its stored copy, then `stored`.
+   */
+  status: AwaitedStatus;
+  /** The text the message was sent with. */
+  content: string;
+  /** The files the message was sent with. */
+  attachments?: readonly PendingAttachment[];
+  /** The stored copy's id, once a read holds it. */
+  messageId?: string;
+  /**
+   * From the latest read: `answered` once it holds an assistant message
+   * after the copy in its turn, `ended` once it holds a later user message
+   * or completes the turn, `failed` or `unavailable` while it reports that
+   * failure for the turn, otherwise `waiting`, `overdue` past `at`.
+   */
+  state: AwaitedState;
+  /** The assistant message the latest read shows answering it: set while `answered`. */
+  answeredBy?: string;
+  /** When a waiting message goes overdue. */
+  at?: number;
+  /** As on `PendingSend`. */
+  streamedAs?: string;
+}
+export type { AwaitedState };
+/** Where a sent message is on its way to the conversation's store. */
+export type AwaitedStatus = "sending" | "sent" | "stored";
 export type ReplyState =
   | "none"
   | "writing"
@@ -346,6 +400,26 @@ export interface ClientSnapshot {
   flowTabs: readonly FlowTab[];
   hints: readonly string[];
   sending: boolean;
+  /**
+   * True while an edit, a regenerate, a Resend or a message sent through
+   * `reply` is in flight, until its read settles; a send in flight shows
+   * as `sending` instead. `send` does not queue behind either: it returns
+   * false meanwhile. Present while the host answers with
+   * `client-message-ids`.
+   */
+  replying?: boolean;
+  /**
+   * The messages this client sent whose reply the chat waits on, in send
+   * order; the last one is the one the reply row is about. Present while
+   * the host answers with `client-message-ids`.
+   */
+  awaitedReplies?: readonly AwaitedReply[];
+  /**
+   * Assistant messages a `message.start` added in this visit that no read
+   * has yet shown finished, in start order: a transcript draws them at its
+   * end. Present while the host answers with `client-message-ids`.
+   */
+  unreadReplies?: readonly string[];
   /**
    * What the host takes as attachments: the media types and the size it
    * allows. Absent when the host gave the client no upload port.
@@ -780,6 +854,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     ));
   const navigate = () => {
     pages?.reset();
+    forgetAwaited();
+    lastStartRead = undefined;
+    entryRead = undefined;
+    // Requests waiting for the gate, and the one holding it, belong to the
+    // conversation before.
+    for (const waiter of gateWaiters.splice(0)) waiter(true);
+    gateHeld = 0;
     conversationScope.abort();
     conversationScope = createScope("conversation", clientScope.signal);
   };
@@ -841,6 +922,45 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     !!plan?.recovery && (!protectedPlan(plan) || staleControl.has(plan.id));
   const failureMemory = new Map<string, RetainedReplyFailure>();
   const replySteps = new ReplySteps();
+  // The messages this client sent whose reply the chat waits on, while the
+  // host answers with `client-message-ids`. Only these facts are kept: a
+  // send's state comes from reads, by the protocol's turn, never from which
+  // streamed reply came when.
+  interface Entry {
+    id: string;
+    content: string;
+    attachments?: readonly PendingAttachment[];
+    // Sent as an outbox row, which is sending while the row exists.
+    row: boolean;
+    inFlight: boolean;
+    accepted: boolean;
+    acceptedAt?: number;
+    messageId?: string;
+    hold?: number;
+  }
+  let entries: Entry[] = [];
+  // A streamed user message carrying this client's id stands in for that
+  // send's row or entry, by client id, until a read holds its body or the
+  // conversation no longer holds it.
+  const streamedCopies = new Map<string, string>();
+  // Assistant messages a start added, with the read token current then.
+  let unread: { id: string; at: number }[] = [];
+  let lastStartRead: number | undefined;
+  let entryRead: (AwaitedRead & { recovery?: string }) | undefined;
+  let rowEntry: { entry: Entry; state: AwaitedState } | undefined;
+  // One new reply request at a time: waiters take the gate in order.
+  let gateHeld = 0;
+  const gateWaiters: ((ungated: boolean) => void)[] = [];
+  const echoes = () =>
+    negotiated && state.capabilities.includes("client-message-ids");
+  // A send, or under client-message-ids a request holding the gate, is in
+  // flight: a new reply request waits, and send and retry refuse.
+  const gateBusy = () => state.sending || (echoes() && gateHeld > 0);
+  const forgetAwaited = () => {
+    entries = [];
+    unread = [];
+    streamedCopies.clear();
+  };
   const update = (patch: Partial<ClientSnapshot>) => {
     if (isDisposed()) return;
     if (patch.conversation) {
@@ -871,7 +991,85 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         state.history?.outline,
       ),
     };
-    state = { ...state, replyFailures: replyFailures(failureMemory, state) };
+    const shown = state.conversation?.messages ?? [];
+    if (!echoes()) {
+      forgetAwaited();
+      // Requests waiting behind another go on at once, as without it.
+      for (const waiter of gateWaiters.splice(0)) waiter(true);
+    } else {
+      if (state.conversationUnavailable) {
+        entries = [];
+        unread = [];
+      }
+      while (gateWaiters.length && !gateBusy()) {
+        gateHeld++;
+        gateWaiters.shift()!(false);
+      }
+    }
+    for (const [id, messageId] of streamedCopies)
+      if (!shown.some((message) => message.id === messageId))
+        streamedCopies.delete(id);
+    unread = unread.filter((item) =>
+      shown.some((message) => message.id === item.id),
+    );
+    for (const entry of entries)
+      entry.messageId ??= shown.find(
+        (message) => message.clientMessageId === entry.id,
+      )?.id;
+    const clock = config.platform.clock.now();
+    const awaited = entries.map((entry, index) => {
+      const copy = entry.messageId
+        ? shown.find((message) => message.id === entry.messageId)
+        : undefined;
+      const standIn =
+        !copy && !entry.inFlight && streamedCopies.has(entry.id)
+          ? shown.find((message) => message.id === streamedCopies.get(entry.id))
+          : undefined;
+      const owner = copy ?? standIn;
+      const result = awaitedState({
+        copy,
+        owner: owner && { id: owner.id, version: versionOf(owner) },
+        inFlight: entry.inFlight,
+        acceptedAt: entry.acceptedAt,
+        heldUntil: entry.hold,
+        newest: index === entries.length - 1,
+        now: clock,
+        read: entryRead,
+        lastStartRead,
+        conversation: state.conversation,
+      });
+      const status: AwaitedReply["status"] = entry.messageId
+        ? "stored"
+        : (
+              entry.row
+                ? state.pending.some((row) => row.id === entry.id)
+                : !entry.accepted
+            )
+          ? "sending"
+          : "sent";
+      return {
+        entry,
+        status,
+        owner: (entry.inFlight
+          ? { kind: "pending", id: entry.id }
+          : {
+              kind: "waiting",
+              id: owner?.id ?? entry.id,
+              version: owner && versionOf(owner),
+            }) satisfies ReplyOwner,
+        ...result,
+      };
+    });
+    const newest = awaited.at(-1);
+    state = {
+      ...state,
+      replyFailures: replyFailures(
+        failureMemory,
+        state,
+        newest?.status === "sent" &&
+          (newest.state === "waiting" || newest.state === "overdue"),
+      ),
+    };
     const activeFailure = state.replyFailures?.find(
       (failure) => failure.active,
     );
@@ -911,25 +1109,93 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       generation: streaming ? startGenerations.get(latest.id) : undefined,
       completeTailId: completedTailId,
     };
-    let decision = replyDecision(input);
+    // The row is about the newest send only while nothing is being
+    // written or announced, and no streamed reply awaits its read.
+    const decide = (heldUntil: number | undefined): ReplyDecision => {
+      rowEntry = undefined;
+      const base = replyDecision({ ...input, heldUntil });
+      if (!newest) return base;
+      if (
+        (latest?.role === "assistant" && latest.status === "writing") ||
+        state.conversation?.replyStatus === "expected"
+      )
+        return replyDecision({ ...input, heldUntil, pending: [] });
+      if (unread.length) return base;
+      if (newest.state === "waiting" || newest.state === "overdue") {
+        rowEntry = { entry: newest.entry, state: newest.state };
+        return {
+          state: newest.state === "overdue" ? "overdue" : "writing",
+          presentation: "waiting",
+          owner: newest.owner,
+          ...(newest.at !== undefined && { at: newest.at }),
+        };
+      }
+      if (newest.state === "failed" || newest.state === "unavailable") {
+        rowEntry = { entry: newest.entry, state: newest.state };
+        return { state: newest.state };
+      }
+      return base;
+    };
+    let decision = decide(waitUntil);
     if (!sameReplyOwner(presentationOwner, decision.owner)) {
       waitUntil = undefined;
-      decision = replyDecision({ ...input, heldUntil: undefined });
+      decision = decide(undefined);
     }
     presentationOwner = decision.owner;
     if (decision.state === "none") waitUntil = undefined;
+    // These fields are present only while the host echoes client ids.
+    const rest: ClientSnapshot = { ...state };
+    delete rest.awaitedReplies;
+    delete rest.unreadReplies;
+    delete rest.replying;
+    const pending = state.pending.map((row) => {
+      const streamedAs = echoes() ? streamedCopies.get(row.id) : undefined;
+      if (row.streamedAs === streamedAs) return row;
+      const plain: PendingSend = { ...row };
+      delete plain.streamedAs;
+      return streamedAs ? { ...plain, streamedAs } : plain;
+    });
     state = {
-      ...state,
+      ...rest,
+      ...(echoes() && {
+        replying: gateHeld > 0,
+        unreadReplies: unread.map((item) => item.id),
+        awaitedReplies: awaited.map((item) => {
+          const streamedAs = streamedCopies.get(item.entry.id);
+          return {
+            id: item.entry.id,
+            status: item.status,
+            content: item.entry.content,
+            ...(item.entry.attachments && {
+              attachments: item.entry.attachments,
+            }),
+            ...(item.entry.messageId && { messageId: item.entry.messageId }),
+            state: item.state,
+            ...(item.answeredBy && { answeredBy: item.answeredBy }),
+            ...(item.at !== undefined && { at: item.at }),
+            ...(streamedAs && { streamedAs }),
+          };
+        }),
+      }),
+      pending: pending.every((row, index) => row === state.pending[index])
+        ? state.pending
+        : pending,
       planReadOnly: readOnly(state.plan),
       replyState: decision.state,
       replyPresentation: decision.presentation,
       replyBusy: decision.busy,
     };
-    if (decision.at !== undefined && decision.at > now)
-      replyTimer = config.platform.clock.setTimeout(() => {
-        replyTimer = undefined;
-        update({});
-      }, decision.at - now);
+    const due = [decision.at, ...awaited.map((item) => item.at)].filter(
+      (at): at is number => at !== undefined && at > now,
+    );
+    if (due.length)
+      replyTimer = config.platform.clock.setTimeout(
+        () => {
+          replyTimer = undefined;
+          update({});
+        },
+        Math.min(...due) - now,
+      );
     for (const fn of listeners) fn();
   };
   const emit = (event: WaypointEvent) => {
@@ -1181,6 +1447,60 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     derive();
   };
   const viewRow = (id: string) => view.pending.find((row) => row.id === id);
+  // A send, a retry here or a message through `reply` is awaited under its
+  // client id; a re-added one goes last, after the stored ones before it go.
+  const awaitEntry = (
+    id: string,
+    content: string,
+    row: boolean,
+    attachments?: readonly PendingAttachment[],
+  ) => {
+    if (!echoes()) return;
+    entries = entries.filter(
+      (entry) => entry.id !== id && entry.messageId === undefined,
+    );
+    entries.push({
+      id,
+      content,
+      row,
+      inFlight: true,
+      accepted: false,
+      ...(attachments && { attachments }),
+    });
+  };
+  const acceptEntry = (id: string) => {
+    const entry = entries.find((item) => item.id === id);
+    if (!entry) return;
+    entry.inFlight = false;
+    entry.accepted = true;
+    entry.acceptedAt = config.platform.clock.now();
+  };
+  const dropEntry = (id: string) => {
+    entries = entries.filter((entry) => entry.id !== id);
+  };
+  // Runs a request that asks the host for a new reply once no other one,
+  // and no send, is in flight; it ends as not sent when the conversation
+  // changes while it waits.
+  const gated = async <T>(run: () => Promise<T>, notSent: T): Promise<T> => {
+    if (!echoes()) return run();
+    const scope = conversationScope.signal;
+    if (gateBusy()) {
+      const ungated = await new Promise<boolean>((resolve) =>
+        gateWaiters.push(resolve),
+      );
+      if (ungated) return scope.aborted ? notSent : run();
+    } else gateHeld++;
+    try {
+      if (scope.aborted) return notSent;
+      update({});
+      return await run();
+    } finally {
+      // A hold ends with its conversation: a request still running from
+      // the one before does not release the next conversation's gate.
+      if (!scope.aborted) gateHeld--;
+      update({});
+    }
+  };
   // Edit time, strictly after the draft this client last saw.
   const editTime = () => ({ seen: draftVersion(view) });
   const persist = () => {
@@ -1541,6 +1861,41 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         ...adoptedConversation,
         messages: conversation.messages,
       });
+      if (echoes()) {
+        // What this read itself holds, before overlays: for a page, its
+        // outline, and only the bodies it fetched.
+        const own = candidate
+          ? candidate.outline.map(({ id, role }) => ({ id, role }))
+          : conversation.messages;
+        const body = (id: string) =>
+          conversation.messages.find(
+            (message) =>
+              message.id === id &&
+              (!candidate || candidate.tokens.get(id) === token),
+          );
+        const record = conversation.replyFailure
+          ? failureMemory.get(conversation.replyFailure.id)
+          : undefined;
+        entryRead = {
+          token,
+          messages: own,
+          reportsFailure: !!conversation.replyFailure,
+          ...(record && {
+            failure: { anchor: record.messageId, status: record.status },
+          }),
+          recovery: conversation.replyFailure?.recovery?.kind,
+          replyStatus: conversation.replyStatus,
+        };
+        for (const [id, messageId] of streamedCopies)
+          if (body(messageId)) streamedCopies.delete(id);
+        unread = unread.filter((item) => {
+          const held = body(item.id);
+          if (held) return held.status === "writing";
+          return !(
+            token > item.at && !own.some((message) => message.id === item.id)
+          );
+        });
+      }
       if (candidate) settlePage(candidate);
       else
         for (const message of conversation.messages)
@@ -1970,6 +2325,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         at: readGeneration,
         version: frame.versionIndex,
       });
+      lastStartRead = readGeneration;
       startGenerations.set(frame.messageId, ++nextStart);
       const stop = stopped.get(frame.messageId);
       if (
@@ -2022,6 +2378,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         ...(frame.role === "assistant" && { status: "writing" as const }),
       };
       overlays.writeMessage(message, message, readGeneration, true);
+      if (echoes() && frame.role === "assistant")
+        unread.push({ id: message.id, at: readGeneration });
+      // A start for this client's own message takes its row's or entry's
+      // place; the message never carries the id until a read says so.
+      const own = frame.role === "user" ? frame.clientMessageId : undefined;
+      if (
+        echoes() &&
+        own &&
+        (entries.some((entry) => entry.id === own) ||
+          view.pending.some((row) => row.id === own))
+      )
+        streamedCopies.set(own, message.id);
       update({
         conversation: {
           ...state.conversation,
@@ -2309,6 +2677,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (queued.includes(claim)) {
       // Not committed: the message stays unsent, and can be withdrawn.
       queued = queued.filter((operation) => operation !== claim);
+      dropEntry(id);
       record({
         kind: "finish",
         id,
@@ -2319,6 +2688,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     try {
       if (isDisposed() || scope.aborted || !row?.open.includes(attempt)) return;
       if (state.conversationUnavailable) {
+        dropEntry(id);
         await finish({ code: "unavailable", id });
         return;
       }
@@ -2375,6 +2745,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (scope.aborted) return;
       boundResponse(bound);
       inFlight.delete(attempt);
+      acceptEntry(id);
       update({ problem: null });
       record({ kind: "remove", id });
       await persist();
@@ -2389,10 +2760,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       // retry sends it again, under the replacement agreement. After an
       // unknown outcome a retry resends the same row under the same id.
       inFlight.delete(attempt);
+      dropEntry(id);
       report(problem);
       await finish(problem);
       if (problem.code === "agreement-expired") bindingRefused(bound);
     } finally {
+      if (entries.find((entry) => entry.id === id)?.inFlight) dropEntry(id);
       if (inFlight.delete(attempt)) derive();
       if (!scope.aborted) update({ sending: false });
     }
@@ -2737,11 +3110,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     emit({ type: "plan.state", planId: plan.id });
     return true;
   };
+  // One attempt per message version: a repeated Retry or Regenerate while
+  // it is held at the gate or under way gets that attempt's own promise.
   const activeReplies = new Map<
     string,
     { done: Promise<void>; owner: Scope }
   >();
-  const recoverReply = (request: RecoveryRequest): Promise<void> => {
+  const recoverReply = (
+    request: RecoveryRequest,
+    hooks?: RecoverHooks,
+  ): Promise<void> => {
     const message = state.conversation?.messages.find(
       (message) => message.id === request.messageId,
     );
@@ -2770,13 +3148,31 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       canceled();
     });
     entry.done = Promise.race([
-      later((actions) =>
-        actions.recover(
-          owner.signal,
-          request,
-          version === undefined ? `start:${generation}` : version,
-        ),
-      ),
+      // Only the request waits at the gate, so the attempt is shared from
+      // the press on. The wait may outlast the message or the version the
+      // user pressed on: then nothing is asked for.
+      gated(() => {
+        const now = state.conversation?.messages.find(
+          (message) => message.id === request.messageId,
+        );
+        if (
+          !now ||
+          versionOf(now) !== version ||
+          (startGenerations.get(now.id) ?? 0) !== generation
+        )
+          return Promise.resolve<RecoverOutcome>("not-sent");
+        return later<RecoverOutcome>((actions) =>
+          actions.recover(
+            owner.signal,
+            request,
+            version === undefined ? `start:${generation}` : version,
+            hooks,
+          ),
+        );
+      }, "not-sent")
+        // Callers get no outcome: a refusal or an error is reported, and
+        // the next read shows the rest.
+        .then(() => {}),
       cancellation,
     ]).finally(() => {
       detach();
@@ -2803,10 +3199,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         observers.delete(fn);
       };
     },
-    editMessage: (id, content) => {
-      const scope = conversationScope.signal;
-      return later((actions) => actions.version(scope, "edit", id, content));
-    },
+    editMessage: (id, content) =>
+      gated(() => {
+        const scope = conversationScope.signal;
+        return later((actions) => actions.version(scope, "edit", id, content));
+      }, undefined),
     regenerate: (id) => {
       if (!negotiated)
         return ready.then(() =>
@@ -2847,7 +3244,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         !negotiated ||
         isDisposed() ||
         state.conversationUnavailable ||
-        state.sending ||
+        gateBusy() ||
         !state.draft.trim()
       )
         return false;
@@ -2950,6 +3347,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           return false;
         }
         livePendingIds.add(id);
+        awaitEntry(id, outgoing.content, true, staged);
         record({
           kind: "add",
           row: {
@@ -2990,10 +3388,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         !negotiated ||
         isDisposed() ||
         state.conversationUnavailable ||
-        state.sending
+        gateBusy()
       )
         return;
-      if (!viewRow(id)) return;
+      const row = viewRow(id);
+      if (!row) return;
+      awaitEntry(id, row.content, true, row.attachments);
       replySteps.begin(
         state.conversation?.messages ?? [],
         state.history?.outline,
@@ -3021,6 +3421,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       // only be resent; withdrawing it could deliver it twice.
       if (landed.has(operation) && viewRow(id))
         report({ code: "refused", id: "sending" });
+      else if (landed.has(operation)) {
+        dropEntry(id);
+        update({});
+      }
     },
     async editRestored(id) {
       const item = state.restored.find((restored) => restored.id === id);
@@ -3284,10 +3688,51 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       later((actions) => actions.setFavourite(id, favourite)),
     canPrepareFlow: () => !!config.flowSource?.load,
     keepWaiting() {
-      waitUntil = config.platform.clock.now() + REPLY_STALL_MS;
+      const held = config.platform.clock.now() + REPLY_STALL_MS;
+      // The waiting send the row is about keeps its own hold, through the
+      // read that stores it.
+      if (rowEntry?.state === "waiting" || rowEntry?.state === "overdue")
+        rowEntry.entry.hold = held;
+      else waitUntil = held;
       update({});
     },
     retryReply() {
+      const about = rowEntry;
+      if (about) {
+        // Retry is about the newest send only: Keep waiting and read again,
+        // or that send's own recovery, never an earlier reply.
+        if (about.state === "waiting" || about.state === "overdue") {
+          client.keepWaiting();
+          return client.refresh().then(() => {});
+        }
+        const recovery = entryRead?.recovery;
+        if (recovery === "none") return Promise.resolve();
+        if (recovery !== undefined) {
+          const request = recoveryRequest(state, config, about.entry.messageId);
+          if (request?.kind !== "resend") return Promise.resolve();
+          const entry = about.entry;
+          const live = () => entries.includes(entry);
+          return recoverReply(request, {
+            onDispatch: () => {
+              if (!live()) return;
+              entry.inFlight = true;
+              update({});
+            },
+            onAccepted: () => {
+              if (!live()) return;
+              entry.inFlight = false;
+              entry.acceptedAt = config.platform.clock.now();
+              update({});
+            },
+          }).then(() => {
+            if (live() && entry.inFlight) {
+              entry.inFlight = false;
+              update({});
+            }
+          });
+        }
+        return client.refresh().then(() => {});
+      }
       const current = state.replyFailures?.find((failure) => failure.active);
       if (current?.failure.recovery !== undefined) {
         const request = recoveryRequest(state, config);
@@ -3306,6 +3751,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       return client.refresh().then(() => {});
     },
     canRetryReply: () => {
+      const about = rowEntry;
+      if (about) {
+        if (about.state === "waiting" || about.state === "overdue") return true;
+        const recovery = entryRead?.recovery;
+        if (recovery === "none") return false;
+        return recovery === undefined
+          ? true
+          : recoveryRequest(state, config, about.entry.messageId)?.kind ===
+              "resend";
+      }
       const current = state.replyFailures?.find((failure) => failure.active);
       return current?.failure.recovery !== undefined
         ? !!recoveryRequest(state, config)
@@ -3381,7 +3836,22 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     delivered?: (delivery: ReplyDelivery) => void,
   ): Promise<boolean> =>
     (await sendReplyOutcome(owner, reply, delivered)).accepted;
-  const sendReplyOutcome = async (
+  const sendReplyOutcome = (
+    owner: ScopeSignal | undefined,
+    reply: ReplyInput,
+    delivered?: (delivery: ReplyDelivery) => void,
+  ): Promise<ReplyOutcome> =>
+    // A message asks for a new reply and waits its turn; an answer to
+    // something already in the conversation never waits: the host may need
+    // it to finish the reply in progress.
+    reply.kind === "message"
+      ? ready.then(() =>
+          gated(() => deliverReply(owner, reply, delivered), {
+            accepted: false,
+          }),
+        )
+      : deliverReply(owner, reply, delivered);
+  const deliverReply = async (
     owner: ScopeSignal | undefined,
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
@@ -3398,6 +3868,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (!negotiated || state.conversationUnavailable || !current())
       return notSent;
     if (restricted() && reply.kind !== "form-fill") return notSent;
+    // Only a message under client-message-ids holds the reply gate: it ends
+    // with its conversation. Every other reply settles as the host answers.
+    const held = reply.kind === "message" && echoes();
     if (
       reply.kind === "form-fill" &&
       (!formMode() ||
@@ -3411,6 +3884,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         state.history?.outline,
         reply.clientMessageId,
       );
+      awaitEntry(reply.clientMessageId, reply.content, false);
       update({});
     }
     emit({
@@ -3424,15 +3898,23 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         { ...reply, protocol: state.protocol! },
         conversationId,
         requestContext(bound),
+        ...(held ? [scope] : []),
       );
+      // An answer after the conversation was left is not this attempt's.
+      if (held && scope.aborted) return notSent;
       if (current()) delivered?.(delivery);
       if (current()) boundResponse(bound);
+      if (reply.kind === "message") acceptEntry(reply.clientMessageId);
       if (current()) await readAfter(refresh(owner));
       return { accepted: true };
     } catch (error) {
+      // Nor is a failure after it: how a transport that cancels with the
+      // signal ends the request.
+      if (held && scope.aborted) return notSent;
       // A refused reply or confirmation is never resent automatically, and
       // a reply from a retired conversation cannot disturb the current one.
       const problem = asProblem(error, reply.clientReplyId);
+      if (reply.kind === "message") dropEntry(reply.clientMessageId);
       if (current()) report(problem);
       // Whatever the failure, the host may hold this reply or another one
       // for the same card: the read that follows shows what it holds. On

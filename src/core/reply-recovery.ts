@@ -13,6 +13,17 @@ export interface RetainedReplyFailure extends Omit<
 > {
   retired: boolean;
 }
+/**
+ * How a reply recovery ended; a refusal or an error is also reported.
+ * `not-sent` also covers a request this client stopped waiting on when
+ * its conversation was left, which the host may still have accepted.
+ */
+export type RecoverOutcome = "accepted" | "refused" | "error" | "not-sent";
+/** Called as the request goes out, and when the host accepts it. */
+export interface RecoverHooks {
+  onDispatch?: () => void;
+  onAccepted?: () => void;
+}
 export interface RecoveryRequest {
   kind: "regenerate" | "resend";
   messageId: string;
@@ -46,10 +57,13 @@ export function related(
 export function replyFailures(
   memory: Map<string, RetainedReplyFailure>,
   snapshot: ClientSnapshot,
+  // A sent message still waiting for its stored copy counts as a pending
+  // send: an earlier turn's failure is not the one the chat waits on.
+  awaiting = false,
 ): readonly ReplyFailureRecord[] {
   const messages = snapshot.conversation?.messages ?? [];
   const tail = conversationTail(messages);
-  const pending = snapshot.pending.some((row) => !row.failure);
+  const pending = awaiting || snapshot.pending.some((row) => !row.failure);
   const next = [...memory.values()].map(({ retired, ...record }) => {
     const anchor =
       record.failure.recovery?.kind === "regenerate"

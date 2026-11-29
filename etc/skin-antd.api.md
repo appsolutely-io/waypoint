@@ -80,6 +80,25 @@ export interface AttachmentUpload {
     name: string;
 }
 
+// @public
+export interface AwaitedReply {
+    answeredBy?: string;
+    at?: number;
+    attachments?: readonly PendingAttachment[];
+    content: string;
+    id: string;
+    messageId?: string;
+    state: AwaitedState;
+    status: AwaitedStatus;
+    streamedAs?: string;
+}
+
+// @public
+export type AwaitedState = "waiting" | "overdue" | "failed" | "unavailable" | "answered" | "ended";
+
+// @public
+export type AwaitedStatus = "sending" | "sent" | "stored";
+
 // @public (undocumented)
 export type Block = BlockMarkdown | BlockCard | BlockDetails | BlockList | BlockTable | BlockForm | BlockChoice | BlockButtons | BlockDiff | BlockPlan | BlockRouteLink | BlockNotice | BlockFormFill | ExtensionBlock;
 
@@ -402,7 +421,7 @@ export interface CanonicalRequest {
 export function canTransition(from: PlanState, to: PlanState): boolean;
 
 // @public (undocumented)
-export const CAPABILITIES: readonly ["plans", "flows", "widgets", "step-up", "scheduled", "form-fill", "plan-recovery", "plan-leave", "plan-keep", "reply-stop", "notice-messages"];
+export const CAPABILITIES: readonly ["plans", "flows", "widgets", "step-up", "scheduled", "form-fill", "plan-recovery", "plan-leave", "plan-keep", "reply-stop", "notice-messages", "client-message-ids"];
 
 // @public (undocumented)
 export type Capability = (typeof CAPABILITIES)[number];
@@ -493,6 +512,7 @@ export interface ClientSnapshot {
         accept?: readonly string[];
         maxBytes?: number;
     };
+    awaitedReplies?: readonly AwaitedReply[];
     // (undocumented)
     capabilities: readonly Capability[];
     confirmationRefusal?: {
@@ -539,6 +559,7 @@ export interface ClientSnapshot {
     // (undocumented)
     replyBusy?: ReplyBusy;
     replyFailures?: readonly ReplyFailureRecord[];
+    replying?: boolean;
     // (undocumented)
     replyPresentation?: ReplyPresentation;
     // (undocumented)
@@ -550,6 +571,7 @@ export interface ClientSnapshot {
     status: string;
     streamUnavailable: boolean;
     toolSteps: readonly ToolStep[];
+    unreadReplies?: readonly string[];
     withdrawing: readonly string[];
 }
 
@@ -859,6 +881,7 @@ export const english: {
     readonly "chat.sending": "Sending";
     readonly "chat.pendingSending": "Sending…";
     readonly "chat.pendingUploading": "Uploading…";
+    readonly "chat.pendingSent": "Sent";
     readonly "chat.attachmentFailed": "The site did not accept {names}. Withdraw, then pick another file.";
     readonly "chat.attachmentLost": "Files not kept. Withdraw, then pick {names} again.";
     readonly "chat.attachmentNotUploaded": "{names} not uploaded. Retry.";
@@ -1338,6 +1361,7 @@ export interface FrameMessageEnd {
 
 // @public (undocumented)
 export interface FrameMessageStart {
+    clientMessageId?: string;
     // (undocumented)
     messageId: string;
     // (undocumented)
@@ -1958,6 +1982,19 @@ export interface PartDataMap {
         };
     } | {
         pending: PartPending;
+    }
+    /**
+    * The reply a sent message waits for, before it starts: `phase` says
+    * whether the host announced it, `overdue` whether the reply row says
+    * it is taking longer than expected, and `label` is the host's words.
+    * The same instance is given `{ message }` once the reply starts.
+    */
+    | {
+        reply: {
+            phase: "waiting" | "expected";
+            overdue: boolean;
+            label?: string;
+        };
     };
     // (undocumented)
     composer: {
@@ -2056,6 +2093,7 @@ export interface PartPending {
     } | null;
     // (undocumented)
     id: string;
+    status: "sending" | "uploading" | "failed" | "sent";
 }
 
 // @public (undocumented)
@@ -2116,6 +2154,7 @@ export interface PendingSend {
     failure: Problem | null;
     // (undocumented)
     id: string;
+    streamedAs?: string;
 }
 
 // @public (undocumented)
@@ -3059,10 +3098,9 @@ export interface TransportPort {
     read(conversationId: string, context?: ReaderRequestContext): Promise<Conversation>;
     // (undocumented)
     readPage?(conversationId: string, input: ConversationPageInput): Promise<ConversationPage>;
-    // (undocumented)
     send(reply: Reply & {
         extensions?: Record<string, unknown>;
-    }, conversationId: string, context?: ReaderRequestContext): Promise<ReplyDelivery>;
+    }, conversationId: string, context?: ReaderRequestContext, signal?: ScopeSignal): Promise<ReplyDelivery>;
     // (undocumented)
     subscribe(conversationId: string, listener: (event: TransportEvent) => void, context?: ReaderRequestContext): () => void;
 }

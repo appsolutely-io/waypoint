@@ -28,6 +28,8 @@ const MARKDOWN = "../../src/react/markdown";
 afterEach(cleanup);
 // The chunk loads once per module instance: each test starts without it.
 beforeEach(() => {
+  // A test that failed while holding or failing the chunk leaves no state.
+  Object.assign(chunk, { hold: undefined, fail: 0, broken: false });
   vi.resetModules();
   vi.doMock(MARKDOWN, async (importActual) => {
     await chunk.hold;
@@ -145,6 +147,35 @@ describe("the stock renderer while its chunk is not there", () => {
     within(unavailable()[0] as HTMLElement).getByRole("button", {
       name: english["chat.retry"],
     });
+  it("an empty body draws the empty markdown wrapper while the chunk loads and after it failed, and reports no failure", async () => {
+    let release!: () => void;
+    chunk.hold = new Promise<void>((resolve) => (release = resolve));
+    chunk.fail = 1;
+    await chat([reply("")]);
+    const wrapper = () => document.querySelector("article .wp-markdown");
+    await waitFor(() =>
+      expect(document.querySelector("article[data-message-id]")).toBeTruthy(),
+    );
+    expect(document.body.textContent).not.toContain(
+      english["chat.messageLoading"],
+    );
+    expect(wrapper()).toBeTruthy();
+    expect(wrapper()!.childNodes).toHaveLength(0);
+    await act(async () => {
+      release();
+      await chunk.hold;
+    });
+    chunk.hold = undefined;
+    // The load has failed: the wrapper stays, with nothing to report.
+    await act(async () => {});
+    expect(chunk.fail).toBe(0);
+    expect(wrapper()).toBeTruthy();
+    expect(wrapper()!.childNodes).toHaveLength(0);
+    expect(unavailable()).toHaveLength(0);
+    expect(document.body.textContent).not.toContain(
+      english["chat.messageUnavailable"],
+    );
+  });
   it("CK-FU14 a message whose only content failed shows no empty bubble; it shows again once it renders", async () => {
     const style = document.createElement("style");
     style.textContent = readFileSync("src/react/styles.css", "utf8");

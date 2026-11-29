@@ -20,3 +20,11 @@ it("the Back to latest shortcut hint is in every catalogue, as the keys alone", 
   for (const catalogue of [english, simplifiedChinese, en, zhHans])
     expect(catalogue["chat.latestShortcut"]).toBe("{keys}");
 });
+it("the Sent mark on a sent message is in every catalogue", () => {
+  for (const catalogue of [english, en])
+    expect(catalogue["chat.pendingSent"]).toBe("Sent");
+  for (const catalogue of [simplifiedChinese, zhHans])
+    expect(catalogue["chat.pendingSent"]).toBe("已发送");
+  expect(createFormatter("zh-Hans")("chat.pendingSent")).toBe("已发送");
+  expect(createFormatter("en")("chat.pendingSent")).toBe("Sent");
+});

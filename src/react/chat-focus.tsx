@@ -162,7 +162,8 @@ export interface FocusForOptions {
   stillCurrent?: () => boolean;
   // The focused element whose removal hands focus on (G3).
   removed?: Element | null;
-  // Where to go instead when `target` cannot take focus, under the same
+  // Where to go instead when `target` cannot take focus (it is missing,
+  // out of the document, or focusing it did not land), under the same
   // guards; a refusal tries nothing else.
   fallback?: HTMLElement | null;
   // The origin is needed again (a drawer's or an alert's way back);
@@ -192,7 +193,7 @@ export function focusFor(
       preventScroll: true,
       missed,
     });
-  let missed = false;
+  let missed = !target?.isConnected;
   let moved = attempt(target, () => (missed = true));
   if (!moved && missed && fallback && fallback !== target)
     moved = attempt(fallback);

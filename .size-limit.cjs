@@ -9,8 +9,9 @@ const budgets = [
     // Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard, which also counts the
     // attachments' lazy upload chunk — the upload of a message's files, and the settle it leaves on the conversation it started in
     // when that conversation moves on — and the reply steps a host runs.
-    // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it.
-    limit: "28 KB",
+    // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it: 29,978 B
+    // when the limit last changed; add 5% and round up to 100 B.
+    limit: "31.5 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -31,9 +32,12 @@ const budgets = [
     // composer attachments — the row's references, the upload at send time, the pick-time policy, the shape rule a restored row is
     // validated with, the guards around the upload and the release of the staged bytes — belong to every core consumer, as does the
     // send that settles where it started: it resolves once its row is queued, refuses an over-limit message under its own id before
-    // the middleware runs, and leaves a withdrawn message's file names on its restored item.
-    // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it.
-    limit: "21.1 KB",
+    // the middleware runs, and leaves a withdrawn message's file names on its restored item. Under client-message-ids every
+    // send waits for its reply: its entry, its state from each read, Keep waiting and Retry for it, and the one reply request
+    // at a time.
+    // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it: 23,009 B
+    // when the limit last changed; add 5% and round up to 100 B.
+    limit: "24.2 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -114,10 +118,13 @@ const budgets = [
   {
     name: "lazy conformance runners",
     path: "dist/conformance.js",
-    // Authenticated sessions, safe adapter failures and negotiated scenario selection stay in the opt-in runner.
-    // Node 22 maximum across lockfile/lowest peers: 6,225 B;
-    // add 5% and round up to 100 B.
-    limit: "6.6 KB",
+    // Authenticated sessions, safe adapter failures, negotiated scenario
+    // selection and the bounded client id check, with its read of the
+    // stream's user starts, stay in the opt-in runner.
+    // Node 22 lockfile install when the limit last changed: 7,096 B; add 5%
+    // and round up to 100 B. Lowest peers measure the same: the runner
+    // imports no peer dependency.
+    limit: "7.5 KB",
     gzip: true,
     brotli: false,
   },
@@ -138,7 +145,8 @@ const budgets = [
   {
     name: "react",
     path: "dist/react/index.js",
-    // Reply recovery, host activity, named senders, notice rows and paged navigation retain synchronous UI behavior.
+    // Reply recovery, host activity, named senders, notice rows, paged navigation and, under client-message-ids, the
+    // awaited-reply feed with its placeholder retain synchronous UI behavior.
     // Node 22 lockfile install when the limit last changed: 49,270 B; add
     // 5% and round up to 100 B. Lowest peers measure the same: the entry's
     // only peer import is react, which this budget ignores.
@@ -197,9 +205,10 @@ const budgets = [
     path: "dist/messages/en/index.js",
     // English reply recovery, host activity and named-sender/notice text is available to renderer-neutral hosts,
     // and its messages carry one text per outcome for a message's files: what the site asked to wait for, what never
-    // reached it, what is gone for good, and the step after a failed read.
-    // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it.
-    limit: "5.75 KB",
+    // reached it, what is gone for good, and the step after a failed read, and the Sent mark on a sent message.
+    // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it: 5,754 B when the limit last
+    // changed; add 5% and round up to 100 B.
+    limit: "6.1 KB",
     gzip: true,
     brotli: false,
   },
@@ -272,10 +281,11 @@ const budgets = [
   {
     name: "lazy reply controls",
     path: "dist/reply-controls-*.js",
-    // Independent recovery and host-activity controls retain their focus handoffs in the optional reply chunk.
-    // Node 22 maximum across lockfile/lowest peers: 1,600 B;
+    // Independent recovery and host-activity controls retain their focus handoffs in the optional reply chunk; the host's
+    // words move to assistive technology while the feed shows them, and Retry waits for a reply request in flight.
+    // Node 22 maximum across lockfile/lowest peers: 1,714 B;
     // add 5% and round up to 100 B.
-    limit: "1.7 KB",
+    limit: "1.8 KB",
     gzip: true,
     brotli: false,
     ignore: ["react", "react-dom", "./chunk-*"],
@@ -346,11 +356,11 @@ const budgets = [
     name: "testing",
     path: "dist/testing/index.js",
     // The scripted host and React test fixtures include reply recovery, reconciliation and the expanded presentation contracts.
-    // Node 22 lockfile install when the limit last changed: 74,471 B; add
+    // Node 22 lockfile install when the limit last changed: 78,759 B; add
     // 5% and round up to 100 B. Lowest peers measure the same: the entry's
     // peer imports are react and @testing-library/react, which this budget
     // ignores, and it does not import antd.
-    limit: "78.2 KB",
+    limit: "82.7 KB",
     gzip: true,
     brotli: false,
     ignore: [

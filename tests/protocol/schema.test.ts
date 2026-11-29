@@ -30,6 +30,18 @@ describe("schema fixtures", () => {
     );
     expect(valid({ ...samples.TimedPlan, requests: [] })).toBe(false);
   });
+  it("a user start may carry the client's id for its message", () => {
+    const valid = ajv.getSchema(
+      "https://waypoint.example/schema#/$defs/FrameMessageStart",
+    )!;
+    const start = {
+      ...samples.FrameMessageStart,
+      role: "user",
+      clientMessageId: "client-a",
+    };
+    expect(valid(start), JSON.stringify(valid.errors)).toBe(true);
+    expect(valid({ ...start, clientMessageId: "" })).toBe(false);
+  });
 });
 it("negotiates known capabilities and rejects incompatible versions", () => {
   expect(SUPPORTED_PROTOCOLS).toEqual(["1.2", "1.1", "1.0"]);

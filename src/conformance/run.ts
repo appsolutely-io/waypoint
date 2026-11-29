@@ -3,14 +3,32 @@ import { supportsFormFill } from "../protocol/version";
 import { runPlanConformance } from "./plans";
 import { namesAppliedAnswer } from "./card-answer";
 import { authenticateSession, authFailure } from "./auth";
-import type { Conversation, Problem } from "../protocol/generated";
+import type {
+  Conversation,
+  FrameMessageStart,
+  Message,
+  Problem,
+} from "../protocol/generated";
+import { decodeFrames } from "../core/frame-decoder";
+import type { ScopeSignal } from "../core/scope";
 import { SUPPORTED_PROTOCOLS } from "../protocol/index";
 import type { ConformanceConfig, ConformanceResult, HttpResult } from "./index";
 import {
   CAPABILITY_SCENARIOS,
+  CLIENT_ID_CHECK_CONTENT,
+  CLIENT_ID_SCENARIO,
   CONFORMANCE_CAPABILITIES,
   REPLY_STOP_SCENARIO,
 } from "./scenarios";
+// The runner's timers; the core libraries it is checked against name no
+// host timers.
+declare const setTimeout: (callback: () => void, ms: number) => unknown;
+declare const clearTimeout: (timer: unknown) => void;
+// The standard one, declared as the core declares it.
+declare const AbortController: new () => {
+  signal: ScopeSignal;
+  abort(): void;
+};
 // Loaded on first use by the conformance entry points, outside the core
 // bundle.
 export { runFormFillConformance, runPlanConformance };
@@ -30,6 +48,17 @@ export async function runConformance(
   );
   const enabled = (capability: string, peer: Peer) =>
     offered.includes(capability) && peer.capabilities.includes(capability);
+  const deadline = config.clientIdDeadlineMs ?? 5000;
+  const poll = config.clientIdPollMs ?? 250;
+  const bound = (value: unknown) =>
+    typeof value === "number" && Number.isFinite(value) && value > 0;
+  if (!bound(deadline) || !bound(poll) || poll > deadline)
+    return {
+      passed: false,
+      failures: ["client id check bounds"],
+      scenarios: [],
+      skipped: [],
+    };
 
   const session = await authenticateSession(config.request, config);
   if (!session) return authFailure();
@@ -165,6 +194,116 @@ export async function runConformance(
       (message) => message.content === "Authoritative after drop",
     );
   });
+  // The user starts the conversation stream carries, kept from before the
+  // check's post; none when no stream was given or it cannot be opened.
+  const userStarts = async (conversationId: string) => {
+    const seen: Partial<FrameMessageStart>[] = [];
+    const controller = new AbortController();
+    let arrived = () => {};
+    // A stream that has not answered within the deadline (a proxy may
+    // hold it until it ends) counts as one that cannot be opened.
+    let timer: unknown;
+    const chunks = await Promise.race([
+      config
+        .stream?.(`/conversations/${conversationId}/stream`, {
+          headers,
+          signal: controller.signal,
+        })
+        .catch(() => undefined),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), deadline);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (!chunks) controller.abort();
+    if (chunks)
+      void (async () => {
+        for await (const frame of decodeFrames(chunks, "sse")) {
+          const start = frame as Partial<FrameMessageStart> | null;
+          if (start?.type !== "message.start" || start.role !== "user")
+            continue;
+          seen.push(start);
+          arrived();
+        }
+      })().catch(() => {});
+    return {
+      // A message's starts so far, or, with none yet, the first that
+      // arrives within `wait` ms.
+      async of(messageId: string, wait: number) {
+        const of = () => seen.filter((start) => start.messageId === messageId);
+        if (chunks && !of().length)
+          await new Promise<void>((resolve) => {
+            arrived = () => {
+              if (of().length) resolve();
+            };
+            setTimeout(resolve, wait);
+          });
+        return of();
+      },
+      close: () => controller.abort(),
+    };
+  };
+  if (enabled(CONFORMANCE_CAPABILITIES.clientMessageIds, peer))
+    await check(CLIENT_ID_SCENARIO, async () => {
+      // Only this message has this content, so no other check's copy is
+      // ever taken for it.
+      const clientMessageId = `client-id-${Math.random().toString(36).slice(2)}`;
+      const starts = await userStarts(id);
+      try {
+        return await clientIdCopy(clientMessageId, starts);
+      } finally {
+        starts.close();
+      }
+    });
+  else
+    skipped.push(
+      ...CAPABILITY_SCENARIOS[CONFORMANCE_CAPABILITIES.clientMessageIds],
+    );
+  async function clientIdCopy(
+    clientMessageId: string,
+    starts: Awaited<ReturnType<typeof userStarts>>,
+  ) {
+    await post(`/conversations/${id}/messages`, {
+      clientMessageId,
+      content: CLIENT_ID_CHECK_CONTENT,
+    });
+    const posted = Date.now();
+    for (let next = posted; ; next += poll) {
+      const issued = Date.now();
+      const last = issued - posted >= deadline;
+      // A read that fails, has no messages or rejects is not yet an
+      // answer: the host may store the copy later.
+      const read = await request(`/conversations/${id}`, { headers }).catch(
+        () => undefined,
+      );
+      const messages = (read?.body as { messages?: unknown } | undefined)
+        ?.messages;
+      const copy =
+        read &&
+        read.status >= 200 &&
+        read.status < 300 &&
+        Array.isArray(messages)
+          ? (messages as Message[]).find(
+              (message) =>
+                message?.role === "user" &&
+                message.content === CLIENT_ID_CHECK_CONTENT,
+            )
+          : undefined;
+      // Every user start streamed for the copy carries the id too.
+      if (copy)
+        return (
+          copy.clientMessageId === clientMessageId &&
+          (await starts.of(copy.id, poll)).every(
+            (start) => start.clientMessageId === clientMessageId,
+          )
+        );
+      if (last) return false;
+      // The last read is made at the deadline, not one poll before it.
+      const wait = Math.min(next + poll, posted + deadline) - Date.now();
+      if (wait > 0)
+        await new Promise<void>((resolve) => setTimeout(resolve, wait));
+    }
+  }
   await check("one answer per card", async () => {
     await post("/__conformance/script", {
       turns: [

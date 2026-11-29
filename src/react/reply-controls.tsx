@@ -12,7 +12,7 @@ import {
 } from "./problem-view";
 import { conversationTail } from "../core/reply-recovery";
 import { replyEnglish, replySimplifiedChinese } from "./reply-messages";
-import { context } from "./ui";
+import { context, replyInFlight } from "./ui";
 
 addMessages(replyEnglish, replySimplifiedChinese);
 const STATUS = {
@@ -59,10 +59,17 @@ export function ReplyControls({
   client,
   row,
   expectedReplyStop,
+  shownInFeed = false,
+  busyId,
 }: {
   client: WaypointClient;
   row: ReplyState;
   expectedReplyStop?: HostBusyStopControl;
+  // The feed draws the awaited reply, with the host's words in its bubble:
+  // the row says them to assistive technology only.
+  shownInFeed?: boolean;
+  // The host-busy words' id, so the feed's placeholder can point to them.
+  busyId?: string;
 }) {
   const { format: t, primitives } = context();
   const B = primitives.button;
@@ -114,6 +121,11 @@ export function ReplyControls({
     void action();
     focusFor(focus, focus?.composer(), { origin, owner: focus?.owner() ?? "" });
   };
+  // Under client-message-ids one reply request goes at a time: Retry stays
+  // in the Tab order, marked aria-disabled, while a send or request is in
+  // flight, as the host stop beside it does. A failed send's Retry keeps
+  // the native disabled it has while a send is in flight.
+  const gated = snapshot.replying !== undefined && replyInFlight(snapshot);
   const press = (action: ReplyRowAction) =>
     action.id === "stop"
       ? () => void client.stopReply()
@@ -122,9 +134,13 @@ export function ReplyControls({
             if (!expectedReplyStop?.disabled && !expectedReplyStop?.busy)
               void expectedReplyStop?.onPress();
           }
-        : then(() =>
-            action.id === "retry" ? client.retryReply() : client.keepWaiting(),
-          );
+        : action.id === "retry" && gated
+          ? () => {}
+          : then(() =>
+              action.id === "retry"
+                ? client.retryReply()
+                : client.keepWaiting(),
+            );
   const button = (action: ReplyRowAction) => (
     <B
       key={action.id}
@@ -132,7 +148,9 @@ export function ReplyControls({
       aria-disabled={
         action.id === "hostStop"
           ? !!expectedReplyStop?.disabled || !!expectedReplyStop?.busy
-          : undefined
+          : action.id === "retry" && gated
+            ? true
+            : undefined
       }
       aria-busy={
         action.id === "hostStop" && expectedReplyStop?.busy ? true : undefined
@@ -167,12 +185,29 @@ export function ReplyControls({
           aria-label={t("chat.reply.hostActivityGroup")}
           data-host-activity=""
         >
-          <p role="status" data-host-busy="">
-            {view.busy.label ?? t(view.busy.key)}
+          <p
+            role="status"
+            id={busyId}
+            data-host-busy=""
+            className={
+              shownInFeed && view.busy.kind !== "expected-overdue"
+                ? "wp-sr-only"
+                : undefined
+            }
+          >
             {view.busy.label !== undefined &&
             view.busy.kind === "expected-overdue" ? (
-              <> {t(view.busy.key)}</>
-            ) : null}
+              <>
+                {shownInFeed ? (
+                  <span className="wp-sr-only">{view.busy.label}</span>
+                ) : (
+                  view.busy.label
+                )}{" "}
+                {t(view.busy.key)}
+              </>
+            ) : (
+              (view.busy.label ?? t(view.busy.key))
+            )}
           </p>
           {view.busy.actions.length ? (
             <div data-reply-controls="">{view.busy.actions.map(button)}</div>

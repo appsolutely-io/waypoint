@@ -40,6 +40,7 @@ import {
 } from "../../src/core/client";
 import type { IntentKind, PlanRecord } from "../../src/protocol/generated";
 import { config } from "../support/client";
+import { awaitedHost, flush } from "../support/awaited";
 import {
   installResizeObserver,
   notifyResize,
@@ -738,7 +739,7 @@ describe("every part boundary on the chat", () => {
     "textarea",
   ];
   const KEYS: Record<string, string[][]> = {
-    bubble: [["message"], ["pending"]],
+    bubble: [["message"], ["pending"], ["reply"]],
     widgetFrame: [["block"]],
     stepRow: [["step"]],
     planNode: [["view"]],
@@ -751,7 +752,10 @@ describe("every part boundary on the chat", () => {
     composer: [["sending"]],
     stepUpPrompt: [["stepUpCount"]],
     rail: [["placement"]],
-    writingIndicator: [["overdue", "phase"]],
+    writingIndicator: [
+      ["overdue", "phase"],
+      ["label", "overdue", "phase"],
+    ],
     messageActions: [["message"]],
   };
   // Parts drawn only in a narrow chat (the conversation drawer) or for a
@@ -812,6 +816,27 @@ describe("every part boundary on the chat", () => {
       restore();
     }
   }
+  // A reply awaited after a send, then announced by the host with a label:
+  // the bubble is given the awaited reply, and the indicator the label.
+  async function awaitingChat(slots: object) {
+    const h = awaitedHost();
+    await act(() => h.ready());
+    render(<WaypointChat client={h.client} slots={slots} />);
+    await act(async () => {
+      await h.send("Question");
+      await flush(20);
+    });
+    h.set({
+      replyStatus: "expected",
+      replyExpectedId: "episode-1",
+      replyLabel: "Checking",
+    });
+    await act(async () => {
+      await h.client.refresh();
+      await flush(20);
+    });
+    return h.client;
+  }
   it("CK-inv-P every data-bearing part receives only its allowlisted keys and no-data parts receive none", async () => {
     const h = await protectedHost();
     try {
@@ -844,6 +869,18 @@ describe("every part boundary on the chat", () => {
       expect(seen.rail).toContainEqual({ placement: "drawer" });
       expect(seen.writingIndicator?.length).toBeGreaterThan(0);
       narrow.dispose();
+      const awaiting = await awaitingChat(
+        Object.fromEntries(partNames.map((name) => [name, capture(name)])),
+      );
+      expect(
+        seen.bubble!.some((data) => !!data && "reply" in (data as object)),
+      ).toBe(true);
+      expect(seen.writingIndicator).toContainEqual({
+        phase: "expected",
+        overdue: false,
+        label: "Checking",
+      });
+      awaiting.dispose();
       for (const name of Object.keys(seen)) {
         if (NO_DATA.includes(name)) {
           expect([
@@ -925,6 +962,7 @@ describe("every part boundary on the chat", () => {
       "content",
       "failure",
       "id",
+      "status",
     ]);
     expect(Object.keys(last.pending.failure as object)).toEqual(["code", "id"]);
     client.dispose();

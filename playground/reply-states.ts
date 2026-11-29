@@ -196,7 +196,9 @@ export function stateTurn(state: ReplyState, lang: View["lang"]): FixtureTurn {
     case "done":
       return { chunks: pieces(text.short), interval: 15 };
     case "overdue":
-      return { silent: true, askedAgo: 20_000 };
+      // The host's own deadline for the message: a message this client
+      // sent is otherwise overdue only 15 s after the host accepted it.
+      return { silent: true, overdueAgo: 5_000 };
     case "reply-failed":
       return { chunks: pieces(text.partial), interval: 40, ending: "failed" };
     case "reply-ended-failed":

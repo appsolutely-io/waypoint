@@ -1,6 +1,6 @@
 import type { Conversation, Frame, Message } from "../protocol/generated";
 import type { PendingSend, ReplyState } from "./client";
-import { conversationTail } from "./reply-recovery";
+import { conversationTail, related } from "./reply-recovery";
 import { normalizeSender } from "./message-sender";
 
 export const REPLY_STALL_MS = 15000;
@@ -86,6 +86,9 @@ export function normalizeReplyFrame(frame: Frame): Frame {
     ...frame,
     ...(frame.type === "message.start" && {
       sender: normalizeSender(frame.sender),
+      clientMessageId: nonempty(frame.clientMessageId)
+        ? frame.clientMessageId
+        : undefined,
     }),
     replyOverdueAt: time(frame.replyOverdueAt)
       ? frame.replyOverdueAt
@@ -262,4 +265,98 @@ export function frameDeadline(
     replyOverdueVersion:
       owner.kind === "expected" ? undefined : frame.versionIndex,
   };
+}
+
+/** What the latest read shows for a sent message's reply. */
+export type AwaitedState =
+  "waiting" | "overdue" | "failed" | "unavailable" | "answered" | "ended";
+/** What the latest adopted read said, as it said it, before any overlay. */
+export interface AwaitedRead {
+  token: number;
+  /** The read's own messages in order; for a page, its outline's. */
+  messages: readonly Pick<Message, "id" | "role">[];
+  /** The read reports a `replyFailure`. */
+  reportsFailure: boolean;
+  /** The core's anchor and status for that failure, when it has them. */
+  failure?: { anchor?: string; status: "failed" | "unavailable" };
+  replyStatus?: Conversation["replyStatus"];
+}
+export interface AwaitedInput {
+  /** The stored copy, once known. */
+  copy?: Pick<Message, "id" | "createdAt">;
+  /** The message a host deadline may name: the copy, or a streamed one. */
+  owner?: { id: string; version?: number };
+  inFlight: boolean;
+  acceptedAt?: number;
+  heldUntil?: number;
+  /** The newest entry takes an unowned conversation deadline. */
+  newest: boolean;
+  now: number;
+  read?: AwaitedRead;
+  /** The read token current at the latest assistant start in this visit. */
+  lastStartRead?: number;
+  conversation?: Conversation | null;
+}
+/**
+ * A sent message's state, from what the latest adopted read shows after
+ * its stored copy; only the timer and Keep waiting move it otherwise.
+ */
+export function awaitedState(input: AwaitedInput): {
+  state: AwaitedState;
+  at?: number;
+  /** The assistant message that answered, when the state is `answered`. */
+  answeredBy?: string;
+} {
+  const { copy, read } = input;
+  if (copy && read) {
+    const list = read.messages as readonly Message[];
+    const at = list.findIndex((message) => message.id === copy.id);
+    // A turn ends at the next user message: what follows the copy before
+    // it is its reply.
+    if (at >= 0)
+      for (const message of list.slice(at + 1)) {
+        if (message.role === "user") return { state: "ended" };
+        if (message.role === "assistant")
+          return { state: "answered", answeredBy: message.id };
+      }
+    // A read issued before the latest assistant start cannot undo the
+    // failure fields that start cleared.
+    if (input.lastStartRead === undefined || read.token > input.lastStartRead) {
+      if (read.reportsFailure) {
+        if (read.failure && related(list, read.failure.anchor, copy.id))
+          return { state: read.failure.status };
+      } else if (
+        read.replyStatus === "failed" ||
+        read.replyStatus === "unavailable"
+      ) {
+        const tail = conversationTail(list);
+        if (tail && related(list, tail.id, copy.id))
+          return { state: read.replyStatus };
+      }
+    }
+    if (
+      !read.reportsFailure &&
+      read.replyStatus === "complete" &&
+      conversationTail(list)?.id === copy.id
+    )
+      return { state: "ended" };
+  }
+  if (input.inFlight) return { state: "waiting" };
+  const conversation = input.conversation;
+  const host =
+    input.owner && conversation
+      ? ownedDeadline(conversation, {
+          kind: "waiting",
+          id: input.owner.id,
+          version: input.owner.version,
+        })
+      : undefined;
+  const unowned = conversation?.replyOverdueFor == null;
+  const fallback = Math.max(
+    (input.acceptedAt ?? input.now) + REPLY_STALL_MS,
+    copy ? copy.createdAt + REPLY_STALL_MS : 0,
+    input.newest && unowned ? (conversation?.replyOverdueAt ?? 0) : 0,
+  );
+  const at = Math.max(host ?? fallback, input.heldUntil ?? 0);
+  return { state: input.now >= at ? "overdue" : "waiting", at };
 }

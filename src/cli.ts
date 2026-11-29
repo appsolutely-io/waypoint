@@ -2,7 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { runConformance } from "./conformance/index";
 import { readHeaders } from "./conformance/auth";
-import { sameOriginRequest } from "./conformance/http";
+import { sameOriginRequest, sameOriginStream } from "./conformance/http";
 
 const USAGE =
   "Use waypoint-conformance <test-base-url> [--app-host] [--headers-file <file>]";
@@ -54,6 +54,7 @@ async function main(): Promise<void> {
     profile,
     headers,
     request: sameOriginRequest(baseUrl),
+    stream: sameOriginStream(baseUrl),
   });
   process.stdout.write(JSON.stringify(result) + "\n");
   if (!result.passed) process.exitCode = 1;

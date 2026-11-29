@@ -3,6 +3,7 @@ import { createFormFixture, type FormFault } from "./form-fill";
 import { createPlanFixture } from "./plans";
 import { createProtectedFixture } from "./protected";
 import { MAX_INTENT_BODY_BYTES } from "../../src/host/plan-intents";
+import { CLIENT_ID_CHECK_CONTENT } from "../../src/conformance/scenarios";
 import {
   createServer,
   type IncomingMessage,
@@ -44,8 +45,11 @@ export interface FixtureTurn {
   sources?: Source[];
   /** Accept the message and never start a reply. */
   silent?: boolean;
-  /** The accepted message was asked this many ms ago. */
-  askedAgo?: number;
+  /**
+   * The host reports the reply to the accepted message overdue since this
+   * many ms ago, as a deadline it owns for that message.
+   */
+  overdueAgo?: number;
 }
 export type FixtureFault =
   | "version"
@@ -85,6 +89,24 @@ export type FixtureFault =
   | "stops-any-version"
   // Offers reply-stop without issuing agreements.
   | "stops-without-agreements"
+  // Does not offer client-message-ids.
+  | "no-client-message-ids"
+  // The faults below concern the client id check's message and the reads
+  // of its conversation after it was posted; other messages are kept as
+  // usual. Answers the first such read with 429.
+  | "rate-limit-once"
+  // Answers every such read with 503.
+  | "reads-fail-after-post"
+  // Answers every such read with 200 and a body without messages.
+  | "reads-without-messages-after-post"
+  // Returns the stored copy without its clientMessageId.
+  | "no-client-id-read"
+  // Streams the message's user start without its clientMessageId.
+  | "no-client-id-start"
+  // Leaves the copy out of the first such read, and stores it before the next.
+  | "store-late"
+  // Accepts the message and never stores it.
+  | "no-store"
   | FormFault;
 export async function createFixtureServer(options: {
   testMode: boolean;
@@ -128,6 +150,9 @@ export async function createFixtureServer(options: {
   const timers = new Set<ReturnType<typeof setTimeout>>();
   // Replies still streaming in, by message id: each stops its own stream.
   const writing = new Map<string, () => void>();
+  // Reads made of each conversation since the client id check's message
+  // was posted to it.
+  const readsAfterCheck = new Map<string, number>();
   let sequence = 1;
   const publish = (conversationId: string, frame: object) => {
     const body = { protocol: protocol, sequence: ++sequence, ...frame };
@@ -389,6 +414,9 @@ export async function createFixtureServer(options: {
             "plan-leave",
             "plan-keep",
             ...(options.fault === "no-stop" ? [] : ["reply-stop"]),
+            ...(options.fault === "no-client-message-ids"
+              ? []
+              : ["client-message-ids"]),
           ],
           offer,
         );
@@ -506,9 +534,33 @@ export async function createFixtureServer(options: {
         clientMessageId: String(body.clientMessageId),
         content: String(body.content),
         blocks: [],
-        createdAt: Date.now() - (turn?.askedAgo ?? 0),
+        createdAt: Date.now(),
       };
-      conversation.messages.push(message);
+      // A deadline names one message; a later message is not timed by it.
+      delete conversation.replyOverdueAt;
+      delete conversation.replyOverdueFor;
+      delete conversation.replyOverdueVersion;
+      if (turn?.overdueAgo !== undefined)
+        Object.assign(conversation, {
+          replyOverdueAt: Date.now() - turn.overdueAgo,
+          replyOverdueFor: message.id,
+          replyOverdueVersion: 1,
+        });
+      const check = message.content === CLIENT_ID_CHECK_CONTENT;
+      if (check) readsAfterCheck.set(conversation.id, 0);
+      if (!check || options.fault !== "no-store")
+        conversation.messages.push(message);
+      // The check's message is streamed as a host that streams user starts
+      // does; other messages are not, so the chat draws them as before.
+      if (check && options.fault !== "no-store")
+        publish(conversation.id, {
+          type: "message.start",
+          messageId: message.id,
+          role: "user",
+          ...(options.fault !== "no-client-id-start" && {
+            clientMessageId: message.clientMessageId,
+          }),
+        });
       if (turn?.chunks && options.fault !== "refetch") {
         const answer: Message = {
           id: `message-${++next}`,
@@ -638,14 +690,44 @@ export async function createFixtureServer(options: {
       return;
     }
     const status = asStopped(stops);
+    const afterCheck = readsAfterCheck.get(conversation.id);
+    const read = afterCheck === undefined ? 0 : afterCheck + 1;
+    if (afterCheck !== undefined) readsAfterCheck.set(conversation.id, read);
+    if (read > 0) {
+      if (options.fault === "rate-limit-once" && read === 1) {
+        send(429, { protocol: answered, code: "retryable", id: "rate-limit" });
+        return;
+      }
+      if (options.fault === "reads-fail-after-post") {
+        send(503, {});
+        return;
+      }
+      if (options.fault === "reads-without-messages-after-post") {
+        send(200, { error: "busy" });
+        return;
+      }
+    }
     send(200, {
       ...conversation,
       protocol: answered,
-      messages: conversation.messages.map((message) =>
-        message.status === "stopped"
-          ? { ...message, status: status(message.status) }
-          : message,
-      ),
+      messages: conversation.messages
+        .filter(
+          (message) =>
+            !(
+              read === 1 &&
+              options.fault === "store-late" &&
+              message.content === CLIENT_ID_CHECK_CONTENT
+            ),
+        )
+        .map((message) =>
+          message.status === "stopped"
+            ? { ...message, status: status(message.status) }
+            : read > 0 &&
+                options.fault === "no-client-id-read" &&
+                message.content === CLIENT_ID_CHECK_CONTENT
+              ? { ...message, clientMessageId: undefined }
+              : message,
+        ),
     });
   };
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

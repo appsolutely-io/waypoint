@@ -29,6 +29,25 @@ export interface AttachmentUpload {
     name: string;
 }
 
+// @public
+export interface AwaitedReply {
+    answeredBy?: string;
+    at?: number;
+    attachments?: readonly PendingAttachment[];
+    content: string;
+    id: string;
+    messageId?: string;
+    state: AwaitedState;
+    status: AwaitedStatus;
+    streamedAs?: string;
+}
+
+// @public
+export type AwaitedState = "waiting" | "overdue" | "failed" | "unavailable" | "answered" | "ended";
+
+// @public
+export type AwaitedStatus = "sending" | "sent" | "stored";
+
 // @public (undocumented)
 export function bindFlow(flow: Flow, values: Record<string, unknown>): {
     operation: string;
@@ -307,7 +326,7 @@ export interface CanonicalRequest {
 export function canTransition(from: PlanState, to: PlanState): boolean;
 
 // @public (undocumented)
-export const CAPABILITIES: readonly ["plans", "flows", "widgets", "step-up", "scheduled", "form-fill", "plan-recovery", "plan-leave", "plan-keep", "reply-stop", "notice-messages"];
+export const CAPABILITIES: readonly ["plans", "flows", "widgets", "step-up", "scheduled", "form-fill", "plan-recovery", "plan-leave", "plan-keep", "reply-stop", "notice-messages", "client-message-ids"];
 
 // @public (undocumented)
 export type Capability = (typeof CAPABILITIES)[number];
@@ -373,6 +392,7 @@ export interface ClientSnapshot {
         accept?: readonly string[];
         maxBytes?: number;
     };
+    awaitedReplies?: readonly AwaitedReply[];
     // (undocumented)
     capabilities: readonly Capability[];
     confirmationRefusal?: {
@@ -419,6 +439,7 @@ export interface ClientSnapshot {
     // (undocumented)
     replyBusy?: ReplyBusy;
     replyFailures?: readonly ReplyFailureRecord[];
+    replying?: boolean;
     // (undocumented)
     replyPresentation?: ReplyPresentation;
     // (undocumented)
@@ -430,6 +451,7 @@ export interface ClientSnapshot {
     status: string;
     streamUnavailable: boolean;
     toolSteps: readonly ToolStep[];
+    unreadReplies?: readonly string[];
     withdrawing: readonly string[];
 }
 
@@ -523,12 +545,15 @@ export type ConformanceBlock = Block;
 export interface ConformanceConfig extends ConformanceAuthOptions {
     // (undocumented)
     baseUrl: string;
+    clientIdDeadlineMs?: number;
+    clientIdPollMs?: number;
     // (undocumented)
     noStepUp?: boolean;
     // (undocumented)
     profile?: "admin-host" | "app-host";
     // (undocumented)
     request: HttpRequest;
+    stream?: ConformanceStream;
 }
 
 // @public (undocumented)
@@ -542,6 +567,12 @@ export interface ConformanceResult {
     // (undocumented)
     skipped?: string[];
 }
+
+// @public
+export type ConformanceStream = (path: string, init: {
+    headers: Record<string, string>;
+    signal: ScopeSignal;
+}) => Promise<AsyncIterable<string>>;
 
 // @public (undocumented)
 export type Conversation = {
@@ -1016,6 +1047,7 @@ export interface FrameMessageEnd {
 
 // @public (undocumented)
 export interface FrameMessageStart {
+    clientMessageId?: string;
     // (undocumented)
     messageId: string;
     // (undocumented)
@@ -1583,6 +1615,7 @@ export interface PendingSend {
     failure: Problem | null;
     // (undocumented)
     id: string;
+    streamedAs?: string;
 }
 
 // @public (undocumented)
@@ -2292,10 +2325,9 @@ export interface TransportPort {
     read(conversationId: string, context?: ReaderRequestContext): Promise<Conversation>;
     // (undocumented)
     readPage?(conversationId: string, input: ConversationPageInput): Promise<ConversationPage>;
-    // (undocumented)
     send(reply: Reply & {
         extensions?: Record<string, unknown>;
-    }, conversationId: string, context?: ReaderRequestContext): Promise<ReplyDelivery>;
+    }, conversationId: string, context?: ReaderRequestContext, signal?: ScopeSignal): Promise<ReplyDelivery>;
     // (undocumented)
     subscribe(conversationId: string, listener: (event: TransportEvent) => void, context?: ReaderRequestContext): () => void;
 }

@@ -2,13 +2,25 @@
 // a real browser. A message's content is "<height>" or "<height>:nested"
 // (a nested scrollable region); the page exposes `fixture.show(contents,
 // ids?)`, ids defaulting to m1, m2, … by position.
+//
+// send=1: a conversation with one earlier reply, whose host answers with
+// client-message-ids. `fixture.send(text)` sends; the host holds the send
+// and the read after it until `fixture.releaseSend()` and
+// `fixture.releaseRead()`, stores the sent message with its id (or, given
+// `fixture.releaseSend(problem)`, refuses it with that problem), and
+// `fixture.frame(frame)` streams a frame. `fixture.report(fields)` adds
+// conversation fields (a replyStatus, say) to every read and reads again.
+// stored=<text>&status=<replyStatus>: the host already holds a message
+// with that text, sent before this visit, and reads report that status.
 import { createRoot } from "react-dom/client";
 import {
   createWaypointClient,
   type Conversation,
   type ConversationPage,
   type ConversationPageInput,
+  type Frame,
   type Message,
+  type TransportEvent,
 } from "../../src/index";
 import { WaypointChat } from "../../src/react/index";
 import { createTestPlatform } from "../../src/testing/transport";
@@ -19,8 +31,32 @@ const params = new URLSearchParams(location.search);
 const PAGE_SIZE: number = 5;
 const pageSnapshots = new Map<string, Conversation>();
 let releasePage: (() => void) | undefined;
-let contents: string[] = Array.from({ length: 10 }, () => "100");
+const sending = params.has("send");
+let contents: string[] = sending
+  ? ["Earlier reply"]
+  : Array.from({ length: 10 }, () => "100");
+// What a send=1 host has stored of the messages it was sent.
+const sent: Message[] = params.has("stored")
+  ? [
+      {
+        id: "u-stored",
+        role: "user",
+        content: params.get("stored")!,
+        createdAt: 100,
+        blocks: [],
+        clientMessageId: "before-this-visit",
+      },
+    ]
+  : [];
+let releaseSend: ((problem?: unknown) => void) | undefined;
+let releaseRead: (() => void) | undefined;
+let holdRead = false;
+let listener: (event: TransportEvent) => void = () => {};
+let sequence = 0;
 let ids: string[] | undefined;
+let reported: Partial<Conversation> = params.has("status")
+  ? { replyStatus: params.get("status") as Conversation["replyStatus"] }
+  : {};
 // last=<status>: the last reply's status (writing, completed, stopped,
 // failed); every other reply is completed.
 const lastStatus = params.get("last");
@@ -28,25 +64,40 @@ const conversation = (): Conversation => ({
   protocol: "1.0",
   id: "transcript",
   title: "Transcript",
-  messages: contents.map((content, index) => ({
-    id: ids?.[index] ?? `m${index + 1}`,
-    role: "assistant",
-    content,
-    createdAt: index,
-    blocks: [],
-    status:
-      lastStatus && index === contents.length - 1
-        ? (lastStatus as Message["status"])
-        : "completed",
-  })),
+  messages: [
+    ...contents.map((content, index): Message => ({
+      id: ids?.[index] ?? `m${index + 1}`,
+      role: "assistant",
+      content,
+      createdAt: index,
+      blocks: [],
+      status:
+        lastStatus && index === contents.length - 1
+          ? (lastStatus as Message["status"])
+          : "completed",
+    })),
+    ...sent,
+  ],
+  ...reported,
 });
 const client = createWaypointClient({
   accountId: "transcript-account",
   conversationId: "transcript",
   platform: createTestPlatform(),
   transport: {
-    negotiate: async () => ({ protocol: "1.0", capabilities: [] }),
-    read: async () => conversation(),
+    negotiate: async () => ({
+      protocol: "1.0",
+      capabilities: sending ? ["client-message-ids"] : [],
+    }),
+    read: async () => {
+      if (holdRead) {
+        holdRead = false;
+        await new Promise<void>((resolve) => {
+          releaseRead = resolve;
+        });
+      }
+      return conversation();
+    },
     ...(params.has("paged")
       ? {
           readPage: async (
@@ -99,9 +150,33 @@ const client = createWaypointClient({
           },
         }
       : {}),
-    subscribe: () => () => {},
-    send: async () => {
-      throw new Error("Not used");
+    subscribe: (_id: string, value: (event: TransportEvent) => void) => {
+      listener = value;
+      return () => {};
+    },
+    send: async (reply: {
+      kind: string;
+      content?: string;
+      clientMessageId?: string;
+    }) => {
+      if (!sending || reply.kind !== "message") throw new Error("Not used");
+      holdRead = true;
+      const problem = await new Promise<unknown>((resolve) => {
+        releaseSend = resolve;
+      });
+      if (problem !== undefined) {
+        holdRead = false;
+        throw problem;
+      }
+      sent.push({
+        id: `u${sent.length + 1}`,
+        role: "user",
+        content: reply.content ?? "",
+        createdAt: 100 + sent.length,
+        blocks: [],
+        clientMessageId: reply.clientMessageId,
+      });
+      return { id: `reply-${sent.length}` };
     },
   } as never,
 });
@@ -147,6 +222,29 @@ Object.assign(window, {
     releasePages() {
       releasePage?.();
       releasePage = undefined;
+    },
+    async send(text: string) {
+      await client.setDraft(text);
+      void client.send();
+    },
+    releaseSend(problem?: unknown) {
+      releaseSend?.(problem);
+      releaseSend = undefined;
+    },
+    releaseRead() {
+      releaseRead?.();
+      releaseRead = undefined;
+    },
+    held: () => ({ send: !!releaseSend, read: !!releaseRead }),
+    frame(value: Record<string, unknown>) {
+      listener({
+        type: "frame",
+        frame: { protocol: "1.0", sequence: ++sequence, ...value } as Frame,
+      });
+    },
+    async report(fields: Partial<Conversation>) {
+      reported = fields;
+      await client.refresh();
     },
     async show(next: string[], nextIds?: string[]) {
       contents = next;

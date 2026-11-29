@@ -573,6 +573,25 @@ it("a reply that fails before it starts: the placeholder is drawn before the fai
   expect(row().getAttribute("data-reply-state")).toBe("failed");
 });
 
+it("an announced placeholder is described by the host-busy words, which carry the host's label", async () => {
+  const h = await chat();
+  await step(() => h.send("Question"));
+  h.set({
+    replyStatus: "expected",
+    replyExpectedId: "episode-1",
+    replyLabel: "Checking the order",
+  });
+  await refresh(h);
+  await waitFor(() =>
+    expect(document.querySelector("[data-host-busy]")).not.toBeNull(),
+  );
+  const described = document.getElementById(
+    placeholder()!.getAttribute("aria-describedby") ?? "",
+  );
+  expect(described).toBe(document.querySelector("[data-host-busy]"));
+  expect(described!.textContent).toContain("Checking the order");
+});
+
 it("the placeholder is described by the row's words, so a user who reaches it later hears its state; the reply that takes it is not", async () => {
   const h = await chat();
   await step(() => h.send("Question"));

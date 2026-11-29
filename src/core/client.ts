@@ -201,10 +201,16 @@ export interface TransportPort {
     conversationId: string,
     input: ConversationPageInput,
   ): Promise<ConversationPage>;
+  /**
+   * `signal`, passed for `client.reply`, is aborted when the conversation
+   * the reply was made in is left; the client then no longer waits on the
+   * answer, so a transport may cancel the request.
+   */
   send(
     reply: Reply & { extensions?: Record<string, unknown> },
     conversationId: string,
     context?: ReaderRequestContext,
+    signal?: ScopeSignal,
   ): Promise<ReplyDelivery>;
   subscribe(
     conversationId: string,
@@ -843,8 +849,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     forgetAwaited();
     lastStartRead = undefined;
     entryRead = undefined;
-    // Requests waiting for the gate belong to the conversation before.
+    // Requests waiting for the gate, and the one holding it, belong to the
+    // conversation before.
     for (const waiter of gateWaiters.splice(0)) waiter(true);
+    gateHeld = 0;
     conversationScope.abort();
     conversationScope = createScope("conversation", clientScope.signal);
   };
@@ -1476,7 +1484,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       update({});
       return await run();
     } finally {
-      gateHeld--;
+      // A hold ends with its conversation: a request still running from
+      // the one before does not release the next conversation's gate.
+      if (!scope.aborted) gateHeld--;
       update({});
     }
   };
@@ -3869,7 +3879,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         { ...reply, protocol: state.protocol! },
         conversationId,
         requestContext(bound),
+        scope,
       );
+      // An answer after the conversation was left is not this attempt's.
+      if (scope.aborted) return notSent;
       if (current()) delivered?.(delivery);
       if (current()) boundResponse(bound);
       if (reply.kind === "message") acceptEntry(reply.clientMessageId);

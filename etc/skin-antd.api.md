@@ -3093,10 +3093,9 @@ export interface TransportPort {
     read(conversationId: string, context?: ReaderRequestContext): Promise<Conversation>;
     // (undocumented)
     readPage?(conversationId: string, input: ConversationPageInput): Promise<ConversationPage>;
-    // (undocumented)
     send(reply: Reply & {
         extensions?: Record<string, unknown>;
-    }, conversationId: string, context?: ReaderRequestContext): Promise<ReplyDelivery>;
+    }, conversationId: string, context?: ReaderRequestContext, signal?: ScopeSignal): Promise<ReplyDelivery>;
     // (undocumented)
     subscribe(conversationId: string, listener: (event: TransportEvent) => void, context?: ReaderRequestContext): () => void;
 }

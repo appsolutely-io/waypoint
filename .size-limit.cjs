@@ -10,7 +10,7 @@ const budgets = [
     // attachments' lazy upload chunk — the upload of a message's files, and the settle it leaves on the conversation it started in
     // when that conversation moves on — and the reply steps a host runs.
     // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it.
-    limit: "28 KB",
+    limit: "30 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -31,9 +31,11 @@ const budgets = [
     // composer attachments — the row's references, the upload at send time, the pick-time policy, the shape rule a restored row is
     // validated with, the guards around the upload and the release of the staged bytes — belong to every core consumer, as does the
     // send that settles where it started: it resolves once its row is queued, refuses an over-limit message under its own id before
-    // the middleware runs, and leaves a withdrawn message's file names on its restored item.
+    // the middleware runs, and leaves a withdrawn message's file names on its restored item. Under client-message-ids every
+    // send waits for its reply: its entry, its state from each read, Keep waiting and Retry for it, and the one reply request
+    // at a time.
     // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it.
-    limit: "21.1 KB",
+    limit: "23 KB",
     gzip: true,
     brotli: false,
     ignore: [

@@ -59,6 +59,20 @@ export interface AttachmentUpload {
     name: string;
 }
 
+// @public
+export interface AwaitedReply {
+    at?: number;
+    // (undocumented)
+    attachments?: readonly PendingAttachment[];
+    // (undocumented)
+    content: string;
+    id: string;
+    messageId?: string;
+    state: "waiting" | "overdue" | "failed" | "unavailable" | "answered" | "ended";
+    status: "sending" | "sent" | "stored";
+    streamedAs?: string;
+}
+
 // @public (undocumented)
 export type Block = BlockMarkdown | BlockCard | BlockDetails | BlockList | BlockTable | BlockForm | BlockChoice | BlockButtons | BlockDiff | BlockPlan | BlockRouteLink | BlockNotice | BlockFormFill | ExtensionBlock;
 
@@ -472,6 +486,7 @@ export interface ClientSnapshot {
         accept?: readonly string[];
         maxBytes?: number;
     };
+    awaitedReplies?: readonly AwaitedReply[];
     // (undocumented)
     capabilities: readonly Capability[];
     confirmationRefusal?: {
@@ -518,6 +533,7 @@ export interface ClientSnapshot {
     // (undocumented)
     replyBusy?: ReplyBusy;
     replyFailures?: readonly ReplyFailureRecord[];
+    replying?: boolean;
     // (undocumented)
     replyPresentation?: ReplyPresentation;
     // (undocumented)
@@ -529,6 +545,7 @@ export interface ClientSnapshot {
     status: string;
     streamUnavailable: boolean;
     toolSteps: readonly ToolStep[];
+    unreadReplies?: readonly string[];
     withdrawing: readonly string[];
 }
 
@@ -2096,6 +2113,7 @@ export interface PendingSend {
     failure: Problem | null;
     // (undocumented)
     id: string;
+    streamedAs?: string;
 }
 
 // @public (undocumented)

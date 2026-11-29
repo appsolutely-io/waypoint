@@ -9,8 +9,15 @@ import type {
   Conversation,
   Frame,
   Message,
+  Reply,
 } from "../../src/protocol/generated";
 import { config, createManualClock, flush } from "../support/client";
+import {
+  assistant as reply,
+  awaitedHost,
+  user as sent,
+  type AwaitedHost,
+} from "../support/awaited";
 
 const clients: WaypointClient[] = [];
 afterEach(() => clients.splice(0).forEach((client) => client.dispose()));
@@ -36,7 +43,11 @@ type HostConversation = Conversation & {
   replyExpectedId?: string;
   replyLabel?: string | null;
 };
-function harness(fields: Partial<HostConversation> = {}, paged = false) {
+function harness(
+  fields: Partial<HostConversation> = {},
+  paged = false,
+  capabilities = ["reply-stop"],
+) {
   const manual = createManualClock(1000);
   let current: HostConversation = {
     protocol: "1.0",
@@ -65,7 +76,7 @@ function harness(fields: Partial<HostConversation> = {}, paged = false) {
       ...base.transport,
       negotiate: async () => ({
         protocol: "1.0",
-        capabilities: ["reply-stop"],
+        capabilities,
       }),
       read,
       ...(paged
@@ -365,23 +376,33 @@ it("a read after the writer start may report the same expected episode", async (
   expect(h.snapshot().replyState).toBe("writing");
 });
 
-it("a completion read for an earlier turn does not silence a newer user message", async () => {
-  const h = harness({ replyStatus: "complete" });
-  await h.client.ready;
-  expect(h.snapshot().replyState).toBe("none");
-  const release = h.hold();
-  const read = h.client.refresh();
-  await flush();
-  h.frame({ type: "message.start", messageId: "u2", role: "user" });
-  await flush();
-  release();
-  expect((await read).kind).toBe("loaded");
-  expect(h.snapshot().conversation?.messages.at(-1)?.id).toBe("u2");
-  expect(h.snapshot().replyState).toBe("writing");
-  h.set({ messages: [user, { ...user, id: "u2" }] });
-  await h.client.refresh();
-  expect(h.snapshot().replyState).toBe("none");
-});
+it.each([
+  ["", ["reply-stop"]],
+  [" (client-message-ids)", ["reply-stop", "client-message-ids"]],
+])(
+  "a completion read for an earlier turn does not silence a newer user message%s",
+  async (_name, capabilities) => {
+    const h = harness({ replyStatus: "complete" }, false, capabilities);
+    await h.client.ready;
+    expect(h.snapshot().replyState).toBe("none");
+    const release = h.hold();
+    const read = h.client.refresh();
+    await flush();
+    const reads = h.read.mock.calls.length;
+    h.frame({ type: "message.start", messageId: "u2", role: "user" });
+    await flush();
+    // Drawn at once, and asks for no read.
+    expect(h.snapshot().conversation?.messages.at(-1)?.id).toBe("u2");
+    expect(h.read.mock.calls.length).toBe(reads);
+    release();
+    expect((await read).kind).toBe("loaded");
+    expect(h.snapshot().conversation?.messages.at(-1)?.id).toBe("u2");
+    expect(h.snapshot().replyState).toBe("writing");
+    h.set({ messages: [user, { ...user, id: "u2" }] });
+    await h.client.refresh();
+    expect(h.snapshot().replyState).toBe("none");
+  },
+);
 
 it.each([false, true])(
   "an older read keeps a message started after it was issued (%s)",
@@ -974,4 +995,964 @@ it("expected with only notices shows the busy row", async () => {
   });
   expect(h.client.canStopReply()).toBe(false);
   expect(h.manual.pending()).toBe(0);
+});
+
+// Sent messages the chat waits on, with a host that answers with
+// client-message-ids and echoes the id on the stored copy.
+const awaited: AwaitedHost[] = [];
+afterEach(() => awaited.splice(0).forEach((h) => h.client.dispose()));
+function echoing(...args: Parameters<typeof awaitedHost>) {
+  const h = awaitedHost(...args);
+  awaited.push(h);
+  return h;
+}
+const newest = (h: AwaitedHost) => h.snapshot().awaitedReplies?.at(-1);
+const assistantStart = (h: AwaitedHost, messageId: string) =>
+  h.frame({ type: "message.start", messageId, role: "assistant" });
+const storedSend = async (h: AwaitedHost, content = "Question") => {
+  await h.send(content);
+  await flush(20);
+  const entry = newest(h)!;
+  expect(entry).toMatchObject({ status: "stored", state: "waiting" });
+  return entry.messageId!;
+};
+
+it("a sent entry that waits makes the row waiting, overdue REPLY_STALL_MS after the acceptance, with Keep waiting and Retry", async () => {
+  const h = echoing({ store: false });
+  await h.ready();
+  const states: (string | undefined)[] = [];
+  h.client.subscribe(() => {
+    if (h.snapshot().pending.length || h.snapshot().awaitedReplies?.length)
+      states.push(h.snapshot().replyState);
+  });
+  await h.send("Question");
+  await flush(20);
+  expect(newest(h)).toMatchObject({ status: "sent", state: "waiting" });
+  expect(states).not.toContain("none");
+  expect(h.snapshot().replyPresentation).toBe("waiting");
+  await h.manual.advance(14999);
+  expect(h.snapshot().replyState).toBe("writing");
+  await h.manual.advance(1);
+  expect(h.snapshot().replyState).toBe("overdue");
+  expect(h.client.canRetryReply()).toBe(true);
+  h.client.keepWaiting();
+  expect(h.snapshot().replyState).toBe("writing");
+  await h.manual.advance(15000);
+  expect(h.snapshot().replyState).toBe("overdue");
+});
+
+it("a reply that starts while the send is pending or sent makes the row writing; the entry stays waiting until a read shows the reply after its copy", async () => {
+  const h = echoing();
+  await h.ready();
+  h.holdSends();
+  await h.send("Question");
+  assistantStart(h, "a1");
+  expect(h.snapshot().replyState).toBe("writing");
+  expect(h.snapshot().replyPresentation).toBe("writing");
+  expect(newest(h)?.state).toBe("waiting");
+  h.releaseSend();
+  await flush(20);
+  // The copy is stored; no read yet holds the reply.
+  expect(newest(h)).toMatchObject({ status: "stored", state: "waiting" });
+  h.push(reply("a1", "Partial", "writing", 2000));
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)?.state).toBe("answered");
+
+  const g = echoing({ store: false });
+  await g.ready();
+  await g.send("Question");
+  await flush(20);
+  expect(newest(g)?.status).toBe("sent");
+  assistantStart(g, "a1");
+  expect(g.snapshot().replyState).toBe("writing");
+  expect(newest(g)?.state).toBe("waiting");
+  g.push(
+    sent("m-copy", "Question", newest(g)!.id, 1000),
+    reply("a1", "Partial", "writing", 2000),
+  );
+  await g.client.refresh();
+  await flush();
+  expect(newest(g)).toMatchObject({ status: "stored", state: "answered" });
+});
+
+it("a reply that ends before its read: the placeholder is drawn before the reply starts; the row is the base decision, with no waiting words or actions, until the read; that read answers the entry", async () => {
+  const h = echoing();
+  await h.ready();
+  await storedSend(h);
+  expect(h.snapshot().replyPresentation).toBe("waiting");
+  assistantStart(h, "a1");
+  h.frame({ type: "text.delta", messageId: "a1", text: "Done" });
+  h.holdReads();
+  h.frame({ type: "message.end", messageId: "a1" });
+  await flush();
+  expect(h.snapshot().unreadReplies).toEqual(["a1"]);
+  expect(h.snapshot().replyPresentation).not.toBe("waiting");
+  expect(h.snapshot().replyState).not.toBe("overdue");
+  h.push(reply("a1", "Done", "completed", 2000));
+  h.releaseRead();
+  await flush(20);
+  if (h.heldReadCount()) h.releaseRead();
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)?.state).toBe("answered");
+  expect(h.snapshot().unreadReplies).toEqual([]);
+});
+
+it("answered comes only from a read: an assistant message after the copy in its turn answers the entry, whatever its status; a message.start does not; a message from an older page or a new version of an earlier message does not", async () => {
+  const h = echoing({
+    messages: [
+      sent("u0", "Earlier", "earlier-0", 0),
+      reply("a0", "Earlier answer", "completed", 1),
+    ],
+  });
+  await h.ready();
+  const copy = await storedSend(h);
+  assistantStart(h, "a1");
+  expect(newest(h)?.state).toBe("waiting");
+  // A new version of an earlier reply, and an older message before the
+  // copy, are not after it in its turn.
+  h.set({
+    messages: [
+      reply("a-older", "Older", "completed", -1),
+      ...h
+        .host()
+        .messages.map((m) => (m.id === "a0" ? { ...m, versionIndex: 2 } : m)),
+    ],
+  });
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)?.state).toBe("waiting");
+  h.push(reply("a1", "Failed answer", "failed", 2000));
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)).toMatchObject({ messageId: copy, state: "answered" });
+});
+
+it("a reply after the copy in its turn that ends failed answers the entry; the placeholder is drawn before the reply starts; the row shows that failure from the conversation, with its actions, as at the base", async () => {
+  const h = echoing();
+  await h.ready();
+  await storedSend(h);
+  expect(h.snapshot().replyPresentation).toBe("waiting");
+  h.push(reply("a1", "Broken", "failed", 2000));
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)?.state).toBe("answered");
+  expect(h.snapshot().replyState).toBe("failed");
+  expect(h.client.canRetryReply()).toBe(true);
+});
+
+it("two sends, the second made before the first reply starts: the row waits for the second on its own clock; the first reply's read does not answer the second when the host stores it in the first send's turn", async () => {
+  const h = echoing();
+  await h.ready();
+  const first = await storedSend(h, "First");
+  await h.manual.advance(5000);
+  const second = await storedSend(h, "Second");
+  expect(h.snapshot().awaitedReplies?.map((e) => e.content)).toEqual([
+    "Second",
+  ]);
+  const messages = h.host().messages;
+  const at = messages.findIndex((m) => m.id === first);
+  h.set({
+    messages: [
+      ...messages.slice(0, at + 1),
+      reply("a1", "For the first", "completed", 3000),
+      ...messages.slice(at + 1),
+    ],
+  });
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)).toMatchObject({
+    messageId: second,
+    state: "waiting",
+    at: 6000 + 15000,
+  });
+  expect(h.snapshot().replyState).toBe("writing");
+});
+
+it("the same, when the first reply fails with a replyFailure anchored to it: the placeholder is drawn before the first reply starts; the row waits for the second; the failure stays on the first reply", async () => {
+  const h = echoing();
+  await h.ready();
+  const first = await storedSend(h, "First");
+  await storedSend(h, "Second");
+  const messages = h.host().messages;
+  const at = messages.findIndex((m) => m.id === first);
+  h.set({
+    messages: [
+      ...messages.slice(0, at + 1),
+      reply("a1", "Broken", "failed", 3000),
+      ...messages.slice(at + 1),
+    ],
+    replyFailure: { id: "failure-1", forMessageId: "a1" },
+  });
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)?.state).toBe("waiting");
+  expect(h.snapshot().replyState).toBe("writing");
+  expect(h.snapshot().replyPresentation).toBe("waiting");
+  const record = h
+    .snapshot()
+    .replyFailures?.find((f) => f.failure.id === "failure-1");
+  expect(record).toMatchObject({ messageId: "a1", active: false });
+});
+
+it("an earlier reply's failure is not shown while the newest entry waits", async () => {
+  for (const failure of [
+    { replyFailure: { id: "failure-0", forMessageId: "a0" } },
+    { replyStatus: "failed" as const },
+  ]) {
+    const h = echoing({
+      messages: [
+        sent("u0", "Earlier", "earlier-0", 0),
+        reply("a0", "Broken", "failed", 1),
+      ],
+    });
+    h.set(failure);
+    await h.ready();
+    expect(h.snapshot().replyState).toBe("failed");
+    // The host reports the bare status only while the failed turn is last.
+    if ("replyStatus" in failure) h.set({ replyStatus: undefined });
+    const states: (string | undefined)[] = [];
+    h.client.subscribe(() => {
+      if (h.snapshot().pending.length || h.snapshot().awaitedReplies?.length)
+        states.push(h.snapshot().replyState);
+    });
+    await storedSend(h);
+    expect(states).not.toContain("failed");
+    expect(h.snapshot().replyState).toBe("writing");
+  }
+});
+
+it("a replyFailure anchored to the copy, or a failed replyStatus in a read whose tail is the copy, fails that entry only, with the placeholder drawn before the failure arrives; another device's user start after it is drawn, leaves lastStartRead unchanged and the entry failed, and the next read that holds that message after the copy makes the entry ended", async () => {
+  for (const kind of ["anchored", "bare"]) {
+    const h = echoing();
+    await h.ready();
+    const copy = await storedSend(h);
+    expect(h.snapshot().replyPresentation).toBe("waiting");
+    h.set(
+      kind === "anchored"
+        ? {
+            replyStatus: "failed" as const,
+            replyFailure: { id: "failure-1", forMessageId: copy },
+          }
+        : { replyStatus: "failed" },
+    );
+    await h.client.refresh();
+    await flush();
+    expect(newest(h)?.state).toBe("failed");
+    expect(h.snapshot().replyState).toBe("failed");
+    h.frame({
+      type: "message.start",
+      messageId: "m-other",
+      role: "user",
+      clientMessageId: "other-device",
+    });
+    expect(h.snapshot().conversation?.messages.at(-1)?.id).toBe("m-other");
+    expect(newest(h)?.state).toBe("failed");
+    h.push(sent("m-other", "From another device", "other-device", 2000));
+    await h.client.refresh();
+    await flush();
+    expect(newest(h)?.state).toBe("ended");
+  }
+});
+
+it("a read issued before a message.start that lands after it, still reporting a failure for the copy's turn, does not fail the entry; a read issued after the start that reports it does", async () => {
+  const h = echoing();
+  await h.ready();
+  const copy = await storedSend(h);
+  h.set({
+    replyStatus: "failed" as const,
+    replyFailure: { id: "failure-1", forMessageId: copy },
+  });
+  h.holdReads();
+  const read = h.client.refresh();
+  await flush();
+  assistantStart(h, "a1");
+  h.releaseRead();
+  await read;
+  await flush();
+  expect(newest(h)?.state).toBe("waiting");
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)?.state).toBe("failed");
+});
+
+it("a failure the latest read no longer reports ends: the entry is waiting again on its own clock, overdue at once when past its deadline; the same for a replyFailure and a bare replyStatus failure", async () => {
+  for (const kind of ["anchored", "bare"]) {
+    const h = echoing();
+    await h.ready();
+    const copy = await storedSend(h);
+    h.set(
+      kind === "anchored"
+        ? {
+            replyStatus: "failed" as const,
+            replyFailure: { id: "failure-1", forMessageId: copy },
+          }
+        : { replyStatus: "failed" },
+    );
+    await h.client.refresh();
+    await flush();
+    expect(newest(h)?.state).toBe("failed");
+    await h.manual.advance(5000);
+    h.set({ replyFailure: undefined, replyStatus: undefined });
+    await h.client.refresh();
+    await flush();
+    expect(newest(h)).toMatchObject({ state: "waiting", at: 16000 });
+    h.set({
+      replyStatus: "failed" as const,
+      replyFailure: { id: "failure-2", forMessageId: copy },
+    });
+    await h.client.refresh();
+    await flush();
+    await h.manual.advance(20000);
+    h.set({ replyFailure: undefined, replyStatus: undefined });
+    await h.client.refresh();
+    await flush();
+    expect(newest(h)?.state).toBe("overdue");
+    expect(h.snapshot().replyState).toBe("overdue");
+  }
+});
+
+it("the placeholder is drawn before the reply starts; a turn read as complete and then reported failed is failed with its Retry; a later read without the failure makes it ended again", async () => {
+  const h = echoing();
+  await h.ready();
+  await storedSend(h);
+  expect(h.snapshot().replyPresentation).toBe("waiting");
+  h.set({ replyStatus: "complete" });
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)?.state).toBe("ended");
+  h.set({ replyStatus: "failed" });
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)?.state).toBe("failed");
+  expect(h.snapshot().replyState).toBe("failed");
+  expect(h.client.canRetryReply()).toBe(true);
+  h.set({ replyStatus: "complete" });
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)?.state).toBe("ended");
+});
+
+it("an unowned replyOverdueAt 60 s ahead keeps the newest entry waiting 60 s, not 15 s", async () => {
+  const h = echoing();
+  h.set({ replyOverdueAt: 61000, replyOverdueFor: null });
+  await h.ready();
+  await storedSend(h);
+  expect(newest(h)?.at).toBe(61000);
+  await h.manual.advance(15000);
+  expect(h.snapshot().replyState).toBe("writing");
+  await h.manual.advance(45000);
+  expect(h.snapshot().replyState).toBe("overdue");
+});
+
+it("a replyOverdueAt owned by the copy, with replyOverdueVersion equal to its version, replaces the 15 s stall; a nonmatching owner contributes nothing", async () => {
+  const h = echoing();
+  await h.ready();
+  const copy = await storedSend(h);
+  h.set({
+    replyOverdueAt: 6000,
+    replyOverdueFor: copy,
+    replyOverdueVersion: 1,
+  });
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)?.at).toBe(6000);
+  h.set({ replyOverdueAt: 90000, replyOverdueFor: "someone-else" });
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)?.at).toBe(16000);
+  h.set({
+    replyOverdueAt: 90000,
+    replyOverdueFor: copy,
+    replyOverdueVersion: 2,
+  });
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)?.at).toBe(16000);
+});
+
+it("a replyFailure anchored only by a resend target at the copy fails the entry", async () => {
+  const h = echoing();
+  await h.ready();
+  const copy = await storedSend(h);
+  h.set({
+    replyStatus: "failed" as const,
+    replyFailure: {
+      id: "failure-1",
+      recovery: { kind: "resend", messageId: copy },
+    },
+  });
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)?.state).toBe("failed");
+});
+
+it("a replyFailure with no forMessageId and no recovery, first supplied in the read whose tail is the copy, fails the entry", async () => {
+  const h = echoing();
+  await h.ready();
+  await storedSend(h);
+  h.set({ replyStatus: "failed" as const, replyFailure: { id: "failure-1" } });
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)?.state).toBe("failed");
+});
+
+it("the newest entry, waiting and sent, keeps an earlier turn's failure inactive", async () => {
+  const h = echoing({
+    store: false,
+    messages: [
+      sent("u0", "Earlier", "earlier-0", 0),
+      reply("a0", "Broken", "failed", 1),
+    ],
+  });
+  h.set({ replyFailure: { id: "failure-0", forMessageId: "a0" } });
+  await h.ready();
+  const record = () =>
+    h.snapshot().replyFailures?.find((f) => f.failure.id === "failure-0");
+  expect(record()?.active).toBe(true);
+  await h.send("Question");
+  await flush(20);
+  expect(newest(h)).toMatchObject({ status: "sent", state: "waiting" });
+  expect(record()?.active).toBe(false);
+});
+
+it("Retry for an overdue entry keeps waiting and refreshes; nothing regenerates or resends an earlier reply", async () => {
+  const h = echoing({
+    messages: [
+      sent("u0", "Earlier", "earlier-0", 0),
+      reply("a0", "Earlier answer", "completed", 1),
+    ],
+  });
+  await h.ready();
+  await storedSend(h);
+  await h.manual.advance(15000);
+  expect(h.snapshot().replyState).toBe("overdue");
+  const reads = h.log.reads;
+  await h.client.retryReply();
+  await flush(20);
+  expect(h.snapshot().replyState).toBe("writing");
+  expect(h.log.reads).toBeGreaterThan(reads);
+  expect(h.log.regenerates).toEqual([]);
+  expect(h.log.recovers).toEqual([]);
+});
+
+it("the placeholder is drawn before the failure arrives; Retry for an entry failed with a resend recovery resends the copy only", async () => {
+  const h = echoing();
+  await h.ready();
+  const copy = await storedSend(h);
+  expect(h.snapshot().replyPresentation).toBe("waiting");
+  h.set({
+    replyStatus: "failed" as const,
+    replyFailure: {
+      id: "failure-1",
+      forMessageId: copy,
+      recovery: { kind: "resend", messageId: copy },
+    },
+  });
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)?.state).toBe("failed");
+  expect(h.client.canRetryReply()).toBe(true);
+  await h.client.retryReply();
+  await flush(20);
+  expect(h.log.recovers).toEqual([
+    expect.objectContaining({ kind: "resend", messageId: copy }),
+  ]);
+  expect(h.log.regenerates).toEqual([]);
+});
+
+it("the placeholder is drawn before the failure arrives; an entry failed with no recovery or by a bare replyStatus failure offers Retry, which reads the conversation again and sets no state; a read that still reports the failure keeps the row failed", async () => {
+  for (const kind of ["anchored", "bare"]) {
+    const h = echoing();
+    await h.ready();
+    const copy = await storedSend(h);
+    expect(h.snapshot().replyPresentation).toBe("waiting");
+    h.set(
+      kind === "anchored"
+        ? {
+            replyStatus: "failed" as const,
+            replyFailure: { id: "failure-1", forMessageId: copy },
+          }
+        : { replyStatus: "failed" },
+    );
+    await h.client.refresh();
+    await flush();
+    expect(h.client.canRetryReply()).toBe(true);
+    const reads = h.log.reads;
+    await h.client.retryReply();
+    await flush(20);
+    expect(h.log.reads).toBe(reads + 1);
+    expect(h.log.recovers).toEqual([]);
+    expect(h.log.regenerates).toEqual([]);
+    expect(h.snapshot().replyState).toBe("failed");
+  }
+});
+
+it("the placeholder is drawn before the failure arrives; an entry failed with recovery kind none offers no Retry", async () => {
+  const h = echoing();
+  await h.ready();
+  const copy = await storedSend(h);
+  expect(h.snapshot().replyPresentation).toBe("waiting");
+  h.set({
+    replyStatus: "failed" as const,
+    replyFailure: {
+      id: "failure-1",
+      forMessageId: copy,
+      recovery: { kind: "none" },
+    },
+  });
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)?.state).toBe("failed");
+  expect(h.client.canRetryReply()).toBe(false);
+});
+
+it("the placeholder is drawn before the failure arrives; a failure whose regenerate recovery targets an assistant after the copy leaves the entry answered; the row is the base decision with its regenerate Retry", async () => {
+  const h = echoing();
+  await h.ready();
+  await storedSend(h);
+  expect(h.snapshot().replyPresentation).toBe("waiting");
+  h.push(reply("a1", "Broken", "failed", 2000));
+  h.set({
+    replyFailure: {
+      id: "failure-1",
+      forMessageId: "a1",
+      recovery: { kind: "regenerate", messageId: "a1" },
+    },
+  });
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)?.state).toBe("answered");
+  expect(h.snapshot().replyState).toBe("failed");
+  await h.client.retryReply();
+  await flush(20);
+  expect(h.log.recovers).toEqual([
+    expect.objectContaining({ kind: "regenerate", messageId: "a1" }),
+  ]);
+});
+
+it("a host that recovers by itself after a failure: the placeholder is drawn before the failure arrives; the entry is answered at the read that shows the reply after the copy, not at message.start; the row drops Reply failed", async () => {
+  const h = echoing();
+  await h.ready();
+  const copy = await storedSend(h);
+  expect(h.snapshot().replyPresentation).toBe("waiting");
+  h.set({
+    replyStatus: "failed" as const,
+    replyFailure: { id: "failure-1", forMessageId: copy },
+  });
+  await h.client.refresh();
+  await flush();
+  expect(h.snapshot().replyState).toBe("failed");
+  assistantStart(h, "a1");
+  expect(newest(h)?.state).not.toBe("answered");
+  expect(h.snapshot().replyState).toBe("writing");
+  h.set({ replyFailure: undefined, replyStatus: undefined });
+  h.push(reply("a1", "Recovered", "completed", 2000));
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)?.state).toBe("answered");
+  expect(h.snapshot().replyState).toBe("none");
+});
+
+const resendable = async (h: AwaitedHost) => {
+  const copy = await storedSend(h);
+  h.set({
+    replyStatus: "failed" as const,
+    replyFailure: {
+      id: "failure-1",
+      forMessageId: copy,
+      recovery: { kind: "resend", messageId: copy },
+    },
+  });
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)?.state).toBe("failed");
+  return copy;
+};
+const heldRecover = (h: AwaitedHost) => {
+  let settle!: (value: unknown) => void;
+  let fail!: (error: unknown) => void;
+  h.setRecover(
+    () =>
+      new Promise((resolve, reject) => {
+        settle = resolve;
+        fail = reject;
+      }),
+  );
+  return {
+    accept: () => settle({ accepted: true }),
+    refuse: () =>
+      settle({
+        accepted: false,
+        problem: { code: "refused", id: "recover-refused" },
+      }),
+    fail: (error: unknown) => fail(error),
+  };
+};
+
+it("a Resend: no deadline while it is in flight; the clock starts when the port resolves, even while the follow-up read is held; with replyOverdueFor naming the copy, the host's 60 s deadline instead", async () => {
+  for (const owned of [false, true]) {
+    const h = echoing();
+    await h.ready();
+    const copy = await resendable(h);
+    const port = heldRecover(h);
+    const retried = h.client.retryReply();
+    await flush(20);
+    expect(h.log.recovers).toHaveLength(1);
+    expect(newest(h)?.at).toBeUndefined();
+    await h.manual.advance(2000);
+    h.set({
+      replyFailure: undefined,
+      replyStatus: undefined,
+      ...(owned && {
+        replyOverdueAt: 3000 + 60000,
+        replyOverdueFor: copy,
+        replyOverdueVersion: 1,
+      }),
+    });
+    h.holdReads();
+    port.accept();
+    await flush(20);
+    await h.manual.advance(5000);
+    h.releaseRead();
+    await retried;
+    await flush(20);
+    expect(newest(h)).toMatchObject({
+      state: "waiting",
+      at: owned ? 63000 : 3000 + 15000,
+    });
+  }
+});
+
+it("a Resend refused, a Resend that throws, and a Resend not sent set no state: the reason is reported; the entry is failed while the latest read reports the failure and waiting once a read does not", async () => {
+  for (const outcome of ["refused", "thrown"]) {
+    const h = echoing();
+    await h.ready();
+    await resendable(h);
+    const port = heldRecover(h);
+    const retried = h.client.retryReply();
+    await flush(20);
+    if (outcome === "refused") port.refuse();
+    else port.fail({ code: "retryable", id: "recover-failed" });
+    await retried;
+    await flush(20);
+    expect(h.snapshot().problem?.code).toBe(
+      outcome === "refused" ? "refused" : "retryable",
+    );
+    expect(newest(h)?.state).toBe("failed");
+    h.set({ replyFailure: undefined, replyStatus: undefined });
+    await h.client.refresh();
+    await flush();
+    expect(newest(h)?.state).toMatch(/waiting|overdue/);
+  }
+});
+
+it("a Resend whose reply starts before its port throws: the placeholder is drawn while the Resend is in flight and the reply takes its element as the pending item; the read that holds it answers the entry; the error is only reported", async () => {
+  const h = echoing();
+  await h.ready();
+  await resendable(h);
+  const port = heldRecover(h);
+  const retried = h.client.retryReply();
+  await flush(20);
+  assistantStart(h, "a1");
+  expect(h.snapshot().unreadReplies).toEqual(["a1"]);
+  port.fail({ code: "retryable", id: "recover-failed" });
+  await retried;
+  await flush(20);
+  expect(h.snapshot().problem?.code).toBe("retryable");
+  h.set({ replyFailure: undefined, replyStatus: undefined });
+  h.push(reply("a1", "Resent answer", "completed", 2000));
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)?.state).toBe("answered");
+});
+
+it("a refused Resend, a thrown one and an accepted one each release the gate: a send right after each is sent", async () => {
+  for (const outcome of ["refused", "thrown", "accepted"]) {
+    const h = echoing();
+    await h.ready();
+    // Found by its client id, as at the base, which has no entries.
+    await h.send("Question");
+    await flush(20);
+    const copy = h
+      .snapshot()
+      .conversation!.messages.find(
+        (m) => m.clientMessageId === h.log.sends[0]!.clientReplyId,
+      )!.id;
+    h.set({
+      replyStatus: "failed",
+      replyFailure: {
+        id: "failure-1",
+        forMessageId: copy,
+        recovery: { kind: "resend", messageId: copy },
+      },
+    });
+    await h.client.refresh();
+    await flush();
+    const port = heldRecover(h);
+    const retried = h.client.retryReply();
+    await flush(20);
+    if (outcome === "refused") port.refuse();
+    else if (outcome === "thrown")
+      port.fail({ code: "retryable", id: "recover-failed" });
+    else port.accept();
+    await retried;
+    await flush(20);
+    expect(await h.send("Next")).toBe(true);
+  }
+});
+
+it("Keep waiting pressed while a written reply is overdue and an entry waits holds the written reply only; the entry's deadline does not move", async () => {
+  const h = echoing();
+  await h.ready();
+  await storedSend(h);
+  const at = newest(h)!.at;
+  assistantStart(h, "a1");
+  await h.manual.advance(15000);
+  expect(h.snapshot().replyPresentation).toBe("writing");
+  expect(h.snapshot().replyState).toBe("overdue");
+  h.client.keepWaiting();
+  expect(h.snapshot().replyState).toBe("writing");
+  expect(newest(h)?.at).toBe(at);
+});
+
+it("Keep waiting pressed before the read still holds after the read stores the send: the entry stays waiting, not overdue, until the held deadline", async () => {
+  const h = echoing({ store: false });
+  await h.ready();
+  await h.send("Question");
+  await flush(20);
+  const id = newest(h)!.id;
+  await h.manual.advance(15000);
+  expect(h.snapshot().replyState).toBe("overdue");
+  h.client.keepWaiting();
+  expect(newest(h)).toMatchObject({ state: "waiting", at: 31000 });
+  h.push(sent("m-copy", "Question", id, 1000));
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)).toMatchObject({
+    status: "stored",
+    state: "waiting",
+    at: 31000,
+  });
+  await h.manual.advance(14999);
+  expect(h.snapshot().replyState).toBe("writing");
+  await h.manual.advance(1);
+  expect(h.snapshot().replyState).toBe("overdue");
+});
+
+it("an expected episode that ends with no message leaves nothing in the feed; the next send waits on its own clock", async () => {
+  const h = echoing();
+  h.set({ replyStatus: "expected", replyExpectedId: "episode-1" });
+  await h.ready();
+  expect(h.snapshot().replyState).toBe("expected");
+  h.set({ replyStatus: undefined, replyExpectedId: undefined });
+  await h.client.refresh();
+  await flush();
+  expect(h.snapshot().replyState).toBe("none");
+  await h.manual.advance(3000);
+  await storedSend(h);
+  expect(newest(h)?.at).toBe(4000 + 15000);
+});
+
+it("a send whose transport throws after the host stored it, whose reply starts before Retry, with an echoing host and no user message.start for the copy: throw, then the assistant start (the pending item), then Retry pressed before any read holds the copy, then the host deduplicates and accepts, then the read: the reply is drawn at its stored position; one user message, no Sent message beside the echoed copy, and the entry is answered at that read; in another run the read that holds the copy by id lands before Retry: it removes the failed row with its Retry, as at the base, no entry is re-added, and nothing waits for that send", async () => {
+  // The host stored the copy but the read right after the throw does not
+  // show it yet; a resend under the same id is deduplicated.
+  const storedThenThrown = async () => {
+    const h = echoing();
+    await h.ready();
+    let thrown: Extract<Reply, { kind: "message" }> | undefined;
+    h.script((sentReply) => {
+      if (sentReply.kind === "message") thrown = sentReply;
+      return { code: "retryable", id: "send-failed" };
+    });
+    await h.send("Question");
+    await flush(20);
+    const id = h.snapshot().pending[0]!.id;
+    expect(h.snapshot().pending[0]!.failure?.code).toBe("retryable");
+    h.storeUser(thrown!);
+    assistantStart(h, "a1");
+    expect(h.snapshot().unreadReplies).toEqual(["a1"]);
+    return { h, id };
+  };
+  const users = (h: AwaitedHost) =>
+    h.snapshot().conversation!.messages.filter((m) => m.role === "user");
+  const one = await storedThenThrown();
+  one.h.push(reply("a1", "Answer", "completed", 2000));
+  await one.h.client.retry(one.id);
+  await flush(20);
+  expect(users(one.h)).toHaveLength(1);
+  expect(one.h.snapshot().conversation!.messages.map((m) => m.id)).toEqual([
+    users(one.h)[0]!.id,
+    "a1",
+  ]);
+  expect(newest(one.h)).toMatchObject({ status: "stored", state: "answered" });
+
+  const two = await storedThenThrown();
+  await two.h.client.refresh();
+  await flush();
+  expect(two.h.snapshot().pending).toEqual([]);
+  expect(two.h.snapshot().awaitedReplies).toEqual([]);
+});
+
+it("a send whose transport throws after the host stored it, then a second send before the first reply starts, with an echoing host storing the reply after the first copy and no user message.start for either copy: the reply is the pending item at message.start; a Retry of the first pressed while the second is in flight resolves without sending; the read that follows the second send holds the first copy by id and removes the first failed row, as at the base, so no entry is re-added for the first and nothing waits for it; that read draws the reply under the first copy; the second send keeps waiting", async () => {
+  const h = echoing();
+  await h.ready();
+  let thrown: Extract<Reply, { kind: "message" }> | undefined;
+  h.script((sentReply) => {
+    if (sentReply.kind === "message") thrown = sentReply;
+    return { code: "retryable", id: "send-failed" };
+  });
+  await h.send("First");
+  await flush(20);
+  const first = h.snapshot().pending[0]!.id;
+  h.storeUser(thrown!);
+  h.holdSends();
+  await h.send("Second");
+  assistantStart(h, "a1");
+  expect(h.snapshot().unreadReplies).toEqual(["a1"]);
+  const sends = h.log.sends.length;
+  await h.client.retry(first);
+  await flush();
+  expect(h.log.sends).toHaveLength(sends);
+  h.push(reply("a1", "For the first", "completed", 2000));
+  h.releaseSend();
+  await flush(20);
+  expect(h.snapshot().pending).toEqual([]);
+  const messages = h.snapshot().conversation!.messages;
+  expect(messages.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
+  expect(messages[0]!.clientMessageId).toBe(first);
+  expect(h.snapshot().awaitedReplies?.map((e) => [e.content, e.state])).toEqual(
+    [["Second", "waiting"]],
+  );
+});
+
+it("a card answer while a send waits: its reply is the pending item at message.start and is drawn where the read places it; the send is answered when the host stored the reply after the send's copy in its turn; when the host stores the card answer as a user message after the copy, the send is ended at that read: no placeholder, no waiting row, and Retry is the base decision; it keeps waiting only while no read holds a reply or a user message after its copy", async () => {
+  for (const stores of ["reply", "answer"]) {
+    const h = echoing({
+      messages: [
+        sent("u0", "Earlier", "earlier-0", 0),
+        reply("a0", "Pick one", "completed", 1),
+      ],
+    });
+    await h.ready();
+    await storedSend(h);
+    const sends = h.log.sends.length;
+    await h.client.reply({
+      kind: "action",
+      clientReplyId: "card-1",
+      blockId: "choice",
+      actionId: "accept",
+    });
+    await flush(20);
+    expect(h.log.sends.length).toBe(sends + 1);
+    expect(newest(h)?.state).toBe("waiting");
+    assistantStart(h, "a-card");
+    expect(h.snapshot().unreadReplies).toEqual(["a-card"]);
+    h.push(
+      stores === "reply"
+        ? reply("a-card", "Accepted", "completed", 2000)
+        : sent("u-card", "Accept", undefined, 2000),
+      ...(stores === "answer"
+        ? [reply("a-card", "Accepted", "completed", 2001)]
+        : []),
+    );
+    await h.client.refresh();
+    await flush();
+    expect(newest(h)?.state).toBe(stores === "reply" ? "answered" : "ended");
+    expect(h.snapshot().replyPresentation).not.toBe("waiting");
+  }
+});
+
+it("a read answer whose stream ends before its port resolves, and a card answer refused for agreement, leave nothing behind: the next send waits and is answered by its own read", async () => {
+  const h = echoing();
+  await h.ready();
+  h.holdSends();
+  const answer = h.client.reply({
+    kind: "tool-result",
+    clientReplyId: "read-1",
+    callId: "call-1",
+    result: { ok: true },
+  } as never);
+  assistantStart(h, "a-read");
+  h.frame({ type: "message.end", messageId: "a-read" });
+  h.push(reply("a-read", "Read done", "completed", 2000));
+  await flush(20);
+  h.releaseSend();
+  await answer;
+  await flush(20);
+  h.script(() => ({ code: "agreement-expired", id: "card-2" }));
+  await h.client.reply({
+    kind: "action",
+    clientReplyId: "card-2",
+    blockId: "choice",
+    actionId: "accept",
+  });
+  await flush(20);
+  expect(h.snapshot().awaitedReplies ?? []).toEqual([]);
+  expect(h.snapshot().unreadReplies ?? []).toEqual([]);
+  const copy = await storedSend(h);
+  h.push(reply("a-next", "Answer", "completed", 3000));
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)).toMatchObject({ messageId: copy, state: "answered" });
+});
+
+it("editing a waiting send's own message: the edit's reply is the pending item, and the read that shows it after the copy answers the send", async () => {
+  const h = echoing();
+  await h.ready();
+  const copy = await storedSend(h);
+  await h.client.editMessage(copy, "Question, edited");
+  await flush(20);
+  expect(h.log.edits).toHaveLength(1);
+  assistantStart(h, "a-edit");
+  expect(h.snapshot().unreadReplies).toEqual(["a-edit"]);
+  h.push(reply("a-edit", "Answer", "completed", 2000));
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)).toMatchObject({ messageId: copy, state: "answered" });
+});
+
+it("a Resend that throws without reaching the host, then a second send: the second send's reply is the pending item; its read answers the second send; once the second exists the first has no entry (it was stored, so the newer send removed it), and its failure stays on its own message and anchor in replyFailures", async () => {
+  const h = echoing();
+  await h.ready();
+  const first = await resendable(h);
+  h.setRecover(() => {
+    throw { code: "retryable", id: "recover-failed" };
+  });
+  await h.client.retryReply();
+  await flush(20);
+  const second = await storedSend(h, "Second");
+  expect(h.snapshot().awaitedReplies?.map((e) => e.messageId)).toEqual([
+    second,
+  ]);
+  assistantStart(h, "a2");
+  expect(h.snapshot().unreadReplies).toEqual(["a2"]);
+  h.push(reply("a2", "Answer", "completed", 3000));
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)).toMatchObject({ messageId: second, state: "answered" });
+  expect(
+    h.snapshot().replyFailures?.find((f) => f.failure.id === "failure-1")
+      ?.messageId,
+  ).toBe(first);
+});
+
+it("a stream that ends before its read: no waiting placeholder below the ended reply and no waiting words in the row until the read", async () => {
+  const h = echoing();
+  await h.ready();
+  await storedSend(h);
+  h.holdReads();
+  assistantStart(h, "a1");
+  h.frame({ type: "message.end", messageId: "a1" });
+  await flush();
+  expect(h.snapshot().unreadReplies).toEqual(["a1"]);
+  expect(h.snapshot().replyPresentation).not.toBe("waiting");
+  h.push(reply("a1", "Done", "completed", 2000));
+  while (h.heldReadCount()) h.releaseRead();
+  await flush(20);
+  await h.client.refresh();
+  await flush();
+  expect(newest(h)?.state).toBe("answered");
+  expect(h.snapshot().unreadReplies).toEqual([]);
 });

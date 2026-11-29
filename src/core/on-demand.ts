@@ -21,6 +21,8 @@ import type { Scope, ScopeSignal } from "./scope";
 import {
   conversationTail,
   related,
+  type RecoverHooks,
+  type RecoverOutcome,
   type RecoveryRequest,
   type RetainedReplyFailure,
 } from "./reply-recovery";
@@ -156,9 +158,11 @@ export function createOnDemand(context: OnDemandContext) {
       scope: ScopeSignal,
       request: RecoveryRequest,
       version: string | number,
-    ): Promise<void> {
+      hooks?: RecoverHooks,
+    ): Promise<RecoverOutcome> {
       await context.ready;
-      if (!context.live() || context.formMode() || scope.aborted) return;
+      if (!context.live() || context.formMode() || scope.aborted)
+        return "not-sent";
       const state = context.state();
       const key = JSON.stringify([
         state.conversationId,
@@ -185,17 +189,19 @@ export function createOnDemand(context: OnDemandContext) {
         conversationId: input.conversationId,
         replyId: clientReplyId,
       });
+      hooks?.onDispatch?.();
       try {
         const result =
           request.episode !== undefined && config.replies
             ? await config.replies.recover(input)
             : await config.versions!.regenerate(input);
-        if (scope.aborted) return;
+        if (scope.aborted) return "not-sent";
         if (result && result.accepted === false) {
           replyReplay.delete(key);
           report(asProblem(result.problem, clientReplyId));
-          return;
+          return "refused";
         }
+        hooks?.onAccepted?.();
         asked?.();
         await context.refresh();
         if (
@@ -204,8 +210,11 @@ export function createOnDemand(context: OnDemandContext) {
             context.state().conversation?.replyFailure?.id !== request.episode)
         )
           replyReplay.delete(key);
+        return "accepted";
       } catch (error) {
-        if (!scope.aborted) report(asProblem(error, clientReplyId));
+        if (scope.aborted) return "not-sent";
+        report(asProblem(error, clientReplyId));
+        return "error";
       }
     },
     // Rates a finished reply, once per identical rating in flight.

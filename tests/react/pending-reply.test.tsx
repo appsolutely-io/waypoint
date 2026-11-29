@@ -573,6 +573,19 @@ it("a reply that fails before it starts: the placeholder is drawn before the fai
   expect(row().getAttribute("data-reply-state")).toBe("failed");
 });
 
+it("the placeholder is described by the row's words, so a user who reaches it later hears its state; the reply that takes it is not", async () => {
+  const h = await chat();
+  await step(() => h.send("Question"));
+  const waiting = placeholder()!;
+  const described = () =>
+    document.getElementById(waiting.getAttribute("aria-describedby") ?? "");
+  expect(described()?.textContent).toBe(english["reply.waiting"]);
+  expect(described()?.closest('[data-part="replyRow"]')).not.toBeNull();
+  await start(h, "a1");
+  expect(waiting.dataset.messageId).toBe("a1");
+  expect(waiting.hasAttribute("aria-describedby")).toBe(false);
+});
+
 it("while the placeholder shows, the row says Waiting once, to assistive technology only", async () => {
   const h = await chat();
   await step(() => h.send("Question"));

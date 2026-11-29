@@ -118,6 +118,10 @@ export function ReplyControls({
     void action();
     focusFor(focus, focus?.composer(), { origin, owner: focus?.owner() ?? "" });
   };
+  // Under client-message-ids one reply request goes at a time: Retry stays
+  // in the Tab order, marked disabled, while a send or request is in flight.
+  const gated =
+    snapshot.replying !== undefined && (snapshot.sending || snapshot.replying);
   const press = (action: ReplyRowAction) =>
     action.id === "stop"
       ? () => void client.stopReply()
@@ -126,22 +130,23 @@ export function ReplyControls({
             if (!expectedReplyStop?.disabled && !expectedReplyStop?.busy)
               void expectedReplyStop?.onPress();
           }
-        : then(() =>
-            action.id === "retry" ? client.retryReply() : client.keepWaiting(),
-          );
-  // Under client-message-ids one reply request goes at a time: Retry waits
-  // for the send or request in flight.
-  const gated =
-    snapshot.replying !== undefined && (snapshot.sending || snapshot.replying);
+        : action.id === "retry" && gated
+          ? () => {}
+          : then(() =>
+              action.id === "retry"
+                ? client.retryReply()
+                : client.keepWaiting(),
+            );
   const button = (action: ReplyRowAction) => (
     <B
       key={action.id}
       onPress={press(action)}
-      disabled={action.id === "retry" && gated ? true : undefined}
       aria-disabled={
         action.id === "hostStop"
           ? !!expectedReplyStop?.disabled || !!expectedReplyStop?.busy
-          : undefined
+          : action.id === "retry" && gated
+            ? true
+            : undefined
       }
       aria-busy={
         action.id === "hostStop" && expectedReplyStop?.busy ? true : undefined

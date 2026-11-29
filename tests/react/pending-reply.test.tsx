@@ -1659,7 +1659,7 @@ it("a Resend whose reply starts before its port throws: the placeholder is drawn
   );
   await pressControl(english["chat.resend"]);
   // In flight, the latest read still reports the failure: the row stays
-  // failed and its Resend is disabled until the outcome.
+  // failed and its Resend is marked disabled until the outcome.
   expect(rowsOf()).toEqual([`user:${copy}`]);
   expect(row().getAttribute("data-reply-state")).toBe("failed");
   const resend = () =>
@@ -1668,7 +1668,8 @@ it("a Resend whose reply starts before its port throws: the placeholder is drawn
         '[data-part="replyRow"] [data-reply-controls] button',
       ),
     ].find((element) => element.textContent === english["chat.resend"]);
-  expect(resend()?.disabled).toBe(true);
+  expect(resend()?.disabled).toBe(false);
+  expect(resend()?.getAttribute("aria-disabled")).toBe("true");
   // The reply that starts is drawn as the pending item at the end.
   await start(h, "a1");
   expect(rowsOf()).toEqual([`user:${copy}`, "assistant:a1"]);

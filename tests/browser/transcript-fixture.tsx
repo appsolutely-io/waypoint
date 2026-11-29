@@ -6,7 +6,8 @@
 // send=1: a conversation with one earlier reply, whose host answers with
 // client-message-ids. `fixture.send(text)` sends; the host holds the send
 // and the read after it until `fixture.releaseSend()` and
-// `fixture.releaseRead()`, stores the sent message with its id, and
+// `fixture.releaseRead()`, stores the sent message with its id (or, given
+// `fixture.releaseSend(problem)`, refuses it with that problem), and
 // `fixture.frame(frame)` streams a frame.
 import { createRoot } from "react-dom/client";
 import {
@@ -33,7 +34,7 @@ let contents: string[] = sending
   : Array.from({ length: 10 }, () => "100");
 // What a send=1 host has stored of the messages it was sent.
 const sent: Message[] = [];
-let releaseSend: (() => void) | undefined;
+let releaseSend: ((problem?: unknown) => void) | undefined;
 let releaseRead: (() => void) | undefined;
 let holdRead = false;
 let listener: (event: TransportEvent) => void = () => {};
@@ -142,9 +143,13 @@ const client = createWaypointClient({
     }) => {
       if (!sending || reply.kind !== "message") throw new Error("Not used");
       holdRead = true;
-      await new Promise<void>((resolve) => {
+      const problem = await new Promise<unknown>((resolve) => {
         releaseSend = resolve;
       });
+      if (problem !== undefined) {
+        holdRead = false;
+        throw problem;
+      }
       sent.push({
         id: `u${sent.length + 1}`,
         role: "user",
@@ -204,8 +209,8 @@ Object.assign(window, {
       await client.setDraft(text);
       void client.send();
     },
-    releaseSend() {
-      releaseSend?.();
+    releaseSend(problem?: unknown) {
+      releaseSend?.(problem);
       releaseSend = undefined;
     },
     releaseRead() {

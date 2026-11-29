@@ -751,6 +751,50 @@ const sentRead = async (page: Page) => {
     .toEqual({ send: false, read: true });
 };
 for (const skin of ["neutral", "antd"])
+  test(`the composer's block start and the reply row's block size are the same before a send, while its placeholder is drawn and after the host refuses it: ${skin}`, async ({
+    page,
+  }) => {
+    await page.goto(
+      `/tests/browser/transcript.html?send=1&prose=1&skin=${skin}&dir=ltr`,
+      { waitUntil: "domcontentloaded" },
+    );
+    const composer = page.getByRole("textbox", { name: "Message" });
+    await expect(composer).toBeVisible();
+    await expect(
+      page.locator("article[data-message-id] .wp-markdown"),
+    ).toHaveText("Earlier reply");
+    const replyRow = page.locator("[data-reply-state]");
+    const transcript = page.locator(".wp-transcript");
+    // The page grows with the feed, so the composer is measured from the
+    // transcript's block end: what lies between them is the reply row.
+    const measure = async () => {
+      const box = await placeOf(transcript);
+      return {
+        composer: (await placeOf(composer)).top - (box.top + box.height),
+        replyRow: (await placeOf(replyRow)).height,
+      };
+    };
+    const before = await measure();
+    await sendFixture(page, "send", "Question");
+    await expect(page.locator("article[data-reply-placeholder]")).toHaveCount(
+      1,
+    );
+    await expect(replyRow).toHaveAttribute("data-reply-state", "writing");
+    const waiting = await measure();
+    await sendFixture(page, "releaseSend", {
+      code: "retryable",
+      id: "send-refused",
+    });
+    await expect(page.locator('[data-pending-status="failed"]')).toHaveCount(1);
+    await expect(page.locator("article[data-reply-placeholder]")).toHaveCount(
+      0,
+    );
+    const failed = await measure();
+    expect(waiting).toEqual(before);
+    expect(failed).toEqual(before);
+  });
+
+for (const skin of ["neutral", "antd"])
   for (const dir of ["ltr", "rtl"]) {
     test(`the bubble's block start, inline start, inline size and block size do not change from the placeholder to the reply at message.start: ${skin} ${dir}`, async ({
       page,

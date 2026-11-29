@@ -3110,23 +3110,20 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     emit({ type: "plan.state", planId: plan.id });
     return true;
   };
+  // One attempt per message version: a repeated Retry or Regenerate while
+  // it is held at the gate or under way gets that attempt's own promise.
   const activeReplies = new Map<
     string,
-    { done: Promise<RecoverOutcome>; owner: Scope }
+    { done: Promise<void>; owner: Scope }
   >();
   const recoverReply = (
     request: RecoveryRequest,
     hooks?: RecoverHooks,
-  ): Promise<RecoverOutcome> =>
-    gated(() => startRecovery(request, hooks), "not-sent");
-  const startRecovery = (
-    request: RecoveryRequest,
-    hooks?: RecoverHooks,
-  ): Promise<RecoverOutcome> => {
+  ): Promise<void> => {
     const message = state.conversation?.messages.find(
       (message) => message.id === request.messageId,
     );
-    if (!message || isDisposed()) return Promise.resolve("not-sent");
+    if (!message || isDisposed()) return Promise.resolve();
     const version = versionOf(message);
     const generation = startGenerations.get(message.id) ?? 0;
     const key = JSON.stringify([
@@ -3139,13 +3136,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (active) return active.done;
     const owner = createScope("reply-recovery", conversationScope.signal);
     let canceled!: () => void;
-    const cancellation = new Promise<RecoverOutcome>((resolve) => {
-      canceled = () => resolve("not-sent");
+    const cancellation = new Promise<void>((resolve) => {
+      canceled = resolve;
     });
-    const entry = {
-      owner,
-      done: Promise.resolve<RecoverOutcome>("not-sent"),
-    };
+    const entry = { owner, done: Promise.resolve() };
     const release = () => {
       if (activeReplies.get(key) === entry) activeReplies.delete(key);
     };
@@ -3154,16 +3148,20 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       canceled();
     });
     entry.done = Promise.race([
-      later<RecoverOutcome>(
-        (actions) =>
-          actions.recover(
-            owner.signal,
-            request,
-            version === undefined ? `start:${generation}` : version,
-            hooks,
+      // Only the request waits at the gate, so the attempt is shared from
+      // the press on.
+      gated(
+        () =>
+          later<RecoverOutcome>((actions) =>
+            actions.recover(
+              owner.signal,
+              request,
+              version === undefined ? `start:${generation}` : version,
+              hooks,
+            ),
           ),
-        // The action code failed to load, which was reported.
-      ).then((outcome) => outcome ?? "error"),
+        "not-sent",
+      ).then(() => {}),
       cancellation,
     ]).finally(() => {
       detach();
@@ -3202,7 +3200,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         );
       const request = recoveryRequest(state, config, id);
       if (!request || isDisposed()) return Promise.resolve();
-      return recoverReply(request).then(() => {});
+      return recoverReply(request);
     },
     canRegenerate: (id) =>
       negotiated && !isDisposed() && !!recoveryRequest(state, config, id),
@@ -3727,9 +3725,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const current = state.replyFailures?.find((failure) => failure.active);
       if (current?.failure.recovery !== undefined) {
         const request = recoveryRequest(state, config);
-        return request
-          ? recoverReply(request).then(() => {})
-          : Promise.resolve();
+        return request ? recoverReply(request) : Promise.resolve();
       }
       const last = conversationTail(state.conversation?.messages ?? []);
       const ended = endedReply();

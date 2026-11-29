@@ -841,3 +841,39 @@ it("scrolled up while waiting: the Sent message and the pending item stay mounte
   expect(document.querySelector('[data-message-id="a2"]')).toBe(reply);
   expect(document.activeElement).toBe(reply);
 });
+
+it("focus on a Sent message whose stored copy a read places outside the window mounts that copy and moves to it", async () => {
+  const h = awaitedHost({ store: false, messages: many(1000) });
+  await renderChat(h.client);
+  deliverScrollTask();
+  readWindowFrame();
+  measureLayout();
+  deliverScrollTask();
+  readWindowFrame();
+  const settle = (run: () => unknown) =>
+    act(async () => {
+      await run();
+      await flush(20);
+    });
+  await settle(() => h.send("Question"));
+  const sent = document.querySelector<HTMLElement>(
+    'article[data-pending-id]:has([data-pending-status="sent"])',
+  )!;
+  act(() => sent.focus());
+  geometry.user("wheel", -50_000);
+  deliverScrollTask();
+  readWindowFrame();
+  expect(mounted()).not.toContain("m1000");
+  const id = (
+    h.log.sends.find((reply) => reply.kind === "message") as {
+      clientMessageId: string;
+    }
+  ).clientMessageId;
+  h.push(user("m-copy", "Question", id, 1000));
+  await settle(() => h.client.refresh());
+  deliverScrollTask();
+  readWindowFrame();
+  const copy = document.querySelector('[data-message-id="m-copy"]');
+  expect(copy).not.toBeNull();
+  expect(document.activeElement).toBe(copy);
+});

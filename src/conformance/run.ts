@@ -3,14 +3,19 @@ import { supportsFormFill } from "../protocol/version";
 import { runPlanConformance } from "./plans";
 import { namesAppliedAnswer } from "./card-answer";
 import { authenticateSession, authFailure } from "./auth";
-import type { Conversation, Problem } from "../protocol/generated";
+import type { Conversation, Message, Problem } from "../protocol/generated";
 import { SUPPORTED_PROTOCOLS } from "../protocol/index";
 import type { ConformanceConfig, ConformanceResult, HttpResult } from "./index";
 import {
   CAPABILITY_SCENARIOS,
+  CLIENT_ID_CHECK_CONTENT,
+  CLIENT_ID_SCENARIO,
   CONFORMANCE_CAPABILITIES,
   REPLY_STOP_SCENARIO,
 } from "./scenarios";
+// The runner's only timer; the core libraries it is checked against name
+// no host timers.
+declare const setTimeout: (callback: () => void, ms: number) => unknown;
 // Loaded on first use by the conformance entry points, outside the core
 // bundle.
 export { runFormFillConformance, runPlanConformance };
@@ -30,6 +35,17 @@ export async function runConformance(
   );
   const enabled = (capability: string, peer: Peer) =>
     offered.includes(capability) && peer.capabilities.includes(capability);
+  const deadline = config.clientIdDeadlineMs ?? 5000;
+  const poll = config.clientIdPollMs ?? 250;
+  const bound = (value: unknown) =>
+    typeof value === "number" && Number.isFinite(value) && value > 0;
+  if (!bound(deadline) || !bound(poll) || poll > deadline)
+    return {
+      passed: false,
+      failures: ["client id check bounds"],
+      scenarios: [],
+      skipped: [],
+    };
 
   const session = await authenticateSession(config.request, config);
   if (!session) return authFailure();
@@ -165,6 +181,49 @@ export async function runConformance(
       (message) => message.content === "Authoritative after drop",
     );
   });
+  if (enabled(CONFORMANCE_CAPABILITIES.clientMessageIds, peer))
+    await check(CLIENT_ID_SCENARIO, async () => {
+      // Only this message has this content, so no other check's copy is
+      // ever taken for it.
+      const clientMessageId = `client-id-${Math.random().toString(36).slice(2)}`;
+      await post(`/conversations/${id}/messages`, {
+        clientMessageId,
+        content: CLIENT_ID_CHECK_CONTENT,
+      });
+      const posted = Date.now();
+      for (let next = posted; ; next += poll) {
+        const issued = Date.now();
+        const last = issued - posted >= deadline;
+        // A read that fails, has no messages or rejects is not yet an
+        // answer: the host may store the copy later.
+        const read = await request(`/conversations/${id}`, { headers }).catch(
+          () => undefined,
+        );
+        const messages = (read?.body as { messages?: unknown } | undefined)
+          ?.messages;
+        const copy =
+          read &&
+          read.status >= 200 &&
+          read.status < 300 &&
+          Array.isArray(messages)
+            ? (messages as Message[]).find(
+                (message) =>
+                  message?.role === "user" &&
+                  message.content === CLIENT_ID_CHECK_CONTENT,
+              )
+            : undefined;
+        if (copy) return copy.clientMessageId === clientMessageId;
+        if (last) return false;
+        // The last read is made at the deadline, not one poll before it.
+        const wait = Math.min(next + poll, posted + deadline) - Date.now();
+        if (wait > 0)
+          await new Promise<void>((resolve) => setTimeout(resolve, wait));
+      }
+    });
+  else
+    skipped.push(
+      ...CAPABILITY_SCENARIOS[CONFORMANCE_CAPABILITIES.clientMessageIds],
+    );
   await check("one answer per card", async () => {
     await post("/__conformance/script", {
       turns: [

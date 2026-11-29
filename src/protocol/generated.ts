@@ -966,6 +966,10 @@ export interface FrameMessageStart {
   replyOverdueAt?: number | null;
   replyOverdueFor?: string | null;
   versionIndex?: number;
+  /**
+   * The client's id for a user message it sent, on a start a host that negotiated client-message-ids streams for that message. Optional.
+   */
+  clientMessageId?: string;
 }
 export interface FrameTextDelta {
   type: 'text.delta';

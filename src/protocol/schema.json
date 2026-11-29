@@ -2209,6 +2209,11 @@
         "versionIndex": {
           "type": "integer",
           "minimum": 1
+        },
+        "clientMessageId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The client's id for a user message it sent, on a start a host that negotiated client-message-ids streams for that message. Optional."
         }
       },
       "required": ["type", "protocol", "sequence", "messageId", "role"]

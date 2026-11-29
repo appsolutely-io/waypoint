@@ -307,7 +307,7 @@ export interface CanonicalRequest {
 export function canTransition(from: PlanState, to: PlanState): boolean;
 
 // @public (undocumented)
-export const CAPABILITIES: readonly ["plans", "flows", "widgets", "step-up", "scheduled", "form-fill", "plan-recovery", "plan-leave", "plan-keep", "reply-stop", "notice-messages"];
+export const CAPABILITIES: readonly ["plans", "flows", "widgets", "step-up", "scheduled", "form-fill", "plan-recovery", "plan-leave", "plan-keep", "reply-stop", "notice-messages", "client-message-ids"];
 
 // @public (undocumented)
 export type Capability = (typeof CAPABILITIES)[number];
@@ -523,6 +523,8 @@ export type ConformanceBlock = Block;
 export interface ConformanceConfig extends ConformanceAuthOptions {
     // (undocumented)
     baseUrl: string;
+    clientIdDeadlineMs?: number;
+    clientIdPollMs?: number;
     // (undocumented)
     noStepUp?: boolean;
     // (undocumented)
@@ -1016,6 +1018,7 @@ export interface FrameMessageEnd {
 
 // @public (undocumented)
 export interface FrameMessageStart {
+    clientMessageId?: string;
     // (undocumented)
     messageId: string;
     // (undocumented)

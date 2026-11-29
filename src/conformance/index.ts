@@ -23,6 +23,14 @@ export interface ConformanceConfig extends ConformanceAuthOptions {
   request: HttpRequest;
   profile?: "admin-host" | "app-host";
   noStepUp?: boolean;
+  /**
+   * How long the client id check waits for the posted message's stored
+   * copy, in ms from the post's response: a bound of the check, not of
+   * the protocol. Defaults to 5000.
+   */
+  clientIdDeadlineMs?: number;
+  /** How often the client id check reads the conversation, in ms. Defaults to 250. */
+  clientIdPollMs?: number;
 }
 export interface ConformanceResult {
   passed: boolean;

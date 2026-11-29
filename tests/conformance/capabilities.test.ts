@@ -1,10 +1,15 @@
 import { expect, it } from "vitest";
-import { createFixtureServer } from "../../fixtures/server/index";
+import {
+  createFixtureServer,
+  type FixtureFault,
+} from "../../fixtures/server/index";
 import {
   runConformance,
   type ConformanceConfig,
+  type HttpInit,
   type HttpResult,
 } from "../../src/conformance/index";
+import { CLIENT_ID_CHECK_CONTENT } from "../../src/conformance/scenarios";
 
 type Selection = {
   profile?: ConformanceConfig["profile"];
@@ -14,9 +19,21 @@ type Selection = {
   malformed?: unknown;
   brokenPlans?: boolean;
   unsolicitedPlans?: boolean;
+  fault?: FixtureFault;
+  clientIdDeadlineMs?: number;
+  clientIdPollMs?: number;
+  // Stands between the runner and the fixture; `inner` makes the request.
+  wrap?: (
+    path: string,
+    init: HttpInit | undefined,
+    inner: () => Promise<HttpResult>,
+  ) => Promise<HttpResult>;
 };
 async function run(options: Selection = {}) {
-  const host = await createFixtureServer({ testMode: true });
+  const host = await createFixtureServer({
+    testMode: true,
+    ...(options.fault && { fault: options.fault }),
+  });
   const offers: string[][] = [];
   const planRequests: string[] = [];
   const formRequests: string[] = [];
@@ -24,50 +41,62 @@ async function run(options: Selection = {}) {
     const result = await runConformance({
       baseUrl: host.url,
       ...(options.profile && { profile: options.profile }),
-      request: async (path, init) => {
-        const body = init?.body
-          ? (JSON.parse(init.body) as Record<string, unknown>)
-          : undefined;
-        if (
-          path.startsWith("/plans/") ||
-          (path === "/__conformance/script" && body?.planScenario)
-        ) {
-          planRequests.push(path);
-          if (options.brokenPlans) return { status: 500, body: {} };
-        }
-        if (path === "/conversations" && body?.mode === "form-fill")
-          formRequests.push(path);
-        if (path === "/negotiate")
-          offers.push(
-            (body?.offer as { capabilities?: string[] } | undefined)
-              ?.capabilities ?? [],
-          );
-        const response = await fetch(host.url + path, init);
-        const value: HttpResult = {
-          status: response.status,
-          body: await response.json(),
-        };
-        if (path !== "/negotiate") return value;
-        if (options.malformed !== undefined)
-          return { status: 200, body: options.malformed };
-        const peer = value.body as { protocol: string; capabilities: string[] };
-        if (options.protocol) peer.protocol = options.protocol;
-        if (options.plans === false)
-          peer.capabilities = peer.capabilities.filter(
-            (capability) => capability !== "plans",
-          );
-        if (options.form === false)
-          peer.capabilities = peer.capabilities.filter(
-            (capability) => capability !== "form-fill",
-          );
-        if (options.unsolicitedPlans && !peer.capabilities.includes("plans"))
-          peer.capabilities.push("plans");
-        return value;
-      },
+      ...(options.clientIdDeadlineMs !== undefined && {
+        clientIdDeadlineMs: options.clientIdDeadlineMs,
+      }),
+      ...(options.clientIdPollMs !== undefined && {
+        clientIdPollMs: options.clientIdPollMs,
+      }),
+      request: async (path, init) =>
+        options.wrap
+          ? options.wrap(path, init, () => send(path, init))
+          : send(path, init),
     });
     return { result, offers, planRequests, formRequests };
   } finally {
     await host.close();
+  }
+  async function send(path: string, init: HttpInit | undefined) {
+    {
+      const body = init?.body
+        ? (JSON.parse(init.body) as Record<string, unknown>)
+        : undefined;
+      if (
+        path.startsWith("/plans/") ||
+        (path === "/__conformance/script" && body?.planScenario)
+      ) {
+        planRequests.push(path);
+        if (options.brokenPlans) return { status: 500, body: {} };
+      }
+      if (path === "/conversations" && body?.mode === "form-fill")
+        formRequests.push(path);
+      if (path === "/negotiate")
+        offers.push(
+          (body?.offer as { capabilities?: string[] } | undefined)
+            ?.capabilities ?? [],
+        );
+      const response = await fetch(host.url + path, init);
+      const value: HttpResult = {
+        status: response.status,
+        body: await response.json(),
+      };
+      if (path !== "/negotiate") return value;
+      if (options.malformed !== undefined)
+        return { status: 200, body: options.malformed };
+      const peer = value.body as { protocol: string; capabilities: string[] };
+      if (options.protocol) peer.protocol = options.protocol;
+      if (options.plans === false)
+        peer.capabilities = peer.capabilities.filter(
+          (capability) => capability !== "plans",
+        );
+      if (options.form === false)
+        peer.capabilities = peer.capabilities.filter(
+          (capability) => capability !== "form-fill",
+        );
+      if (options.unsolicitedPlans && !peer.capabilities.includes("plans"))
+        peer.capabilities.push("plans");
+      return value;
+    }
   }
 }
 it("a host without plans passes without any plan endpoint request", async () => {
@@ -155,9 +184,161 @@ it("legacy default fixture runs all its existing scenarios", async () => {
       "optimistic replay",
       "form creation replay",
       "reply stop",
+      "client message ids",
       "plan run",
       "plan refuse",
     ]),
   );
   expect(h.result.skipped).toEqual([]);
 });
+const CLIENT_ID_SCENARIO = "client message ids";
+// A short bound keeps each run inside the default test timeout.
+const FAST = { clientIdDeadlineMs: 300, clientIdPollMs: 25 };
+const isCheckPost = (path: string, init: HttpInit | undefined) =>
+  path.endsWith("/messages") &&
+  init?.method === "POST" &&
+  (JSON.parse(init.body ?? "{}") as { content?: unknown }).content ===
+    CLIENT_ID_CHECK_CONTENT;
+const isRead = (path: string, init: HttpInit | undefined) =>
+  /^\/conversations\/[^/]+$/.test(path) && (init?.method ?? "GET") === "GET";
+// Counts the conversation reads the runner makes after the check's post.
+function readsAfterPost(
+  answer?: (
+    read: number,
+    inner: () => Promise<HttpResult>,
+  ) => Promise<HttpResult>,
+) {
+  let posted = false;
+  let reads = 0;
+  return {
+    reads: () => reads,
+    wrap: async (
+      path: string,
+      init: HttpInit | undefined,
+      inner: () => Promise<HttpResult>,
+    ) => {
+      if (isCheckPost(path, init)) posted = true;
+      else if (posted && isRead(path, init)) {
+        reads++;
+        if (answer) return answer(reads, inner);
+      }
+      return inner();
+    },
+  };
+}
+it("a host with client-message-ids passes the client id check", async () => {
+  const h = await run(FAST);
+  expect(h.offers[0]).toContain("client-message-ids");
+  expect(h.result.passed, h.result.failures.join(", ")).toBe(true);
+  expect(h.result.scenarios).toContain(CLIENT_ID_SCENARIO);
+});
+it("a host without client-message-ids skips the client id check and passes", async () => {
+  const counter = readsAfterPost();
+  const h = await run({
+    ...FAST,
+    fault: "no-client-message-ids",
+    wrap: counter.wrap,
+  });
+  expect(h.result.passed, h.result.failures.join(", ")).toBe(true);
+  expect(h.result.scenarios).not.toContain(CLIENT_ID_SCENARIO);
+  expect(h.result.skipped).toContain(CLIENT_ID_SCENARIO);
+  expect(counter.reads()).toBe(0);
+});
+it.each<[FixtureFault, boolean]>([
+  ["store-late", true],
+  ["no-client-id-read", false],
+  ["no-store", false],
+  ["reads-fail-after-post", false],
+  ["reads-without-messages-after-post", false],
+])("the client id check with %s passes: %s", async (fault, passes) => {
+  const h = await run({ ...FAST, fault });
+  expect(h.result.scenarios).toContain(CLIENT_ID_SCENARIO);
+  expect(h.result.failures.includes(CLIENT_ID_SCENARIO)).toBe(!passes);
+  expect(h.result.passed).toBe(passes);
+});
+it("a read answered 429 counts as not yet, and the next read passes", async () => {
+  const counter = readsAfterPost();
+  const h = await run({
+    ...FAST,
+    fault: "rate-limit-once",
+    wrap: counter.wrap,
+  });
+  expect(h.result.passed, h.result.failures.join(", ")).toBe(true);
+  expect(counter.reads()).toBeGreaterThanOrEqual(2);
+});
+it("a rejected read counts as not yet, and the next read passes", async () => {
+  const counter = readsAfterPost(async (read, inner) => {
+    if (read === 1) throw new SyntaxError("Unexpected token < in JSON");
+    return inner();
+  });
+  const h = await run({ ...FAST, wrap: counter.wrap });
+  expect(h.result.passed, h.result.failures.join(", ")).toBe(true);
+  expect(counter.reads()).toBeGreaterThanOrEqual(2);
+});
+it("reads that always reject fail the client id check at its deadline", async () => {
+  const counter = readsAfterPost(async () => {
+    throw new SyntaxError("Unexpected token < in JSON");
+  });
+  const h = await run({ ...FAST, wrap: counter.wrap });
+  expect(h.result.passed).toBe(false);
+  expect(h.result.failures).toContain(CLIENT_ID_SCENARIO);
+  expect(counter.reads()).toBeGreaterThanOrEqual(2);
+});
+it("a copy stored at the deadline is found by the last read", async () => {
+  const deadline = 340;
+  const poll = 50;
+  let postedAt: number | undefined;
+  const calls: number[] = [];
+  const h = await run({
+    clientIdDeadlineMs: deadline,
+    clientIdPollMs: poll,
+    wrap: async (path, init, inner) => {
+      const calledAt = Date.now();
+      if (isCheckPost(path, init)) {
+        const response = await inner();
+        // Taken after the inner request resolves, so it is never later
+        // than the runner's own time for the post's response.
+        postedAt = Date.now();
+        return response;
+      }
+      if (postedAt === undefined || !isRead(path, init)) return inner();
+      calls.push(calledAt);
+      const response = await inner();
+      if (calledAt >= postedAt + deadline) return response;
+      const body = response.body as { messages?: { content?: string }[] };
+      return {
+        ...response,
+        body: {
+          ...body,
+          messages: (body.messages ?? []).filter(
+            (message) => message.content !== CLIENT_ID_CHECK_CONTENT,
+          ),
+        },
+      };
+    },
+  });
+  expect(h.result.passed, h.result.failures.join(", ")).toBe(true);
+  expect(calls[0]! - postedAt!).toBeLessThan(poll);
+  expect(calls.at(-1)! - postedAt!).toBeGreaterThanOrEqual(deadline);
+});
+it.each([
+  { clientIdPollMs: 0 },
+  { clientIdDeadlineMs: 0 },
+  { clientIdDeadlineMs: Number.NaN },
+  { clientIdPollMs: Number.POSITIVE_INFINITY },
+  { clientIdDeadlineMs: 100, clientIdPollMs: 200 },
+])(
+  "invalid client id check bounds fail before any request (%j)",
+  async (bounds) => {
+    const requests: string[] = [];
+    const h = await run({
+      ...bounds,
+      wrap: async (path, _init, inner) => {
+        requests.push(path);
+        return inner();
+      },
+    });
+    expect(h.result.passed).toBe(false);
+    expect(requests).toEqual([]);
+  },
+);

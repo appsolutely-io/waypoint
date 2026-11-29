@@ -19,6 +19,10 @@ export const CAPABILITIES = [
   // ends the reply as `stopped`, keeping its text so far.
   "reply-stop",
   "notice-messages",
+  // The host stores each message this client sends with its
+  // `clientMessageId`, returns that id on the message in every read, and
+  // carries it on every `message.start` it streams for that message.
+  "client-message-ids",
 ] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 /** Drops a capability whose prerequisite is not also in `chosen`. */

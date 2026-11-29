@@ -20,7 +20,8 @@ export const CAPABILITIES = [
   "reply-stop",
   "notice-messages",
   // The host stores each message this client sends with its
-  // `clientMessageId`, returns that id on the message in every read, and
+  // `clientMessageId`, returns that id on the message in every read that
+  // holds the message's body (an outline entry need not carry it), and
   // carries it on every `message.start` it streams for that message.
   "client-message-ids",
 ] as const;

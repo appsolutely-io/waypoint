@@ -55,9 +55,7 @@ export interface AttachmentUpload {
 export interface AwaitedReply {
     answeredBy?: string;
     at?: number;
-    // (undocumented)
     attachments?: readonly PendingAttachment[];
-    // (undocumented)
     content: string;
     id: string;
     messageId?: string;

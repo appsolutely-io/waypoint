@@ -22,6 +22,10 @@ export const FORM_SCENARIOS = {
   general: "form refuses general replies",
 } as const;
 export const REPLY_STOP_SCENARIO = "reply stop";
+/**
+ * Reads only: the runner opens no stream, so the id a host must carry on
+ * each `message.start` it streams for the message is not checked.
+ */
 export const CLIENT_ID_SCENARIO = "client message ids";
 /** The content of the client id check's message, posted by no other check. */
 export const CLIENT_ID_CHECK_CONTENT = "Client id check";

@@ -13,7 +13,11 @@ export interface RetainedReplyFailure extends Omit<
 > {
   retired: boolean;
 }
-/** How a reply recovery ended; a refusal or an error is also reported. */
+/**
+ * How a reply recovery ended; a refusal or an error is also reported.
+ * `not-sent` also covers a request this client stopped waiting on when
+ * its conversation was left, which the host may still have accepted.
+ */
 export type RecoverOutcome = "accepted" | "refused" | "error" | "not-sent";
 /** Called as the request goes out, and when the host accepts it. */
 export interface RecoverHooks {

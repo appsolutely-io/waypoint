@@ -2402,6 +2402,8 @@ function ChatBody({
         entry,
       });
     // In send order: a message with no row before the rows sent after it.
+    // A row with no entry (restored, or from another tab) was sent before
+    // this client's entries, so it places none of them.
     for (const pending of state.pending) {
       const at = order.get(pending.id);
       while (

@@ -343,7 +343,9 @@ export interface AwaitedReply {
    * holds its stored copy, then `stored`.
    */
   status: AwaitedStatus;
+  /** The text the message was sent with. */
   content: string;
+  /** The files the message was sent with. */
   attachments?: readonly PendingAttachment[];
   /** The stored copy's id, once a read holds it. */
   messageId?: string;

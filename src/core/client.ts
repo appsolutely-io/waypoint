@@ -3899,6 +3899,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (current()) await readAfter(refresh(owner));
       return { accepted: true };
     } catch (error) {
+      // Nor is a failure after it: how a transport that cancels with the
+      // signal ends the request.
+      if (held && scope.aborted) return notSent;
       // A refused reply or confirmation is never resent automatically, and
       // a reply from a retired conversation cannot disturb the current one.
       const problem = asProblem(error, reply.clientReplyId);

@@ -2351,19 +2351,15 @@ function ChatBody({
     const was = live.current;
     if (echo && was.drawn) {
       let taker = state.unreadReplies?.find((id) => !was.owners.has(id));
-      if (!taker && newest?.state === "answered" && newest.messageId) {
-        const at = messages.findIndex((m) => m.id === newest.messageId);
-        for (const message of at < 0 ? [] : messages.slice(at + 1)) {
-          if (message.role === "user") break;
-          if (message.role !== "assistant") continue;
-          if (
-            !was.owners.has(message.id) &&
-            !was.messages.some((shown) => shown.id === message.id)
-          )
-            taker = message.id;
-          break;
-        }
-      }
+      const answer = newest?.answeredBy;
+      if (
+        !taker &&
+        answer !== undefined &&
+        byId.has(answer) &&
+        !was.owners.has(answer) &&
+        !was.messages.some((shown) => shown.id === answer)
+      )
+        taker = answer;
       if (taker) {
         was.owners.set(taker, was.drawn);
         was.drawn = undefined;

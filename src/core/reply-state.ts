@@ -303,6 +303,8 @@ export interface AwaitedInput {
 export function awaitedState(input: AwaitedInput): {
   state: AwaitedState;
   at?: number;
+  /** The assistant message that answered, when the state is `answered`. */
+  answeredBy?: string;
 } {
   const { copy, read } = input;
   if (copy && read) {
@@ -313,7 +315,8 @@ export function awaitedState(input: AwaitedInput): {
     if (at >= 0)
       for (const message of list.slice(at + 1)) {
         if (message.role === "user") return { state: "ended" };
-        if (message.role === "assistant") return { state: "answered" };
+        if (message.role === "assistant")
+          return { state: "answered", answeredBy: message.id };
       }
     // A read issued before the latest assistant start cannot undo the
     // failure fields that start cleared.

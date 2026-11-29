@@ -354,6 +354,8 @@ export interface AwaitedReply {
    * failure for the turn, otherwise `waiting`, `overdue` past `at`.
    */
   state: AwaitedState;
+  /** The assistant message the latest read shows answering it: set while `answered`. */
+  answeredBy?: string;
   /** When a waiting message goes overdue. */
   at?: number;
   /** As on `PendingSend`. */
@@ -1162,6 +1164,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             }),
             ...(item.entry.messageId && { messageId: item.entry.messageId }),
             state: item.state,
+            ...(item.answeredBy && { answeredBy: item.answeredBy }),
             ...(item.at !== undefined && { at: item.at }),
             ...(streamedAs && { streamedAs }),
           };

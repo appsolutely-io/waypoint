@@ -1053,3 +1053,31 @@ it("reloading while a reply is written: no entry and no unreadReplies; the read'
   ]);
   expect(h.snapshot().replyState).toBe("writing");
 });
+it("an answered entry names the assistant message that answered it in answeredBy; a waiting or ended entry names none", async () => {
+  const h = host();
+  await h.ready();
+  await h.send("Question");
+  await flush(20);
+  expect(entry(h.snapshot())).toMatchObject({ state: "waiting" });
+  expect(entry(h.snapshot())).not.toHaveProperty("answeredBy");
+  h.push(assistant("a1", "Answer", "completed", 2000));
+  await h.client.refresh();
+  await flush();
+  expect(entry(h.snapshot())).toMatchObject({
+    state: "answered",
+    answeredBy: "a1",
+  });
+
+  const g = host();
+  await g.ready();
+  await g.send("Question");
+  await flush(20);
+  g.push(
+    user("m-other", "From another device", "other-device", 2000),
+    assistant("a-other", "Answer", "completed", 2001),
+  );
+  await g.client.refresh();
+  await flush();
+  expect(entry(g.snapshot())?.state).toBe("ended");
+  expect(entry(g.snapshot())).not.toHaveProperty("answeredBy");
+});

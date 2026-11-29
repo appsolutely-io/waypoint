@@ -3789,6 +3789,12 @@ function ChatBody({
                                   ) ? (
                                     <B
                                       aria-describedby={describedBy}
+                                      // Natively disabled while a send is in
+                                      // flight, as without the capability; a
+                                      // reply request in flight is the same
+                                      // wait, so it disables it the same way.
+                                      // The reply row's Retry has no such
+                                      // base and follows its Stop instead.
                                       disabled={
                                         state.conversationUnavailable ||
                                         state.sending ||

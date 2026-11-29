@@ -119,7 +119,9 @@ export function ReplyControls({
     focusFor(focus, focus?.composer(), { origin, owner: focus?.owner() ?? "" });
   };
   // Under client-message-ids one reply request goes at a time: Retry stays
-  // in the Tab order, marked disabled, while a send or request is in flight.
+  // in the Tab order, marked aria-disabled, while a send or request is in
+  // flight, as the host stop beside it does. A failed send's Retry keeps
+  // the native disabled it has while a send is in flight.
   const gated =
     snapshot.replying !== undefined && (snapshot.sending || snapshot.replying);
   const press = (action: ReplyRowAction) =>

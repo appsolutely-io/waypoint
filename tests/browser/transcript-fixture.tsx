@@ -8,7 +8,10 @@
 // and the read after it until `fixture.releaseSend()` and
 // `fixture.releaseRead()`, stores the sent message with its id (or, given
 // `fixture.releaseSend(problem)`, refuses it with that problem), and
-// `fixture.frame(frame)` streams a frame.
+// `fixture.frame(frame)` streams a frame. `fixture.report(fields)` adds
+// conversation fields (a replyStatus, say) to every read and reads again.
+// stored=<text>&status=<replyStatus>: the host already holds a message
+// with that text, sent before this visit, and reads report that status.
 import { createRoot } from "react-dom/client";
 import {
   createWaypointClient,
@@ -33,13 +36,27 @@ let contents: string[] = sending
   ? ["Earlier reply"]
   : Array.from({ length: 10 }, () => "100");
 // What a send=1 host has stored of the messages it was sent.
-const sent: Message[] = [];
+const sent: Message[] = params.has("stored")
+  ? [
+      {
+        id: "u-stored",
+        role: "user",
+        content: params.get("stored")!,
+        createdAt: 100,
+        blocks: [],
+        clientMessageId: "before-this-visit",
+      },
+    ]
+  : [];
 let releaseSend: ((problem?: unknown) => void) | undefined;
 let releaseRead: (() => void) | undefined;
 let holdRead = false;
 let listener: (event: TransportEvent) => void = () => {};
 let sequence = 0;
 let ids: string[] | undefined;
+let reported: Partial<Conversation> = params.has("status")
+  ? { replyStatus: params.get("status") as Conversation["replyStatus"] }
+  : {};
 // last=<status>: the last reply's status (writing, completed, stopped,
 // failed); every other reply is completed.
 const lastStatus = params.get("last");
@@ -61,6 +78,7 @@ const conversation = (): Conversation => ({
     })),
     ...sent,
   ],
+  ...reported,
 });
 const client = createWaypointClient({
   accountId: "transcript-account",
@@ -223,6 +241,10 @@ Object.assign(window, {
         type: "frame",
         frame: { protocol: "1.0", sequence: ++sequence, ...value } as Frame,
       });
+    },
+    async report(fields: Partial<Conversation>) {
+      reported = fields;
+      await client.refresh();
     },
     async show(next: string[], nextIds?: string[]) {
       contents = next;

@@ -186,6 +186,7 @@ function ReplyControls(props: {
   row: ReplyState;
   expectedReplyStop?: HostBusyStopControl;
   shownInFeed?: boolean;
+  busyId?: string;
 }) {
   const active =
     props.row !== "none" || props.client.getSnapshot().toolSteps.length > 0;
@@ -2194,6 +2195,7 @@ function ChatBody({
   const hintId = useDomId("hint");
   const pendingId = useDomId("pending");
   const rowWordsId = useDomId("reply-words");
+  const hostBusyId = useDomId("host-busy");
   const alertId = useDomId("alert");
   const pickerStatusId = useDomId("picker-status");
   const pickerReasonId = useDomId("picker-reason");
@@ -3351,6 +3353,12 @@ function ChatBody({
     endedInReply ||
     activeFailure
   );
+  // An announced reply's words are the host-busy status, not the row's.
+  const placeholderWords = rowWords
+    ? rowWordsId
+    : announced && state.replyBusy
+      ? hostBusyId
+      : undefined;
   return (
     <ChatFocusContext.Provider value={chatFocus.value}>
       <section
@@ -3604,7 +3612,7 @@ function ChatBody({
                                 actions={false}
                                 rows={rows}
                                 waiting={placeholderWaiting}
-                                describedBy={rowWords ? rowWordsId : undefined}
+                                describedBy={placeholderWords}
                               />
                             );
                           // A Sent message: the host took it, and no read has
@@ -3906,6 +3914,7 @@ function ChatBody({
                 row={row}
                 expectedReplyStop={provider.expectedReplyStop}
                 shownInFeed={!!placeholderRow}
+                busyId={hostBusyId}
               />
             </Part>
             {narrow ? planPanel : null}

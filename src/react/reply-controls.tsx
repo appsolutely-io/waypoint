@@ -60,6 +60,7 @@ export function ReplyControls({
   row,
   expectedReplyStop,
   shownInFeed = false,
+  busyId,
 }: {
   client: WaypointClient;
   row: ReplyState;
@@ -67,6 +68,8 @@ export function ReplyControls({
   // The feed draws the awaited reply, with the host's words in its bubble:
   // the row says them to assistive technology only.
   shownInFeed?: boolean;
+  // The host-busy words' id, so the feed's placeholder can point to them.
+  busyId?: string;
 }) {
   const { format: t, primitives } = context();
   const B = primitives.button;
@@ -185,6 +188,7 @@ export function ReplyControls({
         >
           <p
             role="status"
+            id={busyId}
             data-host-busy=""
             className={
               shownInFeed && view.busy.kind !== "expected-overdue"

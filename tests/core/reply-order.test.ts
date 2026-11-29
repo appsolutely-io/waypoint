@@ -295,3 +295,34 @@ it("a reply the gate does not hold is sent without a signal and resolves as on b
     expect(h.log.sendSignals).toEqual([undefined]);
   }
 });
+it("revisiting the current conversation counts as leaving it for a held client.reply message, as a revisit retires the conversation's other work: its signal is aborted, it resolves false, its entry is gone and the gate is free; a read after the host's late answer shows the stored copy", async () => {
+  const h = host({ messages: earlier });
+  await h.ready();
+  h.holdSends();
+  const message = h.client.reply({
+    kind: "message",
+    clientReplyId: "own-1",
+    clientMessageId: "own-1",
+    content: "Through reply",
+  });
+  await flush(20);
+  expect(h.snapshot().awaitedReplies?.map((entry) => entry.id)).toEqual([
+    "own-1",
+  ]);
+  await h.client.switchConversation(h.snapshot().conversationId!);
+  await flush(20);
+  expect(h.log.sendSignals[0]?.aborted).toBe(true);
+  expect(h.snapshot().replying).toBe(false);
+  expect(h.snapshot().awaitedReplies).toEqual([]);
+  h.releaseSend();
+  expect(await message).toBe(false);
+  await h.client.refresh();
+  await flush(20);
+  expect(
+    h
+      .snapshot()
+      .conversation?.messages.some(
+        (stored) => stored.clientMessageId === "own-1",
+      ),
+  ).toBe(true);
+});

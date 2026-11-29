@@ -1,4 +1,5 @@
 import type { Block, Problem } from "../protocol/generated";
+import type { ScopeSignal } from "../core/scope";
 export interface HttpResult {
   status: number;
   body: unknown;
@@ -12,6 +13,16 @@ export type HttpRequest = (
   path: string,
   init?: HttpInit,
 ) => Promise<HttpResult>;
+/**
+ * Opens the stream at `path` with `init.headers`, resolving once the host
+ * answers with the stream's text as it arrives, until `init.signal`
+ * aborts (a standard AbortSignal). Rejects when the stream cannot be
+ * opened.
+ */
+export type ConformanceStream = (
+  path: string,
+  init: { headers: Record<string, string>; signal: ScopeSignal },
+) => Promise<AsyncIterable<string>>;
 export interface ConformanceAuthOptions {
   headers?: Record<string, string>;
   authenticate?(
@@ -31,6 +42,13 @@ export interface ConformanceConfig extends ConformanceAuthOptions {
   clientIdDeadlineMs?: number;
   /** How often the client id check reads the conversation, in ms. Defaults to 250. */
   clientIdPollMs?: number;
+  /**
+   * The conversation stream, read as SSE. With it the client id check also
+   * checks the user starts the host streams for its message; without it,
+   * or when it rejects or does not answer within `clientIdDeadlineMs`,
+   * the check reads only.
+   */
+  stream?: ConformanceStream;
 }
 export interface ConformanceResult {
   passed: boolean;

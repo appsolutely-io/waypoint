@@ -6,9 +6,11 @@ import {
 import {
   runConformance,
   type ConformanceConfig,
+  type ConformanceStream,
   type HttpInit,
   type HttpResult,
 } from "../../src/conformance/index";
+import { sameOriginStream } from "../../src/conformance/http";
 import { CLIENT_ID_CHECK_CONTENT } from "../../src/conformance/scenarios";
 
 type Selection = {
@@ -22,6 +24,8 @@ type Selection = {
   fault?: FixtureFault;
   clientIdDeadlineMs?: number;
   clientIdPollMs?: number;
+  // Takes the place of the fixture's stream.
+  stream?: ConformanceStream;
   // Stands between the runner and the fixture; `inner` makes the request.
   wrap?: (
     path: string,
@@ -52,12 +56,9 @@ async function run(options: Selection = {}) {
         options.wrap
           ? options.wrap(path, init, () => send(path, init))
           : send(path, init),
-      stream: async (
-        path: string,
-        init: { headers?: Record<string, string>; signal: AbortSignal },
-      ) => {
+      stream: (path: string, init: Parameters<ConformanceStream>[1]) => {
         streams.push(path);
-        return text(await fetch(host.url + path, init));
+        return (options.stream ?? sameOriginStream(host.url))(path, init);
       },
     };
     const result = await runConformance(config);
@@ -200,15 +201,6 @@ it("legacy default fixture runs all its existing scenarios", async () => {
   );
   expect(h.result.skipped).toEqual([]);
 });
-async function* text(response: Response) {
-  const reader = response.body!.getReader();
-  const decoder = new TextDecoder();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return;
-    yield decoder.decode(value, { stream: true });
-  }
-}
 const CLIENT_ID_SCENARIO = "client message ids";
 // A short bound keeps each run inside the default test timeout.
 const FAST = { clientIdDeadlineMs: 300, clientIdPollMs: 25 };
@@ -276,6 +268,11 @@ it.each<[FixtureFault, boolean]>([
   expect(h.result.scenarios).toContain(CLIENT_ID_SCENARIO);
   expect(h.result.failures.includes(CLIENT_ID_SCENARIO)).toBe(!passes);
   expect(h.result.passed).toBe(passes);
+});
+it("a stream that never answers counts as unopened, and the reads alone pass", async () => {
+  const h = await run({ ...FAST, stream: () => new Promise(() => {}) });
+  expect(h.result.passed, h.result.failures.join(", ")).toBe(true);
+  expect(h.streams).toHaveLength(1);
 });
 it("a read answered 429 counts as not yet, and the next read passes", async () => {
   const counter = readsAfterPost();

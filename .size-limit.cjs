@@ -119,11 +119,12 @@ const budgets = [
     name: "lazy conformance runners",
     path: "dist/conformance.js",
     // Authenticated sessions, safe adapter failures, negotiated scenario
-    // selection and the bounded client id read stay in the opt-in runner.
-    // Node 22 lockfile install when the limit last changed: 6,641 B; add 5%
+    // selection and the bounded client id check, with its read of the
+    // stream's user starts, stay in the opt-in runner.
+    // Node 22 lockfile install when the limit last changed: 7,096 B; add 5%
     // and round up to 100 B. Lowest peers measure the same: the runner
     // imports no peer dependency.
-    limit: "7 KB",
+    limit: "7.5 KB",
     gzip: true,
     brotli: false,
   },

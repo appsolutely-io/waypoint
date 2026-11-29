@@ -1,4 +1,4 @@
-import type { HttpRequest } from "./index";
+import type { ConformanceStream, HttpRequest } from "./index";
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 20;
@@ -10,6 +10,34 @@ const BODY_HEADERS = [
   "content-length",
 ];
 
+async function* text(body: ReadableStream<Uint8Array>) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    yield decoder.decode(value, { stream: true });
+  }
+}
+/**
+ * The SSE stream at a path of the base URL. A redirect is refused, so the
+ * headers reach no other origin.
+ */
+export function sameOriginStream(baseUrl: string): ConformanceStream {
+  return async (path, init) => {
+    const response = await fetch(new URL(baseUrl + path), {
+      headers: { ...init.headers, Accept: "text/event-stream" },
+      // The runner's signal is a standard AbortSignal.
+      signal: init.signal as AbortSignal,
+      redirect: "error",
+    });
+    if (!response.ok || !response.body) {
+      await response.body?.cancel();
+      throw new Error("Conformance stream unavailable");
+    }
+    return text(response.body);
+  };
+}
 export function sameOriginRequest(baseUrl: string): HttpRequest {
   const base = new URL(baseUrl);
   return async (path, init) => {

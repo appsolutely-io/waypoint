@@ -23,8 +23,8 @@ export const FORM_SCENARIOS = {
 } as const;
 export const REPLY_STOP_SCENARIO = "reply stop";
 /**
- * Reads only: the runner opens no stream, so the id a host must carry on
- * each `message.start` it streams for the message is not checked.
+ * Given a stream, also the id on each user `message.start` the host
+ * streams for the message; without one, the reads only.
  */
 export const CLIENT_ID_SCENARIO = "client message ids";
 /** The content of the client id check's message, posted by no other check. */

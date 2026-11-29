@@ -553,6 +553,7 @@ export interface ConformanceConfig extends ConformanceAuthOptions {
     profile?: "admin-host" | "app-host";
     // (undocumented)
     request: HttpRequest;
+    stream?: ConformanceStream;
 }
 
 // @public (undocumented)
@@ -566,6 +567,12 @@ export interface ConformanceResult {
     // (undocumented)
     skipped?: string[];
 }
+
+// @public
+export type ConformanceStream = (path: string, init: {
+    headers: Record<string, string>;
+    signal: ScopeSignal;
+}) => Promise<AsyncIterable<string>>;
 
 // @public (undocumented)
 export type Conversation = {

@@ -3149,19 +3149,30 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     });
     entry.done = Promise.race([
       // Only the request waits at the gate, so the attempt is shared from
-      // the press on.
-      gated(
-        () =>
-          later<RecoverOutcome>((actions) =>
-            actions.recover(
-              owner.signal,
-              request,
-              version === undefined ? `start:${generation}` : version,
-              hooks,
-            ),
+      // the press on. The wait may outlast the message or the version the
+      // user pressed on: then nothing is asked for.
+      gated(() => {
+        const now = state.conversation?.messages.find(
+          (message) => message.id === request.messageId,
+        );
+        if (
+          !now ||
+          versionOf(now) !== version ||
+          (startGenerations.get(now.id) ?? 0) !== generation
+        )
+          return Promise.resolve<RecoverOutcome>("not-sent");
+        return later<RecoverOutcome>((actions) =>
+          actions.recover(
+            owner.signal,
+            request,
+            version === undefined ? `start:${generation}` : version,
+            hooks,
           ),
-        "not-sent",
-      ).then(() => {}),
+        );
+      }, "not-sent")
+        // Callers get no outcome: a refusal or an error is reported, and
+        // the next read shows the rest.
+        .then(() => {}),
       cancellation,
     ]).finally(() => {
       detach();

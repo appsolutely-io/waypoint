@@ -144,7 +144,8 @@ const budgets = [
   {
     name: "react",
     path: "dist/react/index.js",
-    // Reply recovery, host activity, named senders, notice rows and paged navigation retain synchronous UI behavior.
+    // Reply recovery, host activity, named senders, notice rows, paged navigation and, under client-message-ids, the
+    // awaited-reply feed with its placeholder retain synchronous UI behavior.
     // Node 22 lockfile install when the limit last changed: 49,270 B; add
     // 5% and round up to 100 B. Lowest peers measure the same: the entry's
     // only peer import is react, which this budget ignores.
@@ -204,7 +205,8 @@ const budgets = [
     // English reply recovery, host activity and named-sender/notice text is available to renderer-neutral hosts,
     // and its messages carry one text per outcome for a message's files: what the site asked to wait for, what never
     // reached it, what is gone for good, and the step after a failed read, and the Sent mark on a sent message.
-    // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it.
+    // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it: 5,754 B when the limit last
+    // changed, rounded up to 100 B.
     limit: "5.8 KB",
     gzip: true,
     brotli: false,

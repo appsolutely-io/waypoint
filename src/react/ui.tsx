@@ -2471,11 +2471,16 @@ function ChatBody({
     transcriptWindow.reveal(pageTarget.id, pageTarget.onReveal);
     setPageTarget(undefined);
   }, [pageTarget, messageIds, transcriptWindow]);
-  const revealMessage = (id: string, onReveal: () => void) => {
+  const revealMessage = (
+    id: string,
+    onReveal: () => void,
+    onMissed?: () => void,
+  ) => {
     if (messageIds.includes(id)) transcriptWindow.reveal(id, onReveal);
     else
       void client.loadMessage(id).then((loaded) => {
         if (loaded) setPageTarget({ id, onReveal });
+        else onMissed?.();
       });
   };
   useEffect(() => {
@@ -2681,15 +2686,22 @@ function ChatBody({
     // place: the streamed one, or the stored one a read brought.
     const copyOf = (id: string) => {
       const snapshot = client.getSnapshot();
+      const messages = snapshot.conversation?.messages ?? [];
       const entry = snapshot.awaitedReplies?.find((entry) => entry.id === id);
+      // The core keeps a stored copy's id after a read stops holding it:
+      // only a message the conversation still shows is the copy.
       return (
-        snapshot.pending.find((pending) => pending.id === id)?.streamedAs ??
-        entry?.streamedAs ??
-        entry?.messageId ??
-        // No entry remains (a newer send replaced it): the copy by its id.
-        snapshot.conversation?.messages.find(
-          (message) => message.clientMessageId === id,
-        )?.id
+        [
+          snapshot.pending.find((pending) => pending.id === id)?.streamedAs,
+          entry?.streamedAs,
+          entry?.messageId,
+        ].find(
+          (candidate) =>
+            candidate !== undefined &&
+            messages.some((message) => message.id === candidate),
+        ) ??
+        // Otherwise, or with no entry left, the copy by its client id.
+        messages.find((message) => message.clientMessageId === id)?.id
       );
     };
     const mountedMessage = (id: string) =>
@@ -2707,11 +2719,13 @@ function ChatBody({
     };
     const copy = was.kind === "unshown" ? copyOf(was.id!) : undefined;
     // A copy the window has not mounted is mounted first, then focused.
-    // The core names only a copy the conversation shows, so this pages no
-    // history; a copy the window cannot place goes to the box at once.
+    // It is a message the conversation shows, so this pages no history;
+    // a copy that cannot be placed sends focus to the box.
     if (copy !== undefined && !mountedMessage(copy)) {
-      transcriptWindow.reveal(copy, () =>
-        focusFor(chatFocus.value, position.toMessage(copy), guard),
+      revealMessage(
+        copy,
+        () => focusFor(chatFocus.value, position.toMessage(copy), guard),
+        () => focusFor(chatFocus.value, box, guard),
       );
       return;
     }

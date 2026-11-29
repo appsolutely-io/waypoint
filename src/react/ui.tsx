@@ -1810,7 +1810,9 @@ function ReplyFailureText({
 type FeedRow =
   | { kind: "message"; key: string; message: Message }
   | { kind: "pending"; key: string; pending: PendingSend }
-  | { kind: "sent"; key: string; entry: AwaitedReply }
+  // An awaited message with no outbox row: a client.reply message while it
+  // is sent, or a send the host took that no read has shown yet.
+  | { kind: "entry"; key: string; entry: AwaitedReply }
   | { kind: "placeholder"; key: string };
 // The keys of the awaited replies' placeholders in one visit: a message that
 // takes a placeholder's element keeps its key, and the next placeholder is
@@ -2381,23 +2383,26 @@ function ChatBody({
     const order = new Map(
       (awaited ?? []).map((entry, index) => [entry.id, index]),
     );
-    const sent = (awaited ?? []).filter((entry) => entry.status === "sent");
+    const rows = new Set(state.pending.map((pending) => pending.id));
+    const unrowed = (awaited ?? []).filter(
+      (entry) => entry.status !== "stored" && !rows.has(entry.id),
+    );
     let next = 0;
-    const sentRow = (entry: AwaitedReply) =>
+    const entryRow = (entry: AwaitedReply) =>
       unshown(entry.id, entry.streamedAs, {
-        kind: "sent",
+        kind: "entry",
         key: `pending:${entry.id}`,
         entry,
       });
-    // In send order: a Sent message before the rows sent after it.
+    // In send order: a message with no row before the rows sent after it.
     for (const pending of state.pending) {
       const at = order.get(pending.id);
       while (
         at !== undefined &&
-        next < sent.length &&
-        order.get(sent[next]!.id)! < at
+        next < unrowed.length &&
+        order.get(unrowed[next]!.id)! < at
       )
-        sentRow(sent[next++]!);
+        entryRow(unrowed[next++]!);
       unshown(
         pending.id,
         pending.streamedAs ??
@@ -2405,7 +2410,7 @@ function ChatBody({
         { kind: "pending", key: `pending:${pending.id}`, pending },
       );
     }
-    while (next < sent.length) sentRow(sent[next++]!);
+    while (next < unrowed.length) entryRow(unrowed[next++]!);
     for (const id of state.unreadReplies ?? []) {
       const message = byId.get(id);
       if (!message || drawnLater.has(id)) continue;
@@ -3580,7 +3585,9 @@ function ChatBody({
                             );
                           // A Sent message: the host took it, and no read has
                           // shown it yet.
-                          const sent = item.kind === "sent";
+                          const sent =
+                            item.kind === "entry" &&
+                            item.entry.status === "sent";
                           const pending =
                             item.kind === "pending"
                               ? item.pending

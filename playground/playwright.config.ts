@@ -1,25 +1,26 @@
 import { defineConfig } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 
-import { playgroundPort } from "./port";
+import { playgroundServer } from "../fixtures/server-url";
 
-const url = `http://127.0.0.1:${playgroundPort()}`;
-
+// The playground takes a free port unless PLAYGROUND_PORT names one, and
+// prints its URL; `wait.stdout` reads it into the environment before the
+// workers start.
 export default defineConfig({
   testDir: "../tests/playground",
   testMatch: "**/*.spec.ts",
   workers: 1,
   fullyParallel: false,
   use: {
-    baseURL: url,
+    baseURL: process.env[playgroundServer.env],
     headless: true,
     viewport: { width: 1440, height: 1000 },
   },
   webServer: {
     cwd: fileURLToPath(new URL("..", import.meta.url)),
     command: "node --import tsx scripts/playground.mjs",
-    url,
-    reuseExistingServer: false,
+    env: { PLAYGROUND_PORT: process.env.PLAYGROUND_PORT ?? "0" },
+    wait: { stdout: playgroundServer.pattern },
   },
   reporter: "list",
 });

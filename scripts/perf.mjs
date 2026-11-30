@@ -15,9 +15,9 @@
 import { chromium } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { loadavg } from "node:os";
 import { fileURLToPath } from "node:url";
+import { playgroundServer } from "../fixtures/server-url.ts";
 
 const DEFAULT_SCENARIOS = [
   "long:200",
@@ -52,39 +52,30 @@ for (const scenario of scenarios)
     );
 
 const load = () => Number(loadavg()[0].toFixed(2));
-const freePort = () =>
-  new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
-  });
-
-// The playground, on a port of its own, until the measurements end.
+// The playground, on a free port the system picks, until the measurements
+// end.
 async function startPlayground() {
-  const port = await freePort();
   const child = spawn(
     process.execPath,
     ["--import", "tsx", "scripts/playground.mjs"],
     {
       cwd: fileURLToPath(new URL("..", import.meta.url)),
-      env: { ...process.env, PLAYGROUND_PORT: String(port) },
+      env: { ...process.env, PLAYGROUND_PORT: "0" },
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
   let output = "";
-  await new Promise((resolve, reject) => {
+  const url = await new Promise((resolve, reject) => {
     const timer = setTimeout(
       () => reject(new Error(`The playground did not start:\n${output}`)),
       120_000,
     );
     const read = (chunk) => {
       output += chunk;
-      if (output.includes("Playground:")) {
+      const found = playgroundServer.url(output);
+      if (found) {
         clearTimeout(timer);
-        resolve();
+        resolve(found);
       }
     };
     child.stdout.on("data", read);
@@ -94,7 +85,7 @@ async function startPlayground() {
       reject(new Error(`The playground exited (${code}):\n${output}`));
     });
   });
-  return { url: `http://127.0.0.1:${port}/`, stop: () => child.kill() };
+  return { url: `${url}/`, stop: () => child.kill() };
 }
 
 // Recorded in the page from its first script: long tasks, frame intervals

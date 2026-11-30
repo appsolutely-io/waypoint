@@ -11,6 +11,14 @@ it("adds a port hint only for an address conflict", () => {
     ),
   ).toBe("The playground could not start. Check that port 43301 is available.");
 });
+it("names no port when the system was asked to pick one", () => {
+  expect(
+    startupMessage(
+      Object.assign(new Error("listen EADDRINUSE"), { code: "EADDRINUSE" }),
+      0,
+    ),
+  ).toBe("The playground could not start: listen EADDRINUSE");
+});
 it("preserves a non-port startup failure message", () => {
   expect(startupMessage(new Error("Preview data unavailable"), 43301)).toBe(
     "The playground could not start: Preview data unavailable",

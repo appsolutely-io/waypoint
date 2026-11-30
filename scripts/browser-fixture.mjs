@@ -1,21 +1,22 @@
-import { createServer } from "vite";
 import { createFixtureServer } from "../fixtures/server/index.ts";
+import { browserFixtureServer } from "../fixtures/server-url.ts";
+import { listenVite } from "../fixtures/vite-listen.ts";
 const fixture = await createFixtureServer({ testMode: true });
-const server = await createServer({
-  root: process.cwd(),
-  server: {
-    host: "127.0.0.1",
-    port: 43197,
-    strictPort: true,
-    proxy: {
-      "/api": {
-        target: fixture.url,
-        rewrite: (path) => path.replace(/^\/api/, ""),
+const server = await listenVite(
+  {
+    root: process.cwd(),
+    server: {
+      proxy: {
+        "/api": {
+          target: fixture.url,
+          rewrite: (path) => path.replace(/^\/api/, ""),
+        },
       },
     },
   },
-});
-await server.listen();
+  0,
+);
+process.stdout.write(browserFixtureServer.line(server.port));
 const stop = async () => {
   await server.close();
   await fixture.close();

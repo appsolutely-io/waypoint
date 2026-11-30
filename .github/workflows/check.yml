@@ -33,7 +33,7 @@ jobs:
       - run: npm run typecheck
       - run: node scripts/generate.mjs --check
       - run: npx changeset status --since=origin/master
-      - run: npm test -- tests/protocol tests/conformance tests/core tests/react tests/skin-antd tests/package
+      - run: npm test -- tests/protocol tests/conformance tests/core tests/react tests/skin-antd tests/package tests/playground
       - run: npm run build
       - run: npm run api:check
       - run: npm run size

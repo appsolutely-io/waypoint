@@ -7,7 +7,8 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { WaypointChat } from "../../src/react/index";
 import { antdPrimitives } from "../../src/skin-antd/index";
 import { english } from "../../src/react/i18n";
-import { createWaypointClient } from "../../src/core/client";
+import { createWaypointClient as makeClient } from "../../src/core/client";
+import { installBrowserClock } from "../support/browser-clock";
 import type { PlanRecord } from "../../src/protocol/generated";
 import { config } from "../support/client";
 import {
@@ -15,14 +16,29 @@ import {
   notifyResize,
 } from "../support/transcript-geometry";
 
+const clients = new Set<ReturnType<typeof makeClient>>();
+const createWaypointClient = (options: Parameters<typeof makeClient>[0]) => {
+  const client = makeClient(options);
+  clients.add(client);
+  return client;
+};
+let restoreClock: () => void;
+
 let restore: () => void;
 beforeEach(() => {
+  restoreClock = installBrowserClock();
   restore = installResizeObserver();
 });
 afterEach(() => {
-  cleanup();
-  restore();
-  document.body.innerHTML = "";
+  try {
+    cleanup();
+    for (const client of clients) client.dispose();
+  } finally {
+    clients.clear();
+    restore();
+    document.body.innerHTML = "";
+    restoreClock();
+  }
 });
 let width = 300;
 const measure = async (next: number) => {
@@ -80,7 +96,6 @@ describe.each([
     await measure(1000);
     expect(region().tagName).toBe("ASIDE");
     expect(before(composer(), region())).toBe(true);
-    client.dispose();
   });
 });
 
@@ -158,6 +173,5 @@ describe.each([
     await measure(1000);
     expect(actions()).toHaveLength(2);
     expect(reply().contains(actions()[1]!)).toBe(true);
-    client.dispose();
   });
 });

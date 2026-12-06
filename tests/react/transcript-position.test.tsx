@@ -13,7 +13,8 @@ import {
 import { WaypointChat } from "../../src/react/index";
 import { antdPrimitives } from "../../src/skin-antd/index";
 import { createFormatter, english } from "../../src/react/i18n";
-import { createWaypointClient } from "../../src/core/client";
+import { createWaypointClient as makeClient } from "../../src/core/client";
+import { installBrowserClock } from "../support/browser-clock";
 import type { Conversation, Message } from "../../src/protocol/generated";
 import { config } from "../support/client";
 import { keptOrigins } from "../../src/react/focus";
@@ -25,6 +26,14 @@ import {
   type Geometry,
 } from "../support/transcript-geometry";
 
+const clients = new Set<ReturnType<typeof makeClient>>();
+const createWaypointClient = (options: Parameters<typeof makeClient>[0]) => {
+  const client = makeClient(options);
+  clients.add(client);
+  return client;
+};
+let restoreClock: () => void;
+
 const skins: [string, object][] = [
   ["neutral", {}],
   ["antd", { primitives: antdPrimitives }],
@@ -32,13 +41,20 @@ const skins: [string, object][] = [
 let geometry: Geometry;
 let restoreObserver: () => void;
 beforeEach(() => {
+  restoreClock = installBrowserClock();
   restoreObserver = installResizeObserver();
   geometry = installGeometry();
 });
 afterEach(() => {
-  cleanup();
-  geometry.restore();
-  restoreObserver();
+  try {
+    cleanup();
+    for (const client of clients) client.dispose();
+  } finally {
+    clients.clear();
+    geometry.restore();
+    restoreObserver();
+    restoreClock();
+  }
 });
 
 const message = (id: string, content = id): Message =>
@@ -52,36 +68,23 @@ const message = (id: string, content = id): Message =>
   }) as Message;
 const many = (count: number, prefix = "m") =>
   Array.from({ length: count }, (_, index) => message(`${prefix}${index + 1}`));
-/** Scroll events and the effects they cause. */
-const settle = (ms = 5) =>
-  act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, ms));
+const deliverScrollTask = () =>
+  act(() => {
+    vi.advanceTimersByTime(0);
   });
-async function withGestureClock(
-  gesture: (advance: (ms?: number) => Promise<void>) => Promise<void>,
-) {
-  const started = performance.now();
-  vi.useFakeTimers({
-    toFake: [
-      "performance",
-      "setTimeout",
-      "clearTimeout",
-      ...(typeof requestAnimationFrame === "function"
-        ? (["requestAnimationFrame", "cancelAnimationFrame"] as const)
-        : []),
-    ],
+const readWindowFrame = () =>
+  act(() => {
+    vi.advanceTimersToNextFrame();
   });
-  const advance = (ms = 5) =>
-    act(async () => {
-      await vi.advanceTimersByTimeAsync(ms);
-    });
-  try {
-    await advance(started);
-    await gesture(advance);
-  } finally {
-    vi.useRealTimers();
-  }
-}
+const deliverLayout = () => {
+  deliverScrollTask();
+  readWindowFrame();
+  deliverScrollTask();
+};
+const advanceGesture = (ms: number) =>
+  act(() => {
+    vi.advanceTimersByTime(ms);
+  });
 async function chat(messages: Message[], skin: object = {}) {
   const base = config();
   const shown: Record<string, Message[]> = { a: messages, b: many(2, "b") };
@@ -105,7 +108,7 @@ async function chat(messages: Message[], skin: object = {}) {
     await vi.dynamicImportSettled();
   });
   expect(client.getSnapshot().conversation?.id).toBe("a");
-  await settle();
+  deliverLayout();
   return {
     client,
     set: async (next: Message[], id = "a") => {
@@ -114,14 +117,14 @@ async function chat(messages: Message[], skin: object = {}) {
         await client.refresh();
       });
       geometry.layout();
-      await settle();
+      deliverLayout();
     },
     switchTo: async (id: string) => {
       await act(async () => {
         await client.switchConversation(id);
       });
       geometry.layout();
-      await settle();
+      deliverLayout();
     },
   };
 }
@@ -131,19 +134,16 @@ const box = () => geometry.box();
 const article = (id: string) =>
   box().querySelector<HTMLElement>(`[data-message-id="${id}"]`)!;
 /** A user scroll, then its scroll event. */
-const user = async (
-  kind: Parameters<Geometry["user"]>[0],
-  delta: number,
-  ms = 5,
-) => {
-  geometry.user(kind, delta);
-  await settle(ms);
+const user = async (kind: Parameters<Geometry["user"]>[0], delta: number) => {
+  act(() => geometry.user(kind, delta));
+  deliverLayout();
 };
 /** Unpinned, far from the end: 10 rows of 100 in a 300 box, at the top. */
 async function unpinnedAtTop(skin: object) {
   const view = await chat(many(10), skin);
   await user("wheel", -1000);
-  await settle(200);
+  advanceGesture(200);
+  deliverLayout();
   expect(geometry.top()).toBe(0);
   expect(latest()).not.toBeNull();
   return view;
@@ -174,27 +174,27 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     // The newest grows.
     geometry.heights.set("m6", 400);
     geometry.layout();
-    await settle();
+    deliverLayout();
     expect(geometry.end()).toBe(0);
     // A delayed image in an earlier message.
     geometry.heights.set("m1", 250);
     geometry.layout();
-    await settle();
+    deliverLayout();
     expect(geometry.end()).toBe(0);
     // The box is resized.
     geometry.clientHeight = 200;
     geometry.layout();
-    await settle();
+    deliverLayout();
     expect(geometry.end()).toBe(0);
     // Shortened and replaced; then a shrink the browser clamps, and a grow.
     await set([message("m1"), message("x1")]);
     expect(geometry.end()).toBe(0);
     geometry.heights.set("m1", 100);
     geometry.layout();
-    await settle(20);
+    deliverLayout();
     geometry.heights.set("x1", 600);
     geometry.layout();
-    await settle();
+    deliverLayout();
     expect(geometry.end()).toBe(0);
     expect(latest()).toBeNull();
   });
@@ -206,22 +206,22 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     // observer has reported it.
     geometry.heights.set("m10", 10);
     expect(geometry.end()).toBe(0);
-    await settle();
+    deliverLayout();
     expect(latest()).toBeNull();
     geometry.heights.set("m10", 500);
     geometry.layout();
-    await settle();
+    deliverLayout();
     expect(geometry.end()).toBe(0);
     expect(latest()).toBeNull();
   });
   it("CK-T2 a scroll with no user input (a host script) changes no pin", async () => {
     await chat(many(10), skin);
     geometry.scrollTo(300);
-    await settle();
+    deliverLayout();
     expect(latest()).toBeNull();
     geometry.heights.set("m10", 150);
     geometry.layout();
-    await settle();
+    deliverLayout();
     expect(geometry.end()).toBe(0);
   });
   it("CK-T3 a scrollbar drag that pauses before it moves is still the user's scroll", async () => {
@@ -229,17 +229,19 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     expect(latest()).toBeNull();
     // The pointer goes down on the scrollbar and rests there.
     box().dispatchEvent(new Event("pointerdown"));
-    await settle(200);
+    advanceGesture(200);
+    deliverLayout();
     // Content changes while the pointer is held.
     geometry.heights.set("m10", 150);
     geometry.layout();
-    await settle(200);
+    advanceGesture(200);
+    deliverLayout();
     expect(geometry.end()).toBe(0);
     // Then the drag moves up, and the pointer is released.
     geometry.scrollTo(geometry.top() - 100);
-    await settle();
+    deliverLayout();
     document.dispatchEvent(new Event("pointerup"));
-    await settle();
+    deliverLayout();
     expect(latest()).not.toBeNull();
   });
   it.each(["wheel", "key", "drag"] as const)(
@@ -247,8 +249,33 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     async (kind) => {
       await chat(many(10), skin);
       expect(latest()).toBeNull();
-      await user(kind, -10);
+      const pending = vi.getTimerCount();
+      act(() => geometry.user(kind, -10));
+      expect(vi.isFakeTimers()).toBe(true);
+      expect(vi.getTimerCount()).toBeGreaterThan(pending);
+      expect(latest()).toBeNull();
+      deliverScrollTask();
+      readWindowFrame();
       expect(latest()).not.toBeNull();
+    },
+  );
+  it.each([
+    [149, true],
+    [150, false],
+  ])(
+    "a scroll after the wheel gesture rests for %s ms pins: %s",
+    async (elapsed, pins) => {
+      await unpinnedAtTop(skin);
+      act(() => geometry.user("wheel", 10));
+      deliverScrollTask();
+      expect(latest()).not.toBeNull();
+      advanceGesture(elapsed);
+      geometry.scrollTo(700);
+      expect(latest()).not.toBeNull();
+      deliverScrollTask();
+      expect(latest() === null).toBe(pins);
+      readWindowFrame();
+      expect(latest() === null).toBe(pins);
     },
   );
   it.each([
@@ -266,38 +293,35 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
   );
   it("CK-T4 momentum reaching the end more than 150 ms after the last touchmove pins", async () => {
     await unpinnedAtTop(skin);
-    await withGestureClock(async (advance) => {
-      geometry.user("touch", 300);
-      await advance(100);
-      geometry.scrollTo(500);
-      await advance(100);
-      geometry.scrollTo(700);
-      await advance();
-      expect(geometry.end()).toBe(0);
-      expect(latest()).toBeNull();
-    });
+    act(() => geometry.user("touch", 300));
+    advanceGesture(100);
+    geometry.scrollTo(500);
+    advanceGesture(100);
+    geometry.scrollTo(700);
+    deliverScrollTask();
+    expect(geometry.end()).toBe(0);
+    expect(latest()).toBeNull();
   });
   it("CK-T4 a delta reconciled between touchend and the final momentum scroll still pins", async () => {
     await unpinnedAtTop(skin);
-    await withGestureClock(async (advance) => {
-      geometry.user("touch", 300);
-      await advance(50);
-      geometry.scrollTo(500);
-      await advance(50);
-      // The newest grows between frames of the momentum.
-      geometry.heights.set("m10", 200);
-      geometry.layout();
-      await advance(50);
-      geometry.scrollTo(800);
-      await advance();
-      expect(geometry.end()).toBe(0);
-      expect(latest()).toBeNull();
-    });
+    act(() => geometry.user("touch", 300));
+    advanceGesture(50);
+    geometry.scrollTo(500);
+    advanceGesture(50);
+    // The newest grows between frames of the momentum.
+    geometry.heights.set("m10", 200);
+    geometry.layout();
+    advanceGesture(50);
+    geometry.scrollTo(800);
+    deliverScrollTask();
+    expect(geometry.end()).toBe(0);
+    expect(latest()).toBeNull();
   });
   it("CK-T5 unpinned: the anchor keeps its offset when content above it grows", async () => {
     await unpinnedAtTop(skin);
     await user("wheel", 250);
-    await settle(200);
+    advanceGesture(200);
+    deliverLayout();
     // m3 is the first message whose bottom is below the box top, 50 px up.
     const offset = () =>
       article("m3").getBoundingClientRect().top -
@@ -305,7 +329,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     expect(offset()).toBe(-50);
     geometry.heights.set("m1", 400);
     geometry.layout();
-    await settle();
+    deliverLayout();
     expect(offset()).toBe(-50);
     expect(latest()).not.toBeNull();
   });
@@ -314,7 +338,8 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
   it("CK-T5 a removed anchor hands on to the next remaining message", async () => {
     const { set } = await unpinnedAtTop(skin);
     await user("wheel", 300);
-    await settle(200);
+    advanceGesture(200);
+    deliverLayout();
     expect(offsetOf("m4")).toBe(0);
     // Removing m1 too shifts everything up unless the anchor is kept.
     await set(many(10).filter((each) => !["m1", "m4"].includes(each.id)));
@@ -325,9 +350,11 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     geometry.heights.set("m7", 1000);
     const { set } = await chat(many(20), skin);
     await user("wheel", -10000);
-    await settle(200);
+    advanceGesture(200);
+    deliverLayout();
     await user("wheel", 1600);
-    await settle(200);
+    advanceGesture(200);
+    deliverLayout();
     expect(offsetOf("m8")).toBe(0);
     await set(many(7));
     expect(offsetOf("m7")).toBe(0);
@@ -342,18 +369,19 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     geometry.heights.set("m1", 200);
     geometry.clientHeight = 320;
     geometry.layout();
-    await settle();
+    deliverLayout();
     expect(geometry.end()).toBe(10);
     expect(latest()).not.toBeNull();
   });
   it("CK-T5 a geometry change that leaves the end within 24 px stays unpinned", async () => {
     await unpinnedAtTop(skin);
     await user("wheel", 670);
-    await settle(200);
+    advanceGesture(200);
+    deliverLayout();
     expect(geometry.end()).toBe(30);
     geometry.clientHeight = 320;
     geometry.layout();
-    await settle();
+    deliverLayout();
     expect(geometry.end()).toBeLessThanOrEqual(24);
     expect(latest()).not.toBeNull();
   });
@@ -390,7 +418,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
         fireEvent.keyDown(button, { key: how === "Enter" ? "Enter" : " " });
         fireEvent.click(button);
       }
-      await settle();
+      deliverLayout();
       expect(geometry.end()).toBe(0);
       expect(latest()).toBeNull();
       expect(document.activeElement).toBe(box());
@@ -425,13 +453,14 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
       await set(rows);
       if (direction === "downward") {
         await user("wheel", -10000);
-        await settle(200);
+        advanceGesture(200);
+        deliverLayout();
       }
       openOutline();
       // A pointer press on a link focuses it in Chromium and Firefox.
       link("m4").focus();
       fireEvent.click(link("m4"));
-      await settle();
+      deliverLayout();
       expect(
         article("m4").getBoundingClientRect().top -
           box().getBoundingClientRect().top,
@@ -446,11 +475,11 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     await chat(many(3), skin);
     openOutline();
     fireEvent.click(link("m3"));
-    await settle();
+    deliverLayout();
     expect(latest()).not.toBeNull();
     geometry.heights.set("m3", 1200);
     geometry.layout();
-    await settle();
+    deliverLayout();
     expect(
       article("m3").getBoundingClientRect().top -
         box().getBoundingClientRect().top,
@@ -464,12 +493,12 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     const parent = target.parentNode!;
     const next = target.nextSibling;
     target.remove();
-    await settle();
+    deliverLayout();
     link("m2").focus();
     const before = geometry.top();
     try {
       fireEvent.click(link("m2"));
-      await settle();
+      deliverLayout();
       expect(geometry.top()).toBe(before);
       expect(latest()).toBeNull();
       expect(document.activeElement).toBe(link("m2"));
@@ -484,13 +513,13 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
       const id = `m${(i % 9) + 1}`;
       link(id).focus();
       fireEvent.click(link(id));
-      await settle();
+      deliverLayout();
     }
     const button = latest();
     if (button) {
       button.focus();
       fireEvent.click(button);
-      await settle();
+      deliverLayout();
     }
     expect(keptOrigins(document)).toBe(0);
   });
@@ -500,9 +529,9 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     await set(many(11));
     openOutline();
     fireEvent.click(link("m2"));
-    await settle();
+    deliverLayout();
     fireEvent.click(latest() ?? link("m9"));
-    await settle();
+    deliverLayout();
     expect(geometry.behaviors.length).toBeGreaterThan(0);
     expect(new Set(geometry.behaviors)).toEqual(new Set(["instant"]));
   });
@@ -538,7 +567,7 @@ describe.each(skins)(
         latestButton()!.closest('[aria-live], [role="status"], [role="alert"]'),
       ).toBeNull();
       fireEvent.click(latestButton()!);
-      await settle();
+      deliverLayout();
       expect(latestButton()).toBeNull();
       await user("wheel", -300);
       expect(latestName()).toBe(english["chat.latest"]);
@@ -591,7 +620,7 @@ describe.each(skins)("focus after a removal (%s)", (_, skin) => {
     expect(article("m2")).not.toBeNull();
     article("m2").focus();
     view.rerender(<WaypointChat client={next} {...skin} />);
-    await settle(20);
+    deliverLayout();
     expect(document.activeElement).not.toBe(article("m3"));
     expect(document.activeElement).not.toBe(article("m1"));
   });
@@ -701,7 +730,7 @@ describe.each(skins)("the Back to latest shortcut (%s)", (_, skin) => {
     article("m1").focus();
     // Handled: the page's own use of the key does not run as well.
     expect(down(article("m1"))).toBe(false);
-    await settle();
+    deliverLayout();
     expect(geometry.end()).toBe(0);
     expect(latest()).toBeNull();
     expect(document.activeElement).toBe(box());
@@ -722,10 +751,10 @@ describe.each(skins)("the Back to latest shortcut (%s)", (_, skin) => {
       );
       article("m1").focus();
       expect(down(article("m1"))).toBe(true);
-      await settle();
+      deliverLayout();
       expect(latest()).not.toBeNull();
       expect(down(article("m1"), { metaKey: true })).toBe(false);
-      await settle();
+      deliverLayout();
       expect(latest()).toBeNull();
     } finally {
       if (own) Object.defineProperty(navigator, "platform", own);
@@ -733,12 +762,13 @@ describe.each(skins)("the Back to latest shortcut (%s)", (_, skin) => {
     }
   });
   it("the binding does nothing inside the composer or another field, or while a modal drawer is open", async () => {
-    const view = await chat(many(10), {
+    await chat(many(10), {
       ...skin,
       conversations: [{ id: "a", title: "First" }],
     });
     await user("wheel", -1000);
-    await settle(200);
+    advanceGesture(200);
+    deliverLayout();
     const composer = screen.getByRole("textbox", { name: "Message" });
     composer.focus();
     expect(down(composer)).toBe(true);
@@ -750,7 +780,7 @@ describe.each(skins)("the Back to latest shortcut (%s)", (_, skin) => {
     });
     filter.focus();
     expect(down(filter)).toBe(true);
-    await settle();
+    deliverLayout();
     expect(geometry.top()).toBe(0);
     expect(latestButton()).not.toBeNull();
     // Narrow, with the conversation drawer open.
@@ -763,16 +793,15 @@ describe.each(skins)("the Back to latest shortcut (%s)", (_, skin) => {
       notifyResize();
     });
     fireEvent.click(screen.getByRole("button", { name: english["chat.rail"] }));
-    await settle();
+    deliverLayout();
     const dialog = document.querySelector('[aria-modal="true"]')!;
     expect(dialog).not.toBeNull();
     const inside = document.activeElement!;
     expect(dialog.contains(inside)).toBe(true);
     expect(down(inside)).toBe(true);
-    await settle();
+    deliverLayout();
     expect(geometry.top()).toBe(0);
     expect(latestButton()).not.toBeNull();
-    view.client.dispose();
   });
   it.each(["listbox", "grid", "slider", "spinbutton", "combobox"])(
     "the binding does nothing, and its hint is hidden, inside a %s, which keeps its own keys",
@@ -786,7 +815,7 @@ describe.each(skins)("the Back to latest shortcut (%s)", (_, skin) => {
       act(() => widget.focus());
       expect(hint()!.hidden).toBe(true);
       expect(down(widget)).toBe(true);
-      await settle();
+      deliverLayout();
       expect(geometry.top()).toBe(0);
       expect(latestButton()).not.toBeNull();
     },
@@ -803,7 +832,7 @@ describe.each(skins)("the Back to latest shortcut (%s)", (_, skin) => {
     const own = screen.getByRole("button", { name: "Handles its keys" });
     own.focus();
     expect(down(own)).toBe(false);
-    await settle();
+    deliverLayout();
     expect(geometry.top()).toBe(0);
     expect(latestButton()).not.toBeNull();
   });
@@ -826,7 +855,7 @@ describe.each(skins)("the Back to latest shortcut (%s)", (_, skin) => {
     expect(latestButton()!.hasAttribute("aria-describedby")).toBe(false);
     article("m1").focus();
     expect(down(article("m1"))).toBe(true);
-    await settle();
+    deliverLayout();
     expect(geometry.top()).toBe(0);
   });
   it("a focused field that is removed leaves the hint hidden only until focus next comes into the chat", async () => {
@@ -877,7 +906,7 @@ describe.each(skins)("the Back to latest shortcut (%s)", (_, skin) => {
     expect(fireEvent.keyDown(article("m1"), { key: "End", altKey: true })).toBe(
       false,
     );
-    await settle();
+    deliverLayout();
     expect(latest()).toBeNull();
   });
   it("Back to latest carries aria-keyshortcuts once, and the hint beside it, outside the button, is not said again", async () => {

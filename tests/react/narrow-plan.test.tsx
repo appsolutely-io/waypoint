@@ -2,12 +2,13 @@
 // Below 40rem of the chat's width the plan is read where it is decided:
 // after the messages and before the composer, in the reading order and on
 // screen. Wide, it keeps its own column after the conversation.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { WaypointChat } from "../../src/react/index";
 import { antdPrimitives } from "../../src/skin-antd/index";
 import { english } from "../../src/react/i18n";
-import { createWaypointClient } from "../../src/core/client";
+import { createWaypointClient as makeClient } from "../../src/core/client";
+import { installBrowserClock } from "../support/browser-clock";
 import type { PlanRecord } from "../../src/protocol/generated";
 import { config } from "../support/client";
 import {
@@ -15,19 +16,34 @@ import {
   notifyResize,
 } from "../support/transcript-geometry";
 
+const clients = new Set<ReturnType<typeof makeClient>>();
+const createWaypointClient = (options: Parameters<typeof makeClient>[0]) => {
+  const client = makeClient(options);
+  clients.add(client);
+  return client;
+};
+let restoreClock: () => void;
+
 let restore: () => void;
 beforeEach(() => {
+  restoreClock = installBrowserClock();
   restore = installResizeObserver();
 });
 afterEach(() => {
-  cleanup();
-  restore();
-  document.body.innerHTML = "";
+  try {
+    cleanup();
+    for (const client of clients) client.dispose();
+  } finally {
+    clients.clear();
+    restore();
+    document.body.innerHTML = "";
+    restoreClock();
+  }
 });
 let width = 300;
 const measure = async (next: number) => {
   width = next;
-  await act(async () => {
+  act(() => {
     notifyResize();
   });
 };
@@ -54,10 +70,11 @@ describe.each([
 ] as const)("the plan's place (%s)", (_, skin) => {
   it("narrow: after the messages and before the composer; wide: its own column", async () => {
     const client = createWaypointClient(config());
+    await client.ready;
     render(<WaypointChat client={client} {...skin} />);
+    act(() => client.setPlan(plan));
     await act(async () => {
-      await client.ready;
-      client.setPlan(plan);
+      await vi.dynamicImportSettled();
     });
     const root = document.querySelector<HTMLElement>(".waypoint")!;
     Object.defineProperty(root, "getBoundingClientRect", {
@@ -79,7 +96,6 @@ describe.each([
     await measure(1000);
     expect(region().tagName).toBe("ASIDE");
     expect(before(composer(), region())).toBe(true);
-    client.dispose();
   });
 });
 
@@ -126,10 +142,11 @@ describe.each([
         }),
       },
     });
+    await client.ready;
     render(<WaypointChat client={client} {...skin} />);
+    act(() => client.setPlan(plan));
     await act(async () => {
-      await client.ready;
-      client.setPlan(plan);
+      await vi.dynamicImportSettled();
     });
     const root = document.querySelector<HTMLElement>(".waypoint")!;
     Object.defineProperty(root, "getBoundingClientRect", {
@@ -147,6 +164,7 @@ describe.each([
     // Each message keeps one set of actions.
     expect(actions()).toHaveLength(2);
     const last = actions()[1]!;
+    expect(last.querySelector("button")).not.toBeNull();
     expect(reply().contains(last)).toBe(false);
     expect(before(region(), last)).toBe(true);
     expect(before(last, screen.getByRole("textbox", { name: "Message" }))).toBe(
@@ -155,6 +173,5 @@ describe.each([
     await measure(1000);
     expect(actions()).toHaveLength(2);
     expect(reply().contains(actions()[1]!)).toBe(true);
-    client.dispose();
   });
 });

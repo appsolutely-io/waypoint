@@ -15,6 +15,7 @@ import { antdPrimitives } from "../../src/skin-antd/index";
 import { createFormatter, english } from "../../src/react/i18n";
 import { createWaypointClient as makeClient } from "../../src/core/client";
 import { installBrowserClock } from "../support/browser-clock";
+import { GESTURE_IDLE_MS } from "../../src/react/transcript";
 import type { Conversation, Message } from "../../src/protocol/generated";
 import { config } from "../support/client";
 import { keptOrigins } from "../../src/react/focus";
@@ -50,10 +51,13 @@ afterEach(() => {
     cleanup();
     for (const client of clients) client.dispose();
   } finally {
-    clients.clear();
-    geometry.restore();
-    restoreObserver();
-    restoreClock();
+    try {
+      clients.clear();
+      geometry.restore();
+      restoreObserver();
+    } finally {
+      restoreClock();
+    }
   }
 });
 
@@ -249,10 +253,17 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     async (kind) => {
       await chat(many(10), skin);
       expect(latest()).toBeNull();
-      const pending = vi.getTimerCount();
-      act(() => geometry.user(kind, -10));
-      expect(vi.isFakeTimers()).toBe(true);
-      expect(vi.getTimerCount()).toBeGreaterThan(pending);
+      const schedule = vi.spyOn(globalThis, "setTimeout");
+      try {
+        act(() => geometry.user(kind, -10));
+        expect(vi.isFakeTimers()).toBe(true);
+        expect(schedule).toHaveBeenCalledWith(
+          expect.any(Function),
+          GESTURE_IDLE_MS,
+        );
+      } finally {
+        schedule.mockRestore();
+      }
       expect(latest()).toBeNull();
       deliverScrollTask();
       readWindowFrame();

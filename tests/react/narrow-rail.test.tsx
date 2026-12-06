@@ -44,10 +44,13 @@ afterEach(() => {
     cleanup();
     for (const client of clients) client.dispose();
   } finally {
-    clients.clear();
-    restore();
-    document.body.innerHTML = "";
-    restoreClock();
+    try {
+      clients.clear();
+      restore();
+      document.body.innerHTML = "";
+    } finally {
+      restoreClock();
+    }
   }
 });
 const skins: [string, object][] = [

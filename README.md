@@ -2,6 +2,14 @@
 
 An MIT-licensed package for conversations that propose, confirm and run requests. The core is framework-free; React and antd are optional peers. No request runs merely because a flow or model proposed it.
 
+waypoint gives an application a chat window for its assistant without tying it to one backend, framework or design system. The application keeps its own server, authentication and data; waypoint defines the protocol the two sides speak, runs the conversation in the browser, and draws it. It has five parts, each its own entry point:
+
+- **Core** (`@appsolutely-io/waypoint`): the versioned protocol (types and `schema.json`), the headless client that holds the draft, the outbox, streamed replies and plans, the transports, flows and form fill. It reads no browser global; the application injects clock, storage and transport.
+- **React** (`/react`, `/hooks`): the ready chat UI (`WaypointChat`) with its slots, parts and widgets, and renderer-neutral hooks for a UI of your own. `/messages` holds the English and Simplified Chinese texts.
+- **Skins** (`/skin-default`, `/skin-antd`, `styles.css`): neutral controls and tokens, or Ant Design controls, over the same UI.
+- **Testing** (`/testing`): a scripted transport, a render helper and contract suites that check a custom skin or override keeps the chat's behaviour and accessibility.
+- **Conformance kit** (`waypoint-conformance` and `runConformance`): HTTP scenarios that check a host's server against the protocol, under the `admin-host` or `app-host` profile.
+
 ## Using the package
 
 ```sh
@@ -28,7 +36,7 @@ await client.setDraft("Rename the item");
 await client.send();
 ```
 
-`request` and `stream` are application adapters. They retain the application's authentication, CSRF and API error handling. The core itself reads no browser global. Dispose each client when its owning screen ends. A storage key includes the account and conversation; pass a separate port when clients must also have separate persistence.
+`request` and `stream` are application adapters. They retain the application's authentication, CSRF and API error handling. The core itself reads no browser global. The client's read-only `clock` property exposes its injected `platform.clock`; React plan confirmation expiry and rate-limit Retry waits use that same clock for both decisions and timer scheduling. Custom clients and test doubles implementing `WaypointClient` must provide it. Dispose each client when its owning screen ends. A storage key includes the account and conversation; pass a separate port when clients must also have separate persistence.
 
 Startup negotiation and the first conversation read each have a 10-second budget, and reading the optional storage (at most 1 second) runs alongside negotiation, so `ready` settles within 20 seconds. A failed start reports `sign-in` for an authentication refusal (an HTTP 401), `update-required` only for an incompatible protocol, and `unavailable` for anything else. One retry owner per client then retries an `unavailable` start after 1, 2, 4, 8 and 16 seconds and every 30 seconds after that, skipping attempts while `online()` or `visibility()` is false. It also retries at once when the optional `subscribeOnline` or `subscribeVisibility` callback reports that the application is back online or visible, and when the application calls `client.refresh()`. A `sign-in` start waits for one of those signals; an `update-required` start retries only on `client.refresh()`. A transient first read is retried the same way; a 404 or 410 read is final. Retrying never resends a message or reply and never confirms or runs a plan. Storage that answers after its budget adds its saved rows without replacing a draft or pending row the user already has.
 
@@ -281,6 +289,16 @@ On `agreement-expired` for its current agreement, the client closes the stream, 
 **Lazy code.** `handleToolRead` and `handlePlanningRead` keep their signatures but load their code on first use and reject with `STREAM_READS_UNAVAILABLE` (`retryable`, id `stream-reads-load`) if it cannot be loaded; `loadReadHandlers()` loads it ahead. `decodeFrames` loads its decoder on first use. A failed load of the storage commit code is reported as the existing `storage-write` problem.
 
 **Local problem identifiers.** Read-only `confirmPlan`, `runPlan`, `stopPlan`, `resumePlan` and `retryUndo` report `refused` with the target plan id. Read-only `declinePlan`, `leavePlan`, `keepChanges` and `checkIntentStatus` (and its aliases `checkSavedChoice`, `checkKeepStatus` and `retryIntent`) report `refused` / `intentPending`, as do a confirmation and a new terminal choice made while a terminal choice for the same plan is still pending. A missing read adapter reports `invalid-read` / `read-unavailable`, and other read handling failures use `invalid-read` / `read-failed`. Form mode refuses sensitive tool frames with `refused` / `form-tools` and composer sends without a session with `refused` / `form-session`. A client-actions chunk failure reports `retryable` / `on-demand-load`. These are local problem ids, distinct from host-issued identifiers.
+
+## Road to 1.0
+
+Until 1.0 the package stays on 0.x, and a 0.x minor release may break the public API (see [Versions and distribution](#versions-and-distribution)); pin the exact version. The package becomes 1.0, and follows [Semantic Versioning](https://semver.org/) from then on, once all three of these hold:
+
+1. **The protocol is frozen.** Protocol `1.0` is frozen and tagged; every later protocol change is additive, as new optional fields and capabilities in a protocol minor version.
+2. **Every host conforms.** Each host that uses the package passes `waypoint-conformance` with its own profile (`admin-host` or `app-host`) on its own main branch.
+3. **The surface has settled.** Neither the protocol nor the public API (the API Extractor reports in `etc/`) has had a breaking change for 4 consecutive weeks.
+
+Meeting them makes a 1.0 release possible; the release itself remains a separate decision.
 
 ## Verification
 

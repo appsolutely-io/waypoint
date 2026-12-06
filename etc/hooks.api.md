@@ -2655,6 +2655,7 @@ export interface WaypointClient {
     checkIntentStatus(id?: string): Promise<void>;
     checkKeepStatus(id?: string): Promise<void>;
     checkSavedChoice(id?: string): Promise<void>;
+    readonly clock: PlatformPorts["clock"];
     // (undocumented)
     confirmPlan(): Promise<void>;
     declinePlan(): Promise<void>;

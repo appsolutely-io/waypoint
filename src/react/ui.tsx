@@ -39,6 +39,7 @@ import { excerpt } from "./excerpt";
 import { ExcerptCache, ShownCache } from "./excerpt-cache";
 import { foldForSearch, SearchIndex } from "./outline-search";
 import { useTranscriptPosition } from "./transcript";
+import { useClockDeadline } from "./clock";
 import { production } from "./production";
 import {
   ariaKeyShortcuts,
@@ -997,25 +998,19 @@ function ProblemAction({
   problem: Problem;
   refresh: { busy: boolean; press(): void };
 }) {
+  const { client } = context();
+  const clock = client.clock;
   const action = problemAction(problem);
-  // The host's wait, fixed once for each problem received.
+  // The host's wait, fixed once for each problem received by this client.
   const waitUntil = useMemo(
-    () => Date.now() + (problem.retryAfter ?? 0) * 1000,
-    [problem],
+    () => clock.now() + (problem.retryAfter ?? 0) * 1000,
+    [client, clock, problem],
   );
-  const [check, rerender] = useState(0);
-  const waiting = problem.code === "rate-limited" && Date.now() < waitUntil;
-  // Timers run on a monotonic clock and Date on the wall clock, so a timer
-  // can fire while Date still reads before the end: each check that finds
-  // the wait still running sets a timer for what is left.
-  useEffect(() => {
-    if (!waiting) return;
-    const timer = setTimeout(
-      () => rerender((value) => value + 1),
-      Math.max(waitUntil - Date.now(), 1),
-    );
-    return () => clearTimeout(timer);
-  }, [waiting, waitUntil, check]);
+  const now = useClockDeadline(
+    clock,
+    problem.code === "rate-limited" ? waitUntil : undefined,
+  );
+  const waiting = problem.code === "rate-limited" && now < waitUntil;
   if (!action) return null;
   return (
     <ActionButton

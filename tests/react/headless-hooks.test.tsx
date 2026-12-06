@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 // The plan presses and the one-answer-per-card lock, used through the
 // renderer-neutral entry without a provider, as a React Native host would.
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
+import type { ReactNode } from "react";
+import samples from "../protocol/samples.json";
+import { createSseTransport } from "../../src/core/transports";
+import { protectedHost } from "../support/protected";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { usePlanView, useBlockReply, cardReplyId } from "../../src/hooks/index";
 import * as react from "../../src/react/index";
@@ -72,6 +76,138 @@ it("usePlanView reads the plan and presses through the client, with no provider"
   act(() => result.current.press("confirm"));
   expect(confirmed).toEqual(["confirm"]);
   client.dispose();
+});
+
+it.each(["argument", "provider"])(
+  "usePlanView expires on its %s client's clock without sending a request",
+  async (source) => {
+    const manual = createManualClock(100);
+    const base = config();
+    const send = vi.fn(base.transport.send);
+    const client = createWaypointClient({
+      ...base,
+      platform: { ...base.platform, clock: manual.clock },
+      transport: { ...base.transport, send },
+    });
+    try {
+      await client.ready;
+      const record = structuredClone(samples.PlanRecord) as PlanRecord;
+      record.state = "awaiting-confirmation";
+      record.confirmation!.expiresAt = new Date(200).toISOString();
+      client.setPlan(record);
+      const { result, unmount } = renderHook(
+        () => usePlanView(source === "argument" ? client : undefined),
+        {
+          wrapper: ({ children }: { children: ReactNode }) => (
+            <react.WaypointProvider client={client}>
+              {children}
+            </react.WaypointProvider>
+          ),
+        },
+      );
+      const confirm = () =>
+        result.current.view!.actions.find((entry) => entry.id === "confirm")!;
+      expect(confirm().available).toBe(true);
+      expect(manual.pending()).toBe(1);
+      await act(() => manual.advance(99));
+      expect(confirm().available).toBe(true);
+      await act(() => manual.advance(1));
+      expect(confirm().available).toBe(false);
+      expect(confirm().reasonKey).toBe("chat.confirmation.expired");
+      expect(send).not.toHaveBeenCalled();
+      unmount();
+      expect(manual.pending()).toBe(0);
+    } finally {
+      client.dispose();
+    }
+  },
+);
+
+it("usePlanView keeps independent clients' deadlines and cancels the replaced clock", async () => {
+  const first = createManualClock(500);
+  const second = createManualClock(100);
+  const base = config();
+  const clients = [first, second].map((manual) =>
+    createWaypointClient({
+      ...base,
+      platform: { ...base.platform, clock: manual.clock },
+    }),
+  );
+  try {
+    await Promise.all(clients.map((client) => client.ready));
+    const record = structuredClone(samples.PlanRecord) as PlanRecord;
+    record.state = "awaiting-confirmation";
+    record.confirmation!.expiresAt = new Date(600).toISOString();
+    for (const client of clients) client.setPlan(record);
+    const { result, rerender, unmount } = renderHook(
+      ({ client }) => usePlanView(client),
+      { initialProps: { client: clients[0]! } },
+    );
+    const other = renderHook(() => usePlanView(clients[1]!));
+    const available = () =>
+      result.current.view!.actions.find((entry) => entry.id === "confirm")!
+        .available;
+    expect(available()).toBe(true);
+    await act(() => first.advance(100));
+    expect(available()).toBe(false);
+    expect(
+      other.result.current.view!.actions.find(
+        (entry) => entry.id === "confirm",
+      )!.available,
+    ).toBe(true);
+    rerender({ client: clients[1]! });
+    expect(available()).toBe(true);
+    expect(first.pending()).toBe(0);
+    other.unmount();
+    expect(second.pending()).toBe(1);
+    unmount();
+    expect(second.pending()).toBe(0);
+  } finally {
+    for (const client of clients) client.dispose();
+  }
+});
+
+it("usePlanView holds a rate-limited intent until the injected retry deadline without redelivering it", async () => {
+  const host = await protectedHost();
+  const manual = createManualClock(100);
+  const requestIntent = vi.fn(async () => {
+    throw { status: 429, retryAfter: 1 };
+  });
+  const client = createWaypointClient({
+    accountId: "account-a",
+    conversationId: host.conversation,
+    platform: { ...platform, clock: manual.clock },
+    transport: createSseTransport(host.request, { subscribe: () => () => {} }),
+    plans: {
+      read: () => host.read(),
+      heartbeat: async () => {},
+      request: async () => {},
+      intent: requestIntent,
+    },
+  });
+  try {
+    await client.ready;
+    client.setPlan(await host.read());
+    const { result, unmount } = renderHook(() => usePlanView(client));
+    await act(() => client.declinePlan());
+    expect(client.getSnapshot().intentOverlays["plan-p"]?.retryAt).toBe(1100);
+    const status = () =>
+      result.current.view!.actions.find((entry) => entry.id === "status")!;
+    expect(status().available).toBe(false);
+    expect(result.current.view!.alert?.retryAvailable).toBe(false);
+    await act(() => manual.advance(999));
+    expect(status().available).toBe(false);
+    await act(() => manual.advance(1));
+    expect(status().available).toBe(true);
+    expect(result.current.view!.alert?.retryAvailable).toBe(true);
+    expect(requestIntent).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(manual.pending()).toBe(0);
+  } finally {
+    cleanup();
+    client.dispose();
+    await host.close();
+  }
 });
 
 it("useBlockReply sends one answer per card at a time, frees a refused card and keeps an accepted one", async () => {

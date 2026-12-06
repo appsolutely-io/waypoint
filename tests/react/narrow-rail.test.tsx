@@ -3,7 +3,7 @@
 // the rail moves behind a toggle into a drawer whose focus is guarded like
 // the chat's other drawers; a choice there returns focus to the toggle at
 // once and, once the switch's own read loads, to the composer.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
   cleanup,
@@ -45,9 +45,10 @@ let width = 300;
 // The chat root measures `width` px; the layout pass is the observer.
 const measure = async (next: number) => {
   width = next;
-  await act(async () => {
+  act(() => {
     notifyResize();
   });
+  await flushFocus();
 };
 async function chat(
   skin: object,
@@ -68,6 +69,7 @@ async function chat(
     conversationId: "conversation-a",
     transport: { ...base.transport, read },
   });
+  await client.ready;
   render(
     <WaypointChat
       client={client}
@@ -77,7 +79,7 @@ async function chat(
     />,
   );
   await act(async () => {
-    await client.ready;
+    await vi.dynamicImportSettled();
   });
   const root = document.querySelector<HTMLElement>(".waypoint")!;
   Object.defineProperty(root, "getBoundingClientRect", {
@@ -92,6 +94,23 @@ const pageRail = () =>
   document.querySelector('nav[aria-label="' + english["chat.rail"] + '"]');
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
 const composer = () => screen.getByRole("textbox", { name: "Message" });
+const flushFocus = () =>
+  act(async () => {
+    await Promise.resolve();
+  });
+function chooseConversation(
+  client: ReturnType<typeof createWaypointClient>,
+  choice: HTMLElement,
+): ReturnType<typeof client.switchConversation> {
+  const switchTo = vi.spyOn(client, "switchConversation");
+  const calls = switchTo.mock.calls.length;
+  fireEvent.click(choice);
+  expect(switchTo).toHaveBeenCalledTimes(calls + 1);
+  const result = switchTo.mock.results[calls];
+  if (result?.type !== "return")
+    throw new Error("The choice did not start a switch");
+  return result.value;
+}
 
 describe.each(skins)("the narrow conversation list (%s)", (_, skin) => {
   it("CK-N1 narrow: a toggle and no rail in the page; wide: the rail and no toggle", async () => {
@@ -119,8 +138,13 @@ describe.each(skins)("the narrow conversation list (%s)", (_, skin) => {
   it("CK-N4 a choice returns focus to the toggle at once, then the loaded switch moves it to the composer", async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
+    let entered!: () => void;
+    const reading = new Promise<void>((resolve) => (entered = resolve));
     const client = await chat(skin, async (id) => {
-      if (id === "conversation-b") await held;
+      if (id === "conversation-b") {
+        entered();
+        await held;
+      }
       return conversation(id);
     });
     await measure(300);
@@ -129,13 +153,18 @@ describe.each(skins)("the narrow conversation list (%s)", (_, skin) => {
     await waitFor(() => expect(dialog()).not.toBeNull());
     const second = within(dialog()!).getByRole("button", { name: "Second" });
     second.focus();
-    fireEvent.click(second);
+    const switching = chooseConversation(client, second);
     await waitFor(() => expect(dialog()).toBeNull());
+    await act(async () => {
+      await reading;
+    });
+    expect(client.getSnapshot().conversation).toBeNull();
     expect(document.activeElement).toBe(toggle());
     await act(async () => {
       release();
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await switching;
     });
+    expect(client.getSnapshot().conversation?.id).toBe("conversation-b");
     expect(document.activeElement).toBe(composer());
     client.dispose();
   });
@@ -150,9 +179,9 @@ describe.each(skins)("the narrow conversation list (%s)", (_, skin) => {
     await waitFor(() => expect(dialog()).not.toBeNull());
     const second = within(dialog()!).getByRole("button", { name: "Second" });
     second.focus();
-    fireEvent.click(second);
+    const switching = chooseConversation(client, second);
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await switching;
     });
     expect(document.activeElement).toBe(toggle());
     client.dispose();
@@ -235,10 +264,10 @@ describe.each(skins)("the narrow conversation list (%s)", (_, skin) => {
       await waitFor(() => expect(dialog()).not.toBeNull());
       const choice = within(dialog()!).getByRole("button", { name });
       choice.focus();
-      fireEvent.click(choice);
+      const switching = chooseConversation(client, choice);
       await waitFor(() => expect(dialog()).toBeNull());
       await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await switching;
       });
     }
     expect(keptOrigins(document)).toBe(before);

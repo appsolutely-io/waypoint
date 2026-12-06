@@ -9,7 +9,6 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
 } from "@testing-library/react";
 import { WaypointChat } from "../../src/react/index";
 import { antdPrimitives } from "../../src/skin-antd/index";
@@ -102,7 +101,10 @@ async function chat(messages: Message[], skin: object = {}) {
   });
   await client.ready;
   render(<WaypointChat client={client} {...skin} />);
-  await waitFor(() => expect(client.getSnapshot().conversation?.id).toBe("a"));
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
+  expect(client.getSnapshot().conversation?.id).toBe("a");
   await settle();
   return {
     client,
@@ -583,7 +585,10 @@ describe.each(skins)("focus after a removal (%s)", (_, skin) => {
     const first = await ready(many(3));
     const next = await ready([message("m1"), message("m3")]);
     const view = render(<WaypointChat client={first} {...skin} />);
-    await waitFor(() => expect(article("m2")).not.toBeNull());
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    expect(article("m2")).not.toBeNull();
     article("m2").focus();
     view.rerender(<WaypointChat client={next} {...skin} />);
     await settle(20);
@@ -754,7 +759,7 @@ describe.each(skins)("the Back to latest shortcut (%s)", (_, skin) => {
       configurable: true,
       value: () => DOMRect.fromRect({ width: 300, height: 600 }),
     });
-    await act(async () => {
+    act(() => {
       notifyResize();
     });
     fireEvent.click(screen.getByRole("button", { name: english["chat.rail"] }));

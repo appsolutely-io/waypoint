@@ -39,7 +39,7 @@ import {
   type IntentOverlay,
 } from "../../src/core/client";
 import type { IntentKind, PlanRecord } from "../../src/protocol/generated";
-import { config } from "../support/client";
+import { config, platform } from "../support/client";
 import { awaitedHost, flush } from "../support/awaited";
 import {
   installResizeObserver,
@@ -678,7 +678,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
     };
     const issued = (expiresIn: number) => ({
       token: "t",
-      expiresAt: new Date(Date.now() + expiresIn).toISOString(),
+      expiresAt: new Date(platform.clock.now() + expiresIn).toISOString(),
       planId: "p",
       // Issued for the conversation the client is in.
       conversationId: "conversation-a",

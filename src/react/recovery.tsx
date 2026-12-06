@@ -12,6 +12,7 @@ import {
   type ViewMessage,
 } from "./plan-view";
 import { clientOf, shallowEqual, useWaypointSelector } from "./headless";
+import { useClockDeadline } from "./clock";
 
 export interface KeepSheet {
   messages: ViewMessage[];
@@ -52,7 +53,6 @@ export function usePlanView(client?: WaypointClient) {
   );
   const plan = snapshot.plan;
   const [pending, setPending] = useState<IntentKind[]>([]);
-  const [now, setNow] = useState(() => Date.now());
   const [captured, setCaptured] = useState<KeepChangesReview | null>(null);
   const planId = plan?.id;
   useEffect(() => {
@@ -60,24 +60,12 @@ export function usePlanView(client?: WaypointClient) {
     setCaptured(null);
   }, [planId]);
   const overlay = planId ? snapshot.intentOverlays[planId] : undefined;
-  // Re-render once when a rate-limit wait ends.
-  const retryAt = overlay?.retryAt;
-  useEffect(() => {
-    if (retryAt === undefined) return;
-    const wait = retryAt - Date.now();
-    if (wait <= 0) return;
-    const timer = setTimeout(() => setNow(Date.now()), wait);
-    return () => clearTimeout(timer);
-  }, [retryAt]);
-  // Re-render once when the shown confirmation expires.
+  useClockDeadline(store.clock, overlay?.retryAt);
   const expiresAt = confirmationOf(plan, snapshot.conversationId)?.expiresAt;
-  useEffect(() => {
-    if (!expiresAt) return;
-    const wait = Date.parse(expiresAt) - Date.now();
-    if (!(wait > 0)) return;
-    const timer = setTimeout(() => setNow(Date.now()), wait + 1);
-    return () => clearTimeout(timer);
-  }, [expiresAt]);
+  const now = useClockDeadline(
+    store.clock,
+    expiresAt ? Date.parse(expiresAt) : undefined,
+  );
   const view = planView({
     plan,
     capabilities: snapshot.capabilities,
@@ -87,7 +75,7 @@ export function usePlanView(client?: WaypointClient) {
     alert: snapshot.intentAlert,
     keepReview: snapshot.keepReview,
     pending,
-    now: Math.max(now, Date.now()),
+    now,
     conversationId: snapshot.conversationId,
     readOnly: snapshot.planReadOnly,
   });

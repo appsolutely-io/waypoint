@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { it, expect } from "vitest";
-import { render, cleanup, waitFor } from "@testing-library/react";
+import { it, expect, vi } from "vitest";
+import { render, renderHook, cleanup, waitFor } from "@testing-library/react";
+import { usePlanView } from "../../src/hooks/index";
 import { WaypointChat } from "../../src/react/index";
 import { createWaypointClient } from "../../src/core/client";
-import { config } from "../support/client";
+import { config, createManualClock } from "../support/client";
 import samples from "../protocol/samples.json";
 import type { PlanRecord } from "../../src/protocol/generated";
 it("a changed plan explains the refusal and offers fresh confirmation", async () => {
@@ -30,3 +31,40 @@ it("a changed plan explains the refusal and offers fresh confirmation", async ()
     client.dispose();
   }
 });
+
+it.each([
+  { wall: 300, injected: 100, available: true },
+  { wall: 100, injected: 300, available: false },
+  { wall: 100, injected: 200, available: false },
+])(
+  "confirmation availability follows injected time $injected instead of wall time $wall",
+  async ({ wall, injected, available }) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(wall);
+    const manual = createManualClock(injected);
+    const base = config();
+    const client = createWaypointClient({
+      ...base,
+      platform: { ...base.platform, clock: manual.clock },
+    });
+    try {
+      await client.ready;
+      const record = structuredClone(samples.PlanRecord) as PlanRecord;
+      record.state = "awaiting-confirmation";
+      record.confirmation!.expiresAt = new Date(200).toISOString();
+      client.setPlan(record);
+      const { result } = renderHook(() => usePlanView(client));
+      const confirm = result.current.view!.actions.find(
+        (entry) => entry.id === "confirm",
+      );
+      expect(confirm).toBeDefined();
+      expect(confirm!.available).toBe(available);
+      if (!available)
+        expect(confirm!.reasonKey).toBe("chat.confirmation.expired");
+    } finally {
+      cleanup();
+      client.dispose();
+      vi.useRealTimers();
+    }
+  },
+);

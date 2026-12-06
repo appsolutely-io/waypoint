@@ -35,7 +35,7 @@ import type {
   Reply,
 } from "../../src/protocol/generated";
 import samples from "../protocol/samples.json";
-import { config } from "../support/client";
+import { config, createManualClock } from "../support/client";
 import { protectedHost, until } from "../support/protected";
 import { outsideTargets } from "../support/chat-focus";
 import { deepActiveElement } from "../../src/react/focus";
@@ -57,7 +57,7 @@ const t = (key: string, values?: Record<string, string | number>) => {
   if (!text) throw new Error(`no message for ${key}`);
   return text;
 };
-const later = () => new Date(Date.now() + 600_000).toISOString();
+const later = () => new Date(platform.clock.now() + 600_000).toISOString();
 const confirmation = (
   over: Partial<ConfirmationRecord> = {},
 ): ConfirmationRecord => ({
@@ -85,9 +85,11 @@ async function chat(
   extra: object = {},
 ) {
   const sent: Reply[] = [];
+  const manual = createManualClock(platform.clock.now());
   const base = config();
   const client = createWaypointClient({
     ...base,
+    platform: { ...base.platform, clock: manual.clock },
     transport: {
       ...base.transport,
       send: async (reply) => {
@@ -101,7 +103,7 @@ async function chat(
   await client.ready;
   if (plan) client.setPlan(plan);
   render(<WaypointChat client={client} {...skin} {...extra} />);
-  return { client, sent };
+  return { client, sent, manual };
 }
 const region = () =>
   document.querySelector("[data-confirmation]") as HTMLElement | null;
@@ -306,26 +308,19 @@ describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
     ).toBeNull();
   });
   it("CK-A4 CK-expiry the action becomes unavailable at its expiry without a press", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    const { client, sent } = await chat(awaiting(), skin);
-    await vi.waitFor(() => expect(apply()).not.toBeNull());
-    // Set once the record is shown, since waiting moves the fake clock, and
-    // shorter than any other timer in the chat, so only the expiry itself
-    // can re-render the view.
+    const { client, sent, manual } = await chat(awaiting(), skin);
+    await waitFor(() => expect(apply()).not.toBeNull());
     act(() =>
       client.setPlan(
-        awaiting({ expiresAt: new Date(Date.now() + 200).toISOString() }),
+        awaiting({
+          expiresAt: new Date(manual.clock.now() + 200).toISOString(),
+        }),
       ),
     );
     expect(apply()!.getAttribute("aria-disabled")).not.toBe("true");
-    await act(async () => {
-      vi.advanceTimersByTime(199);
-    });
+    await act(() => manual.advance(199));
     expect(apply()!.getAttribute("aria-disabled")).not.toBe("true");
-    // Only the expiry's own timer is due in this window.
-    await act(async () => {
-      vi.advanceTimersByTime(3);
-    });
+    await act(() => manual.advance(1));
     expect(apply()!.getAttribute("aria-disabled")).toBe("true");
     expect(
       document.getElementById(apply()!.getAttribute("aria-describedby")!)
@@ -711,54 +706,46 @@ describe.each(skins)(
       },
     );
     it("CK-P-rate-reply a refused reply's wait holds Retry until it ends", async () => {
-      await chat(awaiting(), skin, () => ({
+      const { manual, sent } = await chat(awaiting(), skin, () => ({
         code: "rate-limited",
         id: "r",
         retryAfter: 1,
       }));
       await waitFor(() => expect(apply()).not.toBeNull());
-      vi.useFakeTimers({ toFake: ["Date"] });
       fireEvent.click(apply()!);
       const alert = screen.getByRole("alert");
       const retry = await within(alert).findByRole("button", {
         name: t("chat.retry"),
       });
       expect(retry.getAttribute("aria-disabled")).toBe("true");
-      vi.setSystemTime(Date.now() + 1000);
-      await waitFor(
-        () =>
-          expect(
-            within(alert)
-              .getByRole("button", { name: t("chat.retry") })
-              .getAttribute("aria-disabled"),
-          ).toBeNull(),
-        { timeout: 3000 },
-      );
+      await act(() => manual.advance(999));
+      expect(retry.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(retry);
+      expect(sent).toHaveLength(1);
+      await act(() => manual.advance(1));
+      expect(retry.getAttribute("aria-disabled")).toBeNull();
+      expect(sent).toHaveLength(1);
     });
-    it("CK-P-rate-clock a wait whose timer fires before the wall clock reaches its end still ends", async () => {
-      const { client } = await chat(null, skin);
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-      try {
-        act(() =>
-          client.report({ code: "rate-limited", id: "w", retryAfter: 1 }),
-        );
-        const alert = screen.getByRole("alert");
-        const retry = () =>
-          within(alert).getByRole("button", { name: t("chat.retry") });
-        expect(retry().getAttribute("aria-disabled")).toBe("true");
-        // Timers run on a monotonic clock, Date on the wall clock: here the
-        // wall clock reads a little behind when the timer fires.
-        vi.setSystemTime(Date.now() - 5);
-        await act(async () => {
-          vi.advanceTimersByTime(1000);
-        });
-        await act(async () => {
-          vi.advanceTimersByTime(50);
-        });
-        expect(retry().getAttribute("aria-disabled")).toBeNull();
-      } finally {
-        vi.useRealTimers();
-      }
+    it("CK-P-rate-clock a wait whose timer fires before the injected clock reaches its end still ends", async () => {
+      const { client, manual } = await chat(null, skin);
+      let early!: () => void;
+      const schedule = vi.spyOn(manual.clock, "setTimeout");
+      schedule.mockImplementationOnce((fn) => {
+        early = fn;
+        return "early";
+      });
+      act(() =>
+        client.report({ code: "rate-limited", id: "w", retryAfter: 1 }),
+      );
+      const alert = screen.getByRole("alert");
+      const retry = () =>
+        within(alert).getByRole("button", { name: t("chat.retry") });
+      expect(retry().getAttribute("aria-disabled")).toBe("true");
+      act(() => early());
+      expect(retry().getAttribute("aria-disabled")).toBe("true");
+      expect(schedule).toHaveBeenLastCalledWith(expect.any(Function), 1000);
+      await act(() => manual.advance(1000));
+      expect(retry().getAttribute("aria-disabled")).toBeNull();
     });
     it("CK-P-rate-new each received problem sets its own wait", async () => {
       const { client } = await chat(null, skin);
@@ -979,9 +966,11 @@ describe.each(skins)(
     });
     it("CK-P-rate-read-render a refused read holds Retry until the host's wait ends", async () => {
       const base = config();
+      const manual = createManualClock(platform.clock.now());
       let failRead = false;
       const client = createWaypointClient({
         ...base,
+        platform: { ...base.platform, clock: manual.clock },
         transport: {
           ...base.transport,
           read: async (...args) => {
@@ -1006,15 +995,10 @@ describe.each(skins)(
         name: t("chat.retry"),
       });
       expect(retry.getAttribute("aria-disabled")).toBe("true");
-      await waitFor(
-        () =>
-          expect(
-            within(alert)
-              .getByRole("button", { name: t("chat.retry") })
-              .getAttribute("aria-disabled"),
-          ).toBeNull(),
-        { timeout: 3000 },
-      );
+      await act(() => manual.advance(999));
+      expect(retry.getAttribute("aria-disabled")).toBe("true");
+      await act(() => manual.advance(1));
+      expect(retry.getAttribute("aria-disabled")).toBeNull();
       client.dispose();
     });
     it("CK-V4-exact the confirmation part gets exactly the record; the confirm bar gets no record", async () => {
@@ -1095,18 +1079,17 @@ describe.each(skins)(
       expect(region()?.contains(document.activeElement) ?? false).toBe(false);
     });
     it("CK-X6-expiry an expiry by the clock is announced in the confirmation's status", async () => {
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-      const { client } = await chat(awaiting(), skin);
-      await vi.waitFor(() => expect(apply()).not.toBeNull());
+      const { client, manual } = await chat(awaiting(), skin);
+      await waitFor(() => expect(apply()).not.toBeNull());
       act(() =>
         client.setPlan(
-          awaiting({ expiresAt: new Date(Date.now() + 200).toISOString() }),
+          awaiting({
+            expiresAt: new Date(manual.clock.now() + 200).toISOString(),
+          }),
         ),
       );
       expect(status()).toBe("");
-      await act(async () => {
-        vi.advanceTimersByTime(202);
-      });
+      await act(() => manual.advance(200));
       expect(status()).toContain(t("chat.confirmation.expired"));
     });
     it("CK-X3-keys the list disclosure opens with Enter and closes with Space", async () => {

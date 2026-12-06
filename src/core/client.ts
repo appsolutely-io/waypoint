@@ -537,6 +537,8 @@ export type ConversationReadResult =
   | { kind: "missing"; conversationId: string; status: 404 | 410 }
   | { kind: "unavailable" | "superseded"; conversationId: string };
 export interface WaypointClient {
+  /** The injected clock shared by client behavior and renderer deadlines. */
+  readonly clock: PlatformPorts["clock"];
   ready: Promise<void>;
   getSnapshot(): ClientSnapshot;
   subscribe(listener: () => void): () => void;
@@ -3183,6 +3185,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     return entry.done;
   };
   const client: WaypointClient = {
+    get clock() {
+      return config.platform.clock;
+    },
     get ready() {
       return ready;
     },

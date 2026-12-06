@@ -3,7 +3,48 @@ import {
   createWaypointClient,
   createMemoryStorage,
 } from "../../src/core/client";
-import { config, flush } from "../support/client";
+import { config, createManualClock, flush } from "../support/client";
+
+it("exposes the injected clock without replacing its method receiver", async () => {
+  const manual = createManualClock(100);
+  const clock = {
+    ...manual.clock,
+    now() {
+      expect(this).toBe(clock);
+      return manual.clock.now();
+    },
+    setTimeout(fn: () => void, ms: number) {
+      expect(this).toBe(clock);
+      return manual.clock.setTimeout(fn, ms);
+    },
+    clearTimeout(handle: unknown) {
+      expect(this).toBe(clock);
+      manual.clock.clearTimeout(handle);
+    },
+  };
+  const base = config();
+  const client = createWaypointClient({
+    ...base,
+    platform: { ...base.platform, clock },
+  });
+  try {
+    await client.ready;
+    expect(client.clock).toBe(clock);
+    expect(client.clock.now()).toBe(100);
+    let fired = false;
+    const cancelled = client.clock.setTimeout(() => {
+      throw new Error("cancelled callback ran");
+    }, 50);
+    client.clock.clearTimeout(cancelled);
+    client.clock.setTimeout(() => {
+      fired = true;
+    }, 50);
+    await manual.advance(50);
+    expect(fired).toBe(true);
+  } finally {
+    client.dispose();
+  }
+});
 for (const asynchronous of [false, true])
   describe(`storage async=${asynchronous}`, () => {
     it("keeps drafts and unsettled sends isolated and reloads them", async () => {

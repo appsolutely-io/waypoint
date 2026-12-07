@@ -23,9 +23,9 @@ export function config(extra: Partial<ClientConfig> = {}): ClientConfig {
         protocol: "1.0",
         capabilities: ["plans", "flows", "widgets"],
       }),
-      read: async () => ({
+      read: async (id) => ({
         protocol: "1.0",
-        id: "conversation-a",
+        id,
         title: "Chat",
         messages: [],
       }),

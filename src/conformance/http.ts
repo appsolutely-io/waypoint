@@ -1,4 +1,5 @@
 import type { ConformanceStream, HttpRequest } from "./index";
+import { isStreamPath } from "./stream-path";
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 20;
@@ -38,11 +39,17 @@ export function sameOriginStream(baseUrl: string): ConformanceStream {
     return text(response.body);
   };
 }
+function isEventStream(response: Response): boolean {
+  const mediaType = response.headers.get("content-type")?.split(";")[0];
+  return mediaType?.trim().toLowerCase() === "text/event-stream";
+}
 // A refusal need not have a JSON body: an empty or other body reads as
 // null. An event stream is never read, since a live one has no end: it is
-// closed at once and reads as null. Any other success must be JSON.
-async function bodyOf(response: Response): Promise<unknown> {
-  if (response.headers.get("content-type")?.startsWith("text/event-stream")) {
+// closed at once and reads as null. A success on a stream path is treated
+// the same whatever its content type, since the host may mislabel it. Any
+// other success must be JSON.
+async function bodyOf(response: Response, path: string): Promise<unknown> {
+  if (isEventStream(response) || (response.ok && isStreamPath(path))) {
     await response.body?.cancel();
     return null;
   }
@@ -79,7 +86,7 @@ export function sameOriginRequest(baseUrl: string): HttpRequest {
       });
       const location = response.headers.get("Location");
       if (!REDIRECTS.has(response.status) || location === null)
-        return { status: response.status, body: await bodyOf(response) };
+        return { status: response.status, body: await bodyOf(response, path) };
       const next = new URL(location, url);
       // Validate every hop before forwarding its credentials or request body.
       if (

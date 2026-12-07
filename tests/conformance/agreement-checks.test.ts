@@ -295,3 +295,56 @@ it("a host that opens the stream under an unknown agreement fails the stream che
     await host.close();
   }
 });
+
+for (const contentType of ["Text/Event-Stream", undefined])
+  it(`a host that opens the stream with ${contentType === undefined ? "no content type" : "an upper-case content type"} fails the stream check, not the request limit`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    // Answers every stream request with a live 200 that never ends, under
+    // any agreement; everything else goes to the fixture.
+    const proxy = createServer((request, response) => {
+      if (/^\/conversations\/[^/]+\/stream(\?|$)/.test(request.url ?? "")) {
+        response.writeHead(
+          200,
+          contentType === undefined ? {} : { "Content-Type": contentType },
+        );
+        response.write(": open\n\n");
+        return;
+      }
+      void (async () => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of request) chunks.push(Buffer.from(chunk));
+        const headers = Object.fromEntries(
+          Object.entries(request.headers).filter(
+            (entry): entry is [string, string] =>
+              typeof entry[1] === "string" &&
+              !["host", "connection", "content-length"].includes(entry[0]),
+          ),
+        );
+        const upstream = await fetch(host.url + request.url, {
+          method: request.method,
+          headers,
+          ...(chunks.length && { body: Buffer.concat(chunks) }),
+        });
+        response.statusCode = upstream.status;
+        const setCookie = upstream.headers.get("set-cookie");
+        if (setCookie) response.setHeader("Set-Cookie", setCookie);
+        response.setHeader("Content-Type", "application/json");
+        response.end(await upstream.text());
+      })();
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const url = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+    try {
+      const result = await runConformance({
+        baseUrl: url,
+        profile: "app-host",
+        requestTimeoutMs: 3000,
+        request: sameOriginRequest(url),
+      });
+      expect(result.failures).toEqual(["agreement bound stream"]);
+    } finally {
+      proxy.closeAllConnections();
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+      await host.close();
+    }
+  });

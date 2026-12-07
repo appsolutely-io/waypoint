@@ -2,6 +2,7 @@ import { runFormFillConformance, runFormFillSuite } from "./form-fill";
 import { supportsFormFill } from "../protocol/version";
 import { runPlanConformance, runPlanSuite } from "./plans";
 import { namesAppliedAnswer } from "./card-answer";
+import { streamPath } from "./stream-path";
 import { authenticateSession, authFailure } from "./auth";
 import type {
   Conversation,
@@ -179,13 +180,6 @@ async function runSuite(
       body: JSON.stringify({ protocol, ...(value as object) }),
     });
   const readBound = (path: string) => request(path, { headers: bound });
-  // An EventSource cannot set headers, so a stream is bound in its query.
-  const streamPath = (conversationId: string, agreement?: string) =>
-    `/conversations/${conversationId}/stream${
-      agreement === undefined
-        ? ""
-        : `?waypointAgreement=${encodeURIComponent(agreement)}`
-    }`;
   const check = async (name: string, run: () => Promise<boolean>) => {
     scenarios.push(name);
     try {

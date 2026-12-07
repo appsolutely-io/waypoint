@@ -4,6 +4,10 @@ What a host implements so the chat can show a reply as it is written and let the
 
 The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT" and "MAY" in this document are to be interpreted as described in [BCP 14](https://www.rfc-editor.org/info/bcp14) ([RFC 2119](https://www.rfc-editor.org/rfc/rfc2119), [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174)) when, and only when, they appear in all capitals.
 
+## Frame envelopes
+
+Both the streaming SSE/NDJSON subscriptions and the finite-input `decodeFrames` decoder validate ordinary frames before delivering them. An ordinary frame MUST be a JSON object with string `protocol` and `type` fields and a non-negative integer `sequence`. Invalid ordinary envelopes follow the transport's JSON parse failure behavior: subscriptions report `unavailable` without delivering the frame, and the finite-input decoder throws. Step frames retain the separate handling described below.
+
 ## Naming a step
 
 A `tool.call` frame asks the client to read data for the reply it is writing. Its call MAY carry `label`, the host's plain words for the step, such as "Reading 3 orders…". The chat shows the latest step on one line above the reply row, and every step since the user's last message behind "Show all 2 steps"; each is running, done or failed. Without a label the step reads "Looking this up…".

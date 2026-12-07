@@ -43,6 +43,15 @@ export interface ContractSuite {
   test(name: string, run: () => Promise<void>): void;
   assert: ContractAssertions;
 }
+/**
+ * Checks the composer's keyboard behaviour with the given skin: Enter sends
+ * the draft once and clears it, Shift+Enter keeps it. A send can come late,
+ * so after Shift+Enter it checks that nothing is sent within about 100 ms,
+ * and after Enter that no second delivery follows within about 100 ms.
+ *
+ * Needs real timers: the window is waited out with `setTimeout`, so a suite
+ * that fakes `setTimeout` cannot advance it. Faking only `Date` is fine.
+ */
 export function defineSkinContract(
   suite: ContractSuite,
   skin: Skin = {},
@@ -67,11 +76,12 @@ export function defineSkinContract(
     });
     await client.ready;
     // A send can arrive after a delay of the skin's own, so the outcome
-    // has to hold for a while, not only once the event loop turns.
+    // has to hold for a while, not only once the event loop turns. The
+    // window is counted in waits, not read from the clock, so a suite that
+    // fakes Date still reaches the end of it.
     const holds = async (check: () => void) => {
-      const until = Date.now() + 100;
       check();
-      while (Date.now() < until) {
+      for (let wait = 0; wait < 10; wait++) {
         await act(async () => {
           await new Promise((resolve) => setTimeout(resolve, 10));
         });

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { it, expect } from "vitest";
+import { it, expect, describe, beforeEach, afterEach, vi } from "vitest";
 import {
   defineSkinContract,
   defineFormFillContract,
@@ -21,3 +21,13 @@ defineAccessibilityContract(suite);
 defineWidgetContract(suite);
 
 defineFormFillContract(suite);
+describe("with only Date faked", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  defineSkinContract(suite);
+});

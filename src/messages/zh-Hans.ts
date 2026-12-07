@@ -73,6 +73,9 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.restoredEdit": "编辑",
   "chat.restoredDiscard": "丢弃",
   "chat.restoredFiles": "请重新选择 {names}。",
+  "chat.restoredFilesUnavailable": "附件无法使用。",
+  "chat.restoredFilesRequired":
+    "请重新选择附件，或丢弃这条已撤回的消息后仅发送其文字。",
   "chat.dismiss": "关闭",
   "chat.historyOlder": "加载更早的消息",
   "chat.historyLoading": "正在加载更早的消息…",
@@ -349,6 +352,8 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.problem.full": "目前已达上限。请先释放一些空间，再重试。",
   "chat.problem.declined": "此计划已被拒绝。",
   "chat.problem.unavailable": "网站暂时无法使用，请重试。",
+  "chat.problem.storageConcurrency":
+    "当前存储无法安全支持并发写入。请仅使用一个写入端，或提供原子存储。",
   "chat.problem.stepUp": "验证已取消。",
   "chat.problem.invalid": "此计划无法按原样使用。请提出新的计划。",
   "chat.problem.mismatch": "自计划生成以来，相关内容已有变化。请查看当前的值。",

@@ -407,6 +407,7 @@ export interface ClientSnapshot {
     conversationUnavailable: boolean;
     // (undocumented)
     draft: string;
+    draftAttachmentsUnavailable?: boolean;
     // (undocumented)
     flows: Partial<Record<string, FlowSummary[]>>;
     // (undocumented)
@@ -1607,6 +1608,7 @@ export type PendingAttachment = Omit<MessageAttachment, "id" | "url"> & {
 // @public (undocumented)
 export interface PendingSend {
     attachments?: readonly PendingAttachment[];
+    attachmentsUnavailable?: boolean;
     // (undocumented)
     content: string;
     // (undocumented)
@@ -2116,6 +2118,7 @@ export interface ReplyToolResult {
 
 // @public (undocumented)
 export interface RestoredMessage {
+    attachmentsUnavailable?: boolean;
     // (undocumented)
     content: string;
     files?: readonly string[];

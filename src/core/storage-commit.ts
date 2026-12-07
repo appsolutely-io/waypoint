@@ -2,15 +2,10 @@ import type { StoragePort } from "./client";
 import { revisionOf, type StoredRecord } from "./stored-record";
 // Loaded on first use by the client's storage writes, outside the core
 // bundle.
-// One commit operation per storage key, coordinated across runtimes. Each
-// stored record carries a persisted revision; a commit reads the record,
-// lets the caller build the next one from it, and writes revision + 1 only
-// if the record is still the one it read:
-// - with the port's `compareAndSet`, atomically;
-// - otherwise, where the platform has Web Locks, under a lock on the key
-//   that every runtime sharing the store takes;
-// - otherwise by writing, reading back and retrying on a changed revision.
-// Within one runtime commits to a key also run one at a time.
+// Cross-runtime commits require compareAndSet or a Web Lock shared by all
+// cooperating writers for the key and origin. Without either, read-back is
+// best effort: concurrent writers can both observe success and lose edits.
+// Within one runtime commits through the same port run one at a time.
 interface Locks {
   request<T>(name: string, task: () => Promise<T>): Promise<T>;
 }
@@ -38,6 +33,7 @@ export function commitRecord(
     stored: StoredRecord | null,
     revision: number,
   ) => Record<string, unknown> | null,
+  unsupportedConcurrency?: () => void,
 ): Promise<number | undefined> {
   const attempt = async (verify: boolean) => {
     const raw = await port.get(key);
@@ -51,8 +47,8 @@ export function commitRecord(
         return { done: false, committed: undefined };
     } else {
       await port.set(key, value);
-      // Read back: another runtime may have written between our read and
-      // our write; then build again from what it wrote.
+      // Detect only an overwrite visible now; a later write can still erase
+      // this commit after both writers observed their own values.
       if (verify && (await port.get(key)) !== value)
         return { done: false, committed: undefined };
     }
@@ -62,6 +58,7 @@ export function commitRecord(
     const locks = port.compareAndSet
       ? undefined
       : (globalThis as { navigator?: { locks?: Locks } }).navigator?.locks;
+    if (!port.compareAndSet && !locks) unsupportedConcurrency?.();
     const once = () => attempt(!locks);
     for (let round = 0; round < 5; round++) {
       const result = locks

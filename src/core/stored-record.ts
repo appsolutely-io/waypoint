@@ -1,3 +1,5 @@
+export const STORAGE_CONCURRENCY_PROBLEM_ID = "storage-concurrency";
+
 export interface StoredRecord {
   revision?: unknown;
   [field: string]: unknown;

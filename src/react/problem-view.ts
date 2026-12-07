@@ -9,6 +9,7 @@ import type {
   ReplyState,
 } from "../core/client";
 import type { Problem } from "../protocol/generated";
+import { STORAGE_CONCURRENCY_PROBLEM_ID } from "../core/stored-record";
 import type { MessageKey } from "./i18n";
 
 // The client's default words for each problem code (a host's
@@ -39,16 +40,18 @@ const PROBLEM_TEXT: Partial<Record<Problem["code"], MessageKey>> = {
 export const problemAction = (
   problem: Problem,
 ): "retry" | "refresh" | undefined =>
-  problem.code === "replaced"
-    ? "refresh"
-    : [
-          "retryable",
-          "rate-limited",
-          "unavailable",
-          "agreement-expired",
-        ].includes(problem.code)
-      ? "retry"
-      : undefined;
+  problem.id === STORAGE_CONCURRENCY_PROBLEM_ID
+    ? undefined
+    : problem.code === "replaced"
+      ? "refresh"
+      : [
+            "retryable",
+            "rate-limited",
+            "unavailable",
+            "agreement-expired",
+          ].includes(problem.code)
+        ? "retry"
+        : undefined;
 export interface ProblemDisplayOptions {
   checking?: boolean;
   planStopped?: boolean;
@@ -100,13 +103,15 @@ export function problemView(
     problem.id === "conversation-read" &&
     (problem.code === "unavailable" || problem.code === "retryable");
   const key: MessageKey =
-    problem.id === "conversation-unavailable"
-      ? "chat.conversationUnavailable"
-      : readFailed
-        ? "chat.conversationReadFailed"
-        : options.answeredElsewhere
-          ? "chat.problem.answered"
-          : (PROBLEM_TEXT[problem.code] ?? "chat.failure");
+    problem.id === STORAGE_CONCURRENCY_PROBLEM_ID
+      ? "chat.problem.storageConcurrency"
+      : problem.id === "conversation-unavailable"
+        ? "chat.conversationUnavailable"
+        : readFailed
+          ? "chat.conversationReadFailed"
+          : options.answeredElsewhere
+            ? "chat.problem.answered"
+            : (PROBLEM_TEXT[problem.code] ?? "chat.failure");
   const action = problemAction(problem);
   return {
     key,

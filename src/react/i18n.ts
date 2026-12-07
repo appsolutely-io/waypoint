@@ -87,6 +87,9 @@ export const english = {
   "chat.restoredEdit": "Edit",
   "chat.restoredDiscard": "Discard",
   "chat.restoredFiles": "Pick {names} again.",
+  "chat.restoredFilesUnavailable": "Files unavailable.",
+  "chat.restoredFilesRequired":
+    "Pick the files again, or discard the withdrawn message to send its text without files.",
   "chat.dismiss": "Dismiss",
   "chat.historyOlder": "Load older messages",
   "chat.historyLoading": "Loading older messages…",
@@ -250,6 +253,9 @@ export const simplifiedChinese: Record<keyof typeof english, string> = {
   "chat.restoredEdit": "编辑",
   "chat.restoredDiscard": "丢弃",
   "chat.restoredFiles": "请重新选择 {names}。",
+  "chat.restoredFilesUnavailable": "附件无法使用。",
+  "chat.restoredFilesRequired":
+    "请重新选择附件，或丢弃这条已撤回的消息后仅发送其文字。",
   "chat.dismiss": "关闭",
   "chat.historyOlder": "加载更早的消息",
   "chat.historyLoading": "正在加载更早的消息…",

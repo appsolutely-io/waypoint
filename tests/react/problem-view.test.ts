@@ -35,6 +35,13 @@ it("names a problem's words, its action and its details", () => {
   ).toBe("chat.problem.answered");
 });
 
+it("explains unsupported concurrent storage without offering a misleading retry", () => {
+  const view = problemView({ code: "unavailable", id: "storage-concurrency" });
+  expect(view.action).toBeUndefined();
+  expect(createFormatter("en", en)(view.key)).toContain("Concurrent writers");
+  expect(createFormatter("zh-Hans", zhHans)(view.key)).toContain("并发");
+});
+
 it("names the reply row's words and its buttons", () => {
   expect(replyRowView("none")).toEqual({ actions: [] });
   expect(replyRowView("writing")).toEqual({

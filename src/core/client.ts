@@ -48,7 +48,11 @@ import {
   type ReplyFailureRecord,
 } from "./reply-recovery";
 export type { ReplyFailureRecord } from "./reply-recovery";
-import { revisionOf, type StoredRecord } from "./stored-record";
+import {
+  revisionOf,
+  STORAGE_CONCURRENCY_PROBLEM_ID,
+  type StoredRecord,
+} from "./stored-record";
 import type {
   IntentAlert,
   IntentMachine,
@@ -88,6 +92,7 @@ import {
   attachmentWellFormed,
   isClientOnlyStoreFailure,
   MAX_ATTACHMENTS,
+  MAX_NAME_LENGTH,
 } from "./attachment-shape";
 export type {
   IntentAlert,
@@ -120,7 +125,8 @@ export interface StoragePort {
   /**
    * Optional atomic commit: writes `value` only if the stored value is still
    * `expected` (null for absent), and reports whether it wrote. Stores shared
-   * by several runtimes should implement it; see `commitRecord`.
+   * by several runtimes require it unless every writer shares a Web Lock
+   * for the key and origin. Without either, saving is best effort only.
    */
   compareAndSet?(
     key: string,
@@ -324,6 +330,8 @@ export interface PendingSend {
   extensions?: Record<string, unknown>;
   /** The files the message carries, as the host stored them. */
   attachments?: readonly PendingAttachment[];
+  /** Unusable restored files block sending independently of delivery uncertainty. */
+  attachmentsUnavailable?: boolean;
   /**
    * The id of a message the host streamed for this one, carrying its id
    * (`client-message-ids`): a transcript draws that message in this row's
@@ -384,6 +392,8 @@ export interface ClientSnapshot {
   history?: ConversationHistory;
   conversationUnavailable: boolean;
   draft: string;
+  /** Edited withdrawn content still needs replacement files or explicit Discard. */
+  draftAttachmentsUnavailable?: boolean;
   pending: readonly PendingSend[];
   /** Actual outbox rows loaded for this visit, for silent restoration. */
   pendingRestoration?: { visit: number; ids: readonly string[] };
@@ -466,6 +476,8 @@ export interface RestoredMessage {
   content: string;
   /** The files the withdrawn message carried, by name. */
   files?: readonly string[];
+  /** The original file metadata cannot be used, even when no names survived. */
+  attachmentsUnavailable?: boolean;
 }
 export interface ReadPorts {
   manifest: readonly ManifestEntry[];
@@ -1235,11 +1247,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     draft: string;
     draftRevision: number;
     draftWriter: string;
+    draftAttachmentSources: readonly string[];
     pending: readonly OutboxRow[];
     restored: readonly RestoredMessage[];
   }
   type Operation =
-    | { kind: "draft"; value: string; seen: string }
+    | { kind: "draft"; value: string; seen: string; clearAttachments?: boolean }
+    | { kind: "edit-restored"; id: string; seen: string }
     | { kind: "add"; row: OutboxRow }
     | { kind: "claim"; id: string; attempt: string }
     | { kind: "finish"; id: string; attempt: string; failure: Problem }
@@ -1252,6 +1266,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     draft: "",
     draftRevision: 0,
     draftWriter: "",
+    draftAttachmentSources: [],
     pending: [],
     restored: [],
   };
@@ -1268,9 +1283,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // only ever resent, under its own id.
   const settled = (row: OutboxRow) =>
     row.open.length === 0 && definite(row.failure);
-  const draftWith = (record: Outbox, value: string): Outbox => ({
+  const draftWith = (
+    record: Outbox,
+    value: string,
+    sources: readonly string[] = record.draftAttachmentSources,
+  ): Outbox => ({
     ...record,
     draft: value,
+    draftAttachmentSources: sources,
     draftRevision: record.draftRevision + 1,
     draftWriter: writer,
   });
@@ -1281,19 +1301,48 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // changed the draft since the revision it last saw.
     if (operation.kind === "draft")
       return !isDisposed() || draftVersion(record) === operation.seen
-        ? draftWith(record, operation.value)
+        ? draftWith(
+            record,
+            operation.value,
+            operation.clearAttachments ? [] : record.draftAttachmentSources,
+          )
         : record;
+    if (operation.kind === "edit-restored") {
+      if (isDisposed() && draftVersion(record) !== operation.seen)
+        return record;
+      const item = record.restored.find((item) => item.id === operation.id);
+      if (!item) return record;
+      const sources =
+        item.attachmentsUnavailable || item.files?.length
+          ? [...new Set([...record.draftAttachmentSources, item.id])]
+          : record.draftAttachmentSources;
+      return draftWith(
+        record,
+        [record.draft, item.content].filter(Boolean).join("\n\n"),
+        sources,
+      );
+    }
     if (operation.kind === "add")
       return record.pending.some((row) => row.id === operation.row.id)
         ? record
         : { ...record, pending: [...record.pending, operation.row] };
-    if (operation.kind === "discard")
-      return {
+    if (operation.kind === "discard") {
+      const next = {
         ...record,
         restored: record.restored.filter((item) => item.id !== operation.id),
       };
+      return record.draftAttachmentSources.includes(operation.id)
+        ? draftWith(
+            next,
+            next.draft,
+            record.draftAttachmentSources.filter((id) => id !== operation.id),
+          )
+        : next;
+    }
     const current = record.pending.find((row) => row.id === operation.id);
     if (!current) return record;
+    if (operation.kind === "claim" && current.attachmentsUnavailable)
+      return record;
     const without = record.pending.filter((row) => row !== current);
     // Withdrawing moves a settled row's content into its own restored item
     // and removes the row in the same commit. It never touches the draft,
@@ -1310,6 +1359,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
                 content: current.content,
                 // The bytes are not kept; the item names what to pick again.
                 files: current.attachments?.map((file) => file.name),
+                ...(current.attachmentsUnavailable && {
+                  attachmentsUnavailable: true,
+                }),
               },
             ],
           }
@@ -1335,6 +1387,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
                   )
                 : current.open,
               failure: operation.failure,
+              ...(operation.failure.code === "attachments-lost" && {
+                attachmentsUnavailable: true,
+              }),
             };
     return {
       ...record,
@@ -1348,21 +1403,37 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       typeof value?.draftRevision === "number" ? value.draftRevision : 0,
     draftWriter:
       typeof value?.draftWriter === "string" ? value.draftWriter : "",
+    draftAttachmentSources: Array.isArray(value?.draftAttachmentSources)
+      ? value.draftAttachmentSources.filter(
+          (id): id is string => typeof id === "string",
+        )
+      : [],
     pending: (Array.isArray(value?.pending) ? value.pending : [])
       .filter(isPending)
       .map((row) => {
         const open = (row as Partial<OutboxRow>).open;
-        const files = (row as Partial<OutboxRow>).attachments;
+        const files = row.attachments;
+        const attachmentsUnavailable =
+          row.attachmentsUnavailable === true ||
+          row.failure?.code === "attachments-lost" ||
+          (files !== undefined &&
+            (!Array.isArray(files) ||
+              files.length > MAX_ATTACHMENTS ||
+              !files.every((file) => attachmentWellFormed(file, false))));
         return {
           ...row,
           open: Array.isArray(open)
             ? open.filter((a): a is string => typeof a === "string")
             : [],
-          // A restored row keeps only the files the protocol allows.
+          attachmentsUnavailable: attachmentsUnavailable || undefined,
+          failure:
+            attachmentsUnavailable && definite(row.failure)
+              ? { code: "attachments-lost" as const, id: row.id }
+              : row.failure,
           attachments: Array.isArray(files)
-            ? files.length <= MAX_ATTACHMENTS
-              ? files.filter((file) => attachmentWellFormed(file, false))
-              : undefined
+            ? files
+                .slice(0, MAX_ATTACHMENTS)
+                .filter((file) => attachmentWellFormed(file, false))
             : undefined,
         };
       }),
@@ -1373,11 +1444,22 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           typeof (item as RestoredMessage).content === "string",
       )
       .map((item) => {
-        const files = (item as Partial<RestoredMessage>).files;
+        const files = item.files;
+        const validName = (name: unknown): name is string =>
+          typeof name === "string" &&
+          name.length > 0 &&
+          name.length <= MAX_NAME_LENGTH;
+        const attachmentsUnavailable =
+          item.attachmentsUnavailable === true ||
+          (files !== undefined &&
+            (!Array.isArray(files) ||
+              files.length > MAX_ATTACHMENTS ||
+              !files.every(validName)));
         return {
           ...item,
+          attachmentsUnavailable: attachmentsUnavailable || undefined,
           files: Array.isArray(files)
-            ? files.filter((name): name is string => !!name)
+            ? files.slice(0, MAX_ATTACHMENTS).filter(validName)
             : undefined,
         };
       }),
@@ -1411,6 +1493,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     update({
       ...patch,
       draft: view.draft,
+      draftAttachmentsUnavailable: view.draftAttachmentSources.length > 0,
       restored: view.restored,
       pendingRestoration,
       // A row without a settled outcome, and not being sent here, may or may
@@ -1425,6 +1508,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             : { code: "in-doubt", id: row.id },
         ...(row.extensions ? { extensions: row.extensions } : {}),
         attachments: row.attachments,
+        attachmentsUnavailable: row.attachmentsUnavailable,
       })),
     });
   };
@@ -1505,6 +1589,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   // Edit time, strictly after the draft this client last saw.
   const editTime = () => ({ seen: draftVersion(view) });
+  let concurrencyReported = false;
   const persist = () => {
     if (isDisposed()) return storageWrites;
     const port = config.storage;
@@ -1520,14 +1605,26 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           // a failed write.
           committed = await (
             await import("./storage-commit")
-          ).commitRecord(port, at, (current) => {
-            let read = readOutbox(current);
-            // A store that returns an older record than this client wrote
-            // has lost writes; build on what this client last stored.
-            if (read.revision < stored.revision) read = stored;
-            next = batch.reduce(applyOperation, read);
-            return next === read && read !== stored ? null : { ...next };
-          });
+          ).commitRecord(
+            port,
+            at,
+            (current) => {
+              let read = readOutbox(current);
+              // A store that returns an older record than this client wrote
+              // has lost writes; build on what this client last stored.
+              if (read.revision < stored.revision) read = stored;
+              next = batch.reduce(applyOperation, read);
+              return next === read && read !== stored ? null : { ...next };
+            },
+            () => {
+              if (concurrencyReported) return;
+              concurrencyReported = true;
+              report({
+                code: "unavailable",
+                id: STORAGE_CONCURRENCY_PROBLEM_ID,
+              });
+            },
+          );
         else {
           next = batch.reduce(applyOperation, stored);
           if (next !== stored)
@@ -2655,7 +2752,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const conversationId = state.conversationId;
     const bound = agreement;
     const current = viewRow(id);
-    if (!current) return;
+    if (!current || current.attachmentsUnavailable) return;
     // The upload settles its row on the conversation it started in. When
     // that conversation is still the one on screen, the view follows the
     // settled record instead of reading the row as one of unknown outcome.
@@ -3254,6 +3351,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         !state.draft.trim()
       )
         return false;
+      const missingFiles = () =>
+        view.draftAttachmentSources.length > 0 &&
+        (!attachments?.length || formMode());
+      const refuseFiles = () =>
+        report({
+          code: "attachments-lost",
+          id: view.draftAttachmentSources[0]!,
+        });
+      if (missingFiles()) {
+        refuseFiles();
+        return false;
+      }
       const scope = conversationScope.signal;
       const draft = state.draft;
       if (formMode()) {
@@ -3332,6 +3441,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           state.conversationUnavailable
         )
           return false;
+        if (missingFiles()) {
+          refuseFiles();
+          return false;
+        }
         if (transformed) outgoing = transformed;
         if (
           outgoing.kind !== "message" ||
@@ -3368,6 +3481,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         record({
           kind: "draft",
           value: state.draft === draft ? "" : state.draft,
+          clearAttachments: state.draft === draft,
           ...editTime(),
         });
         emit({
@@ -3398,7 +3512,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       )
         return;
       const row = viewRow(id);
-      if (!row) return;
+      if (
+        !row ||
+        row.attachmentsUnavailable ||
+        row.failure?.code === "attachments-lost"
+      )
+        return;
       awaitEntry(id, row.content, true, row.attachments);
       replySteps.begin(
         state.conversation?.messages ?? [],
@@ -3435,12 +3554,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     async editRestored(id) {
       const item = state.restored.find((restored) => restored.id === id);
       if (!item) return;
-      // Only the draft changes; the item stays until it is discarded.
-      record({
-        kind: "draft",
-        value: [state.draft, item.content].filter(Boolean).join("\n\n"),
-        ...editTime(),
-      });
+      record({ kind: "edit-restored", id, ...editTime() });
       await persist();
     },
     async discardRestored(id) {
@@ -3857,7 +3971,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           }),
         )
       : deliverReply(owner, reply, delivered);
-  const deliverReply = async (
+  const deliverReply = (
     owner: ScopeSignal | undefined,
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
@@ -3870,71 +3984,83 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       !scope.aborted &&
       !owner?.aborted &&
       conversationId === state.conversationId;
-    await ready;
-    if (!negotiated || state.conversationUnavailable || !current())
-      return notSent;
-    if (restricted() && reply.kind !== "form-fill") return notSent;
-    // Only a message under client-message-ids holds the reply gate: it ends
-    // with its conversation. Every other reply settles as the host answers.
-    const held = reply.kind === "message" && echoes();
-    if (
-      reply.kind === "form-fill" &&
-      (!formMode() ||
-        !supportsFormFill(state.protocol) ||
-        !state.capabilities.includes("form-fill"))
-    )
-      return notSent;
-    if (reply.kind === "message") {
-      replySteps.begin(
-        state.conversation?.messages ?? [],
-        state.history?.outline,
-        reply.clientMessageId,
-      );
-      awaitEntry(reply.clientMessageId, reply.content, false);
-      update({});
-    }
-    emit({
-      type: "reply",
-      conversationId,
-      replyId: reply.clientReplyId,
-    });
-    const bound = agreement;
-    try {
-      const delivery = await config.transport.send(
-        { ...reply, protocol: state.protocol! },
+    const operation = async (): Promise<ReplyOutcome> => {
+      await ready;
+      if (!negotiated || state.conversationUnavailable || !current())
+        return notSent;
+      if (restricted() && reply.kind !== "form-fill") return notSent;
+      // Only a message under client-message-ids holds the reply gate.
+      const held = reply.kind === "message" && echoes();
+      if (
+        reply.kind === "form-fill" &&
+        (!formMode() ||
+          !supportsFormFill(state.protocol) ||
+          !state.capabilities.includes("form-fill"))
+      )
+        return notSent;
+      if (reply.kind === "message") {
+        replySteps.begin(
+          state.conversation?.messages ?? [],
+          state.history?.outline,
+          reply.clientMessageId,
+        );
+        awaitEntry(reply.clientMessageId, reply.content, false);
+        update({});
+      }
+      emit({
+        type: "reply",
         conversationId,
-        requestContext(bound),
-        ...(held ? [scope] : []),
-      );
-      // An answer after the conversation was left is not this attempt's.
-      if (held && scope.aborted) return notSent;
-      if (current()) delivered?.(delivery);
-      if (current()) boundResponse(bound);
-      if (reply.kind === "message") acceptEntry(reply.clientMessageId);
-      if (current()) await readAfter(refresh(owner));
-      return { accepted: true };
-    } catch (error) {
-      // Nor is a failure after it: how a transport that cancels with the
-      // signal ends the request.
-      if (held && scope.aborted) return notSent;
-      // A refused reply or confirmation is never resent automatically, and
-      // a reply from a retired conversation cannot disturb the current one.
-      const problem = asProblem(error, reply.clientReplyId);
-      if (reply.kind === "message") dropEntry(reply.clientMessageId);
-      if (current()) report(problem);
-      // Whatever the failure, the host may hold this reply or another one
-      // for the same card: the read that follows shows what it holds. On
-      // an agreement refusal the binding owner renegotiates and reads.
-      if (current() && isAgreementRefusal(error)) void bindingRefused(bound);
-      else if (current()) await readAfter(refresh(owner));
-      return { accepted: false, problem };
-    }
+        replyId: reply.clientReplyId,
+      });
+      const bound = agreement;
+      try {
+        const delivery = await config.transport.send(
+          { ...reply, protocol: state.protocol! },
+          conversationId,
+          requestContext(bound),
+          ...(held ? [scope] : []),
+        );
+        // An answer after the conversation was left is not this attempt's.
+        if (!current()) return notSent;
+        delivered?.(delivery);
+        if (!current()) return notSent;
+        boundResponse(bound);
+        if (reply.kind === "message") acceptEntry(reply.clientMessageId);
+        if (current()) await readAfter(refresh(owner), owner ?? scope);
+        return current() ? { accepted: true } : notSent;
+      } catch (error) {
+        // Nor is a failure after it: how a transport that cancels with the
+        // signal ends the request.
+        if (!current()) return notSent;
+        // A refused reply or confirmation is never resent automatically, and
+        // a reply from a retired conversation cannot disturb the current one.
+        const problem = asProblem(error, reply.clientReplyId);
+        if (reply.kind === "message") dropEntry(reply.clientMessageId);
+        if (current()) report(problem);
+        // Whatever the failure, the host may hold this reply or another one
+        // for the same card: the read that follows shows what it holds. On
+        // an agreement refusal the binding owner renegotiates and reads.
+        if (current() && isAgreementRefusal(error)) void bindingRefused(bound);
+        else if (current()) await readAfter(refresh(owner), owner ?? scope);
+        return current() ? { accepted: false, problem } : notSent;
+      }
+    };
+    let cancel!: () => void;
+    const cancellation = new Promise<ReplyOutcome>((resolve) => {
+      cancel = () => resolve(notSent);
+    });
+    const detach = onAbort(scope, cancel);
+    const detachOwner = owner ? onAbort(owner, cancel) : () => {};
+    return Promise.race([operation(), cancellation]).finally(() => {
+      detach();
+      detachOwner();
+    });
   };
   // A read after a reply, within the startup step's budget: one that never
   // answers ends as the failed read, whose Retry reads again.
-  const readAfter = async (read: Promise<unknown>) => {
-    if ((await within(read, STARTUP_STEP_BUDGET_MS)) === budgetExceeded)
-      if (!isDisposed())
+  const readAfter = async (read: Promise<unknown>, signal: ScopeSignal) => {
+    if ((await within(read, STARTUP_STEP_BUDGET_MS, signal)) === budgetExceeded)
+      if (!isDisposed() && !signal.aborted)
         report({ code: "unavailable", id: "conversation-read" });
   };
   // A navigation may be owned by work such as a flow run: if that owner is

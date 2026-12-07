@@ -118,6 +118,133 @@ async function chatWith(client: WaypointClient): Promise<{
   };
 }
 
+for (const failure of [null, "in-doubt"] as const)
+  it(`shows unavailable files without suggesting withdrawal for an unknown ${failure} outcome`, async () => {
+    await Promise.all([
+      import("../../src/react/composer-attachments"),
+      import("../../src/react/problem-messages"),
+    ]);
+    const base = config();
+    const send = vi.fn(base.transport.send);
+    const client = createWaypointClient({
+      ...base,
+      storage: seededStorage({
+        revision: 1,
+        draft: "",
+        pending: [
+          {
+            id: "uncertain",
+            content: "A delivery still awaiting confirmation",
+            failure:
+              failure === null ? null : { code: failure, id: "uncertain" },
+            open: [],
+            attachments: null,
+          },
+        ],
+      }),
+      attachments: port(),
+      transport: { ...base.transport, send },
+    });
+    try {
+      await client.ready;
+      await chatWith(client);
+      const pending = await screen.findByRole("article", { name: "You" });
+      expect(pending.textContent).toContain(
+        "We couldn't confirm what happened",
+      );
+      expect(pending.textContent).toContain("Files unavailable.");
+      expect(pending.textContent).not.toContain("Withdraw");
+      expect(
+        within(pending).queryByRole("button", { name: "Withdraw" }),
+      ).toBeNull();
+      expect(
+        within(pending).queryByRole("button", { name: "Retry" }),
+      ).toBeNull();
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      client.dispose();
+    }
+  });
+
+for (const recovery of ["discard", "reselect"] as const)
+  it(`blocks text-only sending after editing damaged restored files until ${recovery}`, async () => {
+    await Promise.all([
+      import("../../src/react/composer-attachments"),
+      import("../../src/react/problem-messages"),
+    ]);
+    const base = config();
+    const send = vi.fn(base.transport.send);
+    const client = createWaypointClient({
+      ...base,
+      storage: seededStorage({
+        revision: 1,
+        draft: "",
+        pending: [
+          {
+            id: "damaged",
+            content: "Report with unavailable files",
+            failure: { code: "retryable", id: "damaged" },
+            open: [],
+            attachments: [
+              { name: "broken.txt", mediaType: "text/plain", size: -1 },
+            ],
+          },
+        ],
+      }),
+      attachments: port(),
+      transport: { ...base.transport, send },
+    });
+    try {
+      await client.ready;
+      const { input } = await chatWith(client);
+      const pending = await screen.findByRole("article", { name: "You" });
+      await waitFor(() =>
+        expect(pending.textContent).toContain("Files not kept"),
+      );
+      expect(
+        within(pending).queryByRole("button", { name: "Retry" }),
+      ).toBeNull();
+      fireEvent.click(
+        within(pending).getByRole("button", { name: "Withdraw" }),
+      );
+      const restored = await screen.findByRole("region", {
+        name: "Withdrawn messages",
+      });
+      fireEvent.click(within(restored).getByRole("button", { name: "Edit" }));
+      const textbox = screen.getByRole("textbox", { name: "Message" });
+      const sendButton = screen.getByRole("button", {
+        name: "Send",
+      }) as HTMLButtonElement;
+      await waitFor(() => expect(sendButton.disabled).toBe(true));
+      expect(describedBy(sendButton)).toContain("Pick the files again");
+      fireEvent.keyDown(textbox, { key: "Enter", code: "Enter" });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(send).not.toHaveBeenCalled();
+      if (recovery === "discard") {
+        fireEvent.click(
+          within(restored).getByRole("button", { name: "Discard" }),
+        );
+      } else {
+        fireEvent.change(input, {
+          target: { files: [file("replacement.txt", "hello")] },
+        });
+        await waitFor(() =>
+          expect(screen.getByText("replacement.txt")).toBeTruthy(),
+        );
+      }
+      await waitFor(() => expect(sendButton.disabled).toBe(false));
+      fireEvent.click(sendButton);
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(send.mock.calls[0]![0]).toMatchObject({
+        content: "Report with unavailable files",
+      });
+    } finally {
+      client.dispose();
+    }
+  });
+
 it("offers attachments only when the client has an upload port", async () => {
   const plain = createWaypointClient(config());
   await plain.ready;

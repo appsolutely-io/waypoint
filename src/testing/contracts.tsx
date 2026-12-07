@@ -66,10 +66,18 @@ export function defineSkinContract(
       transport,
     });
     await client.ready;
-    const settle = () =>
-      act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
+    // A send can arrive after a delay of the skin's own, so the outcome
+    // has to hold for a while, not only once the event loop turns.
+    const holds = async (check: () => void) => {
+      const until = Date.now() + 100;
+      check();
+      while (Date.now() < until) {
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+        check();
+      }
+    };
     try {
       const view = render(createElement(WaypointChat, { client, ...skin }));
       const field = view.getByRole("textbox", { name: "Message" });
@@ -79,18 +87,20 @@ export function defineSkinContract(
       await act(async () => {
         fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
       });
-      await settle();
-      suite.assert.equal(client.getSnapshot().draft, "Keep");
-      suite.assert.equal(sent, []);
+      await holds(() => {
+        suite.assert.equal(client.getSnapshot().draft, "Keep");
+        suite.assert.equal(sent, []);
+      });
       await act(async () => {
         fireEvent.keyDown(field, { key: "Enter" });
       });
       await waitFor(() => {
         if (!sent.length) throw new Error("Nothing was sent");
       });
-      await settle();
-      suite.assert.equal(sent, ["Keep"]);
-      suite.assert.equal(client.getSnapshot().draft, "");
+      await holds(() => {
+        suite.assert.equal(sent, ["Keep"]);
+        suite.assert.equal(client.getSnapshot().draft, "");
+      });
       suite.assert.ok(view.getByRole("alert"));
     } finally {
       cleanup();

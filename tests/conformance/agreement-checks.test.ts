@@ -49,7 +49,9 @@ it("sends ordinary checks under the negotiated protocol and agreement", async ()
     expect(peer.agreementId).toEqual(expect.any(String));
     // Negotiation itself never carries an agreement.
     expect(
-      sent.filter((r) => r.path === "/negotiate").map((r) => agreementOf(r.init)),
+      sent
+        .filter((r) => r.path === "/negotiate")
+        .map((r) => agreementOf(r.init)),
     ).toEqual(sent.filter((r) => r.path === "/negotiate").map(() => undefined));
     const replay = sent.filter(
       (r) =>
@@ -110,7 +112,9 @@ it("a 1.0-only host that refuses unbound traffic fails only the compatibility ch
       baseUrl: host.url,
       profile: "app-host",
       request: async (path, init) =>
-        /^\/conversations/.test(path) && !agreementOf(init)
+        /^\/conversations/.test(path) &&
+        !agreementOf(init) &&
+        !path.includes("waypointAgreement=")
           ? { status: 409, body: { code: "agreement-expired", id: "test" } }
           : request(path, init),
     });

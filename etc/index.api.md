@@ -553,6 +553,8 @@ export interface ConformanceConfig extends ConformanceAuthOptions {
     profile?: "admin-host" | "app-host";
     // (undocumented)
     request: HttpRequest;
+    requestTimeoutMs?: number;
+    runTimeoutMs?: number;
     stream?: ConformanceStream;
 }
 
@@ -1231,7 +1233,12 @@ export interface HttpInit {
 }
 
 // @public (undocumented)
-export type HttpRequest = (path: string, init?: HttpInit) => Promise<HttpResult>;
+export type HttpRequest = (path: string, init?: HttpInit, options?: HttpRequestOptions) => Promise<HttpResult>;
+
+// @public
+export interface HttpRequestOptions {
+    signal?: ScopeSignal;
+}
 
 // @public (undocumented)
 export interface HttpResult {

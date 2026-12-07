@@ -40,7 +40,7 @@ export function sameOriginStream(baseUrl: string): ConformanceStream {
 }
 export function sameOriginRequest(baseUrl: string): HttpRequest {
   const base = new URL(baseUrl);
-  return async (path, init) => {
+  return async (path, init, options) => {
     let url = new URL(baseUrl + path);
     let method = init?.method ?? "GET";
     let body = init?.body;
@@ -54,10 +54,11 @@ export function sameOriginRequest(baseUrl: string): HttpRequest {
       )
         throw new Error("Conformance redirect refused");
       const response = await fetch(url, {
-        ...init,
         method,
         headers,
         body,
+        // The runner's signal is a standard AbortSignal.
+        signal: options?.signal as AbortSignal | undefined,
         redirect: "manual",
       });
       const location = response.headers.get("Location");

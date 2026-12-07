@@ -12,7 +12,12 @@ import type {
 import { decodeFrames } from "../core/frame-decoder";
 import type { ScopeSignal } from "../core/scope";
 import { SUPPORTED_PROTOCOLS } from "../protocol/index";
-import type { ConformanceConfig, ConformanceResult, HttpResult } from "./index";
+import type {
+  ConformanceConfig,
+  ConformanceResult,
+  HttpRequest,
+  HttpResult,
+} from "./index";
 import {
   CAPABILITY_SCENARIOS,
   CLIENT_ID_CHECK_CONTENT,
@@ -32,12 +37,105 @@ declare const AbortController: new () => {
 // Loaded on first use by the conformance entry points, outside the core
 // bundle.
 export { runFormFillConformance, runPlanConformance };
+const REQUEST_LIMIT = "request time limit";
+const RUN_LIMIT = "run time limit";
+const COMPATIBILITY_SCENARIO = "unbound 1.0 compatibility";
+// An id outside the agreement id grammar, which a host refuses with 400.
+const MALFORMED_AGREEMENT = "conformance/malformed";
+const UNKNOWN_AGREEMENT = "conformance-unknown";
+const positive = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value > 0;
 export async function runConformance(
   config: ConformanceConfig,
 ): Promise<ConformanceResult> {
+  const requestLimit = config.requestTimeoutMs ?? 10000;
+  const runLimit = config.runTimeoutMs ?? 300000;
+  if (!positive(requestLimit) || !positive(runLimit))
+    return {
+      passed: false,
+      failures: ["time limit bounds"],
+      scenarios: [],
+      skipped: [],
+    };
   const failures: string[] = [];
   const scenarios: string[] = [];
   const skipped: string[] = [];
+  // Ends every request still open, and every later one at once, when the
+  // run reaches its limit.
+  const run = new AbortController();
+  let requestTimedOut = false;
+  // Each request is bounded by the runner itself, so a request function
+  // that ignores its signal still cannot hold the run.
+  const limited: HttpRequest = (path, init) =>
+    new Promise((resolve, reject) => {
+      const controller = new AbortController();
+      if (run.signal.aborted) {
+        controller.abort();
+        reject(new Error("Conformance run time limit"));
+        return;
+      }
+      const end = () => {
+        clearTimeout(timer);
+        run.signal.removeEventListener("abort", stop);
+      };
+      const stop = () => {
+        end();
+        controller.abort();
+        reject(new Error("Conformance run time limit"));
+      };
+      const timer = setTimeout(() => {
+        end();
+        requestTimedOut = true;
+        controller.abort();
+        reject(new Error("Conformance request time limit"));
+      }, requestLimit);
+      run.signal.addEventListener("abort", stop, { once: true });
+      config.request(path, init, { signal: controller.signal }).then(
+        (result) => {
+          end();
+          resolve(result);
+        },
+        (error: unknown) => {
+          end();
+          reject(error);
+        },
+      );
+    });
+  let limit: unknown;
+  const outcome = await Promise.race([
+    runSuite({ ...config, request: limited }, run.signal, {
+      failures,
+      scenarios,
+      skipped,
+    }),
+    new Promise<undefined>((resolve) => {
+      limit = setTimeout(() => resolve(undefined), runLimit);
+    }),
+  ]);
+  clearTimeout(limit);
+  run.abort();
+  // Checks still running at the limit go on failing in the background; the
+  // result is what was found before it.
+  const result = outcome ?? {
+    passed: false,
+    failures: [...failures, RUN_LIMIT],
+    scenarios: [...scenarios],
+    skipped: [...skipped],
+  };
+  if (!requestTimedOut || result.failures.includes(REQUEST_LIMIT))
+    return result;
+  return {
+    ...result,
+    passed: false,
+    failures: [...result.failures, REQUEST_LIMIT],
+  };
+}
+async function runSuite(
+  config: ConformanceConfig,
+  runSignal: ScopeSignal,
+  found: { failures: string[]; scenarios: string[]; skipped: string[] },
+): Promise<ConformanceResult> {
+  const { failures, scenarios, skipped } = found;
   const offered = Object.keys(CAPABILITY_SCENARIOS).filter(
     (capability) =>
       config.profile !== "app-host" ||
@@ -50,9 +148,7 @@ export async function runConformance(
     offered.includes(capability) && peer.capabilities.includes(capability);
   const deadline = config.clientIdDeadlineMs ?? 5000;
   const poll = config.clientIdPollMs ?? 250;
-  const bound = (value: unknown) =>
-    typeof value === "number" && Number.isFinite(value) && value > 0;
-  if (!bound(deadline) || !bound(poll) || poll > deadline)
+  if (!positive(deadline) || !positive(poll) || poll > deadline)
     return {
       passed: false,
       failures: ["client id check bounds"],
@@ -63,24 +159,71 @@ export async function runConformance(
   const session = await authenticateSession(config.request, config);
   if (!session) return authFailure();
   const { request, headers } = session;
-  const post = (path: string, value: unknown) =>
+  // Negotiation and the test script carry no agreement and protocol 1.0,
+  // as a client's negotiation does.
+  const control = (path: string, value: unknown) =>
     request(path, {
       method: "POST",
       headers,
       body: JSON.stringify({ protocol: "1.0", ...(value as object) }),
     });
+  // Ordinary requests go out as a client's do once it has negotiated: under
+  // the negotiated protocol, and bound to the agreement when the host
+  // issued one.
+  let protocol = "1.0";
+  let bound = headers;
+  const post = (path: string, value: unknown) =>
+    request(path, {
+      method: "POST",
+      headers: bound,
+      body: JSON.stringify({ protocol, ...(value as object) }),
+    });
+  const readBound = (path: string) => request(path, { headers: bound });
+  // An EventSource cannot set headers, so a stream is bound in its query.
+  const streamPath = (conversationId: string, agreement?: string) =>
+    `/conversations/${conversationId}/stream${
+      agreement === undefined
+        ? ""
+        : `?waypointAgreement=${encodeURIComponent(agreement)}`
+    }`;
   const check = async (name: string, run: () => Promise<boolean>) => {
     scenarios.push(name);
     try {
-      if (!(await run())) failures.push(name);
+      if (runSignal.aborted || !(await run())) failures.push(name);
     } catch {
       failures.push(name);
     }
   };
+  // Traffic from a client that predates negotiation: protocol 1.0 and no
+  // agreement, which a host still answers.
+  await check(COMPATIBILITY_SCENARIO, async () => {
+    const created = await control("/conversations", {
+      title: "Compatibility",
+    });
+    const conversationId = (created.body as { id?: unknown } | null)?.id;
+    if (created.status < 200 || created.status >= 300) return false;
+    if (typeof conversationId !== "string") return false;
+    const value = { clientMessageId: "compatibility-a", content: "Request" };
+    const path = `/conversations/${conversationId}/messages`;
+    const first = await control(path, value);
+    const next = await control(path, value);
+    const stored = await request(`/conversations/${conversationId}`, {
+      headers,
+    });
+    return (
+      first.status >= 200 &&
+      first.status < 300 &&
+      (first.body as { id: string }).id === (next.body as { id: string }).id &&
+      stored.status === 200 &&
+      (stored.body as Conversation).messages.some(
+        (message) => message.clientMessageId === "compatibility-a",
+      )
+    );
+  });
   let peer: Peer | undefined;
   await check("negotiation", async () => {
     peer = negotiatedPeer(
-      await post("/negotiate", {
+      await control("/negotiate", {
         supported: SUPPORTED_PROTOCOLS,
         offer: { capabilities: offered },
       }),
@@ -102,6 +245,10 @@ export async function runConformance(
     failures.push(...forms.failures);
     scenarios.push(...forms.scenarios);
   } else skipped.push(...CAPABILITY_SCENARIOS[CONFORMANCE_CAPABILITIES.forms]);
+  protocol = peer.protocol;
+  const agreementId = peer.agreementId;
+  if (agreementId !== undefined)
+    bound = { ...headers, "Waypoint-Agreement": agreementId };
   const created = await post("/conversations", { title: "Fixture" }).catch(
     () => undefined,
   );
@@ -132,7 +279,7 @@ export async function runConformance(
       "declined",
       "unavailable",
     ]) {
-      await post("/__conformance/script", {
+      await control("/__conformance/script", {
         turns: [{ problem: { id: "failure-a", code } }],
       });
       const r = await post(`/conversations/${id}/messages`, {
@@ -165,12 +312,12 @@ export async function runConformance(
       fallback: "Readable",
       body: bodyFor(type),
     }));
-    await post("/__conformance/script", { turns: [{ blocks }] });
+    await control("/__conformance/script", { turns: [{ blocks }] });
     await post(`/conversations/${id}/messages`, {
       clientMessageId: "blocks-a",
       content: "Request",
     });
-    const read = await request(`/conversations/${id}`, { headers });
+    const read = await readBound(`/conversations/${id}`);
     const conversation = read.body as Conversation;
     return types.every((type) =>
       conversation.messages.some((message) =>
@@ -181,15 +328,15 @@ export async function runConformance(
     );
   });
   await check("drop then refetch", async () => {
-    await post("/__conformance/script", {
+    await control("/__conformance/script", {
       turns: [{ content: "Authoritative after drop" }],
     });
     await post(`/conversations/${id}/messages`, {
       clientMessageId: "drop-a",
       content: "Request",
     });
-    await request(`/conversations/${id}/stream`, { headers });
-    const read = await request(`/conversations/${id}`, { headers });
+    await request(streamPath(id, agreementId), { headers });
+    const read = await readBound(`/conversations/${id}`);
     return (read.body as Conversation).messages.some(
       (message) => message.content === "Authoritative after drop",
     );
@@ -199,13 +346,16 @@ export async function runConformance(
   const userStarts = async (conversationId: string) => {
     const seen: Partial<FrameMessageStart>[] = [];
     const controller = new AbortController();
+    runSignal.addEventListener("abort", () => controller.abort(), {
+      once: true,
+    });
     let arrived = () => {};
     // A stream that has not answered within the deadline (a proxy may
     // hold it until it ends) counts as one that cannot be opened.
     let timer: unknown;
     const chunks = await Promise.race([
       config
-        .stream?.(`/conversations/${conversationId}/stream`, {
+        .stream?.(streamPath(conversationId, agreementId), {
           headers,
           signal: controller.signal,
         })
@@ -273,7 +423,7 @@ export async function runConformance(
       const last = issued - posted >= deadline;
       // A read that fails, has no messages or rejects is not yet an
       // answer: the host may store the copy later.
-      const read = await request(`/conversations/${id}`, { headers }).catch(
+      const read = await readBound(`/conversations/${id}`).catch(
         () => undefined,
       );
       const messages = (read?.body as { messages?: unknown } | undefined)
@@ -297,7 +447,7 @@ export async function runConformance(
             (start) => start.clientMessageId === clientMessageId,
           )
         );
-      if (last) return false;
+      if (last || runSignal.aborted) return false;
       // The last read is made at the deadline, not one poll before it.
       const wait = Math.min(next + poll, posted + deadline) - Date.now();
       if (wait > 0)
@@ -305,7 +455,7 @@ export async function runConformance(
     }
   }
   await check("one answer per card", async () => {
-    await post("/__conformance/script", {
+    await control("/__conformance/script", {
       turns: [
         {
           // A card: the answer goes to a block nested in it.
@@ -353,7 +503,7 @@ export async function runConformance(
     // The same id with another body, and another answer under a new id.
     const changed = await answer("card-answer-a", "decline");
     const other = await answer("card-answer-b", "decline");
-    const read = await request(`/conversations/${id}`, { headers });
+    const read = await readBound(`/conversations/${id}`);
     const card = (read.body as Conversation).messages
       .flatMap((message) => message.blocks)
       .find((block) => block.id === "card-answer");
@@ -373,7 +523,7 @@ export async function runConformance(
     );
   });
   await check("agreement binding", async () => {
-    const bound = await post("/negotiate", {
+    const bound = await control("/negotiate", {
       supported: SUPPORTED_PROTOCOLS,
       offer: { capabilities: withoutStop },
     });
@@ -382,7 +532,7 @@ export async function runConformance(
     if (bound.status === 200 && answer.agreementId === undefined) return true;
     if (bound.status !== 200 || typeof answer.agreementId !== "string")
       return false;
-    const unknown = { ...headers, "Waypoint-Agreement": "conformance-unknown" };
+    const unknown = { ...headers, "Waypoint-Agreement": UNKNOWN_AGREEMENT };
     const read = await request(`/conversations/${id}`, {
       headers: unknown,
     });
@@ -390,12 +540,12 @@ export async function runConformance(
       method: "POST",
       headers: unknown,
       body: JSON.stringify({
-        protocol: "1.0",
+        protocol,
         clientMessageId: "binding-a",
         content: "Request",
       }),
     });
-    const after = await request(`/conversations/${id}`, { headers });
+    const after = await readBound(`/conversations/${id}`);
     const valid = await request(`/conversations/${id}`, {
       headers: { ...headers, "Waypoint-Agreement": answer.agreementId },
     });
@@ -410,12 +560,76 @@ export async function runConformance(
       valid.status === 200
     );
   });
+  // Each route an agreement binds refuses a malformed id with 400, and an
+  // unknown one with 409 and `agreement-expired`, before admitting anything.
+  // A host that issues no agreement is a legacy host for these checks.
+  const presenting = (agreement: string) => ({
+    ...headers,
+    "Waypoint-Agreement": agreement,
+  });
+  const expired = (r: HttpResult) =>
+    r.status === 409 &&
+    (r.body as Problem | null)?.code === "agreement-expired";
+  await check("agreement malformed id", async () => {
+    if (agreementId === undefined) return true;
+    const readRefused = await request(`/conversations/${id}`, {
+      headers: presenting(MALFORMED_AGREEMENT),
+    });
+    const sendRefused = await request(`/conversations/${id}/messages`, {
+      method: "POST",
+      headers: presenting(MALFORMED_AGREEMENT),
+      body: JSON.stringify({
+        protocol,
+        clientMessageId: "malformed-a",
+        content: "Request",
+      }),
+    });
+    const after = await readBound(`/conversations/${id}`);
+    return (
+      readRefused.status === 400 &&
+      sendRefused.status === 400 &&
+      after.status === 200 &&
+      !(after.body as Conversation).messages.some(
+        (message) => message.clientMessageId === "malformed-a",
+      )
+    );
+  });
+  await check("agreement bound stream", async () => {
+    if (agreementId === undefined) return true;
+    const unknown = await request(streamPath(id, UNKNOWN_AGREEMENT), {
+      headers,
+    });
+    const malformed = await request(streamPath(id, MALFORMED_AGREEMENT), {
+      headers,
+    });
+    return expired(unknown) && malformed.status === 400;
+  });
+  await check("agreement bound replies", async () => {
+    if (agreementId === undefined) return true;
+    const reply = (agreement: string, clientReplyId: string) =>
+      request(`/conversations/${id}/replies`, {
+        method: "POST",
+        headers: presenting(agreement),
+        body: JSON.stringify({
+          protocol,
+          kind: "stop",
+          clientReplyId,
+          messageId: "conformance-none",
+        }),
+      });
+    const unknown = await reply(UNKNOWN_AGREEMENT, "binding-reply-unknown");
+    const malformed = await reply(
+      MALFORMED_AGREEMENT,
+      "binding-reply-malformed",
+    );
+    return expired(unknown) && malformed.status === 400;
+  });
   await check("agreement keeps its answer", async () => {
-    const first = await post("/negotiate", {
+    const first = await control("/negotiate", {
       supported: ["1.0"],
       offer: { capabilities: withoutStop },
     });
-    const second = await post("/negotiate", {
+    const second = await control("/negotiate", {
       supported: SUPPORTED_PROTOCOLS,
       offer: { capabilities: withoutStop },
     });
@@ -435,7 +649,7 @@ export async function runConformance(
   let stopAnswer: Peer | undefined;
   let stopResult: HttpResult | undefined;
   await check("reply stop negotiation", async () => {
-    stopResult = await post("/negotiate", {
+    stopResult = await control("/negotiate", {
       supported: SUPPORTED_PROTOCOLS,
       offer: { capabilities: [CONFORMANCE_CAPABILITIES.replyStop] },
     });
@@ -450,7 +664,7 @@ export async function runConformance(
   )
     await check(REPLY_STOP_SCENARIO, async () => {
       // A reply left being written, as the script asks.
-      await post("/__conformance/script", {
+      await control("/__conformance/script", {
         turns: [{ chunks: ["Partial answer"], interval: 0, ending: "held" }],
       });
       await post(`/conversations/${id}/messages`, {
@@ -520,7 +734,7 @@ export async function runConformance(
       // A client that did not negotiate reply-stop never sees `stopped`: it
       // sees `failed`, with the text kept. Told apart only by agreement.
       const plain = (
-        (await post("/negotiate", {
+        (await control("/negotiate", {
           supported: SUPPORTED_PROTOCOLS,
           offer: { capabilities: withoutStop },
         })) as { body: { agreementId?: string } }
@@ -572,6 +786,7 @@ function bodyFor(type: string): unknown {
 interface Peer {
   protocol: string;
   capabilities: string[];
+  agreementId?: string;
 }
 function negotiatedPeer(result: HttpResult): Peer | undefined {
   if (result.status !== 200 || !result.body || typeof result.body !== "object")
@@ -580,8 +795,18 @@ function negotiatedPeer(result: HttpResult): Peer | undefined {
   if (
     !SUPPORTED_PROTOCOLS.some((protocol) => protocol === peer.protocol) ||
     !Array.isArray(peer.capabilities) ||
-    !peer.capabilities.every((capability) => typeof capability === "string")
+    !peer.capabilities.every((capability) => typeof capability === "string") ||
+    // A client refuses an answer whose agreement id it could not send back.
+    (peer.agreementId !== undefined &&
+      (typeof peer.agreementId !== "string" ||
+        !/^[A-Za-z0-9._~-]{1,128}$/.test(peer.agreementId)))
   )
     return;
-  return { protocol: peer.protocol!, capabilities: peer.capabilities };
+  return {
+    protocol: peer.protocol!,
+    capabilities: peer.capabilities,
+    ...(peer.agreementId === undefined
+      ? {}
+      : { agreementId: peer.agreementId }),
+  };
 }

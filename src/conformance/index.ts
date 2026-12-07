@@ -9,9 +9,19 @@ export interface HttpInit {
   headers?: Record<string, string>;
   body?: string;
 }
+/** What the conformance runner passes a request beside its `HttpInit`. */
+export interface HttpRequestOptions {
+  /**
+   * Aborts when the runner gives up on the request, at its request or run
+   * time limit (a standard AbortSignal). A request function should stop the
+   * request then; the runner stops waiting for it either way.
+   */
+  signal?: ScopeSignal;
+}
 export type HttpRequest = (
   path: string,
   init?: HttpInit,
+  options?: HttpRequestOptions,
 ) => Promise<HttpResult>;
 /**
  * Opens the stream at `path` with `init.headers`, resolving once the host
@@ -42,6 +52,18 @@ export interface ConformanceConfig extends ConformanceAuthOptions {
   clientIdDeadlineMs?: number;
   /** How often the client id check reads the conversation, in ms. Defaults to 250. */
   clientIdPollMs?: number;
+  /**
+   * How long the runner waits for any one HTTP request to answer, in
+   * ms, before it aborts it and fails the run with `request time limit`.
+   * Defaults to 10000.
+   */
+  requestTimeoutMs?: number;
+  /**
+   * How long the whole run may take, in ms. At the limit the runner aborts
+   * every request still open and returns what it found, failing with
+   * `run time limit`. Defaults to 300000.
+   */
+  runTimeoutMs?: number;
   /**
    * The conversation stream, read as SSE. With it the client id check also
    * checks the user starts the host streams for its message; without it,

@@ -83,7 +83,7 @@ function lateTimerClock() {
   };
 }
 function harness(
-  options: { clock?: ReturnType<typeof lateTimerClock>["clock"] } = {},
+  options: { clock?: ReturnType<typeof createManualClock>["clock"] } = {},
 ) {
   const manual = createManualClock(0);
   const clock = options.clock ?? manual.clock;
@@ -645,6 +645,60 @@ describe("transitions", () => {
     void h.machine.status("p");
     expect(h.calls).toHaveLength(3);
   });
+  it.each([NaN, Infinity, -Infinity])(
+    "starts an intent Retry wait at its first finite reading after arrival %s",
+    async (invalidReading) => {
+      const manual = createManualClock(100);
+      let reading: number | undefined;
+      let acceptOutcome = false;
+      const clock = {
+        ...manual.clock,
+        now: () => {
+          if (acceptOutcome) {
+            acceptOutcome = false;
+            return manual.clock.now();
+          }
+          return reading ?? manual.clock.now();
+        },
+      };
+      const h = harness({ clock });
+      try {
+        const pressed = h.press("leave");
+        reading = invalidReading;
+        acceptOutcome = true;
+        h.calls[0]!.reject(status(429, 5));
+        await pressed.done;
+        expect(h.overlay()?.lastProblem?.cause).toBe("rate-limited");
+        expect(manual.pending()).toBe(0);
+        const checking = h.machine.status("p");
+        expect(h.calls).toHaveLength(1);
+        await checking;
+        expect(h.reports.at(-1)).toEqual({
+          code: "rate-limited",
+          id: "intent",
+          retryAfter: 5,
+        });
+        await manual.advance(1000);
+        reading = undefined;
+        await h.machine.status("p");
+        await flush();
+        expect(h.overlay()?.retryAt).toBe(6100);
+        expect(h.calls).toHaveLength(1);
+        await manual.advance(4999);
+        await h.machine.status("p");
+        expect(h.calls).toHaveLength(1);
+        await manual.advance(1);
+        expect(h.calls).toHaveLength(1);
+        const retried = h.machine.status("p");
+        expect(h.calls).toHaveLength(2);
+        h.calls[1]!.resolve(h.answer(h.calls[1]!));
+        await retried;
+      } finally {
+        h.navigate();
+      }
+    },
+  );
+
   it("Retry before Retry-After is refused", async () => {
     const h = harness();
     const pressed = h.press("leave");

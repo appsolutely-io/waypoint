@@ -612,6 +612,12 @@ export interface WaypointClient {
    * outcome if it applied, or applies it once.
    */
   checkIntentStatus(id?: string): Promise<void>;
+  /**
+   * Observe an injected-clock sample for a pending rate-limit wait. Returns
+   * its fixed deadline, NaN until the first finite sample, or undefined
+   * without a rate-limit wait. Adapters delegate to the Retry owner.
+   */
+  getIntentRetryAt?(id: string, now?: number): number | undefined;
   /** The same action as `checkIntentStatus`, named for Leave. */
   checkSavedChoice(id?: string): Promise<void>;
   /** The same action as `checkIntentStatus`, named for Keep. */
@@ -3612,6 +3618,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       await submitIntent(plan, "cancel-initial");
     },
     checkIntentStatus,
+    getIntentRetryAt: (id, now = config.platform.clock.now()) =>
+      machine?.retryAt(id, now),
     checkSavedChoice: checkIntentStatus,
     checkKeepStatus: checkIntentStatus,
     retryIntent: checkIntentStatus,

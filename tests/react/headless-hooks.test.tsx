@@ -210,6 +210,85 @@ it("usePlanView holds a rate-limited intent until the injected retry deadline wi
   }
 });
 
+it("usePlanView and core share a Retry wait recovered from an invalid arrival reading", async () => {
+  const host = await protectedHost();
+  const manual = createManualClock(100);
+  const sample = vi.spyOn(manual.clock, "now");
+  const requestIntent = vi.fn(async () => {
+    throw {
+      get status() {
+        sample.mockReturnValue(NaN);
+        return 429;
+      },
+      retryAfter: 5,
+    };
+  });
+  const client = createWaypointClient({
+    accountId: "account-a",
+    conversationId: host.conversation,
+    platform: { ...platform, clock: manual.clock },
+    transport: createSseTransport(host.request, { subscribe: () => () => {} }),
+    plans: {
+      read: () => host.read(),
+      heartbeat: async () => {},
+      request: async () => {},
+      intent: requestIntent,
+    },
+  });
+  try {
+    await client.ready;
+    client.setPlan(await host.read());
+    let original = client.getSnapshot();
+    let copied = {
+      ...original,
+      intentOverlays: structuredClone(original.intentOverlays),
+    };
+    const adapter = {
+      ...client,
+      getSnapshot: () => {
+        const current = client.getSnapshot();
+        if (current !== original) {
+          original = current;
+          copied = {
+            ...current,
+            intentOverlays: structuredClone(current.intentOverlays),
+          };
+        }
+        return copied;
+      },
+    };
+    const { result, rerender } = renderHook(() => usePlanView(adapter));
+    await act(() => client.declinePlan());
+    const status = () =>
+      result.current.view!.actions.find((entry) => entry.id === "status")!;
+    expect(status().available).toBe(false);
+    await act(() => client.checkIntentStatus("plan-p"));
+    expect(requestIntent).toHaveBeenCalledTimes(1);
+    await act(() => manual.advance(1000));
+    sample.mockRestore();
+    rerender();
+    await act(() => flush());
+    expect(client.getSnapshot().intentOverlays["plan-p"]?.retryAt).toBe(6100);
+    expect(status()).toMatchObject({
+      available: false,
+      reasonValues: { seconds: 5 },
+    });
+    await act(() => client.checkIntentStatus("plan-p"));
+    expect(requestIntent).toHaveBeenCalledTimes(1);
+    await act(() => manual.advance(4999));
+    expect(status().available).toBe(false);
+    await act(() => manual.advance(1));
+    expect(status().available).toBe(true);
+    expect(result.current.view!.alert?.retryAvailable).toBe(true);
+    expect(requestIntent).toHaveBeenCalledTimes(1);
+  } finally {
+    sample.mockRestore();
+    cleanup();
+    client.dispose();
+    await host.close();
+  }
+});
+
 it("usePlanView waits the full Retry interval issued after a backwards clock correction", async () => {
   const host = await protectedHost();
   const manual = createManualClock(10_000_000);

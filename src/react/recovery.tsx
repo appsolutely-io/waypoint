@@ -1,7 +1,7 @@
 // The hook every renderer uses to read the current plan's view and press
 // its actions. What is shown is computed by plan-view; every press goes
 // through the client.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { confirmationOf } from "../core/confirmation";
 import type { KeepChangesReview, WaypointClient } from "../core/client";
 import type { IntentKind } from "../protocol/generated";
@@ -59,8 +59,22 @@ export function usePlanView(client?: WaypointClient) {
     setPending([]);
     setCaptured(null);
   }, [planId]);
-  const overlay = planId ? snapshot.intentOverlays[planId] : undefined;
-  useClockDeadline(store.clock, overlay?.retryAt, {
+  const reportedOverlay = planId ? snapshot.intentOverlays[planId] : undefined;
+  const retryWait = useMemo(
+    () =>
+      planId &&
+      reportedOverlay?.lastProblem?.cause === "rate-limited" &&
+      store.getIntentRetryAt
+        ? {
+            deadline: (now?: number): number =>
+              store.getIntentRetryAt?.(planId, now) ??
+              reportedOverlay.retryAt ??
+              NaN,
+          }
+        : undefined,
+    [store, planId, reportedOverlay],
+  );
+  useClockDeadline(store.clock, retryWait ?? reportedOverlay?.retryAt, {
     latchExpiry: false,
   });
   const expiresAt = confirmationOf(plan, snapshot.conversationId)?.expiresAt;
@@ -68,6 +82,11 @@ export function usePlanView(client?: WaypointClient) {
     store.clock,
     expiresAt === undefined ? undefined : Date.parse(expiresAt),
   );
+  const retryAt = retryWait?.deadline(now) ?? reportedOverlay?.retryAt;
+  const overlay =
+    reportedOverlay && !Object.is(reportedOverlay.retryAt, retryAt)
+      ? { ...reportedOverlay, retryAt }
+      : reportedOverlay;
   const view = planView({
     plan,
     capabilities: snapshot.capabilities,

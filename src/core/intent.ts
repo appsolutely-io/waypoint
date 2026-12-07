@@ -6,6 +6,7 @@
 import { acknowledgmentOf } from "./acknowledgment";
 import { readProblem } from "./client";
 import { onAbort, type ScopeSignal } from "./scope";
+import { createRetryWait, MAX_TIMEOUT_MS, type RetryWait } from "./retry-wait";
 import type {
   IntentCause,
   IntentKind,
@@ -216,6 +217,7 @@ export interface IntentMachine {
     pressedAt?: number,
   ): Promise<void>;
   status(planId: string): Promise<void>;
+  retryAt(planId: string, now: number): number | undefined;
   authenticated(): void;
   pending(planId: string): boolean;
   // What "Keep these changes" would confirm for an adopted record, or why
@@ -251,6 +253,7 @@ interface Live {
   waiting: (() => void)[];
   autoRetried: boolean;
   retryTimer?: unknown;
+  retryWait?: RetryWait;
 }
 /**
  * Whether a sign-in-blocked intent may be sent once more after a successful
@@ -508,17 +511,52 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
             (error.retryAfter as number) >= 0
               ? (error.retryAfter as number)
               : 1;
+          if (live.retryTimer !== undefined) {
+            clock.clearTimeout(live.retryTimer);
+            live.retryTimer = undefined;
+          }
+          let notified = false;
+          const wait: RetryWait = createRetryWait(
+            clock,
+            seconds,
+            (deadline, now) => {
+              if (lives.get(planId) !== live || live.retryWait !== wait) return;
+              if (!Object.is(live.overlay.retryAt, deadline)) {
+                live.overlay = { ...live.overlay, retryAt: deadline };
+                // A renderer can observe clock recovery during its render.
+                void Promise.resolve().then(() => {
+                  if (lives.get(planId) === live && live.retryWait === wait)
+                    publish();
+                });
+              }
+              if (live.retryTimer !== undefined || notified) return;
+              const notify = () => {
+                if (lives.get(planId) !== live || live.retryWait !== wait)
+                  return;
+                live.retryTimer = undefined;
+                if (live.overlay.lastProblem?.cause !== "rate-limited") return;
+                const current = clock.now();
+                if (!Number.isFinite(current)) return;
+                if (current < deadline) {
+                  wait.deadline(current);
+                  return;
+                }
+                notified = true;
+                if (alertCause === "rate-limited")
+                  context.publish({ intentAlert: { serial, action: "retry" } });
+              };
+              live.retryTimer = clock.setTimeout(
+                notify,
+                Math.min(Math.max(deadline - now, 0), MAX_TIMEOUT_MS),
+              );
+            },
+          );
+          live.retryWait = wait;
           live.overlay = {
             ...live.overlay,
-            retryAt: clock.now() + seconds * 1000,
+            retryAt: wait.deadline(),
           };
           fail(live, "rate-limited", "not-sent");
-          live.retryTimer = clock.setTimeout(() => {
-            live.retryTimer = undefined;
-            // Retry becomes possible; nothing is sent.
-            if (lives.get(planId) === live && alertCause === "rate-limited")
-              context.publish({ intentAlert: { serial, action: "retry" } });
-          }, seconds * 1000);
         } else {
           // The request may have left: the outcome is unknown.
           fail(live, "connection-lost", "uncertain");
@@ -626,6 +664,11 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
           pressedAt !== undefined,
         ),
       ),
+    retryAt(planId, now) {
+      const live = lives.get(planId);
+      if (live?.overlay.lastProblem?.cause !== "rate-limited") return undefined;
+      return live.retryWait?.deadline(now) ?? live.overlay.retryAt;
+    },
     status(planId) {
       const live = lives.get(planId);
       if (!live) return Promise.resolve();
@@ -634,18 +677,28 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
           live.attempt.waiters.push(resolve);
           return;
         }
-        if (
-          live.overlay.retryAt !== undefined &&
-          live.overlay.lastProblem?.cause === "rate-limited" &&
-          clock.now() < live.overlay.retryAt
-        ) {
-          context.report({
-            code: "rate-limited",
-            id: "intent",
-            retryAfter: Math.ceil((live.overlay.retryAt - clock.now()) / 1000),
-          });
-          resolve();
-          return;
+        if (live.overlay.lastProblem?.cause === "rate-limited") {
+          const now = clock.now();
+          const retryAt = live.retryWait?.deadline(now) ?? live.overlay.retryAt;
+          if (
+            !Number.isFinite(now) ||
+            retryAt === undefined ||
+            !Number.isFinite(retryAt) ||
+            now < retryAt
+          ) {
+            context.report({
+              code: "rate-limited",
+              id: "intent",
+              retryAfter:
+                Number.isFinite(now) &&
+                retryAt !== undefined &&
+                Number.isFinite(retryAt)
+                  ? Math.ceil((retryAt - now) / 1000)
+                  : (live.retryWait?.seconds ?? 1),
+            });
+            resolve();
+            return;
+          }
         }
         live.waiting.push(resolve);
         attempt(planId, live, clock.now() + INTENT_BUDGET_MS);

@@ -37,6 +37,78 @@ it("keeps expiry latched for the same deadline while returning the current time"
   unmount();
 });
 
+it.each([undefined, 300])(
+  "retains expired deadline history across intervening deadline %s",
+  async (intervening) => {
+    const manual = createManualClock(100);
+    const { result, rerender, unmount } = renderHook(
+      ({ deadline }: { deadline: number | undefined }) =>
+        useClockDeadline(manual.clock, deadline),
+      { initialProps: { deadline: 200 as number | undefined } },
+    );
+    try {
+      await act(() => manual.advance(100));
+      expect(result.current.expired).toBe(true);
+      rerender({ deadline: intervening });
+      await act(() => manual.advance(-150));
+      rerender({ deadline: 200 });
+      expect(result.current).toEqual({ now: 50, expired: true });
+      expect(manual.pending()).toBe(0);
+    } finally {
+      unmount();
+    }
+  },
+);
+
+it.each([NaN, Infinity, -Infinity])(
+  "clears an invalid render reading %s for an unchanged future deadline",
+  async (reading) => {
+    const manual = createManualClock(100);
+    const sample = vi.spyOn(manual.clock, "now").mockReturnValue(reading);
+    const { result, rerender, unmount } = renderHook(() =>
+      useClockDeadline(manual.clock, 200),
+    );
+    try {
+      expect(result.current.expired).toBe(true);
+      expect(Number.isFinite(result.current.now)).toBe(false);
+      expect(manual.pending()).toBe(0);
+      sample.mockRestore();
+      rerender();
+      expect(result.current).toEqual({ now: 100, expired: false });
+      expect(manual.pending()).toBe(1);
+      await act(() => manual.advance(100));
+      expect(result.current.expired).toBe(true);
+    } finally {
+      sample.mockRestore();
+      unmount();
+    }
+  },
+);
+
+it("clears expired deadline history when its clock or latching mode changes", async () => {
+  const first = createManualClock(100);
+  const second = createManualClock(50);
+  const { result, rerender, unmount } = renderHook(
+    ({ clock, latchExpiry }) => useClockDeadline(clock, 200, { latchExpiry }),
+    { initialProps: { clock: first.clock, latchExpiry: true } },
+  );
+  try {
+    await act(() => first.advance(100));
+    expect(result.current.expired).toBe(true);
+    rerender({ clock: second.clock, latchExpiry: true });
+    expect(result.current.expired).toBe(false);
+    await act(() => second.advance(150));
+    expect(result.current.expired).toBe(true);
+    await act(() => second.advance(-150));
+    rerender({ clock: second.clock, latchExpiry: false });
+    expect(result.current.expired).toBe(false);
+    rerender({ clock: second.clock, latchExpiry: true });
+    expect(result.current.expired).toBe(false);
+  } finally {
+    unmount();
+  }
+});
+
 it("does not arm timers for non-finite render readings", () => {
   const observations = [NaN, Infinity, -Infinity].map((now) => {
     const manual = createManualClock(100);

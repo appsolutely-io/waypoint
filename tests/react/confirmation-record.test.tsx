@@ -783,6 +783,49 @@ describe.each(skins)(
         }
       },
     );
+    it.each([NaN, Infinity, -Infinity])(
+      "starts a problem Retry wait at its first finite reading after arrival %s",
+      async (reading) => {
+        const manual = createManualClock(100);
+        const base = config();
+        const client = createWaypointClient({
+          ...base,
+          platform: { ...base.platform, clock: manual.clock },
+        });
+        const sample = vi.spyOn(manual.clock, "now");
+        const refresh = vi.spyOn(client, "refresh");
+        try {
+          await client.ready;
+          const rendered = render(<WaypointChat client={client} {...skin} />);
+          sample.mockReturnValue(reading);
+          act(() =>
+            client.report({ code: "rate-limited", id: "w", retryAfter: 5 }),
+          );
+          const retry = () =>
+            within(screen.getByRole("alert")).getByRole("button", {
+              name: t("chat.retry"),
+            });
+          await waitFor(() =>
+            expect(retry().getAttribute("aria-disabled")).toBe("true"),
+          );
+          expect(manual.pending()).toBe(0);
+          await act(() => manual.advance(1000));
+          sample.mockRestore();
+          rendered.rerender(<WaypointChat client={client} {...skin} />);
+          expect(retry().getAttribute("aria-disabled")).toBe("true");
+          await act(() => manual.advance(4999));
+          expect(retry().getAttribute("aria-disabled")).toBe("true");
+          await act(() => manual.advance(1));
+          expect(retry().getAttribute("aria-disabled")).toBeNull();
+          expect(refresh).not.toHaveBeenCalled();
+        } finally {
+          sample.mockRestore();
+          refresh.mockRestore();
+          cleanup();
+          client.dispose();
+        }
+      },
+    );
     it("CK-P-rate-new each received problem sets its own wait", async () => {
       const { client } = await chat(null, skin);
       act(() => client.report({ code: "rate-limited", id: "a" }));

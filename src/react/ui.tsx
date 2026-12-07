@@ -40,6 +40,7 @@ import { ExcerptCache, ShownCache } from "./excerpt-cache";
 import { foldForSearch, SearchIndex } from "./outline-search";
 import { useTranscriptPosition } from "./transcript";
 import { useClockDeadline } from "./clock";
+import { createRetryWait } from "../core/retry-wait";
 import { production } from "./production";
 import {
   ariaKeyShortcuts,
@@ -1001,16 +1002,17 @@ function ProblemAction({
   const { client } = context();
   const clock = client.clock;
   const action = problemAction(problem);
-  // The host's wait, fixed once for each problem received by this client.
-  const waitUntil = useMemo(
-    () => clock.now() + (problem.retryAfter ?? 0) * 1000,
+  // Retain the original duration while an invalid clock cannot start it.
+  const wait = useMemo(
+    () => createRetryWait(clock, problem.retryAfter ?? 0),
     [client, clock, problem],
   );
   const { now } = useClockDeadline(
     clock,
-    problem.code === "rate-limited" ? waitUntil : undefined,
+    problem.code === "rate-limited" ? wait : undefined,
     { latchExpiry: false },
   );
+  const waitUntil = wait.deadline(now);
   const waiting =
     problem.code === "rate-limited" &&
     (!Number.isFinite(now) || !Number.isFinite(waitUntil) || now < waitUntil);

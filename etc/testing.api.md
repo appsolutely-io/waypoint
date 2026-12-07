@@ -3295,6 +3295,7 @@ export interface WaypointClient {
     // (undocumented)
     editMessage(messageId: string, content: string): Promise<void>;
     editRestored(id: string): Promise<void>;
+    getIntentRetryAt?(id: string, now?: number): number | undefined;
     // (undocumented)
     getSnapshot(): ClientSnapshot;
     keepChanges(review: KeepChangesReviewResult): Promise<void>;

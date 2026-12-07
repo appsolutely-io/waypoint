@@ -6,44 +6,64 @@ const MAX_TIMEOUT_MS = 2_147_483_647;
 export function useClockDeadline(
   clock: PlatformPorts["clock"],
   deadline: number | undefined,
-): number {
-  const [check, rerender] = useState(0);
-  // Expired decisions must survive clock corrections and invalid samples.
+  { latchExpiry = true }: { latchExpiry?: boolean } = {},
+): { now: number; expired: boolean } {
+  const [, rerender] = useState(0);
+  const observed = useRef({
+    clock,
+    deadline,
+    latchExpiry,
+    expired: false,
+    invalid: false,
+  });
+  const previous =
+    observed.current.clock === clock &&
+    Object.is(observed.current.deadline, deadline) &&
+    observed.current.latchExpiry === latchExpiry
+      ? observed.current
+      : { expired: false, invalid: false };
   const sampled = clock.now();
-  const reading = Number.isFinite(sampled) ? sampled : Infinity;
-  const observed = useRef({ clock, now: reading });
-  const now =
-    observed.current.clock === clock
-      ? Math.max(observed.current.now, reading)
-      : reading;
+  const invalid = previous.invalid || !Number.isFinite(sampled);
+  const passed =
+    (latchExpiry && previous.expired) ||
+    (Number.isFinite(sampled) && deadline !== undefined && sampled >= deadline);
+  const expired =
+    deadline !== undefined && (!Number.isFinite(deadline) || invalid || passed);
+  const now = invalid ? NaN : sampled;
+  // Equal render readings can hide recovery from an invalid effect sample.
   useEffect(() => {
-    observed.current = { clock, now };
-    if (
-      deadline === undefined ||
-      !Number.isFinite(deadline) ||
-      !Number.isFinite(now)
-    )
-      return;
     const current = clock.now();
-    const latest = Number.isFinite(current) ? Math.max(now, current) : Infinity;
-    observed.current.now = latest;
-    const wait = deadline - current;
-    if (latest >= deadline) {
-      if (now < deadline) rerender((value) => value + 1);
-      return;
-    }
+    const nextInvalid = !Number.isFinite(sampled) || !Number.isFinite(current);
+    const nextPassed =
+      (latchExpiry && passed) ||
+      (Number.isFinite(current) &&
+        deadline !== undefined &&
+        current >= deadline);
+    const nextExpired =
+      deadline !== undefined &&
+      (!Number.isFinite(deadline) || nextInvalid || nextPassed);
+    observed.current = {
+      clock,
+      deadline,
+      latchExpiry,
+      expired: latchExpiry && nextPassed,
+      invalid: nextInvalid,
+    };
+    if (nextExpired !== expired || nextInvalid !== invalid)
+      rerender((value) => value + 1);
+    if (deadline === undefined || nextExpired) return;
     let active = true;
     // Browser-backed clocks overflow waits beyond a signed 32-bit integer.
     const timer = clock.setTimeout(
       () => {
         if (active) rerender((value) => value + 1);
       },
-      Math.min(Math.max(wait, 1), MAX_TIMEOUT_MS),
+      Math.min(Math.max(deadline - current, 1), MAX_TIMEOUT_MS),
     );
     return () => {
       active = false;
       clock.clearTimeout(timer);
     };
-  }, [clock, deadline, now, check]);
-  return now;
+  });
+  return { now, expired };
 }

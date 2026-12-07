@@ -1006,11 +1006,14 @@ function ProblemAction({
     () => clock.now() + (problem.retryAfter ?? 0) * 1000,
     [client, clock, problem],
   );
-  const now = useClockDeadline(
+  const { now } = useClockDeadline(
     clock,
     problem.code === "rate-limited" ? waitUntil : undefined,
+    { latchExpiry: false },
   );
-  const waiting = problem.code === "rate-limited" && now < waitUntil;
+  const waiting =
+    problem.code === "rate-limited" &&
+    (!Number.isFinite(now) || !Number.isFinite(waitUntil) || now < waitUntil);
   if (!action) return null;
   return (
     <ActionButton

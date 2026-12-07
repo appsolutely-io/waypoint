@@ -818,6 +818,25 @@ describe("Table A modifiers", () => {
     });
     expect(at.alert).toMatchObject({ retryAvailable: true });
   });
+  it.each([NaN, Infinity, -Infinity])(
+    "keeps the status entry and Retry disabled without a countdown for invalid time %s",
+    (now) => {
+      const limited = overlay("leave", "not-sent", {
+        retryAt: 5000,
+        lastProblem: { key: "leaveNotSent", cause: "rate-limited" },
+      });
+      const result = view({
+        overlay: limited,
+        now,
+        alert: { serial: 1, action: "wait" },
+      });
+      const status = result.actions.find((entry) => entry.id === "status")!;
+      expect(status.available).toBe(false);
+      expect(status.reasonValues).toBeUndefined();
+      expect(result.alert?.retryAvailable).toBe(false);
+      expect(result.alert?.retryValues).toBeUndefined();
+    },
+  );
   it("CK-AM3 a press by this view with no overlay yet blocks its own and lower ranks", () => {
     const result = view({
       plan: recordOf(fresh()),

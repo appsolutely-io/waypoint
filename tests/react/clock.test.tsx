@@ -12,26 +12,27 @@ it("refreshes at the injected deadline without a browser timer or store event", 
   const { result, unmount } = renderHook(() =>
     useClockDeadline(manual.clock, 200),
   );
-  expect(result.current).toBe(100);
+  expect(result.current.now).toBe(100);
   expect(manual.pending()).toBe(1);
   await act(() => manual.advance(99));
-  expect(result.current < 200).toBe(true);
+  expect(result.current.now < 200).toBe(true);
   await act(() => manual.advance(1));
-  expect(result.current).toBe(200);
+  expect(result.current.now).toBe(200);
   expect(manual.pending()).toBe(0);
   unmount();
 });
 
-it("retains the highest observed time after backwards clock steps", async () => {
+it("keeps expiry latched for the same deadline while returning the current time", async () => {
   const manual = createManualClock(100);
   const { result, rerender, unmount } = renderHook(() =>
     useClockDeadline(manual.clock, 200),
   );
   await act(() => manual.advance(100));
-  expect(result.current).toBe(200);
+  expect(result.current.now).toBe(200);
   await act(() => manual.advance(-150));
   rerender();
-  expect(result.current).toBe(200);
+  expect(result.current.now).toBe(50);
+  expect(result.current.expired).toBe(true);
   expect(manual.pending()).toBe(0);
   unmount();
 });
@@ -45,7 +46,7 @@ it("does not arm timers for non-finite render readings", () => {
       useClockDeadline(manual.clock, 200),
     );
     const observation = {
-      finite: Number.isFinite(result.current),
+      finite: Number.isFinite(result.current.now),
       scheduled: schedule.mock.calls.length,
       pending: manual.pending(),
     };
@@ -71,7 +72,7 @@ it("does not arm timers when the clock becomes non-finite during effect setup", 
       useClockDeadline(manual.clock, 200),
     );
     const observation = {
-      finite: Number.isFinite(result.current),
+      finite: Number.isFinite(result.current.now),
       scheduled: schedule.mock.calls.length,
       pending: manual.pending(),
     };
@@ -98,7 +99,7 @@ it("expires alternating valid and invalid clock readings without repeated refres
   const { result, unmount } = renderHook(() =>
     useClockDeadline(manual.clock, 200),
   );
-  expect(Number.isFinite(result.current)).toBe(false);
+  expect(Number.isFinite(result.current.now)).toBe(false);
   expect(schedule).not.toHaveBeenCalled();
   expect(manual.pending()).toBe(0);
   unmount();
@@ -123,11 +124,12 @@ it("rearms a future deadline from the current clock after a backwards step", () 
   expect(schedule).toHaveBeenLastCalledWith(expect.any(Function), 1);
   now = 0;
   act(() => callback());
-  expect(result.current).toBe(199);
+  expect(result.current.now).toBe(0);
+  expect(result.current.expired).toBe(false);
   expect(schedule).toHaveBeenLastCalledWith(expect.any(Function), 200);
   now = 200;
   act(() => callback());
-  expect(result.current).toBe(200);
+  expect(result.current.now).toBe(200);
   unmount();
 });
 
@@ -141,10 +143,10 @@ it("rechecks an early callback until the injected clock reaches the deadline", a
   });
   const { result } = renderHook(() => useClockDeadline(manual.clock, 200));
   act(() => early());
-  expect(result.current).toBe(100);
+  expect(result.current.now).toBe(100);
   expect(schedule).toHaveBeenLastCalledWith(expect.any(Function), 100);
   await act(() => manual.advance(100));
-  expect(result.current).toBe(200);
+  expect(result.current.now).toBe(200);
   expect(manual.pending()).toBe(0);
 });
 
@@ -152,7 +154,7 @@ it("refreshes if the deadline passes between render and effect setup", () => {
   const manual = createManualClock();
   vi.spyOn(manual.clock, "now").mockReturnValueOnce(100).mockReturnValue(200);
   const { result } = renderHook(() => useClockDeadline(manual.clock, 200));
-  expect(result.current).toBe(200);
+  expect(result.current.now).toBe(200);
   expect(manual.pending()).toBe(0);
 });
 
@@ -163,7 +165,7 @@ it.each([undefined, NaN, Infinity, -Infinity, 100, 99])(
     const { result } = renderHook(() =>
       useClockDeadline(manual.clock, deadline),
     );
-    expect(result.current).toBe(100);
+    expect(result.current.now).toBe(100);
     expect(manual.pending()).toBe(0);
   },
 );
@@ -177,7 +179,7 @@ it("cancels a replaced deadline and releases its timer on unmount", async () => 
   rerender({ deadline: 300 });
   expect(manual.pending()).toBe(1);
   await act(() => manual.advance(100));
-  expect(result.current < 300).toBe(true);
+  expect(result.current.now < 300).toBe(true);
   unmount();
   expect(manual.pending()).toBe(0);
 });
@@ -191,13 +193,13 @@ it("switches to an earlier clock even when the deadline is unchanged", async () 
   );
   expect(first.pending()).toBe(1);
   rerender({ clock: second.clock });
-  expect(result.current).toBe(100);
+  expect(result.current.now).toBe(100);
   expect(first.pending()).toBe(0);
   expect(second.pending()).toBe(1);
   await act(() => first.advance(100));
-  expect(result.current).toBe(100);
+  expect(result.current.now).toBe(100);
   await act(() => second.advance(500));
-  expect(result.current).toBe(600);
+  expect(result.current.now).toBe(600);
   unmount();
   expect(second.pending()).toBe(0);
 });
@@ -214,6 +216,25 @@ it("cleans up StrictMode's first effect before scheduling its replacement", () =
   expect(manual.pending()).toBe(0);
 });
 
+it("recovers an invalid effect sample when finite render readings stay unchanged", () => {
+  const manual = createManualClock(100);
+  let invalid = true;
+  let reads = 0;
+  vi.spyOn(manual.clock, "now").mockImplementation(() =>
+    reads++ % 2 === 0 || !invalid ? 100 : NaN,
+  );
+  const { result, rerender } = renderHook(() =>
+    useClockDeadline(manual.clock, 200),
+  );
+  expect(result.current.expired).toBe(true);
+  expect(Number.isFinite(result.current.now)).toBe(false);
+  expect(manual.pending()).toBe(0);
+  invalid = false;
+  rerender();
+  expect(result.current).toEqual({ now: 100, expired: false });
+  expect(manual.pending()).toBe(1);
+});
+
 it("splits a far-future deadline into timer-safe waits", async () => {
   const maximum = 2_147_483_647;
   const manual = createManualClock(0);
@@ -223,9 +244,9 @@ it("splits a far-future deadline into timer-safe waits", async () => {
   );
   expect(schedule).toHaveBeenLastCalledWith(expect.any(Function), maximum);
   await act(() => manual.advance(maximum));
-  expect(result.current).toBe(maximum);
+  expect(result.current.now).toBe(maximum);
   expect(schedule).toHaveBeenLastCalledWith(expect.any(Function), 100);
   await act(() => manual.advance(100));
-  expect(result.current).toBe(maximum + 100);
+  expect(result.current.now).toBe(maximum + 100);
   expect(manual.pending()).toBe(0);
 });

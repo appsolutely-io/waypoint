@@ -2333,6 +2333,7 @@ export interface PlanViewInput {
     alert: IntentAlert | null;
     // (undocumented)
     capabilities: readonly string[];
+    confirmationExpired?: boolean;
     // (undocumented)
     conversationId: string;
     // (undocumented)

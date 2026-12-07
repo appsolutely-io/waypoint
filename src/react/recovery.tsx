@@ -60,9 +60,11 @@ export function usePlanView(client?: WaypointClient) {
     setCaptured(null);
   }, [planId]);
   const overlay = planId ? snapshot.intentOverlays[planId] : undefined;
-  useClockDeadline(store.clock, overlay?.retryAt);
+  const { now } = useClockDeadline(store.clock, overlay?.retryAt, {
+    latchExpiry: false,
+  });
   const expiresAt = confirmationOf(plan, snapshot.conversationId)?.expiresAt;
-  const now = useClockDeadline(
+  const { expired: confirmationExpired } = useClockDeadline(
     store.clock,
     expiresAt === undefined ? undefined : Date.parse(expiresAt),
   );
@@ -76,6 +78,7 @@ export function usePlanView(client?: WaypointClient) {
     keepReview: snapshot.keepReview,
     pending,
     now,
+    confirmationExpired,
     conversationId: snapshot.conversationId,
     readOnly: snapshot.planReadOnly,
   });

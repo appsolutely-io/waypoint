@@ -1,4 +1,4 @@
-import { conversationPath } from "./conversation-path";
+import { conversationPath, noteRefusedId } from "./conversation-path";
 import type {
   HttpRequest,
   ConformanceResult,
@@ -43,8 +43,9 @@ export async function runFormFillSuite(
     scenarios.push(name);
     try {
       if (!(await run())) failures.push(name);
-    } catch {
+    } catch (error) {
       failures.push(name);
+      noteRefusedId(error, failures);
     }
   };
   const subject = {

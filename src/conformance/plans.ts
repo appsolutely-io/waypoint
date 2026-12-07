@@ -1,4 +1,4 @@
-import { conversationPath } from "./conversation-path";
+import { conversationPath, noteRefusedId } from "./conversation-path";
 import type {
   HttpRequest,
   ConformanceResult,
@@ -129,8 +129,9 @@ export async function runPlanSuite(
           throw new Error("Not restored");
       }
       runner.dispose();
-    } catch {
+    } catch (error) {
       failures.push(name);
+      noteRefusedId(error, failures);
     }
   }
   return { passed: failures.length === 0, failures, scenarios, skipped: [] };

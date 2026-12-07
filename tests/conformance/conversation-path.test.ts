@@ -36,6 +36,33 @@ it("encodes a conversation id that holds a slash or a hash as one path segment",
   expect(isStreamPath(conversationPath("stream"))).toBe(false);
 });
 
+it("encodes ids with a query mark, a percent sign, a space or non-ASCII letters", () => {
+  for (const [id, segment] of [
+    ["a?b", "a%3Fb"],
+    ["a%b", "a%25b"],
+    ["a b", "a%20b"],
+    ["caf\u00e9", "caf%C3%A9"],
+  ] as const) {
+    expect(conversationPath(id)).toBe(`/conversations/${segment}`);
+    expect(streamPath(id)).toBe(`/conversations/${segment}/stream`);
+    expect(isStreamPath(streamPath(id, "x"))).toBe(true);
+  }
+});
+
+it("recognises only a conversation's own stream path", () => {
+  expect(isStreamPath("/conversations/a/stream/x")).toBe(false);
+  expect(isStreamPath("/conversations/stream")).toBe(false);
+  expect(isStreamPath("/messages")).toBe(false);
+});
+
+it("refuses an id of . or .., which a URL reads as a dot segment encoded or not", () => {
+  for (const id of [".", ".."]) {
+    expect(() => conversationPath(id)).toThrow();
+    expect(() => streamPath(id)).toThrow();
+  }
+  expect(conversationPath("...")).toBe("/conversations/...");
+});
+
 it("the CLI request function closes a stream answer for an id with a slash, and reads JSON for an id with a hash", async () => {
   const seen: string[] = [];
   const host = await serve((request, response) => {
@@ -105,6 +132,84 @@ it("judges a redirected answer by the path it finally came from", async () => {
   }
 });
 
+it("judges a redirect outside the base path by the path first asked for", async () => {
+  const host = await serve((request, response) => {
+    const url = request.url ?? "";
+    if (url === "/api/conversations/c/stream") {
+      response.writeHead(307, { Location: "/v2/conversations/c/stream" });
+      response.end();
+    } else if (url === "/v2/conversations/c/stream") {
+      response.writeHead(200);
+      response.write(": open\n\n");
+    } else if (url === "/p%7e/conversations/e/stream") {
+      response.writeHead(307, { Location: "/p%7E/conversations/e" });
+      response.end();
+    } else {
+      response.setHeader("Content-Type", "application/json");
+      response.end(JSON.stringify({ id: "e" }));
+    }
+  });
+  try {
+    const options = { signal: AbortSignal.timeout(2000) };
+    // A stream request stays a stream request outside the base path.
+    expect(
+      await sameOriginRequest(host.url + "/api")(
+        streamPath("c"),
+        undefined,
+        options,
+      ),
+    ).toEqual({ status: 200, body: null });
+    // A base path whose escapes differ only in case is still the base path.
+    expect(
+      await sameOriginRequest(host.url + "/p%7e")(
+        streamPath("e"),
+        undefined,
+        options,
+      ),
+    ).toEqual({ status: 200, body: { id: "e" } });
+  } finally {
+    await host.close();
+  }
+});
+
+it("a host that names a conversation .. fails conversation id without asking another path", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  const sent: string[] = [];
+  try {
+    const result = await runConformance({
+      baseUrl: host.url,
+      profile: "admin-host",
+      request: async (path, init) => {
+        sent.push(path);
+        const response = await fetch(host.url + path, init);
+        const text = await response.text();
+        return {
+          status: response.status,
+          body: JSON.parse(text.replace(/"conversation-\d+"/g, '".."')),
+        };
+      },
+    });
+    expect(result.passed).toBe(false);
+    expect(
+      result.failures.filter((name) => name === "conversation id"),
+    ).toHaveLength(1);
+    expect(
+      sent.filter(
+        (path) =>
+          !/^\/(conversations|negotiate|__conformance|plans|items|forms)\b/.test(
+            path,
+          ),
+      ),
+    ).toEqual([]);
+    expect(sent.some((path) => path.startsWith("/conversations/.."))).toBe(
+      false,
+    );
+  } finally {
+    await host.close();
+  }
+  // Runs the whole conformance suite.
+}, 20000);
+
 it("runs the whole suite against a host whose conversation ids hold a slash and a hash", async () => {
   const host = await createFixtureServer({ testMode: true });
   const odd = (id: string) => `${id}/x#y`;
@@ -143,7 +248,11 @@ it("runs the whole suite against a host whose conversation ids hold a slash and 
           (_, id: string) => JSON.stringify(odd(id)),
         ),
       );
-    })();
+    })().catch(() => {
+      // An upstream failure ends the request instead of leaving it open.
+      response.statusCode = 502;
+      response.end();
+    });
   });
   try {
     const result = await runConformance({

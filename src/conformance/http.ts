@@ -63,15 +63,22 @@ async function bodyOf(response: Response, path: string): Promise<unknown> {
 }
 export function sameOriginRequest(baseUrl: string): HttpRequest {
   const base = new URL(baseUrl);
-  const prefix = base.pathname.replace(/\/+$/, "");
+  // Escapes are compared in one letter case, as RFC 3986 makes them equal.
+  // An escaped unreserved character is not decoded: such a prefix reads as
+  // outside the base path, where the path first asked for decides.
+  const upperEscapes = (value: string) =>
+    value.replace(/%[0-9a-f]{2}/gi, (escape) => escape.toUpperCase());
+  const prefix = upperEscapes(base.pathname.replace(/\/+$/, ""));
   // A hop's path as the runner would have written it, so a redirected
   // answer is judged by where it finally came from. The runner appends its
   // paths to the base URL as written, which may double the slash after the
   // prefix. A hop outside the base path names no runner path.
-  const pathOf = (url: URL) =>
-    url.pathname.startsWith(prefix + "/")
-      ? url.pathname.slice(prefix.length).replace(/^\/+/, "/") + url.search
-      : "";
+  const pathOf = (url: URL) => {
+    const pathname = upperEscapes(url.pathname);
+    return pathname.startsWith(prefix + "/")
+      ? pathname.slice(prefix.length).replace(/^\/+/, "/") + url.search
+      : undefined;
+  };
   return async (path, init, options) => {
     let url = new URL(baseUrl + path);
     let method = init?.method ?? "GET";
@@ -97,7 +104,7 @@ export function sameOriginRequest(baseUrl: string): HttpRequest {
       if (!REDIRECTS.has(response.status) || location === null)
         return {
           status: response.status,
-          body: await bodyOf(response, pathOf(url)),
+          body: await bodyOf(response, pathOf(url) ?? path),
         };
       const next = new URL(location, url);
       // Validate every hop before forwarding its credentials or request body.

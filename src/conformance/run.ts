@@ -2,7 +2,12 @@ import { runFormFillConformance, runFormFillSuite } from "./form-fill";
 import { supportsFormFill } from "../protocol/version";
 import { runPlanConformance, runPlanSuite } from "./plans";
 import { namesAppliedAnswer } from "./card-answer";
-import { conversationPath, streamPath } from "./conversation-path";
+import {
+  CONVERSATION_ID_FAILURE,
+  conversationPath,
+  noteRefusedId,
+  streamPath,
+} from "./conversation-path";
 import { authenticateSession, authFailure } from "./auth";
 import type {
   Conversation,
@@ -184,8 +189,9 @@ async function runSuite(
     scenarios.push(name);
     try {
       if (runSignal.aborted || !(await run())) failures.push(name);
-    } catch {
+    } catch (error) {
       failures.push(name);
+      noteRefusedId(error, failures);
     }
   };
   // Traffic from a client that predates negotiation: protocol 1.0 and no
@@ -241,7 +247,7 @@ async function runSuite(
       peer.protocol,
       peer.agreementId,
     );
-    failures.push(...forms.failures);
+    mergeFailures(failures, forms.failures);
     scenarios.push(...forms.scenarios);
   } else skipped.push(...CAPABILITY_SCENARIOS[CONFORMANCE_CAPABILITIES.forms]);
   protocol = peer.protocol;
@@ -788,10 +794,17 @@ async function runSuite(
         ? {}
         : { agreementId: peer.agreementId }),
     });
-    failures.push(...plans.failures);
+    mergeFailures(failures, plans.failures);
     scenarios.push(...plans.scenarios);
   } else skipped.push(...CAPABILITY_SCENARIOS[CONFORMANCE_CAPABILITIES.plans]);
   return { passed: failures.length === 0, failures, scenarios, skipped };
+}
+// A suite's failures join the run's; the conversation id failure, which
+// any suite may report, is listed once.
+function mergeFailures(failures: string[], more: string[]): void {
+  for (const name of more)
+    if (name !== CONVERSATION_ID_FAILURE || !failures.includes(name))
+      failures.push(name);
 }
 function bodyFor(type: string): unknown {
   const bodies: Record<string, unknown> = {

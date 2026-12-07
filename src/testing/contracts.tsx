@@ -16,7 +16,11 @@ import {
   type WaypointProviderProps,
 } from "../react/ui";
 import type { Block } from "../protocol/generated";
-import { createWaypointClient, type WaypointClient } from "../core/client";
+import {
+  createWaypointClient,
+  type TransportPort,
+  type WaypointClient,
+} from "../core/client";
 import { createScriptedTransport, createTestPlatform } from "./transport";
 export type Skin = Partial<Omit<WaypointProviderProps, "client" | "children">>;
 export function renderWithWaypoint(
@@ -45,24 +49,47 @@ export function defineSkinContract(
 ): void {
   suite.test("composer, keyboard and accessibility contract", async () => {
     const fixture = createScriptedTransport();
+    // Every message the composer hands to the transport, in order, so the
+    // contract sees what was sent rather than only the cleared draft.
+    const sent: string[] = [];
+    const transport: TransportPort = {
+      ...fixture.transport,
+      send: (reply, ...rest) => {
+        if (reply.kind === "message") sent.push(reply.content);
+        return fixture.transport.send(reply, ...rest);
+      },
+    };
     const client = createWaypointClient({
       accountId: "test-account",
       conversationId: "test-conversation",
       platform: createTestPlatform(),
-      transport: fixture.transport,
+      transport,
     });
     await client.ready;
+    const settle = () =>
+      act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
     try {
       const view = render(createElement(WaypointChat, { client, ...skin }));
       const field = view.getByRole("textbox", { name: "Message" });
       await act(async () => {
         fireEvent.change(field, { target: { value: "Keep" } });
       });
-      fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
+      await act(async () => {
+        fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
+      });
+      await settle();
       suite.assert.equal(client.getSnapshot().draft, "Keep");
+      suite.assert.equal(sent, []);
       await act(async () => {
         fireEvent.keyDown(field, { key: "Enter" });
       });
+      await waitFor(() => {
+        if (!sent.length) throw new Error("Nothing was sent");
+      });
+      await settle();
+      suite.assert.equal(sent, ["Keep"]);
       suite.assert.equal(client.getSnapshot().draft, "");
       suite.assert.ok(view.getByRole("alert"));
     } finally {
@@ -143,6 +170,8 @@ export function defineOverrideContract(
       );
       suite.assert.equal(snapshot(), baseline);
       suite.assert.ok(view.queryAllByText("Custom actions").length);
+      suite.assert.ok(view.queryByText("Custom composer"));
+      suite.assert.ok(view.queryByText("Custom panel"));
       view.rerender(
         createElement(WaypointChat, {
           client,
@@ -153,6 +182,7 @@ export function defineOverrideContract(
         }),
       );
       suite.assert.equal(snapshot(), baseline);
+      suite.assert.ok(view.queryByText("Custom composer"));
       view.rerender(
         createElement(WaypointChat, {
           client,

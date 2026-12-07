@@ -60,11 +60,11 @@ export function usePlanView(client?: WaypointClient) {
     setCaptured(null);
   }, [planId]);
   const overlay = planId ? snapshot.intentOverlays[planId] : undefined;
-  const { now } = useClockDeadline(store.clock, overlay?.retryAt, {
+  useClockDeadline(store.clock, overlay?.retryAt, {
     latchExpiry: false,
   });
   const expiresAt = confirmationOf(plan, snapshot.conversationId)?.expiresAt;
-  const { expired: confirmationExpired } = useClockDeadline(
+  const { now, expired: confirmationExpired } = useClockDeadline(
     store.clock,
     expiresAt === undefined ? undefined : Date.parse(expiresAt),
   );

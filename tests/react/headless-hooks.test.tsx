@@ -384,6 +384,36 @@ it.each([NaN, Infinity, -Infinity])(
   },
 );
 
+it("usePlanView does not revive confirmation expiry across clock samples", async () => {
+  const manual = createManualClock(100);
+  const base = config();
+  const client = createWaypointClient({
+    ...base,
+    platform: { ...base.platform, clock: manual.clock },
+  });
+  const readings = vi.spyOn(manual.clock, "now");
+  try {
+    await client.ready;
+    const record = structuredClone(samples.PlanRecord) as PlanRecord;
+    record.state = "awaiting-confirmation";
+    record.confirmation!.expiresAt = new Date(200).toISOString();
+    client.setPlan(record);
+    const { result, rerender } = renderHook(() => usePlanView(client));
+    const confirm = () =>
+      result.current.view!.actions.find((entry) => entry.id === "confirm")!;
+    expect(confirm().available).toBe(true);
+    readings.mockReturnValueOnce(300).mockReturnValue(100);
+    rerender();
+    const observedExpired = !confirm().available;
+    rerender();
+    expect(observedExpired && confirm().available).toBe(false);
+  } finally {
+    readings.mockRestore();
+    cleanup();
+    client.dispose();
+  }
+});
+
 it("useBlockReply sends one answer per card at a time, frees a refused card and keeps an accepted one", async () => {
   const base = config();
   let release: (accepted: boolean) => void = () => {};

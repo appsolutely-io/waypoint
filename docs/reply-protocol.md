@@ -83,6 +83,8 @@ A host that answered `reply-stop`:
 
 A stopped reply is a finished reply: the chat shows its text with a "Stopped" mark and the reply row is empty.
 
+`createScriptedTransport` from `/testing` implements stopping. Its default profile, `legacy`, keeps the negotiation it has always had: protocol 1.0 with `plans`, `flows` and `widgets` whatever the client offers, and no agreement, so a client never shows Stop against it. Pass `createScriptedTransport(now, { profile: "negotiated" })` to negotiate as a conforming host: it answers protocol 1.0 with the capabilities it implements (`plans`, `flows`, `widgets`, `reply-stop`, `client-message-ids`) that the client offered, issues an agreement each time, and in a read under an agreement without `reply-stop` shows a stopped reply as `failed`.
+
 `waypoint-conformance` checks these rules when the host answers `reply-stop`: the host must have issued an agreement, a stop naming another version must leave the reply being written, and the stopped reply is read under an agreement with `reply-stop` and under one without it. It needs the test script to support a reply left being written: a turn `{ "chunks": ["Partial answer"], "ending": "held" }` streams those pieces into an assistant message and leaves it `writing`.
 
 ## Conversation reads

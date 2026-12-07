@@ -4,6 +4,7 @@ import {
   createScriptedTransport,
   createTestPlatform,
 } from "../../src/testing/transport";
+import { CAPABILITIES, SUPPORTED_PROTOCOLS } from "../../src/protocol/index";
 it("a scripted send without an answer starts inside the reply grace period", async () => {
   const fixture = createScriptedTransport();
   const client = createWaypointClient({
@@ -90,4 +91,130 @@ it("the scripted host takes one answer per card and marks the card answered", as
     blockId: "child-a",
     actionId: "accept",
   });
+});
+it("the scripted host compares a repeated reply by its content, not its key order", async () => {
+  const { transport } = createScriptedTransport();
+  const form = (clientReplyId: string, values: Record<string, unknown>) =>
+    transport.send(
+      { kind: "form", protocol: "1.0", clientReplyId, blockId: "b", values },
+      "conversation-a",
+    );
+  const first = await form("r-1", {
+    name: "Ada",
+    tags: ["a", "b"],
+    at: { x: 1, y: 2 },
+  });
+  // The same answer with its keys in another order is a replay.
+  expect(
+    await form("r-1", { at: { y: 2, x: 1 }, tags: ["a", "b"], name: "Ada" }),
+  ).toEqual(first);
+  await expect(
+    transport.send(
+      {
+        blockId: "b",
+        values: { name: "Ada", tags: ["a", "b"], at: { x: 1, y: 2 } },
+        clientReplyId: "r-1",
+        protocol: "1.0",
+        kind: "form",
+      },
+      "conversation-a",
+    ),
+  ).resolves.toEqual(first);
+  // Array order and real content changes are still another body.
+  await expect(
+    form("r-1", { name: "Ada", tags: ["b", "a"], at: { x: 1, y: 2 } }),
+  ).rejects.toMatchObject({ code: "refused" });
+  await expect(
+    form("r-1", { name: "Ada", tags: ["a", "b"], at: { x: 1, y: 3 } }),
+  ).rejects.toMatchObject({ code: "refused" });
+  await expect(
+    form("r-1", { name: "Ada", tags: ["a", "b"] }),
+  ).rejects.toMatchObject({ code: "refused" });
+});
+it("the scripted host's default negotiation is the legacy one", async () => {
+  const { transport } = createScriptedTransport();
+  const legacy = {
+    protocol: "1.0",
+    capabilities: ["plans", "flows", "widgets"],
+  };
+  expect(await transport.negotiate(SUPPORTED_PROTOCOLS)).toStrictEqual(legacy);
+  expect(
+    await transport.negotiate(SUPPORTED_PROTOCOLS, {
+      capabilities: CAPABILITIES,
+    }),
+  ).toStrictEqual(legacy);
+  expect(
+    await createScriptedTransport(Date.now, {
+      profile: "legacy",
+    }).transport.negotiate(SUPPORTED_PROTOCOLS, { capabilities: CAPABILITIES }),
+  ).toStrictEqual(legacy);
+});
+it("the scripted host's negotiated profile answers only what both sides offer, under an agreement", async () => {
+  const { transport } = createScriptedTransport(Date.now, {
+    profile: "negotiated",
+  });
+  const all = await transport.negotiate(SUPPORTED_PROTOCOLS, {
+    capabilities: CAPABILITIES,
+  });
+  expect(all).toEqual({
+    protocol: "1.0",
+    capabilities: [
+      "plans",
+      "flows",
+      "widgets",
+      "reply-stop",
+      "client-message-ids",
+    ],
+    agreementId: expect.any(String),
+  });
+  const some = await transport.negotiate(SUPPORTED_PROTOCOLS, {
+    capabilities: ["widgets"],
+  });
+  expect(some.capabilities).toEqual(["widgets"]);
+  expect(some.agreementId).not.toBe(all.agreementId);
+  await expect(transport.negotiate(["2.0"])).rejects.toThrow("update-required");
+});
+it("a client negotiating through the scripted host's negotiated profile can stop a reply", async () => {
+  const fixture = createScriptedTransport(() => 5, { profile: "negotiated" });
+  const { transport } = fixture;
+  fixture.enqueue({ content: "Half an answer", writing: true });
+  await transport.send(
+    {
+      kind: "message",
+      protocol: "1.0",
+      clientReplyId: "m",
+      clientMessageId: "m",
+      content: "Hi",
+    },
+    "conversation-a",
+  );
+  const client = createWaypointClient({
+    accountId: "fixture",
+    conversationId: "conversation-a",
+    platform: createTestPlatform(),
+    transport,
+  });
+  await client.ready;
+  try {
+    expect(client.getSnapshot().capabilities).toContain("reply-stop");
+    expect(client.canStopReply()).toBe(true);
+    await client.stopReply();
+    const reply = (await transport.read("conversation-a")).messages.at(-1)!;
+    expect(reply.status).toBe("stopped");
+    expect(reply.content).toBe("Half an answer");
+    // A reader whose agreement lacks reply-stop is told the reply failed,
+    // with the text it kept.
+    const older = await transport.negotiate(SUPPORTED_PROTOCOLS, {
+      capabilities: ["widgets"],
+    });
+    const seen = (
+      await transport.read("conversation-a", {
+        agreementId: older.agreementId!,
+      })
+    ).messages.at(-1)!;
+    expect(seen.status).toBe("failed");
+    expect(seen.content).toBe("Half an answer");
+  } finally {
+    client.dispose();
+  }
 });

@@ -43,7 +43,10 @@ const NEGOTIATED_CAPABILITIES = [
 ];
 // A reply's JSON with every object's keys in order and without its
 // `protocol`: two replies are the same request when these match, whatever
-// order their keys were set in. Array order still counts.
+// order their keys were set in. Array order still counts. It compares what
+// arrives over HTTP, so what JSON cannot tell apart is the same reply: a key
+// set to undefined and a missing key, NaN and null, -0 and 0, a Date and
+// its ISO string.
 const replyBody = (reply: Reply) =>
   JSON.stringify({ ...reply, protocol: undefined }, (_, value: unknown) =>
     value && typeof value == "object" && !Array.isArray(value)
@@ -67,13 +70,20 @@ const holds = (block: Block, id: string): boolean =>
  * answer it applies marks the card answered and names it in the card's
  * `answer`, and any other answer to that card is refused (`refused`).
  * Under the `negotiated` profile a read made under an agreement without
- * `reply-stop` shows a stopped reply as `failed`, with the text it kept.
+ * `reply-stop` shows a stopped reply as `failed`, with the text it kept; a
+ * send under an agreement it did not issue is refused with
+ * `agreement-expired`, and a stop under one without `reply-stop` with
+ * `refused`. A profile other than `legacy` or `negotiated` throws.
  */
 export function createScriptedTransport(
   now: () => number = Date.now,
   options: ScriptedTransportOptions = {},
 ) {
   const profile = options.profile ?? "legacy";
+  if (profile !== "legacy" && profile !== "negotiated")
+    throw new Error(
+      `Unknown scripted host profile ${JSON.stringify(profile)}: use "legacy" or "negotiated".`,
+    );
   const agreements = new Map<string, readonly string[]>();
   let issued = 0;
   const listeners = new Map<string, Set<(event: TransportEvent) => void>>();
@@ -113,7 +123,19 @@ export function createScriptedTransport(
           if (message.status === "stopped") message.status = "failed";
       return read;
     },
-    send: async (reply: Reply, id: string) => {
+    send: async (reply: Reply, id: string, context) => {
+      if (profile === "negotiated" && context) {
+        // As a conforming host: an agreement it does not know is refused
+        // before any work, and a stop needs an agreement with reply-stop.
+        const agreed = agreements.get(context.agreementId);
+        if (!agreed)
+          throw {
+            id: reply.clientReplyId,
+            code: "agreement-expired",
+          } as const;
+        if (reply.kind === "stop" && !agreed.includes("reply-stop"))
+          throw { id: reply.clientReplyId, code: "refused" } as const;
+      }
       const key = JSON.stringify([id, reply.clientReplyId]);
       const body = replyBody(reply);
       const existing = replies.get(key);

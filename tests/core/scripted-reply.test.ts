@@ -130,6 +130,18 @@ it("the scripted host compares a repeated reply by its content, not its key orde
   await expect(
     form("r-1", { name: "Ada", tags: ["a", "b"] }),
   ).rejects.toMatchObject({ code: "refused" });
+  // Compared as the reply's JSON: a key set to undefined is a key left
+  // out, while null is a value of its own.
+  const second = await form("r-2", { name: "Ada" });
+  expect(await form("r-2", { name: "Ada", note: undefined })).toEqual(second);
+  await expect(form("r-2", { name: "Ada", note: null })).rejects.toMatchObject({
+    code: "refused",
+  });
+  const third = await form("r-3", { name: "Ada", note: null });
+  expect(await form("r-3", { note: null, name: "Ada" })).toEqual(third);
+  await expect(form("r-3", { name: "Ada" })).rejects.toMatchObject({
+    code: "refused",
+  });
 });
 it("the scripted host's default negotiation is the legacy one", async () => {
   const { transport } = createScriptedTransport();
@@ -217,4 +229,92 @@ it("a client negotiating through the scripted host's negotiated profile can stop
   } finally {
     client.dispose();
   }
+});
+it("the scripted host refuses a profile it does not know", () => {
+  expect(() =>
+    createScriptedTransport(Date.now, {
+      profile: "Legacy" as "legacy",
+    }),
+  ).toThrow('Unknown scripted host profile "Legacy"');
+});
+it("under the negotiated profile the scripted host refuses a stop outside a reply-stop agreement", async () => {
+  const fixture = createScriptedTransport(() => 5, { profile: "negotiated" });
+  const { transport } = fixture;
+  fixture.enqueue({ content: "Half an answer", writing: true });
+  await transport.send(
+    {
+      kind: "message",
+      protocol: "1.0",
+      clientReplyId: "m",
+      clientMessageId: "m",
+      content: "Hi",
+    },
+    "conversation-a",
+  );
+  const id = (await transport.read("conversation-a")).messages.at(-1)!.id;
+  const stop = (clientReplyId: string, agreementId: string) =>
+    transport.send(
+      { kind: "stop", protocol: "1.0", clientReplyId, messageId: id },
+      "conversation-a",
+      { agreementId },
+    );
+  const without = await transport.negotiate(SUPPORTED_PROTOCOLS, {
+    capabilities: ["widgets"],
+  });
+  await expect(stop("s-1", without.agreementId!)).rejects.toEqual({
+    id: "s-1",
+    code: "refused",
+  });
+  await expect(stop("s-2", "agreement-unknown")).rejects.toEqual({
+    id: "s-2",
+    code: "agreement-expired",
+  });
+  // An unknown agreement is refused before any work, for every reply.
+  await expect(
+    transport.send(
+      {
+        kind: "message",
+        protocol: "1.0",
+        clientReplyId: "m-2",
+        clientMessageId: "m-2",
+        content: "Again",
+      },
+      "conversation-a",
+      { agreementId: "agreement-unknown" },
+    ),
+  ).rejects.toMatchObject({ code: "agreement-expired" });
+  expect((await transport.read("conversation-a")).messages.at(-1)!.status).toBe(
+    "writing",
+  );
+  const agreed = await transport.negotiate(SUPPORTED_PROTOCOLS, {
+    capabilities: ["reply-stop"],
+  });
+  await stop("s-3", agreed.agreementId!);
+  expect((await transport.read("conversation-a")).messages.at(-1)!.status).toBe(
+    "stopped",
+  );
+});
+it("under the legacy profile the scripted host takes a stop whatever agreement it names", async () => {
+  const fixture = createScriptedTransport(() => 5);
+  const { transport } = fixture;
+  fixture.enqueue({ content: "Half an answer", writing: true });
+  await transport.send(
+    {
+      kind: "message",
+      protocol: "1.0",
+      clientReplyId: "m",
+      clientMessageId: "m",
+      content: "Hi",
+    },
+    "conversation-a",
+  );
+  const id = (await transport.read("conversation-a")).messages.at(-1)!.id;
+  await transport.send(
+    { kind: "stop", protocol: "1.0", clientReplyId: "s", messageId: id },
+    "conversation-a",
+    { agreementId: "agreement-unknown" },
+  );
+  expect((await transport.read("conversation-a")).messages.at(-1)!.status).toBe(
+    "stopped",
+  );
 });

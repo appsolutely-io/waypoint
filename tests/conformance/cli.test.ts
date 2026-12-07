@@ -396,3 +396,20 @@ it.each(["missing", "malformed", "invalid-header", "unknown-option"])(
   },
   20000,
 );
+it("a host that never answers fails at the request time limit instead of hanging", async () => {
+  // Holds negotiation open and answers everything else at once.
+  const host = await listen((request, response) => {
+    if (request.url === "/negotiate") return;
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify({ headers: {} }));
+  });
+  try {
+    const output = await execute([host.url]);
+    expect(output.code).toBe(1);
+    const result = resultOf(output.stdout);
+    expect(result.passed).toBe(false);
+    expect(result.failures).toContain("request time limit");
+  } finally {
+    await host.close();
+  }
+}, 20000);

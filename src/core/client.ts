@@ -1820,6 +1820,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const raw =
         candidate?.conversation ??
         (await config.transport.read(id, requestContext()));
+      if (raw.id !== id) throw new Error("Invalid conversation read");
       const conversation = normalizeReplyConversation({
         ...raw,
         ...(raw.replyFailure !== undefined && {

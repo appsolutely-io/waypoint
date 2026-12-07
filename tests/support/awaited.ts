@@ -110,7 +110,8 @@ export function awaitedHost(options: HostOptions = {}) {
     stored.set(reply.clientMessageId, message);
     return message;
   };
-  const snapshotOf = (): HostConversation => structuredClone(current);
+  const snapshotOf = (id: string): HostConversation =>
+    structuredClone({ ...current, id });
   const older = options.older ?? [];
   const page = (conversation: HostConversation) => ({
     conversation,
@@ -132,7 +133,7 @@ export function awaitedHost(options: HostOptions = {}) {
         code: "agreement-expired",
         id: "agreement",
       });
-    const snapshot = snapshotOf();
+    const snapshot = snapshotOf(id);
     if (holdReads > 0) {
       holdReads--;
       const gate = deferred<void>();
@@ -193,7 +194,7 @@ export function awaitedHost(options: HostOptions = {}) {
                 context?: ReaderRequestContext;
               };
               if (asked.cursor) {
-                const result = page(snapshotOf());
+                const result = page(snapshotOf(id));
                 return {
                   ...result,
                   conversation: {

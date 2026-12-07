@@ -1,5 +1,5 @@
 import type { ConformanceStream, HttpRequest } from "./index";
-import { isStreamPath } from "./stream-path";
+import { isStreamPath } from "./conversation-path";
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 20;
@@ -63,6 +63,15 @@ async function bodyOf(response: Response, path: string): Promise<unknown> {
 }
 export function sameOriginRequest(baseUrl: string): HttpRequest {
   const base = new URL(baseUrl);
+  const prefix = base.pathname.replace(/\/+$/, "");
+  // A hop's path as the runner would have written it, so a redirected
+  // answer is judged by where it finally came from. The runner appends its
+  // paths to the base URL as written, which may double the slash after the
+  // prefix. A hop outside the base path names no runner path.
+  const pathOf = (url: URL) =>
+    url.pathname.startsWith(prefix + "/")
+      ? url.pathname.slice(prefix.length).replace(/^\/+/, "/") + url.search
+      : "";
   return async (path, init, options) => {
     let url = new URL(baseUrl + path);
     let method = init?.method ?? "GET";
@@ -86,7 +95,10 @@ export function sameOriginRequest(baseUrl: string): HttpRequest {
       });
       const location = response.headers.get("Location");
       if (!REDIRECTS.has(response.status) || location === null)
-        return { status: response.status, body: await bodyOf(response, path) };
+        return {
+          status: response.status,
+          body: await bodyOf(response, pathOf(url)),
+        };
       const next = new URL(location, url);
       // Validate every hop before forwarding its credentials or request body.
       if (

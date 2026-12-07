@@ -2,7 +2,7 @@ import { runFormFillConformance, runFormFillSuite } from "./form-fill";
 import { supportsFormFill } from "../protocol/version";
 import { runPlanConformance, runPlanSuite } from "./plans";
 import { namesAppliedAnswer } from "./card-answer";
-import { streamPath } from "./stream-path";
+import { conversationPath, streamPath } from "./conversation-path";
 import { authenticateSession, authFailure } from "./auth";
 import type {
   Conversation,
@@ -198,10 +198,10 @@ async function runSuite(
     if (created.status < 200 || created.status >= 300) return false;
     if (typeof conversationId !== "string") return false;
     const value = { clientMessageId: "compatibility-a", content: "Request" };
-    const path = `/conversations/${conversationId}/messages`;
+    const path = conversationPath(conversationId, "messages");
     const first = await control(path, value);
     const next = await control(path, value);
-    const stored = await request(`/conversations/${conversationId}`, {
+    const stored = await request(conversationPath(conversationId), {
       headers,
     });
     return (
@@ -261,8 +261,8 @@ async function runSuite(
   const id = (created.body as { id: string }).id;
   await check("optimistic replay", async () => {
     const value = { clientMessageId: "replay-a", content: "Request" };
-    const first = await post(`/conversations/${id}/messages`, value);
-    const next = await post(`/conversations/${id}/messages`, value);
+    const first = await post(conversationPath(id, "messages"), value);
+    const next = await post(conversationPath(id, "messages"), value);
     return (
       (first.body as { id: string }).id === (next.body as { id: string }).id
     );
@@ -281,7 +281,7 @@ async function runSuite(
       await control("/__conformance/script", {
         turns: [{ problem: { id: "failure-a", code } }],
       });
-      const r = await post(`/conversations/${id}/messages`, {
+      const r = await post(conversationPath(id, "messages"), {
         clientMessageId: `failure-${code}`,
         content: "Request",
       });
@@ -312,11 +312,11 @@ async function runSuite(
       body: bodyFor(type),
     }));
     await control("/__conformance/script", { turns: [{ blocks }] });
-    await post(`/conversations/${id}/messages`, {
+    await post(conversationPath(id, "messages"), {
       clientMessageId: "blocks-a",
       content: "Request",
     });
-    const read = await readBound(`/conversations/${id}`);
+    const read = await readBound(conversationPath(id));
     const conversation = read.body as Conversation;
     return types.every((type) =>
       conversation.messages.some((message) =>
@@ -330,7 +330,7 @@ async function runSuite(
     await control("/__conformance/script", {
       turns: [{ content: "Authoritative after drop" }],
     });
-    await post(`/conversations/${id}/messages`, {
+    await post(conversationPath(id, "messages"), {
       clientMessageId: "drop-a",
       content: "Request",
     });
@@ -358,7 +358,7 @@ async function runSuite(
       runSignal.removeEventListener("abort", stop);
       controller.abort();
     }
-    const read = await readBound(`/conversations/${id}`);
+    const read = await readBound(conversationPath(id));
     return (read.body as Conversation).messages.some(
       (message) => message.content === "Authoritative after drop",
     );
@@ -438,7 +438,7 @@ async function runSuite(
     clientMessageId: string,
     starts: Awaited<ReturnType<typeof userStarts>>,
   ) {
-    await post(`/conversations/${id}/messages`, {
+    await post(conversationPath(id, "messages"), {
       clientMessageId,
       content: CLIENT_ID_CHECK_CONTENT,
     });
@@ -448,9 +448,7 @@ async function runSuite(
       const last = issued - posted >= deadline;
       // A read that fails, has no messages or rejects is not yet an
       // answer: the host may store the copy later.
-      const read = await readBound(`/conversations/${id}`).catch(
-        () => undefined,
-      );
+      const read = await readBound(conversationPath(id)).catch(() => undefined);
       const messages = (read?.body as { messages?: unknown } | undefined)
         ?.messages;
       const copy =
@@ -510,12 +508,12 @@ async function runSuite(
         },
       ],
     });
-    await post(`/conversations/${id}/messages`, {
+    await post(conversationPath(id, "messages"), {
       clientMessageId: "card-answer",
       content: "Request",
     });
     const answer = (clientReplyId: string, actionId: string) =>
-      post(`/conversations/${id}/replies`, {
+      post(conversationPath(id, "replies"), {
         kind: "action",
         clientReplyId,
         blockId: "card-answer-choice",
@@ -528,7 +526,7 @@ async function runSuite(
     // The same id with another body, and another answer under a new id.
     const changed = await answer("card-answer-a", "decline");
     const other = await answer("card-answer-b", "decline");
-    const read = await readBound(`/conversations/${id}`);
+    const read = await readBound(conversationPath(id));
     const card = (read.body as Conversation).messages
       .flatMap((message) => message.blocks)
       .find((block) => block.id === "card-answer");
@@ -558,10 +556,10 @@ async function runSuite(
     if (bound.status !== 200 || typeof answer.agreementId !== "string")
       return false;
     const unknown = { ...headers, "Waypoint-Agreement": UNKNOWN_AGREEMENT };
-    const read = await request(`/conversations/${id}`, {
+    const read = await request(conversationPath(id), {
       headers: unknown,
     });
-    const refused = await request(`/conversations/${id}/messages`, {
+    const refused = await request(conversationPath(id, "messages"), {
       method: "POST",
       headers: unknown,
       body: JSON.stringify({
@@ -570,8 +568,8 @@ async function runSuite(
         content: "Request",
       }),
     });
-    const after = await readBound(`/conversations/${id}`);
-    const valid = await request(`/conversations/${id}`, {
+    const after = await readBound(conversationPath(id));
+    const valid = await request(conversationPath(id), {
       headers: { ...headers, "Waypoint-Agreement": answer.agreementId },
     });
     return (
@@ -597,10 +595,10 @@ async function runSuite(
     (r.body as Problem | null)?.code === "agreement-expired";
   await check("agreement malformed id", async () => {
     if (agreementId === undefined) return true;
-    const readRefused = await request(`/conversations/${id}`, {
+    const readRefused = await request(conversationPath(id), {
       headers: presenting(MALFORMED_AGREEMENT),
     });
-    const sendRefused = await request(`/conversations/${id}/messages`, {
+    const sendRefused = await request(conversationPath(id, "messages"), {
       method: "POST",
       headers: presenting(MALFORMED_AGREEMENT),
       body: JSON.stringify({
@@ -609,7 +607,7 @@ async function runSuite(
         content: "Request",
       }),
     });
-    const after = await readBound(`/conversations/${id}`);
+    const after = await readBound(conversationPath(id));
     return (
       readRefused.status === 400 &&
       sendRefused.status === 400 &&
@@ -632,7 +630,7 @@ async function runSuite(
   await check("agreement bound replies", async () => {
     if (agreementId === undefined) return true;
     const reply = (agreement: string, clientReplyId: string) =>
-      request(`/conversations/${id}/replies`, {
+      request(conversationPath(id, "replies"), {
         method: "POST",
         headers: presenting(agreement),
         body: JSON.stringify({
@@ -664,7 +662,7 @@ async function runSuite(
     // compare.
     if (!a.agreementId || !b.agreementId || a.protocol === b.protocol)
       return true;
-    const read = await request(`/conversations/${id}`, {
+    const read = await request(conversationPath(id), {
       headers: { ...headers, "Waypoint-Agreement": a.agreementId },
     });
     return (
@@ -692,7 +690,7 @@ async function runSuite(
       await control("/__conformance/script", {
         turns: [{ chunks: ["Partial answer"], interval: 0, ending: "held" }],
       });
-      await post(`/conversations/${id}/messages`, {
+      await post(conversationPath(id, "messages"), {
         clientMessageId: "stop-a",
         content: "Request",
       });
@@ -707,7 +705,7 @@ async function runSuite(
       const read = async (agreementId = stopAgreement) =>
         (
           (
-            await request(`/conversations/${id}`, {
+            await request(conversationPath(id), {
               headers: as(agreementId),
             })
           ).body as Conversation
@@ -731,7 +729,7 @@ async function runSuite(
       const version = reply.versionIndex ?? 1;
       // A stop of another version, as one that arrives late does, leaves
       // the version being written alone.
-      const other = await post(`/conversations/${id}/replies`, {
+      const other = await post(conversationPath(id, "replies"), {
         kind: "stop",
         clientReplyId: "stop-a-other-version",
         messageId: reply.id,
@@ -744,13 +742,13 @@ async function runSuite(
         messageId: reply.id,
         versionIndex: version,
       };
-      const first = await post(`/conversations/${id}/replies`, stop);
-      const replay = await post(`/conversations/${id}/replies`, stop);
+      const first = await post(conversationPath(id, "replies"), stop);
+      const replay = await post(conversationPath(id, "replies"), stop);
       // Each version of a reply is stopped with its own id: a new stop of
       // the same message is a new request, accepted, changing nothing once
       // the message has ended. This one names no version: it is for the
       // version being written when it arrives.
-      const again = await post(`/conversations/${id}/replies`, {
+      const again = await post(conversationPath(id, "replies"), {
         kind: "stop",
         clientReplyId: "stop-a-reply-2",
         messageId: reply.id,

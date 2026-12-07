@@ -1,3 +1,4 @@
+import { conversationPath } from "./conversation-path";
 import type {
   HttpRequest,
   ConformanceResult,
@@ -48,7 +49,7 @@ export async function runPlanSuite(
       });
       const created = await post("/conversations", { title: "Plan" });
       const id = (created.body as { id: string }).id;
-      const replies = `/conversations/${id}/replies`;
+      const replies = conversationPath(id, "replies");
       const read = async (id: string) =>
         (await request(`/plans/${id}`, { headers })).body as PlanRecord;
       const draft = await read("plan-a");

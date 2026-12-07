@@ -141,10 +141,15 @@ it("each locale entry has the text of every key the plan view, cards and problem
   }
 });
 
-it("a missing key fails loudly in development and is the key itself in production", () => {
+it("a missing key is the key itself, and reported in development", () => {
   const t = createFormatter("en", {}) as (key: string) => string;
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.stubEnv("NODE_ENV", "development");
-  expect(() => t("chat.stop")).toThrow(/chat\.stop/);
+  expect(t("chat.stop")).toBe("chat.stop");
+  expect(warn).toHaveBeenCalledWith(
+    'waypoint: the en catalogue has no "chat.stop"',
+  );
+  warn.mockRestore();
   vi.stubEnv("NODE_ENV", "production");
   expect(t("chat.stop")).toBe("chat.stop");
 });

@@ -1,5 +1,6 @@
 import { IntlMessageFormat } from "intl-messageformat";
 import { intlLocale } from "./intl-locale";
+import { missingMessage } from "./missing-message";
 import type { RecoveryCatalogue } from "./recovery-messages";
 import type { BlockCatalogue } from "./block-messages";
 import type { ConfirmationCatalogue } from "./confirmation-messages";
@@ -167,12 +168,35 @@ const added: { en: Record<string, string>; zh: Record<string, string> } = {
   en: {},
   zh: {},
 };
+// The key namespaces of the catalogues that join with a lazy chunk. Until a
+// catalogue of a namespace has joined, a key in it that is not found is
+// still loading; once one has, or for a key outside them, it is missing.
+const LAZY_NAMESPACES = [
+  "chat.recovery.",
+  "chat.confirmation.",
+  "chat.block.",
+  "chat.problem.",
+  "chat.reply.",
+  "chat.tool.",
+  "chat.message.",
+  "form.",
+  "composer.",
+];
+const joined = new Set<string>();
 export function addMessages(
   en: Record<string, string>,
   zh: Record<string, string>,
 ): void {
   Object.assign(added.en, en);
   Object.assign(added.zh, zh);
+  for (const key of Object.keys(en))
+    for (const namespace of LAZY_NAMESPACES)
+      if (key.startsWith(namespace)) joined.add(namespace);
+}
+function stillLoading(key: string): boolean {
+  return LAZY_NAMESPACES.some(
+    (namespace) => key.startsWith(namespace) && !joined.has(namespace),
+  );
 }
 export type MessageValues = Record<string, string | number | boolean>;
 export type FormatMessage = (key: MessageKey, values?: MessageValues) => string;
@@ -377,8 +401,12 @@ export function createFormatter(locale = "en"): FormatMessage {
     let formatter = cache.get(key);
     if (!formatter) {
       const message = catalogue[key] ?? extra[key];
-      // A key of a chunk that has not loaded yet renders as nothing.
-      if (message === undefined) return "";
+      if (message === undefined) {
+        // A key of a chunk that has not loaded yet renders as nothing until
+        // it does; any other is missing, and shows as the key.
+        if (stillLoading(key)) return "";
+        return missingMessage(chosen.lang, key);
+      }
       formatter = new IntlMessageFormat(message, formatLocale);
       cache.set(key, formatter);
     }

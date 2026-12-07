@@ -6,7 +6,7 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT" and "MAY" in this docum
 
 ## Frame envelopes
 
-Both the streaming SSE/NDJSON subscriptions and the finite-input `decodeFrames` decoder validate ordinary frames before delivering them. An ordinary frame MUST be a JSON object with string `protocol` and `type` fields and a non-negative integer `sequence`. Invalid ordinary envelopes follow the transport's JSON parse failure behavior: subscriptions report `unavailable` without delivering the frame, and the finite-input decoder throws. Step frames retain the separate handling described below.
+Both the streaming SSE/NDJSON subscriptions and the finite-input `decodeFrames` decoder validate ordinary frames before delivering them. An ordinary frame MUST be a JSON object with string `protocol` and `type` fields and a non-negative safe integer `sequence` (at most `Number.MAX_SAFE_INTEGER`). Negative and unsafe integers are rejected so distinct wire sequences cannot collapse to the same JavaScript number. Invalid ordinary envelopes follow the transport's JSON parse failure behavior: subscriptions report `unavailable` without delivering the frame, and the finite-input decoder throws. Step frames retain the separate handling described below.
 
 ## Naming a step
 

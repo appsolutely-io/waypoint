@@ -18,7 +18,7 @@ function ordinaryFrame(value: unknown): Frame {
     typeof frame.protocol !== "string" ||
     typeof frame.type !== "string" ||
     typeof frame.sequence !== "number" ||
-    !Number.isInteger(frame.sequence) ||
+    !Number.isSafeInteger(frame.sequence) ||
     frame.sequence < 0
   )
     throw new Error("Invalid frame");

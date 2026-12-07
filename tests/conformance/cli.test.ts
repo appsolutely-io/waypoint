@@ -404,12 +404,29 @@ it("a host that never answers fails at the request time limit instead of hanging
     response.end(JSON.stringify({ headers: {} }));
   });
   try {
-    const output = await execute([host.url]);
+    const started = Date.now();
+    const output = await execute([host.url, "--request-timeout", "1000"]);
     expect(output.code).toBe(1);
     const result = resultOf(output.stdout);
     expect(result.passed).toBe(false);
     expect(result.failures).toContain("request time limit");
+    // The short limit, not the default, ended the request.
+    expect(Date.now() - started).toBeLessThan(9000);
   } finally {
     await host.close();
   }
 }, 20000);
+it.each([["0"], ["-5"], ["1.5"], ["soon"], []])(
+  "a request limit that is not a whole number of ms above zero is a usage error (%j)",
+  async (...value: string[]) => {
+    const output = await execute([
+      "http://127.0.0.1:9",
+      "--request-timeout",
+      ...value,
+    ]);
+    expect(output.code).toBe(1);
+    expect(output.stdout).toBe("");
+    expect(output.stderr).toContain("--request-timeout <ms>");
+  },
+  20000,
+);

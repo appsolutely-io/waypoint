@@ -1,11 +1,16 @@
 import { expect, it } from "vitest";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { createFixtureServer } from "../../fixtures/server/index";
 import {
   runConformance,
   type ConformanceStream,
   type HttpInit,
 } from "../../src/conformance/index";
-import { sameOriginStream } from "../../src/conformance/http";
+import {
+  sameOriginRequest,
+  sameOriginStream,
+} from "../../src/conformance/http";
 
 interface Sent {
   path: string;
@@ -16,16 +21,19 @@ interface Sent {
 const fetchRequest =
   (url: string, sent: Sent[] = []) =>
   async (path: string, init?: HttpInit) => {
+    // Recorded in the order the runner issues them.
+    const entry: Sent = { path, init, status: 0, body: undefined };
+    sent.push(entry);
     const response = await fetch(url + path, init);
-    const body: unknown = await response.json();
-    sent.push({ path, init, status: response.status, body });
-    return { status: response.status, body };
+    entry.status = response.status;
+    entry.body = await response.json();
+    return { status: entry.status, body: entry.body };
   };
 const bodyOf = (init?: HttpInit) =>
   JSON.parse(init?.body ?? "{}") as Record<string, unknown>;
 const agreementOf = (init?: HttpInit) => init?.headers?.["waypoint-agreement"];
 
-it("sends ordinary checks under the negotiated protocol and agreement", async () => {
+it("sends every request after negotiation as the negotiated client", async () => {
   const host = await createFixtureServer({ testMode: true });
   const sent: Sent[] = [];
   const opened: string[] = [];
@@ -33,7 +41,7 @@ it("sends ordinary checks under the negotiated protocol and agreement", async ()
   try {
     const result = await runConformance({
       baseUrl: host.url,
-      profile: "app-host",
+      profile: "admin-host",
       request: fetchRequest(host.url, sent),
       stream: ((path, init) => {
         opened.push(path);
@@ -43,39 +51,51 @@ it("sends ordinary checks under the negotiated protocol and agreement", async ()
       clientIdPollMs: 50,
     });
     expect(result.passed, result.failures.join(", ")).toBe(true);
-    const negotiation = sent.find((r) => r.path === "/negotiate")!;
-    const peer = negotiation.body as { protocol: string; agreementId: string };
+    const first = sent.findIndex((r) => r.path === "/negotiate");
+    const peer = sent[first]!.body as {
+      protocol: string;
+      agreementId: string;
+    };
     expect(peer.protocol).toBe("1.2");
     expect(peer.agreementId).toEqual(expect.any(String));
     // Negotiation itself never carries an agreement.
+    for (const r of sent.filter((r) => r.path === "/negotiate"))
+      expect(agreementOf(r.init)).toBeUndefined();
+    // Everything after the first negotiation but negotiation and the test
+    // endpoints is bound: to the issued agreement, or, in the agreement
+    // checks, to the id they present on purpose.
+    const after = sent
+      .slice(first + 1)
+      .filter(
+        (r) =>
+          r.path !== "/negotiate" && !r.path.startsWith("/__conformance/"),
+      );
+    expect(after.some((r) => r.path.startsWith("/plans/"))).toBe(true);
+    expect(after.some((r) => bodyOf(r.init).mode === "form-fill")).toBe(true);
+    const unbound = after.filter(
+      (r) =>
+        agreementOf(r.init) === undefined &&
+        !r.path.includes("waypointAgreement="),
+    );
+    expect(unbound.map((r) => r.path)).toEqual([]);
+    // Every protocol body after it carries the negotiated protocol.
+    const protocols = after
+      .filter(
+        (r) =>
+          r.init?.method === "POST" &&
+          /^\/(conversations|plans)\b/.test(r.path),
+      )
+      .map((r) => `${r.path} ${String(bodyOf(r.init).protocol)}`);
+    expect(protocols.length).toBeGreaterThan(0);
     expect(
-      sent
-        .filter((r) => r.path === "/negotiate")
-        .map((r) => agreementOf(r.init)),
-    ).toEqual(sent.filter((r) => r.path === "/negotiate").map(() => undefined));
-    const replay = sent.filter(
-      (r) =>
-        r.path.endsWith("/messages") &&
-        bodyOf(r.init).clientMessageId === "replay-a",
-    );
-    expect(replay).toHaveLength(2);
-    for (const r of replay) {
-      expect(bodyOf(r.init).protocol).toBe("1.2");
-      expect(agreementOf(r.init)).toBe(peer.agreementId);
-    }
-    const reads = sent.filter(
-      (r) =>
-        /^\/conversations\/[^/]+$/.test(r.path) &&
-        (r.init?.method ?? "GET") === "GET" &&
-        agreementOf(r.init) === peer.agreementId,
-    );
-    expect(reads.length).toBeGreaterThan(0);
+      protocols.filter((entry) => !entry.endsWith(` ${peer.protocol}`)),
+    ).toEqual([]);
     // The stream is bound as an EventSource client binds it: in the query.
-    expect(opened).toEqual([
-      expect.stringMatching(
+    expect(opened.length).toBeGreaterThan(0);
+    for (const path of opened)
+      expect(path).toMatch(
         new RegExp(`/stream\\?waypointAgreement=${peer.agreementId}$`),
-      ),
-    ]);
+      );
   } finally {
     await host.close();
   }
@@ -177,6 +197,59 @@ it("a host that issues agreements passes every agreement check", async () => {
       ]),
     );
   } finally {
+    await host.close();
+  }
+});
+
+it("a host that refuses with an empty 400 body still passes the agreement checks", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  // Forwards to the fixture, dropping the body of every 400.
+  const proxy = createServer((request, response) => {
+    void (async () => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      const headers = Object.fromEntries(
+        Object.entries(request.headers).filter(
+          (entry): entry is [string, string] =>
+            typeof entry[1] === "string" &&
+            !["host", "connection", "content-length"].includes(entry[0]),
+        ),
+      );
+      const upstream = await fetch(host.url + request.url, {
+        method: request.method,
+        headers,
+        ...(chunks.length && { body: Buffer.concat(chunks) }),
+      });
+      const text = await upstream.text();
+      response.statusCode = upstream.status;
+      const setCookie = upstream.headers.get("set-cookie");
+      if (setCookie) response.setHeader("Set-Cookie", setCookie);
+      if (upstream.status === 400) response.end();
+      else {
+        response.setHeader("Content-Type", "application/json");
+        response.end(text);
+      }
+    })();
+  });
+  await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+  try {
+    const result = await runConformance({
+      baseUrl: url,
+      profile: "app-host",
+      request: sameOriginRequest(url),
+    });
+    expect(result.passed, result.failures.join(", ")).toBe(true);
+    expect(result.scenarios).toEqual(
+      expect.arrayContaining([
+        "agreement malformed id",
+        "agreement bound stream",
+        "agreement bound replies",
+      ]),
+    );
+  } finally {
+    proxy.closeAllConnections();
+    await new Promise<void>((resolve) => proxy.close(() => resolve()));
     await host.close();
   }
 });

@@ -6,7 +6,10 @@ import {
   type HttpInit,
   type HttpRequestOptions,
 } from "../../src/conformance/index";
-import { sameOriginRequest } from "../../src/conformance/http";
+import {
+  sameOriginRequest,
+  sameOriginStream,
+} from "../../src/conformance/http";
 
 const fetchRequest = (url: string) => async (path: string, init?: HttpInit) => {
   const response = await fetch(url + path, init);
@@ -117,5 +120,36 @@ it("the same-origin request forwards its signal, so a hung request can be cancel
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+it("opens a conversation stream that never ends without waiting for its body", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  try {
+    const result = await runConformance({
+      baseUrl: host.url,
+      profile: "app-host",
+      requestTimeoutMs: 3000,
+      // A host that answers its stream route with SSE whatever the client
+      // accepts: the body only ends when the request is aborted.
+      request: async (path, init, options) => {
+        const response = await fetch(host.url + path, {
+          ...init,
+          headers: {
+            ...init?.headers,
+            ...(path.includes("/stream") && { accept: "text/event-stream" }),
+          },
+          signal: options?.signal as AbortSignal | undefined,
+        });
+        return { status: response.status, body: await response.json() };
+      },
+      stream: sameOriginStream(host.url),
+      clientIdDeadlineMs: 1000,
+      clientIdPollMs: 50,
+    });
+    expect(result.failures).not.toContain("request time limit");
+    expect(result.passed, result.failures.join(", ")).toBe(true);
+  } finally {
+    await host.close();
   }
 });

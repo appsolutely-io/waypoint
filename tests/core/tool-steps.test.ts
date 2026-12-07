@@ -169,6 +169,35 @@ it.each([false, true])(
   },
 );
 
+it.each([Number.MAX_SAFE_INTEGER + 1, 1e300])(
+  "ignores unsafe step sequence %s without blocking later ordinary frames",
+  async (sequence) => {
+    const { client, frame } = await hostChat();
+    try {
+      frame({
+        type: "text.delta",
+        sequence: 1,
+        messageId: "a",
+        text: "before",
+      });
+      frame({
+        type: "step",
+        sequence,
+        messageId: "a",
+        step: { id: "unsafe", status: "running" },
+      });
+      frame({ type: "text.delta", sequence: 2, messageId: "a", text: "after" });
+      expect(client.getSnapshot().conversation?.messages.at(-1)?.content).toBe(
+        "beforeafter",
+      );
+      expect(client.getSnapshot().toolSteps).toEqual([]);
+      expect(client.getSnapshot().problem).toBeNull();
+    } finally {
+      client.dispose();
+    }
+  },
+);
+
 it("normalizes read steps, deduplicates in place and limits display to the latest user turn", async () => {
   const msg = (
     id: string,

@@ -39,6 +39,13 @@ it.each(["sse", "ndjson"] as const)(
     const values = [
       { type: "step", sequence: 1, messageId: "a" },
       { type: "step", protocol: "1.2", sequence: -1, messageId: "a" },
+      {
+        type: "step",
+        protocol: "1.2",
+        sequence: Number.MAX_SAFE_INTEGER + 1,
+        messageId: "a",
+      },
+      { type: "step", protocol: "1.2", sequence: 1e300, messageId: "a" },
       { type: "step", protocol: "1.2", sequence: 1, messageId: "", step: null },
       {
         type: "step",

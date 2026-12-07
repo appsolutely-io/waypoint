@@ -12,7 +12,7 @@ export function stepEnvelope(value: unknown): value is FrameStep {
     frame.type === "step" &&
     typeof frame.protocol === "string" &&
     frame.protocol.length > 0 &&
-    Number.isInteger(frame.sequence) &&
+    Number.isSafeInteger(frame.sequence) &&
     frame.sequence! >= 0 &&
     typeof frame.messageId === "string" &&
     frame.messageId.length > 0

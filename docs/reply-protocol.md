@@ -20,7 +20,7 @@ Host and client-run steps share the display for the current user turn. A repeate
 
 A step requires a nonempty id and a known status. Unknown object fields are ignored. Invalid entries are dropped; an invalid optional label is omitted. Invalid step metadata never invalidates the rest of a conversation read. Duplicate ids in an array keep their first position and last valid value. An absent, invalid or empty steps array clears prior host steps in a later authoritative read. A frame's materialized steps survive a read issued before that frame; a later read replaces the whole array. Hosts MUST change the message's outline revision when steps change.
 
-Step frames use the stream's existing increasing sequence order. A malformed envelope (including a mismatched protocol, negative/noninteger sequence or empty message id) is dropped without advancing the sequence; a valid envelope advances it even if its step payload or target is ignored. Transport JSON syntax errors retain the ordinary transport failure behavior.
+Step frames use the stream's existing increasing sequence order. A malformed envelope (including a mismatched protocol, negative, non-integer or unsafe sequence, or empty message id) is ignored without advancing the sequence; a valid envelope advances it even if its step payload or target is ignored. Transport JSON syntax errors retain the ordinary transport failure behavior.
 
 - A host SHOULD give every call a `label`, in the conversation's language, at most 200 characters.
 - A label is shown as plain text, never as markup. It MUST NOT carry data the user may not see.

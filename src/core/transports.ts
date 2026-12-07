@@ -8,6 +8,23 @@ import {
   type TransportPort,
   type TransportEvent,
 } from "./client";
+
+function ordinaryFrame(value: unknown): Frame {
+  const frame = value as Partial<Frame>;
+  if (
+    typeof frame !== "object" ||
+    frame === null ||
+    Array.isArray(frame) ||
+    typeof frame.protocol !== "string" ||
+    typeof frame.type !== "string" ||
+    typeof frame.sequence !== "number" ||
+    !Number.isSafeInteger(frame.sequence) ||
+    frame.sequence < 0
+  )
+    throw new Error("Invalid frame");
+  return frame as Frame;
+}
+
 /**
  * Decodes SSE or NDJSON text chunks into frames. Its code is loaded on
  * first use, outside the core bundle.
@@ -22,17 +39,7 @@ export async function* decodeFrames(
   )) {
     if ((frame as { type?: unknown } | null)?.type === "step") {
       if (stepEnvelope(frame)) yield frame;
-    } else {
-      if (
-        typeof frame !== "object" ||
-        frame === null ||
-        typeof (frame as Frame).protocol !== "string" ||
-        !Number.isInteger((frame as Frame).sequence) ||
-        typeof (frame as Frame).type !== "string"
-      )
-        throw new Error("Invalid frame");
-      yield frame as Frame;
-    }
+    } else yield ordinaryFrame(frame);
   }
 }
 export interface StreamPort {
@@ -106,9 +113,10 @@ export function createHttpTransport(
       let data: string[] = [];
       const deliver = (text: string) => {
         try {
-          const frame: Frame = JSON.parse(text);
-          if (frame?.type === "step" && !stepEnvelope(frame)) return;
-          listener({ type: "frame", frame });
+          const frame: unknown = JSON.parse(text);
+          if ((frame as { type?: unknown } | null)?.type === "step") {
+            if (stepEnvelope(frame)) listener({ type: "frame", frame });
+          } else listener({ type: "frame", frame: ordinaryFrame(frame) });
         } catch {
           listener({ type: "status", status: "unavailable" });
         }

@@ -4,6 +4,10 @@ What a host implements so the chat can show a reply as it is written and let the
 
 The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT" and "MAY" in this document are to be interpreted as described in [BCP 14](https://www.rfc-editor.org/info/bcp14) ([RFC 2119](https://www.rfc-editor.org/rfc/rfc2119), [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174)) when, and only when, they appear in all capitals.
 
+## Frame envelopes
+
+Both the streaming SSE/NDJSON subscriptions and the finite-input `decodeFrames` decoder validate ordinary frames before delivering them. An ordinary frame MUST be a JSON object with string `protocol` and `type` fields and a non-negative safe integer `sequence` (at most `Number.MAX_SAFE_INTEGER`). Negative and unsafe integers are rejected so distinct wire sequences cannot collapse to the same JavaScript number. Invalid ordinary envelopes follow the transport's JSON parse failure behavior: subscriptions report `unavailable` without delivering the frame, and the finite-input decoder throws. Step frames retain the separate handling described below.
+
 ## Naming a step
 
 A `tool.call` frame asks the client to read data for the reply it is writing. Its call MAY carry `label`, the host's plain words for the step, such as "Reading 3 orders…". The chat shows the latest step on one line above the reply row, and every step since the user's last message behind "Show all 2 steps"; each is running, done or failed. Without a label the step reads "Looking this up…".
@@ -16,7 +20,7 @@ Host and client-run steps share the display for the current user turn. A repeate
 
 A step requires a nonempty id and a known status. Unknown object fields are ignored. Invalid entries are dropped; an invalid optional label is omitted. Invalid step metadata never invalidates the rest of a conversation read. Duplicate ids in an array keep their first position and last valid value. An absent, invalid or empty steps array clears prior host steps in a later authoritative read. A frame's materialized steps survive a read issued before that frame; a later read replaces the whole array. Hosts MUST change the message's outline revision when steps change.
 
-Step frames use the stream's existing increasing sequence order. A malformed envelope (including a mismatched protocol, negative/noninteger sequence or empty message id) is dropped without advancing the sequence; a valid envelope advances it even if its step payload or target is ignored. Transport JSON syntax errors retain the ordinary transport failure behavior.
+Step frames use the stream's existing increasing sequence order. A malformed envelope (including a mismatched protocol, negative, non-integer or unsafe sequence, or empty message id) is ignored without advancing the sequence; a valid envelope advances it even if its step payload or target is ignored. Transport JSON syntax errors retain the ordinary transport failure behavior.
 
 - A host SHOULD give every call a `label`, in the conversation's language, at most 200 characters.
 - A label is shown as plain text, never as markup. It MUST NOT carry data the user may not see.

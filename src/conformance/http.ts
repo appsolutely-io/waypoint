@@ -38,6 +38,17 @@ export function sameOriginStream(baseUrl: string): ConformanceStream {
     return text(response.body);
   };
 }
+// A refusal need not have a JSON body: its status is the answer, and an
+// empty or other body reads as null. A success must be JSON.
+async function bodyOf(response: Response): Promise<unknown> {
+  if (response.ok) return response.json();
+  const text = await response.text();
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
 export function sameOriginRequest(baseUrl: string): HttpRequest {
   const base = new URL(baseUrl);
   return async (path, init, options) => {
@@ -63,7 +74,7 @@ export function sameOriginRequest(baseUrl: string): HttpRequest {
       });
       const location = response.headers.get("Location");
       if (!REDIRECTS.has(response.status) || location === null)
-        return { status: response.status, body: await response.json() };
+        return { status: response.status, body: await bodyOf(response) };
       const next = new URL(location, url);
       // Validate every hop before forwarding its credentials or request body.
       if (

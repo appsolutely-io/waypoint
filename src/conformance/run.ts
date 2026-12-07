@@ -1,6 +1,6 @@
 import { runFormFillConformance, runFormFillSuite } from "./form-fill";
 import { supportsFormFill } from "../protocol/version";
-import { runPlanConformance } from "./plans";
+import { runPlanConformance, runPlanSuite } from "./plans";
 import { namesAppliedAnswer } from "./card-answer";
 import { authenticateSession, authFailure } from "./auth";
 import type {
@@ -241,7 +241,12 @@ async function runSuite(
     supportsFormFill(peer.protocol) &&
     enabled(CONFORMANCE_CAPABILITIES.forms, peer)
   ) {
-    const forms = await runFormFillSuite(config.request, config, peer.protocol);
+    const forms = await runFormFillSuite(
+      config.request,
+      config,
+      peer.protocol,
+      peer.agreementId,
+    );
     failures.push(...forms.failures);
     scenarios.push(...forms.scenarios);
   } else skipped.push(...CAPABILITY_SCENARIOS[CONFORMANCE_CAPABILITIES.forms]);
@@ -335,7 +340,30 @@ async function runSuite(
       clientMessageId: "drop-a",
       content: "Request",
     });
-    await request(streamPath(id, agreementId), { headers });
+    // A client opens the stream, which then drops: the stream is opened and
+    // closed as soon as it answers, never read to an end it does not have.
+    // One that has not answered within the deadline is given up, as the
+    // client id check gives it up.
+    if (config.stream) {
+      const controller = new AbortController();
+      const stop = () => controller.abort();
+      runSignal.addEventListener("abort", stop, { once: true });
+      let timer: unknown;
+      await Promise.race([
+        config
+          .stream(streamPath(id, agreementId), {
+            headers,
+            signal: controller.signal,
+          })
+          .catch(() => undefined),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, deadline);
+        }),
+      ]);
+      clearTimeout(timer);
+      runSignal.removeEventListener("abort", stop);
+      controller.abort();
+    }
     const read = await readBound(`/conversations/${id}`);
     return (read.body as Conversation).messages.some(
       (message) => message.content === "Authoritative after drop",
@@ -346,9 +374,12 @@ async function runSuite(
   const userStarts = async (conversationId: string) => {
     const seen: Partial<FrameMessageStart>[] = [];
     const controller = new AbortController();
-    runSignal.addEventListener("abort", () => controller.abort(), {
-      once: true,
-    });
+    const stop = () => controller.abort();
+    runSignal.addEventListener("abort", stop, { once: true });
+    const close = () => {
+      runSignal.removeEventListener("abort", stop);
+      controller.abort();
+    };
     let arrived = () => {};
     // A stream that has not answered within the deadline (a proxy may
     // hold it until it ends) counts as one that cannot be opened.
@@ -365,7 +396,7 @@ async function runSuite(
       }),
     ]);
     clearTimeout(timer);
-    if (!chunks) controller.abort();
+    if (!chunks) close();
     if (chunks)
       void (async () => {
         for await (const frame of decodeFrames(chunks, "sse")) {
@@ -390,7 +421,7 @@ async function runSuite(
           });
         return of();
       },
-      close: () => controller.abort(),
+      close,
     };
   };
   if (enabled(CONFORMANCE_CAPABILITIES.clientMessageIds, peer))
@@ -759,7 +790,12 @@ async function runSuite(
   else
     skipped.push(...CAPABILITY_SCENARIOS[CONFORMANCE_CAPABILITIES.replyStop]);
   if (enabled(CONFORMANCE_CAPABILITIES.plans, peer)) {
-    const plans = await runPlanConformance(config.request, config);
+    const plans = await runPlanSuite(config.request, config, {
+      protocol: peer.protocol,
+      ...(peer.agreementId === undefined
+        ? {}
+        : { agreementId: peer.agreementId }),
+    });
     failures.push(...plans.failures);
     scenarios.push(...plans.scenarios);
   } else skipped.push(...CAPABILITY_SCENARIOS[CONFORMANCE_CAPABILITIES.plans]);

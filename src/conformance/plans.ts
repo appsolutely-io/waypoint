@@ -11,21 +11,41 @@ export async function runPlanConformance(
   rawRequest: HttpRequest,
   options?: ConformanceAuthOptions,
 ): Promise<ConformanceResult> {
+  return runPlanSuite(rawRequest, options, { protocol: "1.0" });
+}
+/**
+ * The plan checks as a client that negotiated `protocol`, bound to
+ * `agreementId` when the host issued one; the test script carries
+ * neither.
+ */
+export async function runPlanSuite(
+  rawRequest: HttpRequest,
+  options: ConformanceAuthOptions | undefined,
+  binding: { protocol: string; agreementId?: string },
+): Promise<ConformanceResult> {
   const failures: string[] = [];
   const scenarios: string[] = [];
   const session = await authenticateSession(rawRequest, options);
   if (!session) return authFailure();
-  const { request, headers } = session;
+  const { request } = session;
+  const headers =
+    binding.agreementId === undefined
+      ? session.headers
+      : { ...session.headers, "Waypoint-Agreement": binding.agreementId };
   const post = (path: string, body: unknown) =>
     request(path, {
       method: "POST",
       headers,
-      body: JSON.stringify({ protocol: "1.0", ...(body as object) }),
+      body: JSON.stringify({ protocol: binding.protocol, ...(body as object) }),
     });
   for (const [mode, name] of Object.entries(PLAN_SCENARIOS)) {
     scenarios.push(name);
     try {
-      await post("/__conformance/script", { planScenario: mode });
+      await request("/__conformance/script", {
+        method: "POST",
+        headers: session.headers,
+        body: JSON.stringify({ protocol: "1.0", planScenario: mode }),
+      });
       const created = await post("/conversations", { title: "Plan" });
       const id = (created.body as { id: string }).id;
       const replies = `/conversations/${id}/replies`;

@@ -12,16 +12,25 @@ export async function runFormFillConformance(
 ): Promise<ConformanceResult> {
   return runFormFillSuite(rawRequest, options, "1.1");
 }
+/**
+ * The form-fill checks as a client that negotiated `protocol`, bound to
+ * `agreementId` when the host issued one.
+ */
 export async function runFormFillSuite(
   rawRequest: HttpRequest,
   options: ConformanceAuthOptions | undefined,
   protocol: string,
+  agreementId?: string,
 ): Promise<ConformanceResult> {
   const failures: string[] = [],
     scenarios: string[] = [];
   const session = await authenticateSession(rawRequest, options);
   if (!session) return authFailure();
-  const { request, headers } = session;
+  const { request } = session;
+  const headers =
+    agreementId === undefined
+      ? session.headers
+      : { ...session.headers, "Waypoint-Agreement": agreementId };
   const post = (path: string, value: unknown) =>
     request(path, {
       method: "POST",

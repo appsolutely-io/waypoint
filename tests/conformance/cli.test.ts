@@ -146,14 +146,20 @@ async function fixture(
           seen.preserved++;
         if (request.method === "GET") seen.get++;
       }
+      // Ends the upstream request when the client goes away.
+      const upstreamAbort = new AbortController();
+      response.on("close", () => upstreamAbort.abort());
       const forward = async () => {
+        const upstream = await open();
+        return { status: upstream.status, text: await upstream.text() };
+      };
+      const open = async (): Promise<Response> => {
         if (options.auth && path === "/__conformance/session")
-          return {
-            status: 200,
-            text: JSON.stringify({
+          return new Response(
+            JSON.stringify({
               headers: { Authorization: AUTH, Cookie: COOKIE },
             }),
-          };
+          );
         if (
           options.failing &&
           request.method === "POST" &&
@@ -161,13 +167,12 @@ async function fixture(
           JSON.parse(content).clientMessageId === "replay-a"
         ) {
           seen.failedReplay++;
-          return {
-            status: 200,
-            text: JSON.stringify({
+          return new Response(
+            JSON.stringify({
               id: `different-${seen.failedReplay}`,
               echo: [BOOTSTRAP, AUTH, COOKIE],
             }),
-          };
+          );
         }
         const headers = {
           ...request.headers,
@@ -184,12 +189,12 @@ async function fixture(
           selected.cookie = "waypoint=fixture-session";
           selected["x-csrf-token"] = "fixture-csrf";
         }
-        const upstream = await fetch(host.url + path, {
+        return fetch(host.url + path, {
           method: request.method,
           headers: selected,
           ...(content && { body: content }),
+          signal: upstreamAbort.signal,
         });
-        return { status: upstream.status, text: await upstream.text() };
       };
       if (
         !hop &&
@@ -212,9 +217,29 @@ async function fixture(
         response.end();
         return;
       }
+      // A stream never ends, so it is passed on as it arrives.
+      if (request.headers.accept === "text/event-stream") {
+        const upstream = await open();
+        response.statusCode = upstream.status;
+        response.setHeader(
+          "Content-Type",
+          upstream.headers.get("content-type") ?? "application/json",
+        );
+        response.flushHeaders();
+        const reader = upstream.body?.getReader();
+        for (;;) {
+          const chunk = await reader?.read();
+          if (!chunk || chunk.done) break;
+          response.write(chunk.value);
+        }
+        response.end();
+        return;
+      }
       const value = await forward();
       send(value.status, value.text);
     })().catch(() => {
+      // A stream the client closed has already answered.
+      if (response.headersSent) return;
       response.statusCode = 500;
       response.end("{}");
     });

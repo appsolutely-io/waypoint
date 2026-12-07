@@ -241,7 +241,8 @@ it("a host with client-message-ids passes the client id check", async () => {
   expect(h.offers[0]).toContain("client-message-ids");
   expect(h.result.passed, h.result.failures.join(", ")).toBe(true);
   expect(h.result.scenarios).toContain(CLIENT_ID_SCENARIO);
-  expect(h.streams).toHaveLength(1);
+  // The drop check opens the stream once, and the client id check once.
+  expect(h.streams).toHaveLength(2);
 });
 it("a host without client-message-ids skips the client id check and passes", async () => {
   const counter = readsAfterPost();
@@ -254,7 +255,8 @@ it("a host without client-message-ids skips the client id check and passes", asy
   expect(h.result.scenarios).not.toContain(CLIENT_ID_SCENARIO);
   expect(h.result.skipped).toContain(CLIENT_ID_SCENARIO);
   expect(counter.reads()).toBe(0);
-  expect(h.streams).toEqual([]);
+  // Only the drop check opens the stream.
+  expect(h.streams).toHaveLength(1);
 });
 it.each<[FixtureFault, boolean]>([
   ["store-late", true],
@@ -272,7 +274,7 @@ it.each<[FixtureFault, boolean]>([
 it("a stream that never answers counts as unopened, and the reads alone pass", async () => {
   const h = await run({ ...FAST, stream: () => new Promise(() => {}) });
   expect(h.result.passed, h.result.failures.join(", ")).toBe(true);
-  expect(h.streams).toHaveLength(1);
+  expect(h.streams).toHaveLength(2);
 });
 it("a read answered 429 counts as not yet, and the next read passes", async () => {
   const counter = readsAfterPost();

@@ -67,8 +67,7 @@ it("sends every request after negotiation as the negotiated client", async () =>
     const after = sent
       .slice(first + 1)
       .filter(
-        (r) =>
-          r.path !== "/negotiate" && !r.path.startsWith("/__conformance/"),
+        (r) => r.path !== "/negotiate" && !r.path.startsWith("/__conformance/"),
       );
     expect(after.some((r) => r.path.startsWith("/plans/"))).toBe(true);
     expect(after.some((r) => bodyOf(r.init).mode === "form-fill")).toBe(true);
@@ -203,7 +202,9 @@ it("a host that issues agreements passes every agreement check", async () => {
 
 it("a host that refuses with an empty 400 body still passes the agreement checks", async () => {
   const host = await createFixtureServer({ testMode: true });
-  // Forwards to the fixture, dropping the body of every 400.
+  // Forwards to the fixture, dropping the body of every 400 that refuses a
+  // malformed agreement id; other refusals keep the problem codes their
+  // checks need.
   const proxy = createServer((request, response) => {
     void (async () => {
       const chunks: Buffer[] = [];
@@ -224,7 +225,10 @@ it("a host that refuses with an empty 400 body still passes the agreement checks
       response.statusCode = upstream.status;
       const setCookie = upstream.headers.get("set-cookie");
       if (setCookie) response.setHeader("Set-Cookie", setCookie);
-      if (upstream.status === 400) response.end();
+      const malformed = /conformance(\/|%2F)malformed/i.test(
+        `${request.headers["waypoint-agreement"] ?? ""} ${request.url}`,
+      );
+      if (upstream.status === 400 && malformed) response.end();
       else {
         response.setHeader("Content-Type", "application/json");
         response.end(text);

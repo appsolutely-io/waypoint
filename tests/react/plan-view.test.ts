@@ -659,6 +659,44 @@ describe("Table A: actions", () => {
         reasonKey: "chat.confirmation.expired",
       });
     });
+    it("treats non-finite clock readings as expired", () => {
+      const plan = legacy({
+        state: "awaiting-confirmation",
+        confirmation: issued,
+      });
+      const readings = [NaN, Infinity, -Infinity];
+      expect(readings.map((now) => action({ plan, now }, "confirm"))).toEqual(
+        readings.map(() =>
+          expect.objectContaining({
+            available: false,
+            reasonKey: "chat.confirmation.expired",
+          }),
+        ),
+      );
+    });
+    it("treats unparseable confirmation expiry values as expired", () => {
+      const expiries = ["", "not-a-date", "Infinity"];
+      expect(
+        expiries.map((expiresAt) =>
+          action(
+            {
+              plan: legacy({
+                state: "awaiting-confirmation",
+                confirmation: { ...issued, expiresAt },
+              }),
+            },
+            "confirm",
+          ),
+        ),
+      ).toEqual(
+        expiries.map(() =>
+          expect.objectContaining({
+            available: false,
+            reasonKey: "chat.confirmation.expired",
+          }),
+        ),
+      );
+    });
     it("CK-AL2b a record issued for another plan is ignored", () => {
       const plan = legacy({
         state: "awaiting-confirmation",

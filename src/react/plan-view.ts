@@ -314,12 +314,15 @@ function confirmEntry(
 ): ActionEntry | undefined {
   const record = confirmationOf(plan, input.conversationId);
   if (plan.state !== "awaiting-confirmation" || !record) return undefined;
+  const expiresAt = Date.parse(record.expiresAt);
   const confirm = entry(
     "confirm",
     (record.schedule
       ? "chat.confirmation.schedule"
       : "chat.confirmation.apply") as MessageKey,
-    input.now >= Date.parse(record.expiresAt)
+    !Number.isFinite(input.now) ||
+      !Number.isFinite(expiresAt) ||
+      input.now >= expiresAt
       ? ("chat.confirmation.expired" as MessageKey)
       : undefined,
   );

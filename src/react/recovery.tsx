@@ -64,7 +64,7 @@ export function usePlanView(client?: WaypointClient) {
   const expiresAt = confirmationOf(plan, snapshot.conversationId)?.expiresAt;
   const now = useClockDeadline(
     store.clock,
-    expiresAt ? Date.parse(expiresAt) : undefined,
+    expiresAt === undefined ? undefined : Date.parse(expiresAt),
   );
   const view = planView({
     plan,

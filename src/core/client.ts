@@ -130,6 +130,7 @@ export interface StoragePort {
 }
 export interface PlatformPorts {
   clock: {
+    /** Current time in finite Unix epoch milliseconds, like Date.now(). */
     now(): number;
     setTimeout(fn: () => void, ms: number): unknown;
     clearTimeout(handle: unknown): void;

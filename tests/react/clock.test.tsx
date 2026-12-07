@@ -22,6 +22,115 @@ it("refreshes at the injected deadline without a browser timer or store event", 
   unmount();
 });
 
+it("retains the highest observed time after backwards clock steps", async () => {
+  const manual = createManualClock(100);
+  const { result, rerender, unmount } = renderHook(() =>
+    useClockDeadline(manual.clock, 200),
+  );
+  await act(() => manual.advance(100));
+  expect(result.current).toBe(200);
+  await act(() => manual.advance(-150));
+  rerender();
+  expect(result.current).toBe(200);
+  expect(manual.pending()).toBe(0);
+  unmount();
+});
+
+it("does not arm timers for non-finite render readings", () => {
+  const observations = [NaN, Infinity, -Infinity].map((now) => {
+    const manual = createManualClock(100);
+    vi.spyOn(manual.clock, "now").mockReturnValue(now);
+    const schedule = vi.spyOn(manual.clock, "setTimeout");
+    const { result, unmount } = renderHook(() =>
+      useClockDeadline(manual.clock, 200),
+    );
+    const observation = {
+      finite: Number.isFinite(result.current),
+      scheduled: schedule.mock.calls.length,
+      pending: manual.pending(),
+    };
+    unmount();
+    expect(manual.pending()).toBe(0);
+    return observation;
+  });
+  expect(observations).toEqual(
+    [NaN, Infinity, -Infinity].map(() => ({
+      finite: false,
+      scheduled: 0,
+      pending: 0,
+    })),
+  );
+});
+
+it("does not arm timers when the clock becomes non-finite during effect setup", () => {
+  const observations = [NaN, Infinity, -Infinity].map((now) => {
+    const manual = createManualClock(100);
+    vi.spyOn(manual.clock, "now").mockReturnValueOnce(100).mockReturnValue(now);
+    const schedule = vi.spyOn(manual.clock, "setTimeout");
+    const { result, unmount } = renderHook(() =>
+      useClockDeadline(manual.clock, 200),
+    );
+    const observation = {
+      finite: Number.isFinite(result.current),
+      scheduled: schedule.mock.calls.length,
+      pending: manual.pending(),
+    };
+    unmount();
+    expect(manual.pending()).toBe(0);
+    return observation;
+  });
+  expect(observations).toEqual(
+    [NaN, Infinity, -Infinity].map(() => ({
+      finite: false,
+      scheduled: 0,
+      pending: 0,
+    })),
+  );
+});
+
+it("expires alternating valid and invalid clock readings without repeated refreshes", () => {
+  const manual = createManualClock(100);
+  let reads = 0;
+  vi.spyOn(manual.clock, "now").mockImplementation(() =>
+    reads++ % 2 === 0 ? 100 : NaN,
+  );
+  const schedule = vi.spyOn(manual.clock, "setTimeout");
+  const { result, unmount } = renderHook(() =>
+    useClockDeadline(manual.clock, 200),
+  );
+  expect(Number.isFinite(result.current)).toBe(false);
+  expect(schedule).not.toHaveBeenCalled();
+  expect(manual.pending()).toBe(0);
+  unmount();
+});
+
+it("rearms a future deadline from the current clock after a backwards step", () => {
+  const manual = createManualClock(100);
+  let now = 100;
+  let callback!: () => void;
+  vi.spyOn(manual.clock, "now").mockImplementation(() => now);
+  const schedule = vi
+    .spyOn(manual.clock, "setTimeout")
+    .mockImplementation((fn) => {
+      callback = fn;
+      return "timer";
+    });
+  const { result, rerender, unmount } = renderHook(() =>
+    useClockDeadline(manual.clock, 200),
+  );
+  now = 199;
+  rerender();
+  expect(schedule).toHaveBeenLastCalledWith(expect.any(Function), 1);
+  now = 0;
+  act(() => callback());
+  expect(result.current).toBe(199);
+  expect(schedule).toHaveBeenLastCalledWith(expect.any(Function), 200);
+  now = 200;
+  act(() => callback());
+  expect(result.current).toBe(200);
+  unmount();
+});
+
 it("rechecks an early callback until the injected clock reaches the deadline", async () => {
   const manual = createManualClock(100);
   let early!: () => void;

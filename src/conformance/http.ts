@@ -38,9 +38,14 @@ export function sameOriginStream(baseUrl: string): ConformanceStream {
     return text(response.body);
   };
 }
-// A refusal need not have a JSON body: its status is the answer, and an
-// empty or other body reads as null. A success must be JSON.
+// A refusal need not have a JSON body: an empty or other body reads as
+// null. An event stream is never read, since a live one has no end: it is
+// closed at once and reads as null. Any other success must be JSON.
 async function bodyOf(response: Response): Promise<unknown> {
+  if (response.headers.get("content-type")?.startsWith("text/event-stream")) {
+    await response.body?.cancel();
+    return null;
+  }
   if (response.ok) return response.json();
   const text = await response.text();
   try {

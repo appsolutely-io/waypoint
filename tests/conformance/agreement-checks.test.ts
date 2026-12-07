@@ -61,6 +61,13 @@ it("sends every request after negotiation as the negotiated client", async () =>
     // Negotiation itself never carries an agreement.
     for (const r of sent.filter((r) => r.path === "/negotiate"))
       expect(agreementOf(r.init)).toBeUndefined();
+    // Nor does the test script, which speaks protocol 1.0.
+    const scripts = sent.filter((r) => r.path === "/__conformance/script");
+    expect(scripts.length).toBeGreaterThan(0);
+    for (const r of scripts) {
+      expect(agreementOf(r.init)).toBeUndefined();
+      expect(bodyOf(r.init).protocol).toBe("1.0");
+    }
     // Everything after the first negotiation but negotiation and the test
     // endpoints is bound: to the issued agreement, or, in the agreement
     // checks, to the id they present on purpose.
@@ -254,6 +261,37 @@ it("a host that refuses with an empty 400 body still passes the agreement checks
   } finally {
     proxy.closeAllConnections();
     await new Promise<void>((resolve) => proxy.close(() => resolve()));
+    await host.close();
+  }
+});
+
+it("a host that opens the stream under an unknown agreement fails the stream check, not the request limit", async () => {
+  const host = await createFixtureServer({
+    testMode: true,
+    fault: "unbound-stream",
+  });
+  const request = sameOriginRequest(host.url);
+  try {
+    const result = await runConformance({
+      baseUrl: host.url,
+      profile: "app-host",
+      requestTimeoutMs: 3000,
+      // Asked as an EventSource asks, the host answers its stream route
+      // with a live 200 SSE stream whatever the agreement.
+      request: (path, init, options) =>
+        request(
+          path,
+          path.includes("/stream")
+            ? {
+                ...init,
+                headers: { ...init?.headers, accept: "text/event-stream" },
+              }
+            : init,
+          options,
+        ),
+    });
+    expect(result.failures).toEqual(["agreement bound stream"]);
+  } finally {
     await host.close();
   }
 });

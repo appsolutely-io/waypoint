@@ -422,21 +422,28 @@ it.each(["missing", "malformed", "invalid-header", "unknown-option"])(
   20000,
 );
 it("a host that never answers fails at the request time limit instead of hanging", async () => {
-  // Holds negotiation open and answers everything else at once.
+  // Holds negotiation open, timing how long each held request lasts, and
+  // answers everything else at once.
+  const held: number[] = [];
   const host = await listen((request, response) => {
-    if (request.url === "/negotiate") return;
+    if (request.url === "/negotiate") {
+      const arrived = Date.now();
+      response.on("close", () => held.push(Date.now() - arrived));
+      return;
+    }
     response.setHeader("Content-Type", "application/json");
     response.end(JSON.stringify({ headers: {} }));
   });
   try {
-    const started = Date.now();
     const output = await execute([host.url, "--request-timeout", "1000"]);
     expect(output.code).toBe(1);
     const result = resultOf(output.stdout);
     expect(result.passed).toBe(false);
     expect(result.failures).toContain("request time limit");
-    // The short limit, not the default, ended the request.
-    expect(Date.now() - started).toBeLessThan(9000);
+    // The 1 s limit, not the 10 s default, ended each held request: timed
+    // at the host, so the CLI's start-up does not count.
+    expect(held.length).toBeGreaterThan(0);
+    for (const ms of held) expect(ms).toBeLessThan(5000);
   } finally {
     await host.close();
   }

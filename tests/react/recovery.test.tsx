@@ -467,6 +467,7 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     expect(document.activeElement).toBe(heading());
   });
   it("an alert that ends while a request is still pending here returns focus that went with it, once", async () => {
+    const before = keptOrigins(document);
     const { update } = await pressLeave();
     const transcript = screen.getByTestId("transcript");
     transcript.focus();
@@ -476,7 +477,9 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
       now: 4000,
     });
     expect(document.activeElement).toBe(button("retry"));
+    expect(keptOrigins(document)).toBeGreaterThan(before);
     fireEvent.click(button("retry"));
+    const pressedAndMoved = keptOrigins(document);
     // Another plan's withdrawal leaves no alert while this request is sent.
     update({
       overlay: overlay({ delivery: "sending" }),
@@ -487,9 +490,40 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     // Focus went with Retry, and the pending request may end with no alert
     // to restore it, so it returns now.
     expect(document.activeElement).toBe(transcript);
+    // The way back is retired; the pending Retry's own press is kept.
+    expect(keptOrigins(document)).toBe(pressedAndMoved - 1);
     heading().focus();
     update({ alert: { serial: 5, restoreFocus: true } });
     expect(document.activeElement).toBe(heading());
+    update({ alert: null });
+    expect(keptOrigins(document)).toBe(before);
+  });
+  it("an alert that ends while a request is pending and focus is in the composer leaves focus there", async () => {
+    const before = keptOrigins(document);
+    const { update } = await pressLeave();
+    const composer = document.createElement("textarea");
+    screen.getByTestId("chat").append(composer);
+    screen.getByTestId("transcript").focus();
+    update({
+      overlay: rateLimited(4000),
+      alert: { serial: 5, action: "retry" },
+      now: 4000,
+    });
+    expect(document.activeElement).toBe(button("retry"));
+    fireEvent.click(button("retry"));
+    const pressedAndMoved = keptOrigins(document);
+    composer.focus();
+    update({
+      overlay: overlay({ delivery: "sending" }),
+      alert: null,
+      now: 4000,
+    });
+    expect(button("retry")).toBeNull();
+    expect(document.activeElement).toBe(composer);
+    expect(keptOrigins(document)).toBe(pressedAndMoved - 1);
+    update({ alert: null });
+    expect(keptOrigins(document)).toBe(before);
+    composer.remove();
   });
   it("a longer wait under the same alert moves the panel's countdown", async () => {
     const { update } = await pressLeave();

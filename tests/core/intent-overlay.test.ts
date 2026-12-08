@@ -1241,6 +1241,7 @@ describe("transitions", () => {
           expect(h.machine.retryAt("p", reading)).toBeUndefined();
         const pendingAfterRetry = manual.pending();
         const shownAfterRetry = h.snapshot.intentAlert;
+        expect(shownAfterRetry).toMatchObject({ action: "retry" });
         await manual.advance(5000);
         await manual.advance(1);
         expect(retryAlerts).toBe(1);

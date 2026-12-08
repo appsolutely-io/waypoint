@@ -3555,17 +3555,28 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               await import("./attachment-upload")
             ).stage(id, attachments, stagedFiles)
           : undefined;
-        // Every path a message takes crosses here after its last await. A
-        // conversation that changed meanwhile does not get the message: it
-        // belongs to the conversation before. One that turned to form-fill
-        // takes no message, and one whose agreement dropped messages without
-        // text takes none without text. No row keeps the bytes.
+        // Every path a message takes crosses here after its last await, and
+        // no row keeps the bytes of a message stopped here. A conversation
+        // that changed meanwhile does not get the message: it belongs to the
+        // conversation before. One that turned to form-fill, became
+        // unavailable, lost its negotiation or was disposed takes none, and
+        // the draft stays. The send gate is this send's own, so it is not
+        // checked again.
         if (
           scope.aborted ||
           formMode() ||
-          (!outgoing.content.trim() && !attachmentOnly())
+          !negotiated ||
+          isDisposed() ||
+          state.conversationUnavailable
         ) {
           release(id);
+          return false;
+        }
+        // An agreement that dropped messages without text refuses this one
+        // as after the middleware: under its own id.
+        if (!outgoing.content.trim() && !attachmentOnly()) {
+          release(id);
+          report({ code: "refused", id });
           return false;
         }
         livePendingIds.add(id);

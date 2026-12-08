@@ -1,5 +1,6 @@
 import { it, expect, vi } from "vitest";
 import {
+  ConversationReadError,
   createWaypointClient,
   type AttachmentPort,
   type AttachmentUpload,
@@ -1743,10 +1744,15 @@ it("refuses a textless message whose capability was withdrawn while its files we
   h.client.dispose();
 });
 
-it("does not queue a textless message whose capability was withdrawn while its files were staged", async () => {
+it("refuses a textless message whose capability was withdrawn while its files were staged", async () => {
   let expire = false;
+  let messageId: string | undefined;
   const h = harness({
     renegotiate: ["plans", "flows", "widgets"],
+    beforeSend: async (reply: Reply) => {
+      if (reply.kind === "message") messageId = reply.clientMessageId;
+      return reply;
+    },
     send: async () => {
       if (expire) {
         expire = false;
@@ -1777,6 +1783,50 @@ it("does not queue a textless message whose capability was withdrawn while its f
   await flush();
   expect(h.stored).toHaveLength(0);
   expect(h.client.getSnapshot().pending).toHaveLength(0);
+  // Refused like a message the middleware leaves without text: under its
+  // own id, since the files were already checked.
+  expect(messageId).toBeDefined();
+  expect(h.client.getSnapshot().problem).toEqual({
+    code: "refused",
+    id: messageId,
+  });
+  h.client.dispose();
+});
+
+it("does not queue a message whose conversation became unavailable while its files were staged, and keeps the draft", async () => {
+  let missing = false;
+  const h = harness({
+    read: async (id) => {
+      if (missing)
+        throw new ConversationReadError(id, 404, {
+          code: "unavailable",
+          id: "conversation-read",
+        });
+      return { protocol: "1.0", id, title: "Chat", messages: [] };
+    },
+  });
+  await h.client.ready;
+  await h.client.setDraft("Hello");
+  const resume = pause("stage");
+  const sending = h.client.send([file("report.txt", "hello")]);
+  await vi.waitFor(() => expect(pauses.staged).toBe(1));
+  missing = true;
+  await h.client.refresh();
+  await vi.waitFor(() =>
+    expect(h.client.getSnapshot().conversationUnavailable).toBe(true),
+  );
+  resume();
+  expect(await sending).toBe(false);
+  await flush();
+  expect(h.sent).toHaveLength(0);
+  expect(h.stored).toHaveLength(0);
+  expect(h.client.getSnapshot().pending).toHaveLength(0);
+  expect(h.client.getSnapshot().draft).toBe("Hello");
+  // The read reported the conversation; the send adds no problem of its own.
+  expect(h.client.getSnapshot().problem).toEqual({
+    code: "unavailable",
+    id: "conversation-read",
+  });
   h.client.dispose();
 });
 

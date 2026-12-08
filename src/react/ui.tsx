@@ -4122,6 +4122,7 @@ function ChatBody({
                       onRetryList={loadFlows}
                       onRunFlow={runFlowPress}
                       reconfirm={reconfirm}
+                      onReconfirmed={() => setReconfirm(undefined)}
                     />
                   ) : (
                     // The panel's code is loading, or failed with a Retry.

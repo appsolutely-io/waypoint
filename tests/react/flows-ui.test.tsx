@@ -73,12 +73,13 @@ async function chat(
     flowSource,
   });
   await client.ready;
-  render(<WaypointChat client={client} />);
+  const view = render(<WaypointChat client={client} />);
   await screen
     .findByRole("button", { name: flows[0]?.title ?? "x" })
     .catch(() => undefined);
   return {
     client,
+    view,
     run,
     load,
     setList: (next: FlowSummary[]) => (list = next),
@@ -1028,6 +1029,58 @@ describe("Retry after the request changed", () => {
     const dialog = await screen.findByRole("dialog", {}, { timeout: 2000 });
     expect(await within(dialog).findByText(CHANGED)).toBeDefined();
     await settle();
+    expect(run).toHaveBeenCalledTimes(1);
+    h.client.dispose();
+  });
+
+  it("CK-FL18 one refusal opens the drawer once, even when the panel mounts again", async () => {
+    const h = await failedOnce(withNote);
+    const dialog = await screen.findByRole("dialog", {}, { timeout: 2000 });
+    fireEvent.click(
+      await within(dialog).findByRole("button", { name: "Cancel" }),
+    );
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    h.view.rerender(<WaypointChat client={h.client} features={["widgets"]} />);
+    await settle();
+    h.view.rerender(<WaypointChat client={h.client} />);
+    await screen.findByRole("button", { name: "Rename" });
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    h.client.dispose();
+  });
+
+  it("CK-FL18 a refusal while the same request's drawer is open fills it with the kept values", async () => {
+    let current = flowDocument(parameters);
+    const run = vi
+      .fn<(...args: unknown[]) => Promise<RunResult>>()
+      .mockRejectedValueOnce(new Error("busy"))
+      .mockResolvedValue(undefined);
+    const h = await chat({
+      run: run as never,
+      load: vi.fn(async () => structuredClone(current)),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    await runFromDrawer("New");
+    const alert = await flowAlert();
+    await reloadLists(h.client);
+    current = withNote;
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    const plain = await screen.findByRole("dialog");
+    await within(plain).findByRole("textbox", { name: "Note (required)" });
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(
+      await screen.findByText(CHANGED, {}, { timeout: 2000 }),
+    ).toBeDefined();
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole("textbox", {
+            name: "Title (required)",
+          }) as HTMLInputElement
+        ).value,
+      ).toBe("New"),
+    );
     expect(run).toHaveBeenCalledTimes(1);
     h.client.dispose();
   });

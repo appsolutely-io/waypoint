@@ -32,6 +32,9 @@ export interface FlowPanelProps {
   // A Retry refused because the document changed: the drawer opens again
   // for that flow with the values kept (a new token each time).
   reconfirm?: { id: string; values: Record<string, unknown>; token: object };
+  // Called once the drawer opened for `reconfirm`, so a panel that mounts
+  // again never reopens it.
+  onReconfirmed?(): void;
 }
 // The drawer remembers the client that opened it: a replaced client owns
 // none of its document.
@@ -40,6 +43,9 @@ interface Drawer {
   client: WaypointClient;
   initial?: Record<string, unknown>;
   changed?: boolean;
+  // Each refusal's drawer is a new one, even over an open drawer for the
+  // same flow.
+  opened?: number;
 }
 /**
  * One tab's saved requests, with their state when there are none, their
@@ -54,6 +60,7 @@ export function FlowPanel({
   onRetryList,
   onRunFlow,
   reconfirm,
+  onReconfirmed,
 }: FlowPanelProps) {
   const { client, format: t, primitives } = context();
   const B = primitives.button;
@@ -68,6 +75,7 @@ export function FlowPanel({
     { id: string; value: boolean } | undefined
   >(undefined);
   const prepared = useRef(false);
+  const reopened = useRef(0);
   const favourite = (flowId: string, value: boolean) => {
     if (favouriting.has(flowId)) return;
     setFavouriting((old) => new Set(old).add(flowId));
@@ -128,8 +136,15 @@ export function FlowPanel({
       title: reconfirm.id,
     };
     prepared.current = true;
-    setDrawer({ flow, client, initial: reconfirm.values, changed: true });
+    setDrawer({
+      flow,
+      client,
+      initial: reconfirm.values,
+      changed: true,
+      opened: ++reopened.current,
+    });
     // Each refusal opens it once.
+    onReconfirmed?.();
   }, [reconfirm]);
   // The row a removed control was in: focus goes to the row now there,
   // else the one before it, else the panel.
@@ -240,7 +255,7 @@ export function FlowPanel({
       )}
       {drawer && drawer.client === client ? (
         <FlowDrawer
-          key={drawer.flow.id}
+          key={`${drawer.opened ?? 0}:${drawer.flow.id}`}
           flow={drawer.flow}
           initial={drawer.initial}
           changed={drawer.changed}

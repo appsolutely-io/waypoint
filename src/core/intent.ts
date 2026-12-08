@@ -447,7 +447,9 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       live.retryTimer = undefined;
     }
     live.retryWait = undefined;
-    live.overlay = { ...live.overlay, delivery: "sending" };
+    const { retryAt: ignored, ...overlay } = live.overlay;
+    void ignored;
+    live.overlay = { ...overlay, delivery: "sending" };
     // Proven not dispatched (offline, or the operation's budget already
     // spent): the port is not called.
     const spent = clock.now() >= deadlineAt;

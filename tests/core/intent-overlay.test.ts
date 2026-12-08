@@ -883,7 +883,10 @@ describe("transitions", () => {
         const retried = h.machine.status("p");
         expect(h.calls).toHaveLength(2);
         expect(h.overlay()?.delivery).toBe("sending");
-        if (observeDeadline) expect(h.machine.retryAt("p", reading)).toBe(5000);
+        expect(h.overlay()).not.toHaveProperty("retryAt");
+        expect(h.overlay()?.lastProblem?.cause).toBe("rate-limited");
+        if (observeDeadline)
+          expect(h.machine.retryAt("p", reading)).toBeUndefined();
         const pendingAfterRetry = manual.pending();
         await manual.advance(5000);
         await manual.advance(1);

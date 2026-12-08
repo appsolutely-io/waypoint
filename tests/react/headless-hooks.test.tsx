@@ -289,6 +289,83 @@ it("usePlanView and core share a Retry wait recovered from an invalid arrival re
   }
 });
 
+it("usePlanView removes the Retry countdown when delivery starts before a backwards clock step", async () => {
+  const host = await protectedHost();
+  const manual = createManualClock(0);
+  let reading = 0;
+  let attempts = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let retried: Promise<void> | undefined;
+  const client = createWaypointClient({
+    accountId: "account-a",
+    conversationId: host.conversation,
+    platform: { ...platform, clock: { ...manual.clock, now: () => reading } },
+    transport: createSseTransport(host.request, { subscribe: () => () => {} }),
+    plans: {
+      read: () => host.read(),
+      heartbeat: async () => {},
+      request: async () => {},
+      intent: async (request) => {
+        if (++attempts === 1) throw { status: 429, retryAfter: 5 };
+        await gate;
+        return (
+          await host.post(`/plans/${request.planId}/safety-control`, request)
+        ).body as never;
+      },
+    },
+  });
+  try {
+    await client.ready;
+    client.setPlan(await host.read());
+    const { result, rerender } = renderHook(() => usePlanView(client));
+    await act(() => client.declinePlan());
+    expect(client.getIntentRetryAt!("plan-p")).toBe(5000);
+    const problem = client.getSnapshot().intentOverlays["plan-p"]!.lastProblem;
+    reading = 5000;
+    await act(async () => {
+      retried = client.retryIntent("plan-p");
+      await flush();
+    });
+    expect(attempts).toBe(2);
+    expect(client.getSnapshot().intentOverlays["plan-p"]?.delivery).toBe(
+      "sending",
+    );
+    reading = 3000;
+    rerender();
+    const retryAt = client.getIntentRetryAt!("plan-p");
+    const status = result.current.view!.actions.find(
+      (entry) => entry.id === "status",
+    );
+    expect(status).toBeDefined();
+    expect(status?.reasonKey).not.toBe("chat.recovery.retryAfterSeconds");
+    expect(result.current.view!.alert?.retryReasonKey).not.toBe(
+      "chat.recovery.retryAfterSeconds",
+    );
+    expect(result.current.view!.alert?.retryValues?.seconds).toBeUndefined();
+    expect(retryAt).toBeUndefined();
+    expect(client.getSnapshot().intentOverlays["plan-p"]).not.toHaveProperty(
+      "retryAt",
+    );
+    expect(client.getSnapshot().intentOverlays["plan-p"]!.lastProblem).toBe(
+      problem,
+    );
+    await act(async () => {
+      release();
+      await retried;
+      await flush();
+    });
+    expect(client.getSnapshot().intentOverlays["plan-p"]).toBeUndefined();
+  } finally {
+    release();
+    await retried;
+    cleanup();
+    client.dispose();
+    expect(manual.pending()).toBe(0);
+    await host.close();
+  }
+});
+
 it("usePlanView waits the full Retry interval issued after a backwards clock correction", async () => {
   const host = await protectedHost();
   const manual = createManualClock(10_000_000);

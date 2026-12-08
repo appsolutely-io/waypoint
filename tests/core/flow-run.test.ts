@@ -362,6 +362,45 @@ describe("documents taken at load", () => {
     h.client.dispose();
   });
 
+  it("a deeply nested extra field is refused as invalid data, also for a run with a reviewed document", async () => {
+    let deep: unknown = 1;
+    for (let level = 0; level < 10000; level++) deep = { level: deep };
+    const h = setup({ load: async () => ({ ...flowA, extra: deep }) as Flow });
+    await h.client.ready;
+    await expect(h.client.prepareFlow("flow-a")).rejects.toThrow(
+      "Invalid flow data",
+    );
+    await expect(
+      h.client.runFlow("flow-a", { title: "A" }, { reviewed: flowA }),
+    ).rejects.toThrow("Invalid flow data");
+    expect(h.run).not.toHaveBeenCalled();
+    h.client.dispose();
+  });
+
+  it("a loader that returns nothing is an invalid document, never a run without one", async () => {
+    for (const value of [undefined, null]) {
+      const h = setup({ load: async () => value as unknown as Flow });
+      await h.client.ready;
+      await expect(
+        h.client.runFlow("flow-a", { title: "A" }),
+        String(value),
+      ).rejects.toThrow("Invalid flow");
+      expect(h.run, String(value)).not.toHaveBeenCalled();
+      h.client.dispose();
+    }
+  });
+
+  it("the document prepareFlow returns is the caller's copy; changing it changes no run", async () => {
+    const h = setup();
+    await h.client.ready;
+    const shown = (await h.client.prepareFlow("flow-a")) as Flow;
+    shown.title = "Changed by the caller";
+    await h.client.runFlow("flow-a", { title: "A" });
+    expect(h.load).toHaveBeenCalledTimes(1);
+    expect((h.run.mock.calls[0]![2] as Flow).title).toBe("Rename");
+    h.client.dispose();
+  });
+
   it("a document JSON cannot carry is refused as invalid data", async () => {
     const cycle: Record<string, unknown> = {};
     cycle.self = cycle;

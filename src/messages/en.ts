@@ -450,7 +450,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "composer.refusedType": "The site takes {types}, not {name}.",
   "composer.refusedSize": "The site takes up to {max}, not {name}.",
   "composer.tooMany": "A message can carry at most {max} files.",
-  "composer.needsText": "A message needs text.",
+  "composer.needsText": "This site needs text with files.",
   "composer.notAdded": "Not added: {name}.",
 });
 export default messages;

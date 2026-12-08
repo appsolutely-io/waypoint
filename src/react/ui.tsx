@@ -237,7 +237,7 @@ function ComposerAttachments(props: {
   reasonId: string;
   /** Why the picker cannot be used, in words. */
   reason?: string;
-  /** Whether a message with the picked files needs text of its own. */
+  /** Whether the host does not take a message of files alone. */
   needsText?: boolean;
 
   reset?: number;
@@ -2085,6 +2085,8 @@ function ChatBody({
   // mirror lets the picker read, in the same tick, what its change kept.
   const [files, setFiles] = useState<readonly AttachmentUpload[]>([]);
   const filesRef = useRef<readonly AttachmentUpload[]>([]);
+  // The conversation the files were picked in.
+  const [pickedIn, setPickedIn] = useState<string | undefined>(undefined);
   const changeFiles = (
     update: (
       current: readonly AttachmentUpload[],
@@ -2092,6 +2094,7 @@ function ChatBody({
   ) => {
     filesRef.current = update(filesRef.current);
     setFiles(filesRef.current);
+    setPickedIn(state.conversationId);
   };
   // A file is still being read: the composer's send waits for it.
   const [reading, setReading] = useState(false);
@@ -2136,13 +2139,31 @@ function ChatBody({
   // the draft it kept.
   // Why the composer cannot act, read by the button, by the words beside
   // it and by the description it carries.
-  const pickFull = files.length >= MAX_ATTACHMENTS;
+  // Negotiation has completed: the protocol and the capabilities are set
+  // together, and the protocol stays unset before that and after a failed
+  // startup negotiation.
+  const agreed = state.protocol !== null;
+  const formMode = state.conversation?.mode === "form-fill";
+  // Files count only in the conversation they were picked in, and never in
+  // a form-fill conversation, in this very render: not only after the
+  // effects that drop them have run.
+  const ownFiles = pickedIn === state.conversationId && !formMode ? files : [];
+  // A message of files alone goes only to a host that agreed to take one,
+  // which the client offers only with an upload port.
+  const textlessAllowed =
+    agreed &&
+    !!state.attachmentPolicy &&
+    state.capabilities.includes("attachment-only-messages");
+  const textless = ownFiles.length > 0 && !state.draft.trim();
+  const hasMessage = !!state.draft.trim() || (textless && textlessAllowed);
+  // The reason is said only once the host has answered without the
+  // capability.
+  const needsText = textless && agreed && !textlessAllowed;
+  const pickFull = ownFiles.length >= MAX_ATTACHMENTS;
   const pickBusy = state.sending;
   const pickGone = state.conversationUnavailable;
-  // A message with files needs text of its own.
-  const needsText = files.length > 0 && !state.draft.trim();
   const filesRequired =
-    !!state.draftAttachmentsUnavailable && files.length === 0;
+    !!state.draftAttachmentsUnavailable && ownFiles.length === 0;
   const reason = pickGone
     ? undefined
     : pickBusy
@@ -2151,14 +2172,13 @@ function ChatBody({
         ? t("composer.tooMany", { max: String(MAX_ATTACHMENTS) })
         : undefined;
   const send = () => {
-    if (!state.draft.trim() || replyInFlight(state) || reading || filesRequired)
-      return;
+    if (!hasMessage || replyInFlight(state) || reading || filesRequired) return;
     setFormDropped(false);
-    if (state.conversation?.mode === "form-fill") {
+    if (formMode) {
       void client.send();
       return;
     }
-    const chosen = files;
+    const chosen = ownFiles;
     void client.send(chosen).then((queued) => {
       if (!queued) return;
       // Only the files this message took leave: ones picked while it was
@@ -4177,7 +4197,7 @@ function ChatBody({
                 <>
                   <ComposerAttachments
                     client={client}
-                    files={files}
+                    files={ownFiles}
                     onFiles={changeFiles}
                     onReading={(busy, conversation) => {
                       setReading(busy);
@@ -4237,7 +4257,7 @@ function ChatBody({
               <B
                 disabled={
                   state.conversationUnavailable ||
-                  !state.draft.trim() ||
+                  !hasMessage ||
                   // A send, or an edit, a regenerate, a Resend or a
                   // client.reply message, waits for its read.
                   replyInFlight(state) ||

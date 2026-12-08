@@ -2,6 +2,7 @@
 // The composer's file picker: what it offers, what it refuses, what it
 // says and where the focus goes when a file is removed.
 import { readFileSync } from "node:fs";
+import { Profiler } from "react";
 import { it, expect, afterEach, vi } from "vitest";
 import {
   act,
@@ -17,10 +18,12 @@ import {
   ConversationReadError,
   createWaypointClient,
   type AttachmentPort,
+  type ClientConfig,
   type StoragePort,
   type WaypointClient,
 } from "../../src/core/client";
 import type { Message, Reply } from "../../src/protocol/generated";
+import { MAX_NAME_LENGTH } from "../../src/core/attachment-shape";
 import { config } from "../support/client";
 
 afterEach(() => {
@@ -1032,7 +1035,7 @@ it("removes a file while the composer is full, which frees the pick button", asy
   client.dispose();
 });
 
-it("says a message needs text while files are picked", async () => {
+it("says the site needs text with files where it does not take files alone", async () => {
   const client = createWaypointClient({
     ...config(),
     attachments: port(),
@@ -1045,15 +1048,15 @@ it("says a message needs text while files are picked", async () => {
   await waitFor(() => expect(screen.getByText("report.txt")).toBeTruthy());
   const send = screen.getByRole("button", { name: "Send" });
   expect((send as HTMLButtonElement).disabled).toBe(true);
-  // The send names the text it needs.
+  // The send names the text this site needs.
   expect(
     (send.getAttribute("aria-describedby") ?? "")
       .split(" ")
       .map((each) => document.getElementById(each)?.textContent),
-  ).toContain("A message needs text.");
+  ).toContain("This site needs text with files.");
   client.dispose();
 });
-it("says a message needs text even when the composer is full", async () => {
+it("says the site needs text with files even when the composer is full", async () => {
   const client = createWaypointClient({
     ...config(),
     attachments: port(),
@@ -1078,13 +1081,13 @@ it("says a message needs text even when the composer is full", async () => {
   // pick: both reasons hold and both are said, one after the other.
   await waitFor(() =>
     expect(describedBy(send)).toBe(
-      "A message can carry at most 20 files. A message needs text.",
+      "A message can carry at most 20 files. This site needs text with files.",
     ),
   );
   client.dispose();
 });
 
-it("says a message needs text, and only that, when the pick is not stopped", async () => {
+it("says the site needs text with files, and only that, when the pick is not stopped", async () => {
   const client = createWaypointClient({
     ...config(),
     attachments: port(),
@@ -1103,7 +1106,9 @@ it("says a message needs text, and only that, when the pick is not stopped", asy
   expect((send as HTMLButtonElement).disabled).toBe(true);
   // One reason holds, so it is said alone: no room is left before the
   // words and none after them.
-  await waitFor(() => expect(describedBy(send)).toBe("A message needs text."));
+  await waitFor(() =>
+    expect(describedBy(send)).toBe("This site needs text with files."),
+  );
   client.dispose();
 });
 it("clears the composer once the row is queued, while the upload waits", async () => {
@@ -1898,3 +1903,465 @@ for (const recovery of ["discard", "reselect"] as const)
       client.dispose();
     }
   });
+
+const ALLOWED = ["plans", "flows", "widgets", "attachment-only-messages"];
+
+/** A client whose host takes messages of files alone, with what it got. */
+function allowedHost(extra: Partial<ClientConfig> = {}) {
+  const base = config();
+  const sent: Reply[] = [];
+  const uploads: string[] = [];
+  const client = createWaypointClient({
+    ...base,
+    attachments: {
+      upload: async (_data, context) => {
+        uploads.push(context.fileName);
+        return { id: `file-${context.fileName}` };
+      },
+    },
+    ...extra,
+    transport: {
+      ...base.transport,
+      negotiate: async () => ({ protocol: "1.0", capabilities: ALLOWED }),
+      send: async (reply) => {
+        sent.push(reply as Reply);
+        return { id: "stored" };
+      },
+      ...extra.transport,
+    },
+  });
+  return { client, sent, uploads };
+}
+
+const sendButton = () =>
+  screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
+const messageField = () =>
+  screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+const listedFiles = () =>
+  [...document.querySelectorAll(".wp-composer-files > li")].map(
+    (li) => li.textContent ?? "",
+  );
+
+async function pick(input: HTMLInputElement, name = "report.txt") {
+  fireEvent.change(input, { target: { files: [file(name, "hello")] } });
+  await waitFor(() => expect(screen.getByText(name)).toBeTruthy());
+}
+
+it("sends picked files without text when the host takes them", async () => {
+  const { client, sent, uploads } = allowedHost();
+  await client.ready;
+  const { input } = await chatWith(client);
+  await pick(input);
+  await waitFor(() => expect(sendButton().disabled).toBe(false));
+  await act(async () => {
+    fireEvent.click(sendButton());
+  });
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect((sent[0] as { content: string }).content).toBe("");
+  expect((sent[0] as { attachments?: unknown }).attachments).toEqual([
+    {
+      id: "file-report.txt",
+      name: "report.txt",
+      mediaType: "text/plain",
+      size: 5,
+    },
+  ]);
+  expect(uploads).toEqual(["report.txt"]);
+  await waitFor(() => expect(listedFiles()).toEqual([]));
+  client.dispose();
+});
+
+it("sends picked files without text on Enter", async () => {
+  const { client, sent } = allowedHost();
+  await client.ready;
+  const { input } = await chatWith(client);
+  await pick(input);
+  await act(async () => {
+    fireEvent.keyDown(messageField(), { key: "Enter", code: "Enter" });
+  });
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect((sent[0] as { content: string }).content).toBe("");
+  client.dispose();
+});
+
+it("sends a whitespace-only draft with files as typed", async () => {
+  const { client, sent } = allowedHost();
+  await client.ready;
+  const { input } = await chatWith(client);
+  await pick(input);
+  fireEvent.change(messageField(), { target: { value: "  " } });
+  await waitFor(() => expect(sendButton().disabled).toBe(false));
+  await act(async () => {
+    fireEvent.click(sendButton());
+  });
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect((sent[0] as { content: string }).content).toBe("  ");
+  expect((sent[0] as { attachments?: unknown[] }).attachments).toHaveLength(1);
+  client.dispose();
+});
+
+it("keeps Send off with neither text nor files where files alone may be sent", async () => {
+  const { client, sent } = allowedHost();
+  await client.ready;
+  await chatWith(client);
+  expect(sendButton().disabled).toBe(true);
+  await act(async () => {
+    fireEvent.keyDown(messageField(), { key: "Enter", code: "Enter" });
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(sent).toHaveLength(0);
+  client.dispose();
+});
+
+it("waits for a file still being read, then sends it alone", async () => {
+  const { client, sent } = allowedHost();
+  await client.ready;
+  const { input } = await chatWith(client);
+  const end = holdReads();
+  fireEvent.change(input, {
+    target: { files: [file("report.txt", "hello")] },
+  });
+  await waitFor(() => expect(describedBy(sendButton())).toContain("Reading"));
+  expect(sendButton().disabled).toBe(true);
+  await act(async () => {
+    fireEvent.keyDown(messageField(), { key: "Enter", code: "Enter" });
+  });
+  expect(sent).toHaveLength(0);
+  end();
+  await waitFor(() => expect(sendButton().disabled).toBe(false));
+  client.dispose();
+});
+
+it("keeps the files and draft when a contribution holds a send of files alone", async () => {
+  const { client, sent } = allowedHost({
+    contributions: [{ id: "hold", evaluate: async () => ({ hold: "hold" }) }],
+  });
+  await client.ready;
+  const { input } = await chatWith(client);
+  await pick(input);
+  await waitFor(() => expect(sendButton().disabled).toBe(false));
+  await act(async () => {
+    fireEvent.click(sendButton());
+  });
+  await waitFor(() => expect(client.getSnapshot().sending).toBe(false));
+  expect(sent).toHaveLength(0);
+  expect(listedFiles()).toHaveLength(1);
+  expect(messageField().value).toBe("");
+  await waitFor(() => expect(sendButton().disabled).toBe(false));
+  client.dispose();
+});
+
+it("names no text requirement where files alone may be sent", async () => {
+  const { client } = allowedHost();
+  await client.ready;
+  const { input } = await chatWith(client);
+  await pick(input);
+  await waitFor(() => expect(sendButton().disabled).toBe(false));
+  expect(describedBy(sendButton())).not.toMatch(/text/);
+  expect(document.body.textContent).not.toMatch(/needs text/);
+  client.dispose();
+});
+
+it("says in Simplified Chinese that the site needs text with files", async () => {
+  const client = createWaypointClient({ ...config(), attachments: port() });
+  await client.ready;
+  render(<WaypointChat client={client} locale="zh-CN" />);
+  await screen.findByRole("button", { name: "添加文件" });
+  fireEvent.change(
+    document.querySelector<HTMLInputElement>('input[type="file"]')!,
+    { target: { files: [file("report.txt", "hello")] } },
+  );
+  await waitFor(() => expect(screen.getByText("report.txt")).toBeTruthy());
+  const send = screen.getByRole("button", { name: "发送" });
+  await waitFor(() =>
+    expect(describedBy(send)).toBe("本站要求附件消息带有文字。"),
+  );
+  client.dispose();
+});
+
+it("turns Send off again when the host stops taking files alone", async () => {
+  let calls = 0;
+  let expire = false;
+  const base = config();
+  const client = createWaypointClient({
+    ...base,
+    attachments: port(),
+    transport: {
+      ...base.transport,
+      negotiate: async () => {
+        calls++;
+        return {
+          protocol: "1.0",
+          capabilities: calls === 1 ? ALLOWED : ["plans", "flows", "widgets"],
+          agreementId: `agreement-${calls}`,
+        };
+      },
+      send: async (reply) => {
+        if (expire) {
+          expire = false;
+          throw { code: "agreement-expired", id: "binding" };
+        }
+        return { id: reply.clientReplyId };
+      },
+    },
+  });
+  await client.ready;
+  const { input } = await chatWith(client);
+  await pick(input);
+  await waitFor(() => expect(sendButton().disabled).toBe(false));
+  expire = true;
+  await act(async () => {
+    await client.reply({
+      kind: "message",
+      clientReplyId: "earlier",
+      clientMessageId: "earlier",
+      content: "Earlier",
+    });
+  });
+  await waitFor(() =>
+    expect(client.getSnapshot().capabilities).not.toContain(
+      "attachment-only-messages",
+    ),
+  );
+  await waitFor(() => expect(sendButton().disabled).toBe(true));
+  await waitFor(() =>
+    expect(describedBy(sendButton())).toBe("This site needs text with files."),
+  );
+  client.dispose();
+});
+
+it("keeps the draft and files when the client refuses a file of a message without text", async () => {
+  const { client, sent, uploads } = allowedHost();
+  await client.ready;
+  const { input } = await chatWith(client);
+  // One character over the longest name the client sends.
+  const name = `${"n".repeat(MAX_NAME_LENGTH - 3)}.txt`;
+  await pick(input, name);
+  await waitFor(() => expect(sendButton().disabled).toBe(false));
+  await act(async () => {
+    fireEvent.click(sendButton());
+  });
+  await screen.findByText("The site refused this request.");
+  expect(client.getSnapshot().problem).toEqual({
+    code: "refused",
+    id: "attachments",
+  });
+  expect(sent).toHaveLength(0);
+  expect(uploads).toHaveLength(0);
+  expect(listedFiles()).toHaveLength(1);
+  expect(messageField().value).toBe("");
+  client.dispose();
+});
+
+it("says nothing about text before the site has answered", async () => {
+  let answer!: () => void;
+  const base = config();
+  const sent: Reply[] = [];
+  const client = createWaypointClient({
+    ...base,
+    attachments: port(),
+    transport: {
+      ...base.transport,
+      negotiate: () =>
+        new Promise((resolve) => {
+          answer = () => resolve({ protocol: "1.0", capabilities: ALLOWED });
+        }),
+      send: async (reply) => {
+        sent.push(reply as Reply);
+        return { id: "stored" };
+      },
+    },
+  });
+  // Not awaiting client.ready: it waits for the negotiation held here.
+  const { input } = await chatWith(client);
+  await pick(input);
+  expect(sendButton().disabled).toBe(true);
+  await act(async () => {
+    fireEvent.keyDown(messageField(), { key: "Enter", code: "Enter" });
+  });
+  expect(sent).toHaveLength(0);
+  expect(document.body.textContent).not.toMatch(/needs text/);
+  await act(async () => {
+    answer();
+    await client.ready;
+  });
+  await waitFor(() => expect(sendButton().disabled).toBe(false));
+  client.dispose();
+});
+
+/** What every commit of the chat showed, read before its effects ran. */
+function commits(client: WaypointClient) {
+  const seen: {
+    conversationId: string;
+    mode: string | undefined;
+    sendDisabled: boolean | undefined;
+    restoredBlock: boolean;
+    restoredDraft: boolean;
+    listed: string[];
+  }[] = [];
+  const onRender = () => {
+    const snapshot = client.getSnapshot();
+    seen.push({
+      conversationId: snapshot.conversationId,
+      mode: snapshot.conversation?.mode,
+      sendDisabled: screen.queryByRole<HTMLButtonElement>("button", {
+        name: "Send",
+      })?.disabled,
+      restoredBlock: !!screen.queryByText(/Pick the files again/),
+      restoredDraft: !!snapshot.draftAttachmentsUnavailable,
+      listed: listedFiles(),
+    });
+  };
+  return { seen, onRender };
+}
+
+it("never offers a send of files alone in a conversation that turned to form-fill", async () => {
+  let formFill = false;
+  const { client, sent } = allowedHost({
+    formSession: {
+      begin: () => ({ requestId: "form-1", fields: [] }),
+      getSnapshot: () => ({ fields: [] }),
+      cancel: () => {},
+      dispose: () => {},
+    } as never,
+    transport: {
+      read: async () => ({
+        protocol: "1.0",
+        id: "conversation-a",
+        title: "Chat",
+        ...(formFill ? { mode: "form-fill" as const } : {}),
+        messages: [],
+      }),
+    } as never,
+  });
+  await client.ready;
+  const record = commits(client);
+  render(
+    <Profiler id="chat" onRender={record.onRender}>
+      <WaypointChat client={client} />
+    </Profiler>,
+  );
+  await screen.findByRole("button", { name: "Attach files" });
+  await pick(document.querySelector<HTMLInputElement>('input[type="file"]')!);
+  await waitFor(() => expect(sendButton().disabled).toBe(false));
+  formFill = true;
+  await act(async () => {
+    await client.refresh();
+  });
+  await waitFor(() => expect(screen.getByText(/takes a form/)).toBeTruthy());
+  const from = record.seen.findIndex((each) => each.mode === "form-fill");
+  expect(from).toBeGreaterThan(-1);
+  for (const each of record.seen.slice(from)) {
+    expect(each.sendDisabled).toBe(true);
+    expect(each.listed).toEqual([]);
+  }
+  expect(sent).toHaveLength(0);
+  client.dispose();
+});
+
+it("never carries a send of files alone into another conversation", async () => {
+  const { client, sent } = allowedHost();
+  await client.ready;
+  const record = commits(client);
+  render(
+    <Profiler id="chat" onRender={record.onRender}>
+      <WaypointChat client={client} />
+    </Profiler>,
+  );
+  await screen.findByRole("button", { name: "Attach files" });
+  await pick(document.querySelector<HTMLInputElement>('input[type="file"]')!);
+  await waitFor(() => expect(sendButton().disabled).toBe(false));
+  await act(async () => {
+    await client.switchConversation("conversation-b");
+  });
+  const from = record.seen.findIndex(
+    (each) => each.conversationId === "conversation-b",
+  );
+  expect(from).toBeGreaterThan(-1);
+  for (const each of record.seen.slice(from)) {
+    expect(each.sendDisabled).toBe(true);
+    expect(each.listed).toEqual([]);
+  }
+  expect(sent).toHaveLength(0);
+  client.dispose();
+});
+
+it("shows the restored-files block at once in the conversation switched to", async () => {
+  const values = new Map<string, string>([
+    [
+      JSON.stringify(["waypoint", "account-a", "conversation-b"]),
+      JSON.stringify({
+        revision: 1,
+        draft: "Report",
+        pending: [],
+        draftAttachmentSources: ["withdrawn"],
+        restored: [
+          { id: "withdrawn", content: "Report", files: ["report.txt"] },
+        ],
+      }),
+    ],
+  ]);
+  const client = createWaypointClient({
+    ...config(),
+    attachments: port(),
+    storage: {
+      get: (key) => values.get(key) ?? null,
+      set: (key, value) => {
+        values.set(key, value);
+      },
+      remove: (key) => {
+        values.delete(key);
+      },
+    },
+  });
+  await client.ready;
+  const record = commits(client);
+  render(
+    <Profiler id="chat" onRender={record.onRender}>
+      <WaypointChat client={client} />
+    </Profiler>,
+  );
+  await screen.findByRole("button", { name: "Attach files" });
+  await pick(
+    document.querySelector<HTMLInputElement>('input[type="file"]')!,
+    "picked.txt",
+  );
+  await act(async () => {
+    await client.switchConversation("conversation-b");
+  });
+  await waitFor(() =>
+    expect(screen.getByText(/Pick the files again/)).toBeTruthy(),
+  );
+  const inB = record.seen.filter(
+    (each) => each.conversationId === "conversation-b",
+  );
+  for (const each of inB) expect(each.listed).toEqual([]);
+  const from = inB.findIndex((each) => each.restoredDraft);
+  expect(from).toBeGreaterThan(-1);
+  for (const each of inB.slice(from)) {
+    expect(each.restoredBlock).toBe(true);
+    expect(each.sendDisabled).toBe(true);
+  }
+  client.dispose();
+});
+
+it("keeps the files and draft when middleware vetoes a send of files alone", async () => {
+  const { client, sent } = allowedHost({
+    beforeSend: async () => false as const,
+  });
+  await client.ready;
+  const { input } = await chatWith(client);
+  await pick(input);
+  await waitFor(() => expect(sendButton().disabled).toBe(false));
+  await act(async () => {
+    fireEvent.click(sendButton());
+  });
+  await waitFor(() => expect(client.getSnapshot().sending).toBe(false));
+  expect(sent).toHaveLength(0);
+  expect(listedFiles()).toHaveLength(1);
+  expect(messageField().value).toBe("");
+  await waitFor(() => expect(sendButton().disabled).toBe(false));
+  client.dispose();
+});

@@ -1333,7 +1333,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     restored: readonly RestoredMessage[];
   }
   type Operation =
-    | { kind: "draft"; value: string; seen: string; clearAttachments?: boolean }
+    | {
+        kind: "draft";
+        value: string;
+        seen: string;
+        /** The restored messages whose files no longer bind the draft. */
+        clearSources?: readonly string[];
+      }
     | { kind: "edit-restored"; id: string; seen: string }
     | { kind: "add"; row: OutboxRow }
     | { kind: "claim"; id: string; attempt: string }
@@ -1386,7 +1392,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         ? draftWith(
             record,
             operation.value,
-            operation.clearAttachments ? [] : record.draftAttachmentSources,
+            record.draftAttachmentSources.filter(
+              (id) => !operation.clearSources?.includes(id),
+            ),
           )
         : record;
     if (operation.kind === "edit-restored") {
@@ -2713,7 +2721,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               heldFrames.push({ frame, origin: connection.signal });
               if (heldFrames.length >= MAX_HELD_FRAMES) {
                 streamStopped = true;
-                update({ conversationUnavailable: true });
+                // The send gate belongs to the conversation that stopped,
+                // as on a switch away from it.
+                update({ conversationUnavailable: true, sending: false });
                 releaseStartup();
                 navigate();
                 close();
@@ -3442,33 +3452,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         state.conversationUnavailable ||
         gateBusy();
       if (refused()) return false;
+      // The message is the draft when Send was pressed, with the restored
+      // messages whose files it carries; text typed while it is checked
+      // stays in the draft.
+      const draft = state.draft;
+      const sources = view.draftAttachmentSources;
       // The message belongs to the conversation it was sent from, even when
       // a check below waits.
       const scope = conversationScope.signal;
-      if (!state.draft.trim()) {
-        if (formMode() || !attachments?.length) return false;
-        // Every file of a message without text is checked before anything
-        // runs: such a message is never queued to fail later.
-        let sendable: boolean | undefined;
-        try {
-          sendable = await textlessSendable(attachments);
-        } catch {
-          // A chunk that cannot load leaves the message unsent.
-        }
-        // A read meanwhile may have turned the conversation to form-fill,
-        // which takes no files and no message: the draft, with or without
-        // text added meanwhile, stays unsent. A new agreement meanwhile may
-        // have dropped messages without text.
-        if (scope.aborted || refused() || formMode()) return false;
-        if (sendable === undefined) {
-          report({ code: "refused", id: "before-send" });
-          return false;
-        }
-        if (!sendable || !attachmentOnly()) {
-          report({ code: "refused", id: "attachments" });
-          return false;
-        }
-      }
       const missingFiles = () =>
         view.draftAttachmentSources.length > 0 &&
         (!attachments?.length || formMode());
@@ -3477,49 +3468,97 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           code: "attachments-lost",
           id: view.draftAttachmentSources[0]!,
         });
-      if (missingFiles()) {
-        refuseFiles();
-        return false;
-      }
-      const draft = state.draft;
-      if (formMode()) {
-        if (!config.formSession) {
-          report({ code: "refused", id: "form-session" });
+      // The send gate a message without text holds while its files are
+      // checked, and whether this send went on to hold it as its own.
+      let marked = false;
+      let owned = false;
+      try {
+        if (!draft.trim()) {
+          if (formMode() || !attachments?.length) return false;
+          // A second send waits for this one, as during any send in flight.
+          update({ sending: true });
+          marked = true;
+          // Every file of a message without text is checked before anything
+          // runs: such a message is never queued to fail later.
+          let sendable: boolean | undefined;
+          try {
+            sendable = await textlessSendable(attachments);
+          } catch {
+            // A chunk that cannot load leaves the message unsent.
+          }
+          // A read meanwhile may have turned the conversation to form-fill,
+          // which takes no files and no message: the draft, with or without
+          // text added meanwhile, stays unsent. A new agreement meanwhile
+          // may have dropped messages without text. The gate this send
+          // holds is not a reason to refuse it.
+          if (
+            scope.aborted ||
+            !negotiated ||
+            isDisposed() ||
+            state.conversationUnavailable ||
+            (echoes() && gateHeld > 0) ||
+            formMode()
+          )
+            return false;
+          if (sendable === undefined) {
+            report({ code: "refused", id: "before-send" });
+            return false;
+          }
+          if (!sendable || !attachmentOnly()) {
+            report({ code: "refused", id: "attachments" });
+            return false;
+          }
+        }
+        if (missingFiles()) {
+          refuseFiles();
           return false;
         }
-        update({ sending: true });
-        try {
-          const material = { text: draft, field: state.conversation?.field };
-          const key = JSON.stringify([
-            state.conversationId,
-            material,
-            config.formSession.getSnapshot().fields,
-          ]);
-          if (formRetry?.key !== key)
-            formRetry = { key, request: config.formSession.begin(material) };
-          const request = formRetry.request;
-          if (
-            await client.reply({
-              kind: "form-fill",
-              clientReplyId: request.requestId,
-              request,
-            })
-          ) {
-            if (!scope.aborted) {
-              formRetry = undefined;
-              if (state.draft === draft) update({ draft: "" });
-            }
+        if (formMode()) {
+          if (!config.formSession) {
+            report({ code: "refused", id: "form-session" });
+            return false;
           }
-        } finally {
-          if (!scope.aborted) update({ sending: false });
+          owned = true;
+          update({ sending: true });
+          try {
+            const material = { text: draft, field: state.conversation?.field };
+            const key = JSON.stringify([
+              state.conversationId,
+              material,
+              config.formSession.getSnapshot().fields,
+            ]);
+            if (formRetry?.key !== key)
+              formRetry = { key, request: config.formSession.begin(material) };
+            const request = formRetry.request;
+            if (
+              await client.reply({
+                kind: "form-fill",
+                clientReplyId: request.requestId,
+                request,
+              })
+            ) {
+              if (!scope.aborted) {
+                formRetry = undefined;
+                if (state.draft === draft) update({ draft: "" });
+              }
+            }
+          } finally {
+            if (!scope.aborted) update({ sending: false });
+          }
+          return true;
         }
-        return true;
+        replySteps.begin(
+          state.conversation?.messages ?? [],
+          state.history?.outline,
+        );
+        owned = true;
+        update({ sending: true });
+      } finally {
+        // Every early return above, and a throw, leave the gate this send
+        // marked; a send that went on holds it as its own.
+        if (marked && !owned && !scope.aborted && !isDisposed())
+          update({ sending: false });
       }
-      replySteps.begin(
-        state.conversation?.messages ?? [],
-        state.history?.outline,
-      );
-      update({ sending: true });
       let handed = false;
       try {
         const extensions: Record<string, unknown> = {};
@@ -3624,7 +3663,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         record({
           kind: "draft",
           value: state.draft === draft ? "" : state.draft,
-          clearAttachments: state.draft === draft,
+          // The restored messages captured with the draft went out with
+          // this one when the draft is unchanged, or had no text of their
+          // own to keep; any edited in meanwhile keep their files.
+          clearSources: state.draft === draft || !draft.trim() ? sources : [],
           ...editTime(),
         });
         emit({

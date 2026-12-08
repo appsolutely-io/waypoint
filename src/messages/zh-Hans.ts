@@ -401,7 +401,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "composer.refusedType": "本站不接受 {name}；本站接受 {types}。",
   "composer.refusedSize": "本站接受不超过 {max} 的文件，不接受 {name}。",
   "composer.tooMany": "一条消息最多携带 {max} 个文件。",
-  "composer.needsText": "消息需要文字。",
+  "composer.needsText": "本站要求附件消息带有文字。",
   "composer.notAdded": "未添加：{name}。",
 });
 export default messages;

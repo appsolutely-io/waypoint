@@ -5,15 +5,16 @@
 import { IntlMessageFormat } from "intl-messageformat";
 import type { FormatMessage, MessageKey } from "../react/i18n";
 import { intlLocale } from "../react/intl-locale";
-import { production } from "../react/production";
+import { missingMessage } from "../react/missing-message";
 
 /** A language's text, by message key, as a locale entry exports it. */
 export type Catalogue = Readonly<Partial<Record<MessageKey, string>>>;
 
 /**
  * A formatter for one language: ICU messages from `catalogue`, with that
- * locale's plural rules. A key the catalogue lacks throws in development,
- * so a host finds the gap; in production it shows the key itself.
+ * locale's plural rules. A key the catalogue lacks shows as the key itself;
+ * in development it is also reported once as a console warning, so a host
+ * finds the gap. The web chat's formatter does the same.
  */
 export function createFormatter(
   locale: string,
@@ -23,10 +24,7 @@ export function createFormatter(
   const cache = new Map<MessageKey, IntlMessageFormat>();
   return (key, values) => {
     const text = catalogue[key];
-    if (text === undefined) {
-      if (production()) return key;
-      throw new Error(`waypoint: the ${locale} catalogue has no "${key}"`);
-    }
+    if (text === undefined) return missingMessage(locale, key);
     let format = cache.get(key);
     if (!format) cache.set(key, (format = new IntlMessageFormat(text, intl)));
     return String(format.format(values));

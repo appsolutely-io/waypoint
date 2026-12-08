@@ -1,0 +1,741 @@
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  ConversationReadError,
+  createMemoryStorage,
+  createWaypointClient,
+  type WaypointClient,
+} from "../../src/core/client";
+import type { ReplyDelivery } from "../../src/core/client";
+import { MAX_ATTACHMENTS } from "../../src/core/attachment-shape";
+import { webLocks } from "../support/web-locks";
+import { config, createManualClock, flush } from "../support/client";
+
+const clients: WaypointClient[] = [];
+afterEach(() => {
+  clients.splice(0).forEach((client) => client.dispose());
+  vi.unstubAllGlobals();
+});
+const track = (client: WaypointClient) => {
+  clients.push(client);
+  return client;
+};
+const message = {
+  kind: "message",
+  clientReplyId: "direct",
+  clientMessageId: "direct",
+  content: "A direct message",
+} as const;
+
+for (const ending of ["switch", "revisit", "dispose"] as const)
+  it(`settles a never-ending direct send when its visit ends by ${ending}`, async () => {
+    const base = config();
+    const send = vi.fn(() => new Promise<ReplyDelivery>(() => {}));
+    const client = track(
+      createWaypointClient({
+        ...base,
+        transport: {
+          ...base.transport,
+          negotiate: async () => ({
+            protocol: "1.0",
+            capabilities: ["client-message-ids"],
+          }),
+          send,
+        },
+      }),
+    );
+    await client.ready;
+    let result: boolean | undefined;
+    void client.reply(message).then((value) => {
+      result = value;
+    });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    if (ending === "dispose") client.dispose();
+    else
+      await client.switchConversation(
+        ending === "switch" ? "conversation-b" : "conversation-a",
+      );
+    await vi.waitFor(() => expect(result).toBe(false));
+  });
+
+for (const outcome of ["success", "failure"] as const)
+  it(`ignores a late direct ${outcome} after returning false locally`, async () => {
+    const base = config();
+    let accept!: (value: ReplyDelivery) => void;
+    let reject!: (error: unknown) => void;
+    const send = vi.fn(
+      () =>
+        new Promise<ReplyDelivery>((resolve, fail) => {
+          accept = resolve;
+          reject = fail;
+        }),
+    );
+    const client = track(
+      createWaypointClient({ ...base, transport: { ...base.transport, send } }),
+    );
+    await client.ready;
+    let result: boolean | undefined;
+    void client.reply(message).then((value) => {
+      result = value;
+    });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    await client.switchConversation("conversation-b");
+    await vi.waitFor(() => expect(result).toBe(false));
+    const before = client.getSnapshot();
+    const changed = vi.fn();
+    const unsubscribe = client.subscribe(changed);
+    if (outcome === "success") accept({ id: "late" });
+    else reject({ code: "refused", id: "late" });
+    await flush();
+    expect(client.getSnapshot()).toBe(before);
+    expect(changed).not.toHaveBeenCalled();
+    unsubscribe();
+  });
+
+it("ends the post-send read with the visit without reporting its timeout on the next conversation", async () => {
+  const base = config();
+  const manual = createManualClock();
+  let blockRead = false;
+  const read = vi.fn((id: string) =>
+    blockRead && id === "conversation-a"
+      ? new Promise<Awaited<ReturnType<typeof base.transport.read>>>(() => {})
+      : base.transport.read(id),
+  );
+  const client = track(
+    createWaypointClient({
+      ...base,
+      platform: { ...base.platform, clock: manual.clock },
+      transport: { ...base.transport, read },
+    }),
+  );
+  await client.ready;
+  blockRead = true;
+  let result: boolean | undefined;
+  void client.reply(message).then((value) => {
+    result = value;
+  });
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  await client.switchConversation("conversation-b");
+  await vi.waitFor(() => expect(result).toBe(false));
+  await manual.advance(30000);
+  expect(client.getSnapshot().problem).toBeNull();
+});
+
+it("settles a direct card answer locally even when it never settles at the transport", async () => {
+  const base = config();
+  const send = vi.fn(() => new Promise<ReplyDelivery>(() => {}));
+  const client = track(
+    createWaypointClient({ ...base, transport: { ...base.transport, send } }),
+  );
+  await client.ready;
+  let accepted: boolean | undefined;
+  void client
+    .replyOutcome({
+      kind: "action",
+      clientReplyId: "card",
+      blockId: "choice",
+      actionId: "yes",
+    })
+    .then((outcome) => {
+      accepted = outcome.accepted;
+    });
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  await client.switchConversation("conversation-b");
+  await vi.waitFor(() => expect(accepted).toBe(false));
+});
+
+const reference = {
+  id: "file-1",
+  name: "report.txt",
+  mediaType: "text/plain",
+  size: 5,
+};
+const damaged = [
+  ["invalid entry", [reference, { name: "broken.txt", size: -1 }]],
+  ["invalid list", { name: "broken.txt" }],
+  ["null list", null],
+  [
+    "over-limit list",
+    Array.from({ length: MAX_ATTACHMENTS + 1 }, () => reference),
+  ],
+] as const;
+async function restored(
+  attachments: unknown,
+  open: string[] = [],
+  failure: "retryable" | "in-doubt" | null = "retryable",
+) {
+  const storage = createMemoryStorage();
+  await storage.set(
+    JSON.stringify(["waypoint", "account-a", "conversation-a"]),
+    JSON.stringify({
+      revision: 1,
+      draft: "",
+      pending: [
+        {
+          id: "restored",
+          content: "Here is the report",
+          failure: failure === null ? null : { code: failure, id: "restored" },
+          open,
+          attachments,
+        },
+      ],
+    }),
+  );
+  const base = config();
+  const send = vi.fn(base.transport.send);
+  const settings = {
+    ...base,
+    storage,
+    attachments: { upload: async () => ({ id: "new-file" }) },
+    transport: { ...base.transport, send },
+  };
+  const client = track(createWaypointClient(settings));
+  await client.ready;
+  return { client, settings, send };
+}
+
+for (const [name, attachments] of damaged)
+  it(`blocks a restored message with ${name}, including after another save`, async () => {
+    const { client, settings, send } = await restored(attachments);
+    expect(client.getSnapshot().pending[0]?.failure?.code).toBe(
+      "attachments-lost",
+    );
+    expect(client.getSnapshot().pending[0]).toMatchObject({
+      attachmentsUnavailable: true,
+    });
+    await client.retry("restored");
+    await flush();
+    expect(send).not.toHaveBeenCalled();
+    await client.setDraft("Another draft");
+    client.dispose();
+    const reload = track(createWaypointClient(settings));
+    await reload.ready;
+    await reload.retry("restored");
+    await flush();
+    expect(send).not.toHaveBeenCalled();
+    expect(reload.getSnapshot().pending[0]?.failure?.code).toBe(
+      "attachments-lost",
+    );
+  });
+
+for (const recovery of ["discard", "reselect"] as const)
+  it(`keeps unavailable files blocking the edited draft across reload until ${recovery}`, async () => {
+    const { client, settings, send } = await restored(null);
+    await client.withdraw("restored");
+    const item = client.getSnapshot().restored[0]!;
+    expect(item).toBeDefined();
+    await client.editRestored(item.id);
+    expect(await client.send()).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    await client.setDraft("Edited report");
+    client.dispose();
+    const reload = track(createWaypointClient(settings));
+    await reload.ready;
+    expect(await reload.send()).toBe(false);
+    await reload.discardRestored("unrelated");
+    expect(await reload.send()).toBe(false);
+    if (recovery === "discard") {
+      await reload.discardRestored(item.id);
+      expect(reload.getSnapshot().draft).toBe("Edited report");
+      expect(await reload.send()).toBe(true);
+    } else {
+      expect(
+        await reload.send([
+          {
+            name: "replacement.txt",
+            mediaType: "text/plain",
+            data: new Uint8Array([1]),
+          },
+        ]),
+      ).toBe(true);
+    }
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send.mock.calls[0]![0]).toMatchObject({ content: "Edited report" });
+    expect(send.mock.calls[0]![0]).toMatchObject(
+      recovery === "reselect"
+        ? { attachments: [{ id: "new-file" }] }
+        : { kind: "message" },
+    );
+  });
+
+it("never retries or withdraws a damaged message with an unsettled delivery", async () => {
+  const { client, send } = await restored(null, ["old-attempt"]);
+  await client.retry("restored");
+  await client.withdraw("restored");
+  await flush();
+  expect(send).not.toHaveBeenCalled();
+  expect(client.getSnapshot().pending).toHaveLength(1);
+  expect(client.getSnapshot().pending[0]).toMatchObject({
+    attachmentsUnavailable: true,
+    failure: { code: "in-doubt" },
+  });
+  expect(client.getSnapshot().restored).toEqual([]);
+});
+
+for (const failure of [null, "in-doubt"] as const)
+  it(`preserves the unknown stored outcome ${failure} even when its open-attempt list is empty`, async () => {
+    const { client, settings, send } = await restored(null, [], failure);
+    expect(client.getSnapshot().pending[0]?.failure?.code).toBe("in-doubt");
+    await client.setDraft("An unrelated draft");
+    client.dispose();
+    const reload = track(createWaypointClient(settings));
+    await reload.ready;
+    await reload.retry("restored");
+    await reload.withdraw("restored");
+    await flush();
+    expect(send).not.toHaveBeenCalled();
+    expect(reload.getSnapshot().pending).toHaveLength(1);
+    expect(reload.getSnapshot().pending[0]?.failure?.code).toBe("in-doubt");
+    expect(reload.getSnapshot().restored).toEqual([]);
+  });
+
+for (const attachments of [undefined, [], [reference]])
+  it("keeps undamaged restored attachments sendable", async () => {
+    const { client, send } = await restored(attachments);
+    await client.retry("restored");
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send.mock.calls[0]![0]).toMatchObject({
+      content: "Here is the report",
+    });
+    if (attachments?.length)
+      expect(send.mock.calls[0]![0]).toMatchObject({ attachments });
+  });
+
+for (const files of [
+  null,
+  ["report.txt", 7],
+  Array.from({ length: MAX_ATTACHMENTS + 1 }, () => "report.txt"),
+])
+  it("retains damaged withdrawn-file requirements when editing a stored restored item", async () => {
+    const storage = createMemoryStorage();
+    await storage.set(
+      JSON.stringify(["waypoint", "account-a", "conversation-a"]),
+      JSON.stringify({
+        revision: 1,
+        draft: "",
+        pending: [],
+        restored: [{ id: "withdrawn", content: "A restored draft", files }],
+      }),
+    );
+    const base = config();
+    const send = vi.fn(base.transport.send);
+    const client = track(
+      createWaypointClient({
+        ...base,
+        storage,
+        transport: { ...base.transport, send },
+      }),
+    );
+    await client.ready;
+    await client.editRestored("withdrawn");
+    expect(await client.send()).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    await client.discardRestored("withdrawn");
+    expect(await client.send()).toBe(true);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  });
+
+for (const atomic of ["none", "compare-and-set", "web-locks"] as const)
+  it(`reports concurrent storage as unsupported only with atomic capability ${atomic}`, async () => {
+    vi.stubGlobal("navigator", {
+      locks: atomic === "web-locks" ? webLocks() : undefined,
+    });
+    const memory = createMemoryStorage();
+    const storage =
+      atomic === "compare-and-set"
+        ? memory
+        : { get: memory.get, set: memory.set, remove: memory.remove };
+    const client = track(createWaypointClient(config({ storage })));
+    await client.ready;
+    await client.setDraft("Kept with the available storage guarantees");
+    expect(client.getSnapshot()).toMatchObject({
+      storageConcurrencyUnsupported: atomic === "none",
+      problem: null,
+      draft: "Kept with the available storage guarantees",
+    });
+  });
+
+it("keeps unsupported storage visible across successful sends and conversation switches", async () => {
+  vi.stubGlobal("navigator", { locks: undefined });
+  const memory = createMemoryStorage();
+  const storage = { get: memory.get, set: memory.set, remove: memory.remove };
+  const client = track(createWaypointClient(config({ storage })));
+  await client.ready;
+  await client.setDraft("A saved message");
+  expect(await client.send()).toBe(true);
+  await vi.waitFor(() => expect(client.getSnapshot().sending).toBe(false));
+  expect(client.getSnapshot().storageConcurrencyUnsupported).toBe(true);
+  expect(client.getSnapshot().problem).toBeNull();
+  await client.switchConversation("conversation-b");
+  expect(client.getSnapshot().storageConcurrencyUnsupported).toBe(true);
+  expect(client.getSnapshot().problem).toBeNull();
+});
+
+it("does not replace a reply refusal with a storage capability warning", async () => {
+  vi.stubGlobal("navigator", { locks: undefined });
+  const memory = createMemoryStorage();
+  const base = config();
+  const client = track(
+    createWaypointClient({
+      ...base,
+      storage: { get: memory.get, set: memory.set, remove: memory.remove },
+      transport: {
+        ...base.transport,
+        send: async () => {
+          throw { code: "refused" };
+        },
+      },
+    }),
+  );
+  await client.ready;
+  expect(await client.reply(message)).toBe(false);
+  const refusal = client.getSnapshot().problem;
+  expect(refusal?.code).toBe("refused");
+  await client.setDraft("Keep the refusal visible");
+  expect(client.getSnapshot().problem).toBe(refusal);
+  expect(client.getSnapshot().storageConcurrencyUnsupported).toBe(true);
+});
+
+it("needs no storage coordination when no storage port is configured", async () => {
+  const client = track(
+    createWaypointClient({ ...config(), storage: undefined }),
+  );
+  await client.ready;
+  expect(client.getSnapshot().storageConcurrencyUnsupported).toBe(false);
+});
+
+it("drops corrupt text-only restored items that no draft source references", async () => {
+  const memory = createMemoryStorage();
+  await memory.set(
+    JSON.stringify(["waypoint", "account-a", "conversation-a"]),
+    JSON.stringify({
+      revision: 1,
+      draft: "Keep this draft",
+      pending: [],
+      restored: [{ id: "r2", content: null }],
+    }),
+  );
+  const client = track(createWaypointClient({ ...config(), storage: memory }));
+  await client.ready;
+  expect(client.getSnapshot().restored).toEqual([]);
+  await client.editRestored("r2");
+  expect(client.getSnapshot().draft).toBe("Keep this draft");
+  expect(client.getSnapshot().draftAttachmentsUnavailable).toBe(false);
+  expect(await client.send()).toBe(true);
+});
+
+for (const files of [["report.txt"], null])
+  it("keeps corrupt restored text with file metadata discardable without a draft source", async () => {
+    const memory = createMemoryStorage();
+    await memory.set(
+      JSON.stringify(["waypoint", "account-a", "conversation-a"]),
+      JSON.stringify({
+        revision: 1,
+        draft: "Keep this draft",
+        pending: [],
+        restored: [{ id: "r2", content: null, files }],
+      }),
+    );
+    const client = track(
+      createWaypointClient({ ...config(), storage: memory }),
+    );
+    await client.ready;
+    expect(client.getSnapshot().restored).toEqual([
+      {
+        id: "r2",
+        content: "",
+        files: Array.isArray(files) ? files : undefined,
+        attachmentsUnavailable: true,
+      },
+    ]);
+    await client.editRestored("r2");
+    expect(await client.send()).toBe(false);
+    await client.discardRestored("r2");
+    expect(client.getSnapshot().draft).toBe("Keep this draft");
+    expect(await client.send()).toBe(true);
+  });
+
+for (const restoredItems of [[{ id: "r1", content: 5 }], []])
+  it("makes a damaged or missing restored source discardable without releasing its file requirement", async () => {
+    const memory = createMemoryStorage();
+    await memory.set(
+      JSON.stringify(["waypoint", "account-a", "conversation-a"]),
+      JSON.stringify({
+        revision: 1,
+        draft: "Keep this draft",
+        pending: [],
+        draftAttachmentSources: ["r1"],
+        restored: restoredItems,
+      }),
+    );
+    const settings = { ...config(), storage: memory };
+    const client = track(createWaypointClient(settings));
+    await client.ready;
+    expect(client.getSnapshot().restored).toEqual([
+      { id: "r1", content: "", attachmentsUnavailable: true, files: undefined },
+    ]);
+    expect(await client.send()).toBe(false);
+    client.dispose();
+    const reload = track(createWaypointClient(settings));
+    await reload.ready;
+    expect(reload.getSnapshot().draftAttachmentsUnavailable).toBe(true);
+    await reload.discardRestored("r1");
+    expect(reload.getSnapshot().draft).toBe("Keep this draft");
+    expect(reload.getSnapshot().draftAttachmentsUnavailable).toBe(false);
+    expect(await reload.send()).toBe(true);
+  });
+
+it("normalizes duplicate sources and invalid restored ids without orphaning a requirement", async () => {
+  const memory = createMemoryStorage();
+  const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+  await memory.set(
+    key,
+    JSON.stringify({
+      revision: 1,
+      draft: "Keep this draft",
+      pending: [],
+      draftAttachmentSources: ["r1", "r1", "r2", null, 7],
+      restored: [
+        { id: "r1", content: 5 },
+        { id: "r2", content: "Another message", files: ["report.txt"] },
+        { id: 7, content: "Invalid id" },
+      ],
+    }),
+  );
+  const client = track(createWaypointClient({ ...config(), storage: memory }));
+  await client.ready;
+  expect(client.getSnapshot().restored.map((item) => item.id)).toEqual([
+    "r1",
+    "r2",
+  ]);
+  await client.discardRestored("r1");
+  expect(await client.send()).toBe(false);
+  await client.discardRestored("r2");
+  expect(client.getSnapshot().draft).toBe("Keep this draft");
+  expect(await client.send()).toBe(true);
+});
+
+it("preserves the conversation read problem when unavailable files cannot be retried", async () => {
+  const { client, settings, send } = await restored(null, [], "in-doubt");
+  settings.transport.read = async (id) => {
+    throw new ConversationReadError(id, 404);
+  };
+  await client.refresh();
+  expect(client.getSnapshot().conversationUnavailable).toBe(true);
+  const problem = client.getSnapshot().problem;
+  expect(problem).toMatchObject({
+    code: "unavailable",
+    id: "conversation-read",
+  });
+  await client.retry("restored");
+  expect(client.getSnapshot().problem).toBe(problem);
+  expect(client.getSnapshot().pending[0]?.failure?.code).toBe("in-doubt");
+  expect(send).not.toHaveBeenCalled();
+});
+
+for (const failure of [null, "in-doubt"] as const)
+  it(`keeps uncertain ${failure} text after dismissing unavailable files`, async () => {
+    const { client, settings, send } = await restored(null, [], failure);
+    await client.retry("restored");
+    expect(client.getSnapshot().problem).toMatchObject({
+      code: "attachments-lost",
+      id: "restored",
+    });
+    expect(client.getSnapshot().pending[0]?.failure?.code).toBe("in-doubt");
+    expect(send).not.toHaveBeenCalled();
+    await client.dismiss("restored");
+    expect(client.getSnapshot().pending).toEqual([]);
+    const item = client.getSnapshot().restored[0]!;
+    expect(item).toMatchObject({
+      content: "Here is the report",
+      attachmentsUnavailable: true,
+    });
+    await client.editRestored(item.id);
+    expect(await client.send()).toBe(false);
+    client.dispose();
+    const reload = track(createWaypointClient(settings));
+    await reload.ready;
+    expect(reload.getSnapshot().draft).toBe("Here is the report");
+    expect(await reload.send()).toBe(false);
+    await reload.discardRestored(item.id);
+    expect(await reload.send()).toBe(true);
+  });
+
+it("recovers unavailable text even while a remote attempt remains open", async () => {
+  const { client } = await restored(null, ["remote-attempt"]);
+  await client.dismiss("restored");
+  expect(client.getSnapshot().pending).toEqual([]);
+  expect(client.getSnapshot().restored[0]).toMatchObject({
+    content: "Here is the report",
+    attachmentsUnavailable: true,
+  });
+});
+
+for (const [attachments, failure] of [
+  [null, "retryable"],
+  [[reference], "in-doubt"],
+] as const)
+  it("keeps ordinary dismissal semantics outside uncertain unavailable files", async () => {
+    const { client } = await restored(attachments, [], failure);
+    await client.dismiss("restored");
+    expect(client.getSnapshot().pending).toEqual([]);
+    expect(client.getSnapshot().restored).toEqual([]);
+  });
+
+it("does not expose dismissal recovery before commit or resurrect text acknowledged by another writer", async () => {
+  const { client, settings } = await restored(null, [], "in-doubt");
+  const memory = settings.storage;
+  const compareAndSet = memory.compareAndSet!.bind(memory);
+  let release!: () => void;
+  let blocked = false;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  memory.compareAndSet = async (...args) => {
+    blocked = true;
+    await gate;
+    return compareAndSet(...args);
+  };
+  const dismissal = client.dismiss("restored");
+  try {
+    await vi.waitFor(() => expect(blocked).toBe(true));
+    expect(client.getSnapshot().pending).toHaveLength(1);
+    expect(client.getSnapshot().restored).toEqual([]);
+    const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+    const record = JSON.parse((await memory.get(key))!);
+    await memory.set(
+      key,
+      JSON.stringify({ ...record, revision: record.revision + 1, pending: [] }),
+    );
+  } finally {
+    release();
+    await dismissal;
+  }
+  expect(client.getSnapshot().pending).toEqual([]);
+  expect(client.getSnapshot().restored).toEqual([]);
+  expect(client.getSnapshot().draft).toBe("");
+});
+
+it("keeps unavailable text pending when dismissal cannot commit and allows recovery after storage returns", async () => {
+  const { client, settings } = await restored(null, [], "in-doubt");
+  const memory = settings.storage;
+  const compareAndSet = memory.compareAndSet!;
+  memory.compareAndSet = async () => {
+    throw new Error("Storage unavailable");
+  };
+  await client.dismiss("restored");
+  expect(client.getSnapshot().problem).toMatchObject({
+    code: "unavailable",
+    id: "storage-write",
+  });
+  expect(client.getSnapshot().pending[0]?.content).toBe("Here is the report");
+  expect(client.getSnapshot().restored).toEqual([]);
+  memory.compareAndSet = compareAndSet;
+  await client.dismiss("restored");
+  expect(client.getSnapshot().pending).toEqual([]);
+  expect(client.getSnapshot().restored[0]).toMatchObject({
+    content: "Here is the report",
+    attachmentsUnavailable: true,
+  });
+});
+
+it("uses the committed delivery and attachment state when dismissing a changed row", async () => {
+  const { client, settings } = await restored([reference]);
+  const memory = settings.storage;
+  const compareAndSet = memory.compareAndSet!.bind(memory);
+  let release!: () => void;
+  let blocked = false;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  memory.compareAndSet = async (...args) => {
+    blocked = true;
+    await gate;
+    return compareAndSet(...args);
+  };
+  const dismissal = client.dismiss("restored");
+  try {
+    await vi.waitFor(() => expect(blocked).toBe(true));
+    const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+    const record = JSON.parse((await memory.get(key))!);
+    await memory.set(
+      key,
+      JSON.stringify({
+        ...record,
+        revision: record.revision + 1,
+        pending: record.pending.map((row: { id: string }) => ({
+          ...row,
+          failure: { code: "in-doubt", id: row.id },
+          attachments: null,
+        })),
+      }),
+    );
+  } finally {
+    release();
+    await dismissal;
+  }
+  expect(client.getSnapshot().pending).toEqual([]);
+  expect(client.getSnapshot().restored[0]).toMatchObject({
+    content: "Here is the report",
+    attachmentsUnavailable: true,
+  });
+});
+
+it("does not duplicate restored text when two dismissals race", async () => {
+  const { client } = await restored(null, [], "in-doubt");
+  await Promise.all([client.dismiss("restored"), client.dismiss("restored")]);
+  expect(client.getSnapshot().pending).toEqual([]);
+  expect(client.getSnapshot().restored).toHaveLength(1);
+});
+
+it("does not publish dismissal recovery after a refresh acknowledges the message during commit", async () => {
+  const { client, settings } = await restored(null, [], "in-doubt");
+  const memory = settings.storage;
+  const read = settings.transport.read;
+  settings.transport.read = async (id, ...args) => ({
+    ...(await read(id, ...args)),
+    messages: [
+      {
+        id: "accepted-message",
+        role: "user",
+        content: "Here is the report",
+        blocks: [],
+        createdAt: 0,
+        clientMessageId: "restored",
+      },
+    ],
+  });
+  const compareAndSet = memory.compareAndSet!.bind(memory);
+  let release!: () => void;
+  let blocked = false;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  memory.compareAndSet = async (...args) => {
+    blocked = true;
+    await gate;
+    return compareAndSet(...args);
+  };
+  const seen: number[] = [];
+  const unsubscribe = client.subscribe(() => {
+    seen.push(client.getSnapshot().restored.length);
+  });
+  const dismissal = client.dismiss("restored");
+  let refresh: ReturnType<typeof client.refresh> | undefined;
+  try {
+    await vi.waitFor(() => expect(blocked).toBe(true));
+    refresh = client.refresh();
+    await vi.waitFor(() =>
+      expect(
+        client.getSnapshot().conversation?.messages[0]?.clientMessageId,
+      ).toBe("restored"),
+    );
+  } finally {
+    release();
+    await Promise.all([dismissal, refresh]);
+    unsubscribe();
+  }
+  expect(seen.every((count) => count === 0)).toBe(true);
+  expect(client.getSnapshot().restored).toEqual([]);
+  const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+  expect(JSON.parse((await memory.get(key))!).restored).toEqual([]);
+});

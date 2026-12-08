@@ -857,12 +857,18 @@ export function useComposer(client?: WaypointClient) {
   const inherited = useContext(Context);
   const store = client ?? inherited?.client;
   const snapshot = useWaypointSelector(
-    ({ draft, sending, hints }) => ({ draft, sending, hints }),
+    ({ draft, sending, hints, draftAttachmentsUnavailable }) => ({
+      draft,
+      sending,
+      hints,
+      draftAttachmentsUnavailable: !!draftAttachmentsUnavailable,
+    }),
     shallowEqual,
     client,
   );
   return {
     draft: snapshot.draft,
+    draftAttachmentsUnavailable: snapshot.draftAttachmentsUnavailable,
     sending: snapshot.sending,
     hints: snapshot.hints,
     setDraft: store!.setDraft,
@@ -2130,6 +2136,8 @@ function ChatBody({
   const pickGone = state.conversationUnavailable;
   // A message with files needs text of its own.
   const needsText = files.length > 0 && !state.draft.trim();
+  const filesRequired =
+    !!state.draftAttachmentsUnavailable && files.length === 0;
   const reason = pickGone
     ? undefined
     : pickBusy
@@ -2138,7 +2146,8 @@ function ChatBody({
         ? t("composer.tooMany", { max: String(MAX_ATTACHMENTS) })
         : undefined;
   const send = () => {
-    if (!state.draft.trim() || replyInFlight(state) || reading) return;
+    if (!state.draft.trim() || replyInFlight(state) || reading || filesRequired)
+      return;
     setFormDropped(false);
     if (state.conversation?.mode === "form-fill") {
       void client.send();
@@ -2203,6 +2212,7 @@ function ChatBody({
   const alertId = useDomId("alert");
   const pickerStatusId = useDomId("picker-status");
   const pickerReasonId = useDomId("picker-reason");
+  const requiredFilesId = useDomId("required-files");
   const enabled = (capability: Capability) =>
     (state.conversation?.mode !== "form-fill" ||
       capability === "form-fill" ||
@@ -3678,9 +3688,10 @@ function ChatBody({
                           // The store met these files: a failure that never
                           // reached them does not name them. The words follow
                           // the outcome, one text per code.
-                          const failureCode =
-                            pending.failure &&
-                            isStoreFailure(pending.failure.code)
+                          const failureCode = pending.attachmentsUnavailable
+                            ? "attachments-lost"
+                            : pending.failure &&
+                                isStoreFailure(pending.failure.code)
                               ? pending.failure.code
                               : undefined;
                           const unstoredFiles = (
@@ -3691,17 +3702,23 @@ function ChatBody({
                                 unstoredFiles.map((file) => file.name),
                               )
                             : "";
-                          const filesLine =
-                            unstored && failureCode
-                              ? t(STORE_FAILURE_TEXT[failureCode], {
-                                  names: unstored,
-                                })
-                              : "";
+                          const unavailableWithUnknownOutcome =
+                            pending.attachmentsUnavailable &&
+                            pending.failure?.code === "in-doubt";
+                          const filesLine = unavailableWithUnknownOutcome
+                            ? t("chat.restoredFilesUnavailable")
+                            : pending.attachmentsUnavailable && !unstored
+                              ? t("chat.problem.attachmentsLost")
+                              : unstored && failureCode
+                                ? t(STORE_FAILURE_TEXT[failureCode], {
+                                    names: unstored,
+                                  })
+                                : "";
                           // A row whose files are gone says so in its own live
                           // element: the files line is then the row's words.
                           const filesLost =
                             !!filesLine &&
-                            pending.failure?.code === "attachments-lost";
+                            rowProblem?.code === "attachments-lost";
                           const restored =
                             !sent &&
                             (state.pendingRestoration?.ids.includes(
@@ -3814,8 +3831,8 @@ function ChatBody({
                                     pending: pendingSummary(pending, status),
                                   }}
                                 >
-                                  {pending.failure.code !==
-                                    "attachments-lost" &&
+                                  {!pending.attachmentsUnavailable &&
+                                  pending.failure.code !== "attachments-lost" &&
                                   !(
                                     failureCode === "refused" &&
                                     unstoredFiles.length
@@ -3839,17 +3856,19 @@ function ChatBody({
                                       {t("chat.retry")}
                                     </B>
                                   ) : null}
-                                  <B
-                                    aria-describedby={describedBy}
-                                    disabled={state.withdrawing.includes(
-                                      pending.id,
-                                    )}
-                                    onPress={() => {
-                                      void client.withdraw(pending.id);
-                                    }}
-                                  >
-                                    {t("chat.withdraw")}
-                                  </B>
+                                  {!unavailableWithUnknownOutcome ? (
+                                    <B
+                                      aria-describedby={describedBy}
+                                      disabled={state.withdrawing.includes(
+                                        pending.id,
+                                      )}
+                                      onPress={() => {
+                                        void client.withdraw(pending.id);
+                                      }}
+                                    >
+                                      {t("chat.withdraw")}
+                                    </B>
+                                  ) : null}
                                   <B
                                     aria-describedby={describedBy}
                                     onPress={() => {
@@ -4079,6 +4098,10 @@ function ChatBody({
                           ),
                         })}
                       </p>
+                    ) : item.attachmentsUnavailable ? (
+                      <p className="wp-attachment-line">
+                        {t("chat.restoredFilesUnavailable")}
+                      </p>
                     ) : null}
                     <B
                       onPress={() => {
@@ -4134,6 +4157,15 @@ function ChatBody({
               <p role="status" className="wp-composer-status">
                 {formDropped ? t("chat.formFilesRemoved") : ""}
               </p>
+              {filesRequired ? (
+                <p
+                  id={requiredFilesId}
+                  role="status"
+                  className="wp-attachment-line"
+                >
+                  {t("chat.restoredFilesRequired")}
+                </p>
+              ) : null}
               <T
                 inputRef={field}
                 disabled={state.conversationUnavailable}
@@ -4143,11 +4175,10 @@ function ChatBody({
                 }}
                 label={t("chat.message")}
                 describedBy={
-                  state.hints.length
-                    ? state.hints
-                        .map((_, index) => `${hintId}-${index}`)
-                        .join(" ")
-                    : undefined
+                  [
+                    ...(filesRequired ? [requiredFilesId] : []),
+                    ...state.hints.map((_, index) => `${hintId}-${index}`),
+                  ].join(" ") || undefined
                 }
                 onKeyDown={(event) => {
                   if (shortcuts?.send === false) return;
@@ -4169,16 +4200,19 @@ function ChatBody({
                   // A send, or an edit, a regenerate, a Resend or a
                   // client.reply message, waits for its read.
                   replyInFlight(state) ||
-                  reading
+                  reading ||
+                  filesRequired
                 }
                 aria-describedby={
                   reading
                     ? pickerStatusId
                     : pickGone
                       ? alertId
-                      : needsText
-                        ? pickerReasonId
-                        : undefined
+                      : filesRequired
+                        ? requiredFilesId
+                        : needsText
+                          ? pickerReasonId
+                          : undefined
                 }
                 onPress={() => {
                   send();
@@ -4254,6 +4288,9 @@ function ChatBody({
                 </span>
               ) : null}
             </div>
+            {state.storageConcurrencyUnsupported ? (
+              <p role="status">{t("chat.problem.storageConcurrency")}</p>
+            ) : null}
             {conversationProblem ? (
               <ProblemDetails
                 key={state.announcement}

@@ -254,7 +254,7 @@ it("a client.reply message whose port has not answered when the conversation cha
   h.releaseSend();
   expect(await next).toBe(true);
 });
-it("a reply the gate does not hold is sent without a signal and resolves as on base across a conversation change: a confirm, a card action and a stop to an echoing host, and a client.reply message to a host without client-message-ids, each accepted after the switch, resolve accepted", async () => {
+it("a direct reply without a transport signal ends locally on a conversation change for confirmations, card answers, stops and messages without client-message-ids", async () => {
   const answers = [
     {
       kind: "confirm",
@@ -291,7 +291,7 @@ it("a reply the gate does not hold is sent without a signal and resolves as on b
     expect(h.log.sends.map((sent) => sent.kind)).toEqual([reply.kind]);
     await h.client.switchConversation("conversation-b");
     h.releaseSend();
-    expect(await outcome).toEqual({ accepted: true });
+    expect(await outcome).toEqual({ accepted: false });
     expect(h.log.sendSignals).toEqual([undefined]);
   }
 });

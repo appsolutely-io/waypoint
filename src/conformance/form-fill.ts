@@ -1,3 +1,4 @@
+import { conversationPath, noteRefusedId } from "./conversation-path";
 import type {
   HttpRequest,
   ConformanceResult,
@@ -12,30 +13,39 @@ export async function runFormFillConformance(
 ): Promise<ConformanceResult> {
   return runFormFillSuite(rawRequest, options, "1.1");
 }
+/**
+ * The form-fill checks as a client that negotiated `protocol`, bound to
+ * `agreementId` when the host issued one.
+ */
 export async function runFormFillSuite(
   rawRequest: HttpRequest,
   options: ConformanceAuthOptions | undefined,
   protocol: string,
+  agreementId?: string,
 ): Promise<ConformanceResult> {
   const failures: string[] = [],
     scenarios: string[] = [];
   const session = await authenticateSession(rawRequest, options);
   if (!session) return authFailure();
-  const { request, headers } = session;
+  const { request } = session;
+  const headers =
+    agreementId === undefined
+      ? session.headers
+      : { ...session.headers, "Waypoint-Agreement": agreementId };
   const post = (path: string, value: unknown) =>
     request(path, {
       method: "POST",
       headers,
       body: JSON.stringify({ protocol, ...(value as object) }),
     });
-  const read = (id: string) =>
-    request(`/conversations/${encodeURIComponent(id)}`, { headers });
+  const read = (id: string) => request(conversationPath(id), { headers });
   const check = async (name: string, run: () => Promise<boolean>) => {
     scenarios.push(name);
     try {
       if (!(await run())) failures.push(name);
-    } catch {
+    } catch (error) {
       failures.push(name);
+      noteRefusedId(error, failures);
     }
   };
   const subject = {
@@ -100,8 +110,8 @@ export async function runFormFillSuite(
     },
   };
   const checkFill = async (id: string) => {
-    const first = await post(`/conversations/${id}/replies`, fill);
-    const second = await post(`/conversations/${id}/replies`, fill);
+    const first = await post(conversationPath(id, "replies"), fill);
+    const second = await post(conversationPath(id, "replies"), fill);
     const value = (await read(id)).body as Conversation;
     const blocks = value.messages
       .flatMap((message) => message.blocks)
@@ -125,7 +135,7 @@ export async function runFormFillSuite(
     FORM_SCENARIOS.sensitive,
     async () =>
       (
-        await post(`/conversations/${root.id}/replies`, {
+        await post(conversationPath(root.id, "replies"), {
           ...fill,
           clientReplyId: "forbidden",
           request: {
@@ -178,10 +188,10 @@ export async function runFormFillSuite(
       content: "An ordinary message",
     };
     const accepted = await post(
-      `/conversations/${(ordinary.body as Conversation).id}/messages`,
+      conversationPath((ordinary.body as Conversation).id, "messages"),
       reply,
     );
-    const refused = await post(`/conversations/${root.id}/messages`, {
+    const refused = await post(conversationPath(root.id, "messages"), {
       ...reply,
       clientReplyId: "form-general-reply",
       clientMessageId: "form-general-message",

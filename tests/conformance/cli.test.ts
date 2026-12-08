@@ -146,14 +146,20 @@ async function fixture(
           seen.preserved++;
         if (request.method === "GET") seen.get++;
       }
+      // Ends the upstream request when the client goes away.
+      const upstreamAbort = new AbortController();
+      response.on("close", () => upstreamAbort.abort());
       const forward = async () => {
+        const upstream = await open();
+        return { status: upstream.status, text: await upstream.text() };
+      };
+      const open = async (): Promise<Response> => {
         if (options.auth && path === "/__conformance/session")
-          return {
-            status: 200,
-            text: JSON.stringify({
+          return new Response(
+            JSON.stringify({
               headers: { Authorization: AUTH, Cookie: COOKIE },
             }),
-          };
+          );
         if (
           options.failing &&
           request.method === "POST" &&
@@ -161,13 +167,12 @@ async function fixture(
           JSON.parse(content).clientMessageId === "replay-a"
         ) {
           seen.failedReplay++;
-          return {
-            status: 200,
-            text: JSON.stringify({
+          return new Response(
+            JSON.stringify({
               id: `different-${seen.failedReplay}`,
               echo: [BOOTSTRAP, AUTH, COOKIE],
             }),
-          };
+          );
         }
         const headers = {
           ...request.headers,
@@ -184,12 +189,12 @@ async function fixture(
           selected.cookie = "waypoint=fixture-session";
           selected["x-csrf-token"] = "fixture-csrf";
         }
-        const upstream = await fetch(host.url + path, {
+        return fetch(host.url + path, {
           method: request.method,
           headers: selected,
           ...(content && { body: content }),
+          signal: upstreamAbort.signal,
         });
-        return { status: upstream.status, text: await upstream.text() };
       };
       if (
         !hop &&
@@ -212,9 +217,29 @@ async function fixture(
         response.end();
         return;
       }
+      // A stream never ends, so it is passed on as it arrives.
+      if (request.headers.accept === "text/event-stream") {
+        const upstream = await open();
+        response.statusCode = upstream.status;
+        response.setHeader(
+          "Content-Type",
+          upstream.headers.get("content-type") ?? "application/json",
+        );
+        response.flushHeaders();
+        const reader = upstream.body?.getReader();
+        for (;;) {
+          const chunk = await reader?.read();
+          if (!chunk || chunk.done) break;
+          response.write(chunk.value);
+        }
+        response.end();
+        return;
+      }
       const value = await forward();
       send(value.status, value.text);
     })().catch(() => {
+      // A stream the client closed has already answered.
+      if (response.headersSent) return;
       response.statusCode = 500;
       response.end("{}");
     });
@@ -393,6 +418,47 @@ it.each(["missing", "malformed", "invalid-header", "unknown-option"])(
     } finally {
       await host.close();
     }
+  },
+  20000,
+);
+it("a host that never answers fails at the request time limit instead of hanging", async () => {
+  // Holds negotiation open, timing how long each held request lasts, and
+  // answers everything else at once.
+  const held: number[] = [];
+  const host = await listen((request, response) => {
+    if (request.url === "/negotiate") {
+      const arrived = Date.now();
+      response.on("close", () => held.push(Date.now() - arrived));
+      return;
+    }
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify({ headers: {} }));
+  });
+  try {
+    const output = await execute([host.url, "--request-timeout", "1000"]);
+    expect(output.code).toBe(1);
+    const result = resultOf(output.stdout);
+    expect(result.passed).toBe(false);
+    expect(result.failures).toContain("request time limit");
+    // The 1 s limit, not the 10 s default, ended each held request: timed
+    // at the host, so the CLI's start-up does not count.
+    expect(held.length).toBeGreaterThan(0);
+    for (const ms of held) expect(ms).toBeLessThan(5000);
+  } finally {
+    await host.close();
+  }
+}, 20000);
+it.each([["0"], ["-5"], ["1.5"], ["soon"], []])(
+  "a request limit that is not a whole number of ms above zero is a usage error (%j)",
+  async (...value: string[]) => {
+    const output = await execute([
+      "http://127.0.0.1:9",
+      "--request-timeout",
+      ...value,
+    ]);
+    expect(output.code).toBe(1);
+    expect(output.stdout).toBe("");
+    expect(output.stderr).toContain("--request-timeout <ms>");
   },
   20000,
 );

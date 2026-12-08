@@ -1,4 +1,5 @@
 import type { ConformanceStream, HttpRequest } from "./index";
+import { isStreamPath } from "./conversation-path";
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 20;
@@ -38,9 +39,48 @@ export function sameOriginStream(baseUrl: string): ConformanceStream {
     return text(response.body);
   };
 }
+function isEventStream(response: Response): boolean {
+  const mediaType = response.headers.get("content-type")?.split(";")[0];
+  return mediaType?.trim().toLowerCase() === "text/event-stream";
+}
+// A refusal need not have a JSON body: an empty or other body reads as
+// null. An event stream is never read, since a live one has no end: it is
+// closed at once and reads as null. A success on a stream path is treated
+// the same whatever its content type, since the host may mislabel it. Any
+// other success must be JSON.
+async function bodyOf(response: Response, path: string): Promise<unknown> {
+  if (isEventStream(response) || (response.ok && isStreamPath(path))) {
+    await response.body?.cancel();
+    return null;
+  }
+  if (response.ok) return response.json();
+  const text = await response.text();
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
 export function sameOriginRequest(baseUrl: string): HttpRequest {
   const base = new URL(baseUrl);
-  return async (path, init) => {
+  // Escapes are compared in one letter case, as RFC 3986 makes them equal.
+  // An escaped unreserved character is not decoded: such a prefix reads as
+  // outside the base path, where the path first asked for decides.
+  const upperEscapes = (value: string) =>
+    value.replace(/%[0-9a-f]{2}/gi, (escape) => escape.toUpperCase());
+  const prefix = upperEscapes(base.pathname.replace(/\/+$/, ""));
+  // A hop's path as the runner would have written it, so a redirected
+  // answer is judged by where it finally came from. The runner appends its
+  // paths to the base URL as written, which may double the slash after the
+  // prefix. A hop outside the base path, or to the base path itself,
+  // names no runner path.
+  const pathOf = (url: URL) => {
+    const pathname = upperEscapes(url.pathname);
+    if (!pathname.startsWith(prefix + "/")) return undefined;
+    const rest = pathname.slice(prefix.length).replace(/^\/+/, "/");
+    return rest === "/" ? undefined : rest + url.search;
+  };
+  return async (path, init, options) => {
     let url = new URL(baseUrl + path);
     let method = init?.method ?? "GET";
     let body = init?.body;
@@ -54,15 +94,19 @@ export function sameOriginRequest(baseUrl: string): HttpRequest {
       )
         throw new Error("Conformance redirect refused");
       const response = await fetch(url, {
-        ...init,
         method,
         headers,
         body,
+        // The runner's signal is a standard AbortSignal.
+        signal: options?.signal as AbortSignal | undefined,
         redirect: "manual",
       });
       const location = response.headers.get("Location");
       if (!REDIRECTS.has(response.status) || location === null)
-        return { status: response.status, body: await response.json() };
+        return {
+          status: response.status,
+          body: await bodyOf(response, pathOf(url) ?? path),
+        };
       const next = new URL(location, url);
       // Validate every hop before forwarding its credentials or request body.
       if (

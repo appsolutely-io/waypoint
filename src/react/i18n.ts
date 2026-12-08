@@ -1,5 +1,6 @@
 import { IntlMessageFormat } from "intl-messageformat";
 import { intlLocale } from "./intl-locale";
+import { missingMessage } from "./missing-message";
 import type { RecoveryCatalogue } from "./recovery-messages";
 import type { BlockCatalogue } from "./block-messages";
 import type { ConfirmationCatalogue } from "./confirmation-messages";
@@ -87,6 +88,9 @@ export const english = {
   "chat.restoredEdit": "Edit",
   "chat.restoredDiscard": "Discard",
   "chat.restoredFiles": "Pick {names} again.",
+  "chat.restoredFilesUnavailable": "Files unavailable.",
+  "chat.restoredFilesRequired":
+    "Pick the files again, or discard the withdrawn message to send its text without files.",
   "chat.dismiss": "Dismiss",
   "chat.historyOlder": "Load older messages",
   "chat.historyLoading": "Loading older messages…",
@@ -167,12 +171,35 @@ const added: { en: Record<string, string>; zh: Record<string, string> } = {
   en: {},
   zh: {},
 };
+// The key namespaces of the catalogues that join with a lazy chunk. Until a
+// catalogue of a namespace has joined, a key in it that is not found is
+// still loading; once one has, or for a key outside them, it is missing.
+const LAZY_NAMESPACES = [
+  "chat.recovery.",
+  "chat.confirmation.",
+  "chat.block.",
+  "chat.problem.",
+  "chat.reply.",
+  "chat.tool.",
+  "chat.message.",
+  "form.",
+  "composer.",
+];
+const joined = new Set<string>();
 export function addMessages(
   en: Record<string, string>,
   zh: Record<string, string>,
 ): void {
   Object.assign(added.en, en);
   Object.assign(added.zh, zh);
+  for (const key of Object.keys(en))
+    for (const namespace of LAZY_NAMESPACES)
+      if (key.startsWith(namespace)) joined.add(namespace);
+}
+function stillLoading(key: string): boolean {
+  return LAZY_NAMESPACES.some(
+    (namespace) => key.startsWith(namespace) && !joined.has(namespace),
+  );
 }
 export type MessageValues = Record<string, string | number | boolean>;
 export type FormatMessage = (key: MessageKey, values?: MessageValues) => string;
@@ -250,6 +277,9 @@ export const simplifiedChinese: Record<keyof typeof english, string> = {
   "chat.restoredEdit": "编辑",
   "chat.restoredDiscard": "丢弃",
   "chat.restoredFiles": "请重新选择 {names}。",
+  "chat.restoredFilesUnavailable": "附件无法使用。",
+  "chat.restoredFilesRequired":
+    "请重新选择附件，或丢弃这条已撤回的消息后仅发送其文字。",
   "chat.dismiss": "关闭",
   "chat.historyOlder": "加载更早的消息",
   "chat.historyLoading": "正在加载更早的消息…",
@@ -377,8 +407,14 @@ export function createFormatter(locale = "en"): FormatMessage {
     let formatter = cache.get(key);
     if (!formatter) {
       const message = catalogue[key] ?? extra[key];
-      // A key of a chunk that has not loaded yet renders as nothing.
-      if (message === undefined) return "";
+      if (message === undefined) {
+        // A key of a chunk that has not loaded yet renders as nothing until
+        // it does; any other is missing, and shows as the key.
+        if (stillLoading(key)) return "";
+        // Reported by the catalogue shown, named as its own entry is, so
+        // every tag that picks that catalogue reports a gap once.
+        return missingMessage(simplified ? "zh-Hans" : "en", key);
+      }
       formatter = new IntlMessageFormat(message, formatLocale);
       cache.set(key, formatter);
     }

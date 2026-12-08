@@ -1690,7 +1690,7 @@ describe("the effect commit re-checks permission", () => {
         title?: string;
       }
     ).title;
-  // The R3 sequence up to the refused commit: no Keep, no Stop.
+  // Revoke while the write waits at commit, then release: no Keep, no Stop.
   async function refusedCommit() {
     const { h, other, acceptance } = await setup();
     const { pending } = await heldAtCommit(h, other, acceptance);

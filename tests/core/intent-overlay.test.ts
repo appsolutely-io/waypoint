@@ -1045,6 +1045,27 @@ describe("transitions", () => {
     expect(h.snapshot.intentAlert).toEqual({ serial, action: "retry" });
     expect(retries).toBe(1);
   });
+  it("withdrawing the only waiting intent offers Retry while another plan's Retry is in flight", async () => {
+    const h = harness();
+    const p = h.press("leave");
+    h.calls[0]!.reject(status(429, 1));
+    await p.done;
+    const serial = (h.snapshot.intentAlert as { serial: number }).serial;
+    const scope = new AbortController();
+    const q = h.press("leave", {
+      from: record({}, "q"),
+      scope: scope.signal,
+    });
+    h.calls[1]!.reject(status(429, 10));
+    await q.done;
+    await h.manual.advance(1_000);
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "wait" });
+    void h.machine.status("p");
+    expect(h.calls).toHaveLength(3);
+    scope.abort();
+    expect(h.overlay("q")).toBeUndefined();
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "retry" });
+  });
   it.each([NaN, Infinity, -Infinity])(
     "publishes Retry once after a fixed deadline notification observes %s",
     async (reading) => {

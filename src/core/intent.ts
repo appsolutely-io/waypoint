@@ -453,17 +453,15 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
   // The shared wait alert offers Retry only when no rate-limited intent still
   // waits and at least one has finished its wait. "Still waiting" is its wait
   // timer, never a clock comparison: the timer re-arms itself until the
-  // clock reaches the deadline, and only then clears its handle.
+  // clock reaches the deadline, and only then clears its handle. A Retry in
+  // flight (its deadline dropped when delivery started) has finished waiting.
   const endWait = () => {
     if (shown?.cause !== "rate-limited" || shown.action !== "wait") return;
     let finished = false;
     for (const live of lives.values()) {
-      if (
-        live.overlay.lastProblem?.cause !== "rate-limited" ||
-        live.overlay.retryAt === undefined
-      )
-        continue;
-      if (live.retryTimer !== undefined) return;
+      if (live.overlay.lastProblem?.cause !== "rate-limited") continue;
+      if (live.overlay.retryAt !== undefined && live.retryTimer !== undefined)
+        return;
       finished = true;
     }
     if (!finished) return;

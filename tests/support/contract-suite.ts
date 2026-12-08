@@ -9,10 +9,12 @@ import type { ContractSuite } from "../../src/testing/index";
 export const contractSuite: ContractSuite = {
   test: (name, run) =>
     it(name, async () => {
+      // Compared by name, not position: removing an attribute and setting it
+      // again with the same value moves it to the end of the list.
       const attributes = () =>
-        [...document.body.attributes].map(
-          ({ name, value }) => [name, value] as const,
-        );
+        [...document.body.attributes]
+          .map(({ name, value }) => [name, value] as const)
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
       const before = attributes();
       const caller = document.body.appendChild(document.createElement("p"));
       caller.textContent = "Caller node";

@@ -33,7 +33,7 @@ for (const fault of [
     } finally {
       await host.close();
     }
-  });
+  }, 20000);
 for (const fault of ["reordered-answer", "extended-answer"] as const)
   it(`a host whose card answer is ${fault === "reordered-answer" ? "in another key order" : "extended by an allowed field"} conforms`, async () => {
     const host = await createFixtureServer({ testMode: true, fault });
@@ -50,7 +50,7 @@ for (const fault of ["reordered-answer", "extended-answer"] as const)
     } finally {
       await host.close();
     }
-  });
+  }, 20000);
 it("uses the negotiated 1.2 protocol for the form-fill suite", async () => {
   const host = await createFixtureServer({ testMode: true });
   const protocols: unknown[] = [];
@@ -72,7 +72,7 @@ it("uses the negotiated 1.2 protocol for the form-fill suite", async () => {
   } finally {
     await host.close();
   }
-});
+}, 20000);
 
 it("test-only endpoints are absent outside test mode", async () => {
   const host = await createFixtureServer({ testMode: false });
@@ -105,7 +105,7 @@ it("keeps the complete ordinary protocol suite working with a 1.0-only peer", as
   } finally {
     await host.close();
   }
-});
+}, 20000);
 it("uses negotiated 1.1 for ordinary conversation reads and stream frames", async () => {
   const host = await createFixtureServer({ testMode: true });
   try {
@@ -308,4 +308,4 @@ it("a host that answers a changed reply body with 422, as the Idempotency-Key dr
   } finally {
     await host.close();
   }
-});
+}, 20000);

@@ -79,6 +79,9 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.restoredEdit": "Edit",
   "chat.restoredDiscard": "Discard",
   "chat.restoredFiles": "Pick {names} again.",
+  "chat.restoredFilesUnavailable": "Files unavailable.",
+  "chat.restoredFilesRequired":
+    "Pick the files again, or discard the withdrawn message to send its text without files.",
   "chat.dismiss": "Dismiss",
   "chat.historyOlder": "Load older messages",
   "chat.historyLoading": "Loading older messages…",
@@ -392,6 +395,8 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
     "There is no room for more right now. Free some space, then try again.",
   "chat.problem.declined": "This plan was declined.",
   "chat.problem.unavailable": "The site is unavailable right now. Try again.",
+  "chat.problem.storageConcurrency":
+    "Concurrent writers are not safely supported by this storage. Use one writer, or provide atomic storage.",
   "chat.problem.stepUp": "Verification was cancelled.",
   "chat.problem.invalid":
     "This plan can't be used as it is. Ask for a new plan.",

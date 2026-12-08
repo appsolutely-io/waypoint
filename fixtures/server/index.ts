@@ -58,6 +58,12 @@ export type FixtureFault =
   | "fallback"
   | "refetch"
   | "binding"
+  // Takes a malformed agreement id for an unknown one: 409, not 400.
+  | "malformed-agreement"
+  // Opens the conversation stream under any agreement, known or not.
+  | "unbound-stream"
+  // Takes replies under any agreement, known or not.
+  | "unbound-replies"
   | "shared-answer"
   | "second-answer"
   // Names another answer than the one it applied in the card's `answer`.
@@ -309,10 +315,17 @@ export async function createFixtureServer(options: {
     // Terminal intents never depend on an agreement: an expired one cannot
     // block a Stop or Cancel of an already provisioned protected plan.
     const safetyControl = /^\/plans\/[^/]+\/safety-control$/.test(path);
+    const route = /^\/conversations\/[^/]+\/(stream|replies)$/.exec(
+      url.pathname,
+    )?.[1];
+    const unbound =
+      (options.fault === "unbound-stream" && route === "stream") ||
+      (options.fault === "unbound-replies" && route === "replies");
     if (
       !path.startsWith("/__conformance/") &&
       path !== "/negotiate" &&
-      !safetyControl
+      !safetyControl &&
+      !unbound
     ) {
       const header = req.headers["waypoint-agreement"];
       const presented =
@@ -320,6 +333,7 @@ export async function createFixtureServer(options: {
       if (
         presented !== null &&
         presented !== undefined &&
+        options.fault !== "malformed-agreement" &&
         (!/^[A-Za-z0-9._~-]{1,128}$/.test(presented) ||
           (queryAgreement !== null &&
             header !== undefined &&

@@ -7,7 +7,10 @@ import {
   type TransportPort,
 } from "../../src/core/client";
 import type { Reply, ReplyMessage } from "../../src/protocol/generated";
-import { acceptsMediaType } from "../../src/core/attachment-shape";
+import {
+  acceptsMediaType,
+  MAX_ATTACHMENTS,
+} from "../../src/core/attachment-shape";
 import { config, flush } from "../support/client";
 
 const file = (name: string, text: string): AttachmentUpload => ({
@@ -469,7 +472,7 @@ it("takes a file whose media type the host takes as a wildcard", async () => {
   client.dispose();
 });
 
-it("drops a restored row's malformed attachment", async () => {
+it("marks malformed restored files unavailable while retaining valid metadata", async () => {
   const record = JSON.stringify({
     revision: 1,
     draft: "",
@@ -755,7 +758,7 @@ it("names the withdrawn message's files on the restored item", async () => {
   client.dispose();
 });
 
-it("drops a restored row's attachments when there are too many", async () => {
+it("marks an over-limit restored attachment list unavailable and prevents delivery", async () => {
   const record = JSON.stringify({
     revision: 1,
     draft: "",
@@ -763,7 +766,7 @@ it("drops a restored row's attachments when there are too many", async () => {
       {
         id: "m1",
         content: "Too many",
-        failure: null,
+        failure: { code: "retryable", id: "m1" },
         open: [],
         attachments: Array.from({ length: 21 }, (_, at) => ({
           id: `file-${at}`,
@@ -779,10 +782,16 @@ it("drops a restored row's attachments when there are too many", async () => {
     set: () => {},
     remove: () => {},
   };
-  const { client } = harness({ storage });
+  const { client, sent } = harness({ storage });
   await client.ready;
   await flush();
-  expect(client.getSnapshot().pending[0]?.attachments).toBeUndefined();
+  const row = client.getSnapshot().pending[0]!;
+  expect(row.attachments).toHaveLength(MAX_ATTACHMENTS);
+  expect(row.attachmentsUnavailable).toBe(true);
+  expect(row.failure?.code).toBe("attachments-lost");
+  await client.retry(row.id);
+  await flush();
+  expect(sent).toEqual([]);
   client.dispose();
 });
 

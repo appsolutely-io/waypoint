@@ -74,6 +74,11 @@ export function pendingProblem(
   eligibleProblem: Problem | undefined,
 ): Problem | null {
   if (!row.failure) return null;
+  if (
+    row.failure.code === "in-doubt" &&
+    eligibleProblem?.code === "attachments-lost"
+  )
+    return row.failure;
   return eligibleProblem?.id === row.id ? eligibleProblem : row.failure;
 }
 export interface ProblemView {

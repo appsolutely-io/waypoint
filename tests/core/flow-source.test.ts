@@ -1,5 +1,9 @@
-import { it, expect } from "vitest";
-import { createWaypointClient, type FlowTab } from "../../src/core/client";
+import { it, expect, vi } from "vitest";
+import {
+  createWaypointClient,
+  type FlowSummary,
+  type FlowTab,
+} from "../../src/core/client";
 import { config } from "../support/client";
 it("FlowSource uses the four default tabs in order and the first nonempty result", async () => {
   const requested: FlowTab[] = [];
@@ -96,4 +100,108 @@ it("rejects reserved and duplicate host tab ids during construction", () => {
     expect(() => createWaypointClient({ ...config(), tabs })).toThrow(
       "Invalid flow tab id",
     );
+});
+function lists() {
+  const calls: {
+    resolve(rows: FlowSummary[]): void;
+    reject(error: unknown): void;
+  }[] = [];
+  const list = () =>
+    new Promise<FlowSummary[]>((resolve, reject) =>
+      calls.push({ resolve, reject }),
+    );
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+  return { calls, list, settle };
+}
+it("CK-FL27 the list status is the client's own, and only the latest load sets it", async () => {
+  const l = lists();
+  const client = createWaypointClient({
+    ...config(),
+    tabs: ["presets"],
+    flowSource: {
+      list: l.list,
+      setFavourite: () => {},
+      run: () => ({ conversationId: "conversation-a" }),
+    },
+  });
+  expect(client.getSnapshot().flowsLoad).toBe("idle");
+  await client.ready;
+  const first = client.loadFlows();
+  expect(client.getSnapshot().flowsLoad).toBe("loading");
+  await l.settle();
+  l.calls[0]!.resolve([{ id: "flow-a", title: "Rename" }]);
+  await first;
+  expect(client.getSnapshot().flowsLoad).toBe("done");
+  const failing = client.loadFlows();
+  await l.settle();
+  l.calls[1]!.reject(new Error("offline"));
+  await expect(failing).rejects.toThrow("offline");
+  expect(client.getSnapshot().flowsLoad).toBe("failed");
+  const retry = client.loadFlows();
+  expect(client.getSnapshot().flowsLoad).toBe("retrying");
+  await l.settle();
+  l.calls[2]!.resolve([{ id: "flow-a", title: "Rename" }]);
+  await retry;
+  expect(client.getSnapshot().flowsLoad).toBe("done");
+  // A load superseded by a newer one that already finished changes nothing.
+  const older = client.loadFlows();
+  await l.settle();
+  const newer = client.loadFlows();
+  await l.settle();
+  l.calls[4]!.resolve([{ id: "flow-b", title: "Archive" }]);
+  await newer;
+  l.calls[3]!.reject(new Error("late"));
+  await expect(older).resolves.toBeUndefined();
+  expect(client.getSnapshot().flowsLoad).toBe("done");
+  expect(client.getSnapshot().flows.presets).toEqual([
+    { id: "flow-b", title: "Archive" },
+  ]);
+  client.dispose();
+});
+it("CK-FL27b a favourite written but not reloaded resolves, and the list status says the reload failed", async () => {
+  const l = lists();
+  const setFavourite = vi.fn(async () => {});
+  const client = createWaypointClient({
+    ...config(),
+    tabs: ["presets"],
+    flowSource: {
+      list: l.list,
+      setFavourite,
+      run: () => ({ conversationId: "conversation-a" }),
+    },
+  });
+  await client.ready;
+  const write = client.setFavourite("flow-a", true);
+  await l.settle();
+  l.calls[0]!.reject(new Error("offline"));
+  await expect(write).resolves.toBeUndefined();
+  expect(setFavourite).toHaveBeenCalledTimes(1);
+  expect(client.getSnapshot().flowsLoad).toBe("failed");
+  client.dispose();
+});
+it("CK-FL27b a load whose client actions cannot load ends failed, never loading", async () => {
+  vi.resetModules();
+  vi.doMock("../../src/core/on-demand", () => {
+    throw new Error("chunk unavailable");
+  });
+  try {
+    const { createWaypointClient: create } =
+      await import("../../src/core/client");
+    const client = create({
+      ...config(),
+      tabs: ["presets"],
+      flowSource: {
+        list: () => [],
+        setFavourite: () => {},
+        run: () => ({ conversationId: "conversation-a" }),
+      },
+    });
+    await client.ready;
+    await client.loadFlows();
+    expect(client.getSnapshot().flowsLoad).toBe("failed");
+    client.dispose();
+  } finally {
+    vi.doUnmock("../../src/core/on-demand");
+    vi.resetModules();
+  }
 });

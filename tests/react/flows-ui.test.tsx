@@ -870,3 +870,530 @@ describe("the saved requests' panel chunk", () => {
     }
   });
 });
+
+const CHANGED =
+  "This request changed after it last ran. Check the values, then run it again.";
+const REFRESHING = "Refreshing saved requests…";
+type RunResult = { conversationId: string } | undefined;
+const runIdOf = (call: unknown[] | undefined) =>
+  (call?.[3] as { runId?: string } | undefined)?.runId;
+// A list whose every call waits until the test settles it.
+function heldLists() {
+  const calls: {
+    resolve(rows: FlowSummary[]): void;
+    reject(error: unknown): void;
+  }[] = [];
+  const list = vi.fn(
+    () =>
+      new Promise<FlowSummary[]>((resolve, reject) =>
+        calls.push({ resolve, reject }),
+      ),
+  );
+  return { calls, list };
+}
+// A client whose lists already loaded once before the chat renders; the
+// chat's own load is then the next `list` call.
+async function loadedChat(
+  held: ReturnType<typeof heldLists>,
+  rows: FlowSummary[],
+  source: Partial<FlowSource> = {},
+) {
+  const base = config();
+  const client = createWaypointClient({
+    ...base,
+    tabs: ["presets"],
+    transport: { ...base.transport, read: async (id) => conversation(id) },
+    flowSource: {
+      list: held.list,
+      setFavourite: async () => {},
+      run: async () => ({ conversationId: "conversation-a" }),
+      ...source,
+    },
+  });
+  await client.ready;
+  const first = client.loadFlows();
+  await waitFor(() => expect(held.calls).toHaveLength(1));
+  held.calls[0]!.resolve(rows);
+  await first;
+  const view = render(<WaypointChat client={client} />);
+  await waitFor(() => expect(held.calls).toHaveLength(2));
+  return { client, view };
+}
+// Fills the drawer's title and presses Run.
+async function runFromDrawer(title: string) {
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(
+    await within(dialog).findByRole("textbox", { name: "Title (required)" }),
+    { target: { value: title } },
+  );
+  fireEvent.click(within(dialog).getByRole("button", { name: "Run" }));
+}
+// Reloads the lists, which forgets the prepared document no drawer shows.
+const reloadLists = (client: { loadFlows(): Promise<void> }) =>
+  act(async () => {
+    await client.loadFlows();
+  });
+
+describe("Retry after the request changed", () => {
+  const withNote = flowDocument([
+    ...parameters,
+    { name: "note", type: "string", required: true, label: "Note" },
+  ]);
+  async function failedOnce(changed: Flow) {
+    let current = flowDocument(parameters);
+    const run = vi
+      .fn<(...args: unknown[]) => Promise<RunResult>>()
+      .mockRejectedValueOnce(new Error("busy"))
+      .mockResolvedValue(undefined);
+    const h = await chat({
+      run: run as never,
+      load: vi.fn(async () => structuredClone(current)),
+    });
+    const row = screen.getByRole("button", { name: "Rename" });
+    row.focus();
+    fireEvent.click(row);
+    await runFromDrawer("New");
+    const alert = await flowAlert();
+    await reloadLists(h.client);
+    current = changed;
+    const retry = within(alert).getByRole("button", { name: "Retry" });
+    retry.focus();
+    fireEvent.click(retry);
+    return { ...h, run };
+  }
+
+  it("CK-FL18 Retry asks again with the kept values, and Run sends the new document under a new run id", async () => {
+    const h = await failedOnce(withNote);
+    const dialog = await screen.findByRole("dialog", {}, { timeout: 2000 });
+    expect(await within(dialog).findByText(CHANGED)).toBeDefined();
+    const title = await within(dialog).findByRole("textbox", {
+      name: "Title (required)",
+    });
+    expect((title as HTMLInputElement).value).toBe("New");
+    await settle();
+    expect(h.run).toHaveBeenCalledTimes(1);
+    fireEvent.change(
+      within(dialog).getByRole("textbox", { name: "Note (required)" }),
+      { target: { value: "N" } },
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Run" }));
+    await settle();
+    expect(h.run).toHaveBeenCalledTimes(2);
+    expect(h.run.mock.calls[1]![1]).toEqual({
+      title: "New",
+      count: 2,
+      note: "N",
+    });
+    expect(
+      (h.run.mock.calls[1]![2] as Flow).parameters.map((p) => p.name),
+    ).toEqual(["title", "count", "note"]);
+    expect(runIdOf(h.run.mock.calls[1])).toBeDefined();
+    expect(runIdOf(h.run.mock.calls[1])).not.toBe(runIdOf(h.run.mock.calls[0]));
+    h.client.dispose();
+  });
+
+  it("CK-FL18b a changed document with nothing to ask still waits for Run", async () => {
+    const h = await failedOnce(flowDocument([]));
+    const dialog = await screen.findByRole("dialog", {}, { timeout: 2000 });
+    expect(await within(dialog).findByText(CHANGED)).toBeDefined();
+    const run = await within(dialog).findByRole("button", { name: "Run" });
+    await settle();
+    expect(h.run).toHaveBeenCalledTimes(1);
+    fireEvent.click(run);
+    await settle();
+    expect(h.run).toHaveBeenCalledTimes(2);
+    h.client.dispose();
+  });
+
+  it("CK-FL18c a document that ran at once is the one its Retry checks against", async () => {
+    let current = flowDocument([]);
+    const run = vi
+      .fn<(...args: unknown[]) => Promise<RunResult>>()
+      .mockRejectedValueOnce(new Error("busy"))
+      .mockResolvedValue(undefined);
+    const h = await chat({
+      run: run as never,
+      load: vi.fn(async () => structuredClone(current)),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    const alert = await flowAlert();
+    expect(run).toHaveBeenCalledTimes(1);
+    await reloadLists(h.client);
+    current = flowDocument([parameters[0]!]);
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    const dialog = await screen.findByRole("dialog", {}, { timeout: 2000 });
+    expect(await within(dialog).findByText(CHANGED)).toBeDefined();
+    await settle();
+    expect(run).toHaveBeenCalledTimes(1);
+    h.client.dispose();
+  });
+
+  it("CK-FL18d Cancel of the asking drawer keeps the failure and its Retry", async () => {
+    const h = await failedOnce(withNote);
+    const dialog = await screen.findByRole("dialog", {}, { timeout: 2000 });
+    const cancel = await within(dialog).findByRole("button", {
+      name: "Cancel",
+    });
+    cancel.focus();
+    fireEvent.click(cancel);
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const alert = await flowAlert();
+    expect(within(alert).getByRole("button", { name: "Retry" })).toBeDefined();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Rename" }),
+    );
+    expect(h.run).toHaveBeenCalledTimes(1);
+    h.client.dispose();
+  });
+});
+
+describe("what a Retry runs", () => {
+  it("CK-FL19 Retry sends the values as pressed, whatever the host did to them", async () => {
+    const run = vi
+      .fn<(...args: unknown[]) => Promise<RunResult>>()
+      .mockImplementationOnce(async (_id, values) => {
+        (values as Record<string, unknown>).title = "Changed";
+        throw new Error("busy");
+      })
+      .mockResolvedValue(undefined);
+    const h = await chat({ run: run as never });
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    await runFromDrawer("New");
+    const alert = await flowAlert();
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await settle();
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run.mock.calls[1]![1]).toEqual({ title: "New", count: 2 });
+    h.client.dispose();
+  });
+
+  it("CK-FL20 an older press failing late never replaces the newer press's Retry", async () => {
+    let failA!: (error: unknown) => void;
+    let pressesOfB = 0;
+    const run = vi.fn(async (id: string): Promise<RunResult> => {
+      if (id === "flow-a")
+        return new Promise<RunResult>((_, reject) => (failA = reject));
+      if (++pressesOfB === 1) throw new Error("busy");
+      return undefined;
+    });
+    const h = await chat({ run: run as never, load: undefined }, [
+      { id: "flow-a", title: "Rename" },
+      { id: "flow-b", title: "Archive" },
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    await flowAlert();
+    await act(async () => failA(new Error("late")));
+    await settle();
+    fireEvent.click(
+      within(await flowAlert()).getByRole("button", { name: "Retry" }),
+    );
+    await settle();
+    expect(run.mock.calls.map((call) => call[0])).toEqual([
+      "flow-a",
+      "flow-b",
+      "flow-b",
+    ]);
+    h.client.dispose();
+  });
+
+  it("CK-FL16b Retry sends the run id of the press it retries", async () => {
+    const run = vi
+      .fn<(...args: unknown[]) => Promise<RunResult>>()
+      .mockRejectedValueOnce(new Error("busy"))
+      .mockResolvedValue(undefined);
+    const h = await chat({ run: run as never, load: undefined });
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    const alert = await flowAlert();
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await settle();
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(runIdOf(run.mock.calls[0])).toBeDefined();
+    expect(runIdOf(run.mock.calls[1])).toBe(runIdOf(run.mock.calls[0]));
+    h.client.dispose();
+  });
+
+  it("CK-FL23 a Retry that goes hands focus to its row whatever characters its id has", async () => {
+    const id = 'a"b]\\';
+    const run = vi
+      .fn<(...args: unknown[]) => Promise<RunResult>>()
+      .mockRejectedValueOnce(new Error("busy"))
+      .mockResolvedValue(undefined);
+    const h = await chat({ run: run as never, load: undefined }, [
+      { id, title: "Rename" },
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    const alert = await flowAlert();
+    const retry = within(alert).getByRole("button", { name: "Retry" });
+    retry.focus();
+    fireEvent.click(retry);
+    await settle();
+    expect(run.mock.calls[1]![0]).toBe(id);
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Rename" }),
+    );
+    h.client.dispose();
+  });
+
+  it("CK-FL24 a number that does not parse blocks Run and Enter; an unchecked box runs as false", async () => {
+    const h = await chat({
+      load: async () =>
+        flowDocument([
+          { name: "title", type: "string", required: true, label: "Title" },
+          { name: "count", type: "number", required: true, label: "Count" },
+          { name: "flag", type: "boolean", required: false, label: "Flag" },
+        ]),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(
+      await within(dialog).findByRole("textbox", { name: "Title (required)" }),
+      { target: { value: "New" } },
+    );
+    const count = within(dialog).getByRole("spinbutton", {
+      name: "Count (required)",
+    });
+    fireEvent.change(count, { target: { value: "abc" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Run" }));
+    fireEvent.submit(dialog.querySelector("form")!);
+    await settle();
+    expect(h.run).not.toHaveBeenCalled();
+    fireEvent.change(count, { target: { value: "3" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Run" }));
+    await settle();
+    expect(h.run.mock.calls[0]![1]).toEqual({
+      title: "New",
+      count: 3,
+      flag: false,
+    });
+    h.client.dispose();
+  });
+});
+
+describe("a replaced client", () => {
+  it("CK-FL21 closes the drawer it did not open, and forgets only on the client that opened it", async () => {
+    const make = () => {
+      const base = config();
+      const run = vi.fn(async () => ({ conversationId: "conversation-a" }));
+      const client = createWaypointClient({
+        ...base,
+        tabs: ["presets"],
+        transport: { ...base.transport, read: async (id) => conversation(id) },
+        flowSource: {
+          list: () => [{ id: "flow-a", title: "Rename" }],
+          setFavourite: () => {},
+          run,
+          load: async () => flowDocument(parameters),
+        },
+      });
+      return { client, run };
+    };
+    const a = make();
+    const b = make();
+    await a.client.ready;
+    await b.client.ready;
+    const view = render(<WaypointChat client={a.client} />);
+    const row = await screen.findByRole("button", { name: "Rename" });
+    row.focus();
+    fireEvent.click(row);
+    await within(screen.getByRole("dialog")).findByRole("textbox", {
+      name: "Title (required)",
+    });
+    const forgetA = vi.spyOn(a.client, "prepareFlow");
+    const forgetB = vi.spyOn(b.client, "prepareFlow");
+    view.rerender(<WaypointChat client={b.client} />);
+    await act(async () => {
+      await b.client.loadFlows();
+    });
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(a.run).not.toHaveBeenCalled();
+    expect(b.run).not.toHaveBeenCalled();
+    expect(forgetA).toHaveBeenCalledWith();
+    expect(forgetB).not.toHaveBeenCalled();
+    expect([
+      screen.queryByRole("button", { name: "Rename" }),
+      screen.getByRole("tabpanel"),
+    ]).toContain(document.activeElement);
+    a.client.dispose();
+    b.client.dispose();
+  });
+});
+
+describe("a list refresh while rows are shown", () => {
+  const rows: FlowSummary[] = [
+    { id: "flow-a", title: "Rename" },
+    { id: "flow-b", title: "Archive" },
+  ];
+  it("CK-FL22 keeps the rows and says the list is refreshing", async () => {
+    const held = heldLists();
+    const h = await loadedChat(held, rows);
+    expect(screen.getByRole("button", { name: "Rename" })).toBeDefined();
+    const status = await screen.findByText(REFRESHING);
+    expect(status.getAttribute("role")).toBe("status");
+    h.client.dispose();
+  });
+
+  it("CK-FL22b a refresh that fails shows its alert and Retry above the rows; the Retry reloads and hands focus to the first row", async () => {
+    const held = heldLists();
+    const h = await loadedChat(held, rows);
+    await act(async () => held.calls[1]!.reject(new Error("offline")));
+    const panel = screen.getByRole("tabpanel");
+    const alert = await within(panel).findByRole("alert", undefined, {
+      timeout: 2000,
+    });
+    const row = screen.getByRole("button", { name: "Rename" });
+    expect(
+      alert.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const retry = within(alert).getByRole("button", { name: "Retry" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(held.calls).toHaveLength(3));
+    await act(async () => held.calls[2]!.resolve(rows));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Rename" }),
+      ),
+    );
+    expect(within(panel).queryByRole("alert")).toBeNull();
+    h.client.dispose();
+  });
+
+  it("CK-FL22c the reload after a favourite write shows as the list's own refresh and failure", async () => {
+    const held = heldLists();
+    const setFavourite = vi.fn(async () => {});
+    const h = await loadedChat(held, rows, { setFavourite });
+    await act(async () => held.calls[1]!.resolve(rows));
+    const toggle = screen.getByRole("button", { name: "Favourite: Rename" });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(held.calls).toHaveLength(3));
+    expect(await screen.findByText(REFRESHING)).toBeDefined();
+    expect(toggle.getAttribute("aria-busy")).toBe("true");
+    await act(async () => held.calls[2]!.reject(new Error("offline")));
+    await settle();
+    const panel = screen.getByRole("tabpanel");
+    const alert = await within(panel).findByRole("alert", undefined, {
+      timeout: 2000,
+    });
+    expect(alert.closest("[data-favourite-failure]")).toBeNull();
+    expect(panel.querySelector("[data-favourite-failure]")).toBeNull();
+    expect(screen.getByRole("button", { name: "Rename" })).toBeDefined();
+    expect(setFavourite).toHaveBeenCalledTimes(1);
+    h.client.dispose();
+  });
+
+  it("CK-FL22d only the latest of two favourite reloads sets the list's state", async () => {
+    for (const order of [1, 2]) {
+      const held = heldLists();
+      const h = await loadedChat(held, rows);
+      await act(async () => held.calls[1]!.resolve(rows));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Favourite: Rename" }),
+      );
+      await waitFor(() => expect(held.calls).toHaveLength(3));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Favourite: Archive" }),
+      );
+      await waitFor(() => expect(held.calls).toHaveLength(4));
+      const fresh = rows.map((row) => ({ ...row, favourite: true }));
+      if (order === 1) {
+        await act(async () => held.calls[3]!.resolve(fresh));
+        await act(async () => held.calls[2]!.reject(new Error("late")));
+        await settle();
+        const panel = screen.getByRole("tabpanel");
+        expect(within(panel).queryByRole("alert"), "order 1").toBeNull();
+        for (const name of ["Favourite: Rename", "Favourite: Archive"]) {
+          const toggle = screen.getByRole("button", { name });
+          expect(toggle.getAttribute("aria-pressed"), name).toBe("true");
+          expect(toggle.getAttribute("aria-busy"), name).toBeNull();
+        }
+      } else {
+        await act(async () => held.calls[2]!.resolve(rows));
+        await settle();
+        expect(screen.queryByText(REFRESHING), "order 2").not.toBeNull();
+        await act(async () => held.calls[3]!.resolve(fresh));
+        await settle();
+        expect(screen.queryByText(REFRESHING)).toBeNull();
+      }
+      h.client.dispose();
+      cleanup();
+    }
+  });
+
+  it("CK-FL22e a replaced client's panel shows only its own loads", async () => {
+    const heldA = heldLists();
+    let write!: () => void;
+    const a = await loadedChat(heldA, [{ id: "flow-a", title: "Rename" }], {
+      setFavourite: () => new Promise<void>((resolve) => (write = resolve)),
+    });
+    await act(async () =>
+      heldA.calls[1]!.resolve([{ id: "flow-a", title: "Rename" }]),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Favourite: Rename" }));
+    const heldB = heldLists();
+    const base = config();
+    const b = createWaypointClient({
+      ...base,
+      tabs: ["presets"],
+      transport: { ...base.transport, read: async (id) => conversation(id) },
+      flowSource: {
+        list: heldB.list,
+        setFavourite: () => {},
+        run: async () => ({ conversationId: "conversation-a" }),
+      },
+    });
+    await b.ready;
+    const loadB = b.loadFlows();
+    await waitFor(() => expect(heldB.calls).toHaveLength(1));
+    heldB.calls[0]!.resolve([{ id: "flow-b", title: "Archive" }]);
+    await loadB;
+    const statuses: string[] = [];
+    b.subscribe(() => statuses.push(b.getSnapshot().flowsLoad));
+    a.view.rerender(<WaypointChat client={b} />);
+    await waitFor(() => expect(heldB.calls).toHaveLength(2));
+    expect(await screen.findByText(REFRESHING)).toBeDefined();
+    expect(screen.getByRole("button", { name: "Archive" })).toBeDefined();
+    await act(async () => write());
+    await waitFor(() => expect(heldA.calls).toHaveLength(3));
+    await act(async () =>
+      heldA.calls[2]!.resolve([{ id: "flow-a", title: "From A" }]),
+    );
+    await settle();
+    expect(screen.queryByRole("button", { name: "From A" })).toBeNull();
+    expect(screen.getByText(REFRESHING)).toBeDefined();
+    expect(b.getSnapshot().flowsLoad).toBe("loading");
+    await act(async () =>
+      heldB.calls[1]!.resolve([{ id: "flow-b", title: "Archive" }]),
+    );
+    await settle();
+    expect(screen.queryByText(REFRESHING)).toBeNull();
+    expect(b.getSnapshot().flowsLoad).toBe("done");
+    expect(statuses.filter((s, i) => s !== statuses[i - 1])).toEqual([
+      "loading",
+      "done",
+    ]);
+    a.client.dispose();
+    b.dispose();
+  });
+
+  it("CK-FL22f a client with no flow source shows the empty list, never loading", async () => {
+    const base = config();
+    const client = createWaypointClient({
+      ...base,
+      tabs: ["presets"],
+      transport: { ...base.transport, read: async (id) => conversation(id) },
+    });
+    await client.ready;
+    render(<WaypointChat client={client} />);
+    const panel = await screen.findByRole("tabpanel");
+    await waitFor(() =>
+      expect(panel.textContent).toBe("No saved requests here yet."),
+    );
+    expect(screen.queryByText("Loading saved requests…")).toBeNull();
+    expect(client.getSnapshot().flowsLoad).toBe("done");
+    client.dispose();
+  });
+});

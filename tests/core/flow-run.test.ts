@@ -1,0 +1,268 @@
+// The public run entry `client.runFlow`: with a loaded document it checks
+// the document's identity, the document the user reviewed and the values
+// before the host is called; each logical run carries one run id; and an
+// older run's outcome never changes what a newer run kept.
+import { describe, expect, it, vi } from "vitest";
+import {
+  createWaypointClient,
+  type ClientConfig,
+  type FlowSource,
+} from "../../src/core/client";
+import type { Flow } from "../../src/protocol/generated";
+import { config, platform } from "../support/client";
+
+const flowA: Flow = {
+  format: "1.0",
+  id: "flow-a",
+  title: "Rename",
+  kind: "prompt",
+  parameters: [
+    { name: "title", type: "string", required: true, label: "Title" },
+    { name: "count", type: "number", required: false, label: "Count" },
+  ],
+  tags: [],
+  body: "Rename",
+};
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+type Run = { conversationId: string } | undefined;
+function setup(
+  source: Partial<FlowSource> = {},
+  extra: Partial<ClientConfig> = {},
+) {
+  let current: Flow = flowA;
+  const load = vi.fn(async (_id: string): Promise<Flow> =>
+    structuredClone(current),
+  );
+  const run = vi.fn(async (..._args: unknown[]): Promise<Run> => ({
+    conversationId: "conversation-a",
+  }));
+  const client = createWaypointClient({
+    ...config(),
+    ...extra,
+    flowSource: {
+      list: () => [],
+      setFavourite: () => {},
+      run: run as FlowSource["run"],
+      load,
+      ...source,
+    },
+  });
+  return {
+    client,
+    load,
+    run,
+    setDocument: (next: Flow) => (current = next),
+  };
+}
+
+describe("values are checked against a loaded document before the host runs it", () => {
+  it("CK-FL12 missing or mistyped values are refused and the host is not called", async () => {
+    const h = setup();
+    await h.client.ready;
+    for (const values of [{}, { title: 5 }, { title: "x", count: NaN }])
+      await expect(
+        h.client.runFlow("flow-a", values),
+        JSON.stringify(values),
+      ).rejects.toThrow();
+    expect(h.run).not.toHaveBeenCalled();
+    h.client.dispose();
+  });
+
+  it("CK-FL12b valid values reach the host with the document", async () => {
+    const h = setup();
+    await h.client.ready;
+    await h.client.runFlow("flow-a", { title: "New" });
+    expect(h.run).toHaveBeenCalledTimes(1);
+    expect(h.run.mock.calls[0]!.slice(0, 3)).toEqual([
+      "flow-a",
+      { title: "New" },
+      flowA,
+    ]);
+    h.client.dispose();
+  });
+
+  it("CK-FL12c a source without a loader leaves the values to the host", async () => {
+    const h = setup({ load: undefined });
+    await h.client.ready;
+    await h.client.runFlow("flow-a", { anything: 1 });
+    expect(h.run.mock.calls[0]![1]).toEqual({ anything: 1 });
+    expect(h.run.mock.calls[0]![2]).toBeUndefined();
+    h.client.dispose();
+  });
+
+  it("CK-FL26 a step the host does not allow is refused before the host runs it", async () => {
+    const h = setup({}, { flowOperations: ["items.update"] });
+    h.setDocument({
+      ...flowA,
+      kind: "structured",
+      steps: [{ operation: "items.delete", arguments: {} }],
+    });
+    await h.client.ready;
+    await expect(h.client.runFlow("flow-a", { title: "New" })).rejects.toThrow(
+      "Unknown operation",
+    );
+    expect(h.run).not.toHaveBeenCalled();
+    h.client.dispose();
+  });
+});
+
+describe("the document must be the selected request's own", () => {
+  it("CK-FL13 another request's document is refused by run and prepare, and nothing is kept", async () => {
+    const h = setup();
+    h.setDocument({ ...flowA, id: "flow-b" });
+    await h.client.ready;
+    await expect(
+      h.client.runFlow("flow-a", { title: "New" }),
+    ).rejects.toMatchObject({ code: "refused", id: "flow-identity" });
+    await expect(h.client.prepareFlow("flow-a")).rejects.toMatchObject({
+      code: "refused",
+      id: "flow-identity",
+    });
+    expect(h.run).not.toHaveBeenCalled();
+    h.setDocument(flowA);
+    await h.client.runFlow("flow-a", { title: "New" });
+    expect(h.load).toHaveBeenCalledTimes(3);
+    expect(h.run).toHaveBeenCalledTimes(1);
+    h.client.dispose();
+  });
+
+  it("CK-FL13b an alias runs only when the host declares it", async () => {
+    const alias = setup({
+      isAlias: (selected, documentId) =>
+        selected === "flow-a" && documentId === "flow-b",
+    });
+    alias.setDocument({ ...flowA, id: "flow-b" });
+    await alias.client.ready;
+    await alias.client.runFlow("flow-a", { title: "New" });
+    expect(alias.run.mock.calls[0]![0]).toBe("flow-a");
+    expect((alias.run.mock.calls[0]![2] as Flow).id).toBe("flow-b");
+    alias.client.dispose();
+
+    const refused = setup({ isAlias: () => false });
+    refused.setDocument({ ...flowA, id: "flow-b" });
+    await refused.client.ready;
+    await expect(
+      refused.client.runFlow("flow-a", { title: "New" }),
+    ).rejects.toMatchObject({ code: "refused", id: "flow-identity" });
+    expect(refused.run).not.toHaveBeenCalled();
+    refused.client.dispose();
+  });
+});
+
+describe("older runs", () => {
+  it("CK-FL14 a superseded run's success keeps the document a newer run kept for its Retry", async () => {
+    const h = setup();
+    await h.client.ready;
+    await h.client.prepareFlow("flow-a");
+    const a = deferred<Run>();
+    const b = deferred<Run>();
+    h.run
+      .mockImplementationOnce(() => a.promise)
+      .mockImplementationOnce(() => b.promise);
+    const runA = h.client.runFlow("flow-a", { title: "A" });
+    await tick();
+    const runB = h.client.runFlow("flow-a", { title: "B" });
+    await tick();
+    a.resolve(undefined);
+    await runA;
+    b.reject(new Error("busy"));
+    await expect(runB).rejects.toThrow("busy");
+    await h.client.runFlow("flow-a", { title: "C" });
+    expect(h.load).toHaveBeenCalledTimes(1);
+    expect(h.run.mock.calls[2]![2]).toBe(h.run.mock.calls[0]![2]);
+    h.client.dispose();
+  });
+
+  it("CK-FL15 a superseded run's failure resolves with nothing", async () => {
+    const h = setup();
+    await h.client.ready;
+    const a = deferred<Run>();
+    h.run.mockImplementationOnce(() => a.promise);
+    const runA = h.client.runFlow("flow-a", { title: "A" });
+    await tick();
+    await h.client.runFlow("flow-a", { title: "B" });
+    a.reject(new Error("late"));
+    await expect(runA).resolves.toBeUndefined();
+    h.client.dispose();
+  });
+});
+
+describe("the run id", () => {
+  it("CK-FL16 each logical run has its own id from the platform, unless one is given", async () => {
+    let next = 0;
+    const ids = vi.fn(() => `run-${++next}`);
+    const h = setup({}, { platform: { ...platform, ids } });
+    await h.client.ready;
+    const first = h.client.flowRunId();
+    const second = h.client.flowRunId();
+    expect(first).toMatch(/^run-\d+$/);
+    expect(second).toMatch(/^run-\d+$/);
+    expect(first).not.toBe(second);
+    await h.client.runFlow("flow-a", { title: "A" });
+    await h.client.runFlow("flow-a", { title: "B" });
+    await h.client.runFlow("flow-a", { title: "C" }, { runId: "r1" });
+    const runIds = h.run.mock.calls.map(
+      (call) => (call[3] as { runId: string } | undefined)?.runId,
+    );
+    expect(runIds[0]).toMatch(/^run-\d+$/);
+    expect(runIds[1]).toMatch(/^run-\d+$/);
+    expect(new Set([first, second, runIds[0], runIds[1]]).size).toBe(4);
+    expect(runIds[2]).toBe("r1");
+    h.client.dispose();
+  });
+});
+
+describe("the document the user reviewed", () => {
+  const v2: Flow = {
+    ...flowA,
+    parameters: [
+      ...flowA.parameters,
+      { name: "note", type: "string", required: false, label: "Note" },
+    ],
+  };
+  it("CK-FL17 a run against a document that changed since its review is refused", async () => {
+    const h = setup();
+    await h.client.ready;
+    const v1 = (await h.client.prepareFlow("flow-a")) as Flow;
+    await h.client.prepareFlow();
+    h.setDocument(v2);
+    await expect(
+      h.client.runFlow("flow-a", { title: "New" }, { reviewed: v1 }),
+    ).rejects.toMatchObject({ code: "refused", id: "flow-changed" });
+    expect(h.run).not.toHaveBeenCalled();
+    h.client.dispose();
+  });
+
+  it("CK-FL17b the same document with its keys in another order runs", async () => {
+    const h = setup();
+    await h.client.ready;
+    const v1 = (await h.client.prepareFlow("flow-a")) as Flow;
+    await h.client.prepareFlow();
+    h.setDocument({
+      body: flowA.body,
+      tags: [],
+      parameters: flowA.parameters.map(({ name, type, required, label }) => ({
+        label,
+        required,
+        type,
+        name,
+      })),
+      kind: flowA.kind,
+      title: flowA.title,
+      id: flowA.id,
+      format: flowA.format,
+    });
+    await h.client.runFlow("flow-a", { title: "New" }, { reviewed: v1 });
+    expect(h.run).toHaveBeenCalledTimes(1);
+    h.client.dispose();
+  });
+});

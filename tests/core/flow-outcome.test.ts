@@ -6,8 +6,9 @@ import {
   ConversationReadError,
   createWaypointClient,
 } from "../../src/core/client";
-import type { Conversation } from "../../src/protocol/generated";
+import type { Conversation, PlanRecord } from "../../src/protocol/generated";
 import { config } from "../support/client";
+import samples from "../protocol/samples.json";
 
 const conversation = (id: string): Conversation =>
   ({ protocol: "1.0", id, title: id, messages: [] }) as Conversation;
@@ -77,5 +78,52 @@ describe("CK-F2-outcome runFlow's result", () => {
     expect(await first).toBeUndefined();
     expect(await second).toBe("conversation-b");
     c.dispose();
+  });
+});
+
+describe("CK-FL25 a run's plan", () => {
+  const plan = () => {
+    const record = structuredClone(samples.PlanRecord) as PlanRecord;
+    record.state = "awaiting-confirmation";
+    return record;
+  };
+  function withPlan(hold?: Promise<void>) {
+    const base = config();
+    const record = plan();
+    const client = createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        read: async (id) => conversation(id),
+      },
+      flowSource: {
+        list: () => [],
+        setFavourite: () => {},
+        run: async () => {
+          await hold;
+          return { conversationId: "conversation-b", plan: record };
+        },
+      },
+    });
+    return { client, record };
+  }
+  it("is shown when the run's conversation opens", async () => {
+    const { client, record } = withPlan();
+    await client.ready;
+    await client.runFlow("flow-a", {});
+    expect(client.getSnapshot().plan?.id).toBe(record.id);
+    client.dispose();
+  });
+  it("is not shown when the conversation changed before the run ended", async () => {
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => (release = resolve));
+    const { client, record } = withPlan(hold);
+    await client.ready;
+    const run = client.runFlow("flow-a", {});
+    await client.switchConversation("conversation-c");
+    release();
+    await run;
+    expect(client.getSnapshot().plan?.id).not.toBe(record.id);
+    client.dispose();
   });
 });

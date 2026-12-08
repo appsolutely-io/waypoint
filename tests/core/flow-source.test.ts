@@ -183,6 +183,33 @@ it("CK-FL27 an older load that fails while a newer one is pending changes nothin
   expect(client.getSnapshot().flowsLoad).toBe("done");
   client.dispose();
 });
+it("CK-FL27 a retry superseded by another load is still a retry", async () => {
+  const l = lists();
+  const client = createWaypointClient({
+    ...config(),
+    tabs: ["presets"],
+    flowSource: {
+      list: l.list,
+      setFavourite: () => {},
+      run: () => ({ conversationId: "conversation-a" }),
+    },
+  });
+  await client.ready;
+  const failing = client.loadFlows();
+  await l.settle();
+  l.calls[0]!.reject(new Error("offline"));
+  await expect(failing).rejects.toThrow("offline");
+  const retry = client.loadFlows();
+  expect(client.getSnapshot().flowsLoad).toBe("retrying");
+  const again = client.loadFlows();
+  expect(client.getSnapshot().flowsLoad).toBe("retrying");
+  await l.settle();
+  l.calls.at(-1)!.resolve([]);
+  await again;
+  await expect(retry).resolves.toBeUndefined();
+  expect(client.getSnapshot().flowsLoad).toBe("done");
+  client.dispose();
+});
 it("CK-FL27b a favourite written but not reloaded resolves, and the list status says the reload failed", async () => {
   const l = lists();
   const setFavourite = vi.fn(async () => {});

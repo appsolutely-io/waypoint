@@ -3990,7 +3990,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       flowLoad?.abort();
       const load = (flowLoad = createScope("flow-load", clientScope.signal));
       update({
-        flowsLoad: state.flowsLoad === "failed" ? "retrying" : "loading",
+        // A load that supersedes a retry is still a retry.
+        flowsLoad:
+          state.flowsLoad === "failed" || state.flowsLoad === "retrying"
+            ? "retrying"
+            : "loading",
       });
       return later((actions) => actions.loadFlows(load)).then(() => {
         // The client actions' code could not load, so no load ended it.

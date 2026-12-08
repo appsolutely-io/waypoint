@@ -91,13 +91,22 @@ for (const manager of ["npm", "pnpm"]) {
   assert.equal(existsSync(join(dir, "node_modules/react")), false);
   // Development-only checks stay decidable by the consumer's bundler: the
   // published code keeps `process.env.NODE_ENV` for it to replace, in the
-  // entry or a chunk it imports.
-  const withChunks = (file) => {
-    const text = readFileSync(file, "utf8");
-    const chunks = [
-      ...text.matchAll(/(?:from\s*|require\()["'](\.{1,2}\/[^"']+\.c?js)["']/g),
-    ].map((match) => readFileSync(join(dirname(file), match[1]), "utf8"));
-    return [text, ...chunks].join("\n");
+  // entry or a chunk it imports, at any depth.
+  const withChunks = (entry) => {
+    const seen = new Set();
+    const texts = [];
+    const visit = (file) => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      const text = readFileSync(file, "utf8");
+      texts.push(text);
+      for (const match of text.matchAll(
+        /(?:from\s*|require\()["'](\.{1,2}\/[^"']+\.c?js)["']/g,
+      ))
+        visit(join(dirname(file), match[1]));
+    };
+    visit(entry);
+    return texts.join("\n");
   };
   for (const entry of ["skin-antd/index", "messages/index"])
     for (const format of ["js", "cjs"])

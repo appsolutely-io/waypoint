@@ -70,6 +70,10 @@ export function createProtectedFixture() {
     string,
     { token: IssuedConfirmation; record: ConfirmationRecord }
   >();
+  // The exact acceptance response of each plan's consumed token, stored in
+  // the transition that consumed it, so a replay is answered with it even
+  // before the first answer is written.
+  const receipts = new Map<string, string>();
   const currentConfirmation = (plan: ProtectedPlan) => {
     if (plan.phase !== "initial-review") return undefined;
     const known = issued.get(plan.planId);
@@ -200,6 +204,7 @@ export function createProtectedFixture() {
     access.set(planId, new Set(["owner"]));
     // A replaced record is dropped, with everything kept for it.
     const previous = plans.get(planId);
+    receipts.delete(planId);
     if (previous) {
       releasePlan(previous);
       const history = retired.get(planId) ?? [];
@@ -482,14 +487,18 @@ export function createProtectedFixture() {
         // Validated as exactly a confirmation of this plan first.
         const command = parseConfirm(body, planId);
         if (!command) return refused("confirm-invalid", 400);
-        // The token check, its consumption and the first acceptance are
-        // one transition.
+        // The token check, its consumption, the first acceptance and its
+        // receipt are one transition.
         const reply = await atomic(planId, () => {
           const at = plans.get(planId)!;
           const known = issued.get(planId)?.token;
           const check = checkConfirmation(
             known?.token.startsWith(at.recordId) ? known : undefined,
-            { token: body.confirmationToken },
+            {
+              token: body.confirmationToken,
+              clientReplyId: command.clientReplyId,
+              principal: caller.principal,
+            },
             {
               planId,
               conversationId: at.conversationId,
@@ -500,19 +509,39 @@ export function createProtectedFixture() {
           if (check.result === "refused") return check;
           // The token accepts only the work its stored record words: if the
           // values it describes changed since it was issued, it is stale,
-          // whether or not anyone read the plan in between.
+          // whether or not anyone read the plan in between. A replay was
+          // decided against the wording when it was accepted.
           const stored = issued.get(planId)!;
           if (
+            check.result === "consume" &&
             JSON.stringify(confirmationRecord(known!, wording(planId))) !==
-            JSON.stringify(stored.record)
+              JSON.stringify(stored.record)
           )
             return { result: "refused" as const, reason: "stale" as const };
+          // The resolver answers an exact replay without granting anything
+          // and refuses a changed one against the activation history.
           const result = confirm(at, command);
-          if (result.reply.result === "accepted")
+          if (result.reply.result === "accepted") {
             issued.set(planId, {
-              ...issued.get(planId)!,
-              token: { ...known!, consumedBy: command.clientReplyId },
+              ...stored,
+              token: {
+                ...known!,
+                consumedBy: command.clientReplyId,
+                consumedPrincipal: caller.principal,
+              },
             });
+            receipts.set(
+              planId,
+              JSON.stringify({
+                id: command.clientReplyId,
+                acceptance: {
+                  planId,
+                  executionId: result.reply.executionId,
+                  fence: result.reply.fence,
+                },
+              }),
+            );
+          }
           plans.set(planId, result.plan);
           return result.reply;
         });
@@ -522,21 +551,12 @@ export function createProtectedFixture() {
             body: refusalBody(String(body.clientReplyId), reply.reason),
           };
         await hold(`confirm-response:${planId}`);
-        if (reply.result === "accepted")
-          return {
-            status: 200,
-            body: {
-              id: String(body.clientReplyId),
-              acceptance: {
-                planId,
-                executionId: reply.executionId,
-                fence: reply.fence,
-              },
-            },
-          };
-        if (reply.result === "replayed")
-          return { status: 200, body: { id: String(body.clientReplyId) } };
-        return refused((reply as { key: string }).key);
+        if (reply.result === "refused") return refused(reply.key);
+        // The first answer and every exact replay are the same bytes.
+        const receipt = receipts.get(planId);
+        return receipt === undefined
+          ? refused("activationHistory")
+          : stored(receipt);
       }
       const item = /^\/protected-items\/([^/]+)$/.exec(path);
       if (item && method === "PATCH") {
@@ -639,6 +659,7 @@ export function createProtectedFixture() {
       plans.clear();
       retired.clear();
       created.clear();
+      receipts.clear();
     },
     value: (row: string) => values.get(row),
     state: (planId: string) => plans.get(planId),

@@ -393,6 +393,7 @@ export async function createFixtureServer(options: {
       path,
       req.method ?? "GET",
       body,
+      { principal },
       Object.fromEntries(
         Object.entries(req.headers).map(([key, value]) => [
           key,

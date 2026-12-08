@@ -217,8 +217,9 @@ const budgets = [
     path: "dist/messages/zh-Hans/index.js",
     // Simplified Chinese reply recovery, host activity and named-sender/notice text matches the English catalogue, and its
     // composer adds the words for a file that arrived too late and for the files a withdrawn message names to pick again.
-    // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it.
-    limit: "6.8 KB",
+    // Node 22 lockfile install when the limit last changed: 6,869 B; add 5%
+    // and round up to 100 B.
+    limit: "7.3 KB",
     gzip: true,
     brotli: false,
   },

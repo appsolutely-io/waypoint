@@ -1,0 +1,155 @@
+import { expect, it } from "vitest";
+import { createServer, type ServerResponse } from "node:http";
+import { createFixtureServer } from "../../fixtures/server/index";
+import {
+  runConformance,
+  type HttpInit,
+  type HttpRequestOptions,
+} from "../../src/conformance/index";
+import {
+  sameOriginRequest,
+  sameOriginStream,
+} from "../../src/conformance/http";
+
+const fetchRequest = (url: string) => async (path: string, init?: HttpInit) => {
+  const response = await fetch(url + path, init);
+  return { status: response.status, body: await response.json() };
+};
+
+it("ends a request the host never answers at the request limit, aborting it", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  const signals: (HttpRequestOptions["signal"] | undefined)[] = [];
+  const request = fetchRequest(host.url);
+  try {
+    // Long enough for the fixture's answers on a loaded machine.
+    const result = await runConformance({
+      baseUrl: host.url,
+      profile: "app-host",
+      requestTimeoutMs: 2000,
+      request: (path, init, options) => {
+        if (path !== "/negotiate") return request(path, init);
+        signals.push(options?.signal);
+        // Never settles, and ignores its signal.
+        return new Promise(() => {});
+      },
+    });
+    expect(result.passed).toBe(false);
+    expect(result.failures).toEqual(
+      expect.arrayContaining(["negotiation", "request time limit"]),
+    );
+    // Negotiation failed, so nothing after it ran.
+    expect(result.scenarios).not.toContain("optimistic replay");
+    expect(signals.length).toBeGreaterThan(0);
+    expect(signals.every((signal) => signal?.aborted)).toBe(true);
+  } finally {
+    await host.close();
+  }
+});
+
+it("ends the run at the run limit with what it found so far", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  const request = fetchRequest(host.url);
+  const inFlight: (HttpRequestOptions["signal"] | undefined)[] = [];
+  try {
+    const result = await runConformance({
+      baseUrl: host.url,
+      profile: "app-host",
+      runTimeoutMs: 3000,
+      requestTimeoutMs: 60000,
+      request: async (path, init, options) => {
+        if (path !== "/negotiate") return request(path, init);
+        // Held, inside the request limit, until the runner aborts it.
+        inFlight.push(options?.signal);
+        return new Promise(() => {});
+      },
+    });
+    expect(result.passed).toBe(false);
+    expect(result.failures).toContain("run time limit");
+    expect(result.failures).not.toContain("request time limit");
+    expect(result.scenarios).toContain("negotiation");
+    expect(inFlight).toHaveLength(1);
+    expect(inFlight[0]?.aborted).toBe(true);
+  } finally {
+    await host.close();
+  }
+});
+
+it.each([
+  { requestTimeoutMs: 0 },
+  { requestTimeoutMs: Number.NaN },
+  { runTimeoutMs: -1 },
+  { runTimeoutMs: Number.POSITIVE_INFINITY },
+])(
+  "time limits that are not finite numbers above zero fail before any request (%j)",
+  async (limits) => {
+    let requests = 0;
+    const result = await runConformance({
+      baseUrl: "http://127.0.0.1:9",
+      request: async () => {
+        requests++;
+        return { status: 500, body: {} };
+      },
+      ...limits,
+    });
+    expect(requests).toBe(0);
+    expect(result).toEqual({
+      passed: false,
+      failures: ["time limit bounds"],
+      scenarios: [],
+      skipped: [],
+    });
+  },
+);
+
+it("the same-origin request forwards its signal, so a hung request can be cancelled", async () => {
+  const held = new Set<ServerResponse>();
+  const server = createServer((_request, response) => {
+    held.add(response);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address() as { port: number };
+  try {
+    const controller = new AbortController();
+    const pending = sameOriginRequest(`http://127.0.0.1:${address.port}`)(
+      "/negotiate",
+      { method: "POST", body: "{}" },
+      { signal: controller.signal },
+    );
+    setTimeout(() => controller.abort(), 50);
+    await expect(pending).rejects.toThrow();
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+it("opens a conversation stream that never ends without waiting for its body", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  try {
+    const result = await runConformance({
+      baseUrl: host.url,
+      profile: "app-host",
+      requestTimeoutMs: 3000,
+      // A host that answers its stream route with SSE whatever the client
+      // accepts: the body only ends when the request is aborted.
+      request: async (path, init, options) => {
+        const response = await fetch(host.url + path, {
+          ...init,
+          headers: {
+            ...init?.headers,
+            ...(path.includes("/stream") && { accept: "text/event-stream" }),
+          },
+          signal: options?.signal as AbortSignal | undefined,
+        });
+        return { status: response.status, body: await response.json() };
+      },
+      stream: sameOriginStream(host.url),
+      clientIdDeadlineMs: 1000,
+      clientIdPollMs: 50,
+    });
+    expect(result.failures).not.toContain("request time limit");
+    expect(result.passed, result.failures.join(", ")).toBe(true);
+  } finally {
+    await host.close();
+  }
+});

@@ -453,11 +453,13 @@ async function runSuite(
     await check(ATTACHMENT_ONLY_SCENARIO, async () => {
       const reference = await supply();
       const clientMessageId = `attachment-only-${Math.random().toString(36).slice(2)}`;
-      await post(conversationPath(id, "messages"), {
+      const sent = await post(conversationPath(id, "messages"), {
         clientMessageId,
         content: "",
         attachments: [reference],
       });
+      // A host that refuses the message has answered: nothing to read.
+      if (sent.status < 200 || sent.status >= 300) return false;
       const posted = Date.now();
       for (let next = posted; ; next += poll) {
         const last = Date.now() - posted >= deadline;

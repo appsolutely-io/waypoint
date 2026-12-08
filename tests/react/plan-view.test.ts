@@ -466,18 +466,14 @@ describe("Table A: actions", () => {
       },
       ["stop", "leave", "keep"],
     ],
-    [
-      "CK-A5 readback",
-      { plan: record() },
-      ["leave", "keep", "undoSelected", "continue"],
-    ],
+    ["CK-A5 readback", { plan: record() }, ["leave", "keep"]],
     [
       "CK-A6 left-reopened",
       {
         plan: record({ phase: "left-reopened" }),
         keepReview: { disabled: "keepBlockedUnknown" },
       },
-      ["leave", "keep", "undoSelected", "continue"],
+      ["leave", "keep"],
     ],
     ["CK-A7 completed", { plan: recordOf(completed()) }, ["keep"]],
     ["CK-A8 left-known", { plan: record({ phase: "left-known" }) }, ["keep"]],
@@ -568,12 +564,15 @@ describe("Table A: actions", () => {
       reasonKey: "chat.recovery.capabilityMissing",
     });
   });
-  it("CK-A5b deferred actions explain what to do instead", () => {
-    for (const id of ["undoSelected", "continue"])
-      expect(action({}, id)).toMatchObject({
-        available: false,
-        reasonKey: "chat.recovery.notAvailableYet",
-      });
+  it("CK-A5b no phase offers continue-remaining or undo-selected", () => {
+    for (const [, over] of cases)
+      for (const conversationUnavailable of [false, true])
+        for (const entry of view({ ...over, conversationUnavailable })
+          .actions) {
+          expect(entry.id).not.toBe("undoSelected");
+          expect(entry.id).not.toBe("continue");
+          expect(entry.reasonKey).not.toBe("chat.recovery.notAvailableYet");
+        }
   });
   const reasons = [
     ["CK-AK1 a review", review, { available: true }],

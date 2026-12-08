@@ -15,6 +15,7 @@ import {
   upsertStep,
 } from "./reply-steps";
 import { supportsFormFill, supportsReplySteps } from "../protocol/version";
+import { RECOVERY_PHASES } from "../protocol/plan-values";
 import type { ConversationPages, PageCandidate } from "./conversation-pages";
 import {
   frameDeadline,
@@ -67,7 +68,6 @@ import type {
   ExecutionAcceptance,
   IntentCause,
   IntentKind,
-  RecoveryPhase,
   Flow,
   Conversation,
   ConversationPage,
@@ -726,18 +726,6 @@ const MAX_HELD_FRAMES = 128;
 // Read frames whose handlers could not be loaded, kept to answer later.
 const MAX_KEPT_READS = 16;
 const STARTUP_STEP_BUDGET_MS = 10000;
-// The stored recovery phases this client can represent.
-const RECOVERY_PHASES: readonly RecoveryPhase[] = [
-  "proposal",
-  "initial-review",
-  "forward-active",
-  "readback",
-  "completed",
-  "cancelled",
-  "left-known",
-  "left-unconfirmed",
-  "left-reopened",
-];
 // Stream recovery: at most five reopens after a failure, and a continuously
 // healthy open of 10 s before the count starts again.
 const STREAM_REOPEN_DELAYS_MS = [250, 500, 1000, 2000, 4000];

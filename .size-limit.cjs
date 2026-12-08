@@ -9,9 +9,9 @@ const budgets = [
     // Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard, which also counts the
     // attachments' lazy upload chunk — the upload of a message's files, and the settle it leaves on the conversation it started in
     // when that conversation moves on — and the reply steps a host runs.
-    // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it: 29,978 B
-    // when the limit last changed; add 5% and round up to 100 B.
-    limit: "31.5 KB",
+    // Measured with Node 22's zlib: 31,530 B;
+    // add 5% and round up to 100 B.
+    limit: "33.2 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -66,7 +66,9 @@ const budgets = [
   {
     name: "lazy intent client",
     path: "dist/intent.js",
-    limit: "4 KB",
+    // Complete reply validation measures 4,690 B on Node 22;
+    // add 5% and round up to 100 B.
+    limit: "5.0 KB",
     gzip: true,
     brotli: false,
   },

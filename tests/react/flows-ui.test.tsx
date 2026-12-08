@@ -1145,6 +1145,26 @@ describe("what a Retry runs", () => {
     h.client.dispose();
   });
 
+  it("CK-FL19 Retry of the kept document runs it, whatever the host did to it", async () => {
+    const run = vi
+      .fn<(...args: unknown[]) => Promise<RunResult>>()
+      .mockImplementationOnce(async (_id, _values, document) => {
+        (document as { title: string }).title = "Changed by the host";
+        throw new Error("busy");
+      })
+      .mockResolvedValue(undefined);
+    const h = await chat({ run: run as never });
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    await runFromDrawer("New");
+    const alert = await flowAlert();
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await settle();
+    expect(screen.queryByText(CHANGED)).toBeNull();
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(h.load).toHaveBeenCalledTimes(1);
+    h.client.dispose();
+  });
+
   it("CK-FL20 an older press failing late never replaces the newer press's Retry", async () => {
     let failA!: (error: unknown) => void;
     let pressesOfB = 0;

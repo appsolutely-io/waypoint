@@ -7,9 +7,14 @@ import { acknowledgmentOf } from "./acknowledgment";
 import { readProblem } from "./client";
 import { onAbort, type ScopeSignal } from "./scope";
 import {
+  FINAL_HISTORY_RELATIONS,
   INTENT_CAUSES,
   INTENT_KINDS,
+  INTENT_REQUEST_KEYS,
+  INTENT_TARGET_TYPES,
+  KEEP_EFFECTS,
   RECOVERY_PHASES,
+  SAVED_DISPOSITION_PHASES,
 } from "../protocol/plan-values";
 import type {
   IntentCause,
@@ -152,29 +157,22 @@ const isWinner = shape({
   cause: oneOf(INTENT_CAUSES),
 });
 const isTarget = shape({
-  type: oneOf(["generation", "review", "execution"]),
+  type: oneOf(INTENT_TARGET_TYPES),
   id: isReplyText,
 });
 const isSavedDisposition = shape({
-  phase: oneOf(["left-known", "left-unconfirmed"]),
+  phase: oneOf(SAVED_DISPOSITION_PHASES),
   count: isCount,
 });
 const isKeptFact = shape({
-  keepEffect: oneOf([
-    "forward-closed",
-    "decision-closed",
-    "retention-ended",
-    "leave-completed",
-  ]),
+  keepEffect: oneOf(KEEP_EFFECTS),
   actorCause: oneOf(INTENT_CAUSES),
   round: isCount,
 });
 const isFinalHistory = shape({
   winner: isWinner,
   keptFact: isKeptFact,
-  relation: optional(
-    oneOf(["keptElsewhere", "leaveCompletedByKeep", "leaveCoveredByKeep"]),
-  ),
+  relation: optional(oneOf(FINAL_HISTORY_RELATIONS)),
   requestedTargetApplied: optional(isBoolean),
   contradictedAfterSeal: optional(
     (value) => isReplyTexts(value) && value.length <= MAX_CONTRADICTED_STEPS,
@@ -198,9 +196,7 @@ const isReply = shape({
   dispositionApplied: optional(isBoolean),
   forwardClosed: optional(isBoolean),
   count: optional(isCount),
-  requestKey: optional(
-    oneOf(["requestAlreadyStopped", "requestTargetStopped"]),
-  ),
+  requestKey: optional(oneOf(INTENT_REQUEST_KEYS)),
   savedDisposition: optional(isSavedDisposition),
   finalHistory: optional(isFinalHistory),
 } satisfies Record<keyof PlanIntentReply, Check>);

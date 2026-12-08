@@ -70,12 +70,14 @@ it("Stop drains an in-flight write, dispatches nothing more and never asks for a
 for (const [refusal, cause] of [
   ["412", "attribution-missing"],
   ["cancel", "step-up-failed"],
+  ["empty-code", "step-up-failed"],
   ["mismatch", "attribution-missing"],
   ["throw", "step-failed"],
 ] as const)
   it(`failure ${refusal} never retries, asks for no undo and reports ${cause}`, async () => {
     const record = plan();
-    if (refusal === "cancel" && record.plan.kind === "immediate")
+    const cancelled = refusal === "cancel" || refusal === "empty-code";
+    if (cancelled && record.plan.kind === "immediate")
       record.plan.steps[0]!.stepUp = true;
     let writes = 0;
     let stops = 0;
@@ -88,7 +90,7 @@ for (const [refusal, cause] of [
         return record;
       },
       heartbeat: async () => {},
-      stepUp: async () => null,
+      stepUp: async () => (refusal === "empty-code" ? "" : null),
       stop: async () => {
         stops++;
         return record;
@@ -110,7 +112,7 @@ for (const [refusal, cause] of [
       },
     });
     await runner.run("plan-a", "plan-digest");
-    expect(writes).toBe(refusal === "cancel" ? 0 : 1);
+    expect(writes).toBe(cancelled ? 0 : 1);
     expect(stops).toBe(0);
     expect(causes).toEqual([cause]);
     // Every step is read after the Stop intent was submitted.
@@ -416,6 +418,7 @@ for (const failure of ["step-up", "initial-shape", "mid-run-shape"] as const)
         { stepId: "step-b", truth: "not-done" },
       ];
       if (failure === "initial-shape") first.request = undefined;
+      const adapterError = new Error("adapter rejected");
       let interrupted = false;
       let writes = 0;
       let deprecatedStops = 0;
@@ -449,7 +452,7 @@ for (const failure of ["step-up", "initial-shape", "mid-run-shape"] as const)
           },
         },
         stepUp: async () => {
-          throw new Error("adapter rejected");
+          throw adapterError;
         },
         request: async (_request, context) => {
           writes++;
@@ -477,7 +480,9 @@ for (const failure of ["step-up", "initial-shape", "mid-run-shape"] as const)
         fence: 1,
       };
       const running = runner.run("plan-a", "plan-digest", acceptance);
-      await running.catch(() => undefined);
+      if (failure === "step-up")
+        await expect(running).rejects.toBe(adapterError);
+      else await expect(running).rejects.toThrow();
       expect(events).toEqual([
         ...(failure === "mid-run-shape" ? ["write:step-a"] : []),
         `stop:${failure === "step-up" ? "step-up-failed" : "plan-changed"}`,
@@ -497,6 +502,47 @@ for (const failure of ["step-up", "initial-shape", "mid-run-shape"] as const)
       );
       runner.dispose();
     });
+
+it("preserves the step-up error when Stop delivery also rejects", async () => {
+  const record = plan();
+  record.recovery = structuredClone(samples.RecoveryView) as NonNullable<
+    PlanRecord["recovery"]
+  >;
+  if (record.plan.kind === "immediate") record.plan.steps[0]!.stepUp = true;
+  const adapterError = new Error("adapter rejected");
+  const events: string[] = [];
+  let stops = 0;
+  let writes = 0;
+  const runner = createPlanRunner({
+    read: async () => {
+      if (stops) events.push("read-back");
+      return record;
+    },
+    heartbeat: async () => {},
+    stepUp: async () => {
+      throw adapterError;
+    },
+    interrupted: async (_id, cause) => {
+      stops++;
+      events.push(`stop:${cause}`);
+      throw new Error("control unavailable");
+    },
+    request: async () => {
+      writes++;
+    },
+  });
+  await expect(
+    runner.run("plan-a", "plan-digest", {
+      planId: "plan-a",
+      executionId: "plan-a.e1",
+      fence: 1,
+    }),
+  ).rejects.toBe(adapterError);
+  expect(events).toEqual(["stop:step-up-failed", "read-back"]);
+  expect(stops).toBe(1);
+  expect(writes).toBe(0);
+  runner.dispose();
+});
 
 for (const retirement of ["interrupt", "dispose"] as const)
   it(`a late step-up rejection after ${retirement} sends no Stop or further read`, async () => {

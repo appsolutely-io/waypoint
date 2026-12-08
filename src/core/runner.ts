@@ -275,8 +275,10 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
           let code: string | null | undefined;
           try {
             code = await ports.stepUp?.(id, step.id);
-          } catch {
-            return halt("step-up-failed");
+          } catch (error) {
+            // Stop delivery must not mask the adapter error needed for diagnosis.
+            await halt("step-up-failed").catch(() => undefined);
+            throw error;
           }
           if (!code) return halt("step-up-failed");
           if (invocation.signal.aborted) return;

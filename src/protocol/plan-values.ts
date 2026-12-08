@@ -1,4 +1,12 @@
-import type { IntentCause, IntentKind, RecoveryPhase } from "./generated";
+import type {
+  FinalHistory,
+  IntentCause,
+  IntentKind,
+  IntentTarget,
+  KeptFact,
+  PlanIntentReply,
+  RecoveryPhase,
+} from "./generated";
 
 export const RECOVERY_PHASES = [
   "proposal",
@@ -31,3 +39,37 @@ export const INTENT_CAUSES: readonly IntentCause[] = [
   "plan-changed",
   "adapter-configuration",
 ];
+
+export const INTENT_TARGET_TYPES = [
+  "generation",
+  "review",
+  "execution",
+] as const satisfies readonly IntentTarget["type"][];
+
+export const KEEP_EFFECTS = [
+  "forward-closed",
+  "decision-closed",
+  "retention-ended",
+  "leave-completed",
+] as const satisfies readonly KeptFact["keepEffect"][];
+
+export const FINAL_HISTORY_RELATIONS = [
+  "keptElsewhere",
+  "leaveCompletedByKeep",
+  "leaveCoveredByKeep",
+] as const satisfies readonly Exclude<FinalHistory["relation"], undefined>[];
+
+export const INTENT_REQUEST_KEYS = [
+  "requestAlreadyStopped",
+  "requestTargetStopped",
+] as const satisfies readonly Exclude<
+  PlanIntentReply["requestKey"],
+  undefined
+>[];
+
+export const SAVED_DISPOSITION_PHASES = [
+  "left-known",
+  "left-unconfirmed",
+] as const satisfies readonly NonNullable<
+  PlanIntentReply["savedDisposition"]
+>["phase"][];

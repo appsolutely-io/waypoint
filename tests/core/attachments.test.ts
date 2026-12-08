@@ -6,9 +6,10 @@ import {
   type AttachmentUpload,
   type ClientConfig,
   type StoragePort,
+  type TransportEvent,
   type TransportPort,
 } from "../../src/core/client";
-import type { Reply, ReplyMessage } from "../../src/protocol/generated";
+import type { Frame, Reply, ReplyMessage } from "../../src/protocol/generated";
 import {
   acceptsMediaType,
   MAX_ATTACHMENTS,
@@ -68,6 +69,7 @@ function harness(
     storage?: StoragePort;
     send?: TransportPort["send"];
     read?: TransportPort["read"];
+    subscribe?: TransportPort["subscribe"];
     /** The capabilities the host answers: always the whole list. */
     capabilities?: readonly string[];
     /**
@@ -121,6 +123,7 @@ function harness(
       ...base.transport,
       negotiate,
       ...(options.read ? { read: options.read } : {}),
+      ...(options.subscribe ? { subscribe: options.subscribe } : {}),
       send:
         options.send ??
         (async (reply) => {
@@ -2186,3 +2189,394 @@ it("a textless row whose host stopped offering attachment-only-messages is refus
   });
   second.client.dispose();
 });
+
+it("keeps text typed during the file check of a send without text in the draft", async () => {
+  const { client, sent } = harness();
+  await client.ready;
+  await client.setDraft("");
+  const resume = pause("check");
+  const sending = client.send([file("report.txt", "hello")]);
+  await vi.waitFor(() => expect(pauses.checked).toBe(1));
+  await client.setDraft("Note");
+  resume();
+  expect(await sending).toBe(true);
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  // The message is what was there when Send was pressed: no text.
+  expect((sent[0] as ReplyMessage).content).toBe("");
+  expect((sent[0] as ReplyMessage).attachments).toEqual(references);
+  expect(client.getSnapshot().draft).toBe("Note");
+  client.dispose();
+});
+
+it("refuses a second send while the files of a message without text are checked", async () => {
+  const { client, sent, stored } = harness();
+  await client.ready;
+  await client.setDraft("");
+  const resume = pause("check");
+  const first = client.send([file("report.txt", "hello")]);
+  await vi.waitFor(() => expect(pauses.checked).toBe(1));
+  const second = client.send([file("report.txt", "hello")]);
+  // The second send answers at once: the gate is busy with the first.
+  expect(
+    await Promise.race([second, flush().then(() => "waiting" as const)]),
+  ).toBe(false);
+  expect(client.getSnapshot().sending).toBe(true);
+  resume();
+  expect(await first).toBe(true);
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  await flush();
+  expect(sent).toHaveLength(1);
+  expect(stored).toHaveLength(1);
+  client.dispose();
+});
+
+/** A stream whose frames the test pushes, and a read the test can hold. */
+function heldStream() {
+  let listener: ((event: TransportEvent) => void) | undefined;
+  let hold: Promise<void> | undefined;
+  return {
+    subscribe: ((_id, fn) => {
+      listener = fn;
+      return () => {};
+    }) as TransportPort["subscribe"],
+    read: (async (id) => {
+      if (hold) await hold;
+      return { protocol: "1.0", id, title: "Chat", messages: [] };
+    }) as TransportPort["read"],
+    /** Every read from now on waits until the returned release(). */
+    holdReads() {
+      let release!: () => void;
+      hold = new Promise<void>((resolve) => {
+        release = () => {
+          hold = undefined;
+          resolve();
+        };
+      });
+      return release;
+    },
+    /** As many sensitive frames as the client holds before it gives up. */
+    overflow() {
+      for (let sequence = 1; sequence <= 128; sequence++)
+        listener!({
+          type: "frame",
+          frame: {
+            protocol: "1.0",
+            sequence,
+            type: "tool.call",
+            call: { id: `call-${sequence}`, name: "read", arguments: {} },
+          } as unknown as Frame,
+        });
+    },
+  };
+}
+
+const releaseCauses = [
+  "unavailable",
+  "form-fill",
+  "chunk failure",
+  "illegal file",
+  "capability withdrawn",
+] as const;
+for (const cause of releaseCauses)
+  it(`releases the send gate when a message without text stops at its file check: ${cause}`, async () => {
+    let missing = false;
+    let form = false;
+    let expire = false;
+    const h = harness({
+      ...(cause === "illegal file"
+        ? {
+            port: {
+              accept: ["image/png"],
+              upload: async () => ({ id: "file-1" }),
+            },
+          }
+        : {}),
+      ...(cause === "capability withdrawn"
+        ? { renegotiate: ["plans", "flows", "widgets"] }
+        : {}),
+      send: async (reply) => {
+        if (expire) {
+          expire = false;
+          throw { code: "agreement-expired", id: "binding" };
+        }
+        h.sent.push(reply as Reply);
+        return { id: "stored" };
+      },
+      read: async (id) => {
+        if (missing)
+          throw new ConversationReadError(id, 404, {
+            code: "unavailable",
+            id: "conversation-read",
+          });
+        return {
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages: [],
+          ...(form
+            ? {
+                mode: "form-fill" as const,
+                subject: {
+                  key: "draft-a",
+                  resource: "items",
+                  label: "Item",
+                  route: "/items/new",
+                  state: "pending" as const,
+                },
+              }
+            : {}),
+        };
+      },
+      formSession: {
+        begin: () => ({ requestId: "form-1" }),
+        getSnapshot: () => ({ fields: {} }),
+        cancel: () => {},
+        dispose: () => {},
+      } as unknown as ClientConfig["formSession"],
+    });
+    await h.client.ready;
+    await h.client.setDraft("");
+    let fail!: () => void;
+    const resume = pause("check");
+    if (cause === "chunk failure")
+      pauses.check = new Promise<void>((_resolve, reject) => {
+        fail = () => reject(new Error("The upload chunk could not be loaded."));
+      });
+    const sending = h.client.send([
+      cause === "illegal file"
+        ? file("report.txt", "hello")
+        : file("a.txt", "x"),
+    ]);
+    await vi.waitFor(() => expect(pauses.checked).toBe(1));
+    if (cause === "unavailable") {
+      missing = true;
+      await h.client.refresh();
+    } else if (cause === "form-fill") {
+      form = true;
+      await h.client.refresh();
+    } else if (cause === "capability withdrawn") {
+      expire = true;
+      await h.client.reply({
+        kind: "message",
+        clientReplyId: "earlier",
+        clientMessageId: "earlier",
+        content: "Earlier",
+      });
+      await vi.waitFor(() =>
+        expect(h.client.getSnapshot().capabilities).not.toContain(
+          "attachment-only-messages",
+        ),
+      );
+    }
+    if (cause === "chunk failure") {
+      pauses.check = undefined;
+      fail();
+    } else resume();
+    expect(await sending).toBe(false);
+    await flush();
+    expect(h.client.getSnapshot().sending).toBe(false);
+    // The cause passes; a message with text goes out as before.
+    missing = false;
+    form = false;
+    await h.client.refresh();
+    const before = h.sent.length;
+    await h.client.setDraft("Hello");
+    expect(await h.client.send()).toBe(true);
+    await vi.waitFor(() => expect(h.sent).toHaveLength(before + 1));
+    h.client.dispose();
+  });
+
+it("releases the send gate when a message without text stops because the conversation switched", async () => {
+  const h = harness();
+  await h.client.ready;
+  await h.client.setDraft("");
+  const resume = pause("check");
+  const sending = h.client.send([file("report.txt", "hello")]);
+  await vi.waitFor(() => expect(pauses.checked).toBe(1));
+  await h.client.switchConversation("conversation-b");
+  resume();
+  expect(await sending).toBe(false);
+  await flush();
+  expect(h.client.getSnapshot().sending).toBe(false);
+  await h.client.setDraft("Hello");
+  expect(await h.client.send()).toBe(true);
+  await vi.waitFor(() => expect(h.sent).toHaveLength(1));
+  h.client.dispose();
+});
+
+it("releases the send gate when the stream overflows during the file check of a message without text", async () => {
+  const stream = heldStream();
+  const h = harness({ subscribe: stream.subscribe, read: stream.read });
+  await h.client.ready;
+  // Frames are held while the switched-to conversation's read waits.
+  const release = stream.holdReads();
+  void h.client.switchConversation("conversation-b");
+  await flush();
+  await h.client.setDraft("");
+  const resume = pause("check");
+  const sending = h.client.send([file("report.txt", "hello")]);
+  await vi.waitFor(() => expect(pauses.checked).toBe(1));
+  stream.overflow();
+  expect(h.client.getSnapshot().conversationUnavailable).toBe(true);
+  resume();
+  expect(await sending).toBe(false);
+  expect(h.client.getSnapshot().sending).toBe(false);
+  release();
+  await h.client.refresh();
+  expect(h.client.getSnapshot().conversationUnavailable).toBe(false);
+  expect(h.client.getSnapshot().sending).toBe(false);
+  await h.client.setDraft("Hello");
+  expect(await h.client.send()).toBe(true);
+  await vi.waitFor(() => expect(h.sent).toHaveLength(1));
+  h.client.dispose();
+});
+
+it("releases the send gate when the stream overflows during a text send", async () => {
+  const stream = heldStream();
+  let settle!: () => void;
+  let holding = true;
+  const h = harness({
+    subscribe: stream.subscribe,
+    read: stream.read,
+    contributions: [
+      {
+        id: "slow",
+        evaluate: () =>
+          holding
+            ? new Promise((resolve) => {
+                settle = () => {
+                  holding = false;
+                  resolve({});
+                };
+              })
+            : Promise.resolve({}),
+      },
+    ],
+  });
+  await h.client.ready;
+  const release = stream.holdReads();
+  void h.client.switchConversation("conversation-b");
+  await flush();
+  await h.client.setDraft("Hello");
+  const sending = h.client.send();
+  await vi.waitFor(() => expect(settle).toBeDefined());
+  stream.overflow();
+  expect(h.client.getSnapshot().conversationUnavailable).toBe(true);
+  settle();
+  expect(await sending).toBe(false);
+  // The stopped send releases the gate at once, not only when the
+  // conversation is read again.
+  expect(h.client.getSnapshot().sending).toBe(false);
+  release();
+  await h.client.refresh();
+  expect(h.client.getSnapshot().conversationUnavailable).toBe(false);
+  expect(h.client.getSnapshot().sending).toBe(false);
+  expect(await h.client.send()).toBe(true);
+  await vi.waitFor(() => expect(h.sent).toHaveLength(1));
+  h.client.dispose();
+});
+
+/** A storage port holding withdrawn messages whose files are not kept. */
+function restoredStorage(
+  restored: { id: string; content: string | null; files: string[] }[],
+) {
+  const { values, storage } = memoryStorage();
+  values.set(
+    JSON.stringify(["waypoint", "account-a", "conversation-a"]),
+    JSON.stringify({ revision: 1, draft: "", pending: [], restored }),
+  );
+  return storage;
+}
+
+it("keeps the restored files record when text is typed during a send with re-picked files, and lets the user recover", async () => {
+  const h = harness({
+    storage: restoredStorage([
+      { id: "A", content: "Report", files: ["report.txt"] },
+    ]),
+  });
+  await h.client.ready;
+  await h.client.editRestored("A");
+  expect(h.client.getSnapshot().draftAttachmentsUnavailable).toBe(true);
+  const resume = pause("stage");
+  const sending = h.client.send([file("report.txt", "hello")]);
+  await vi.waitFor(() => expect(pauses.staged).toBe(1));
+  await h.client.setDraft("Report Note");
+  resume();
+  expect(await sending).toBe(true);
+  await vi.waitFor(() => expect(h.sent).toHaveLength(1));
+  expect((h.sent[0] as ReplyMessage).attachments).toEqual(references);
+  await vi.waitFor(() => expect(h.client.getSnapshot().sending).toBe(false));
+  expect(h.client.getSnapshot().draftAttachmentsUnavailable).toBe(true);
+  expect(await h.client.send()).toBe(false);
+  expect(h.client.getSnapshot().problem).toEqual({
+    code: "attachments-lost",
+    id: "A",
+  });
+  await h.client.discardRestored("A");
+  expect(await h.client.send()).toBe(true);
+  await vi.waitFor(() => expect(h.sent).toHaveLength(2));
+  expect((h.sent[1] as ReplyMessage).content).toBe("Report Note");
+  h.client.dispose();
+});
+
+it("clears the restored files record and keeps typed text when text is typed during the file check of a send without text", async () => {
+  const h = harness({
+    storage: restoredStorage([
+      { id: "A", content: null, files: ["report.txt"] },
+    ]),
+  });
+  await h.client.ready;
+  await h.client.editRestored("A");
+  expect(h.client.getSnapshot().draft).toBe("");
+  expect(h.client.getSnapshot().draftAttachmentsUnavailable).toBe(true);
+  const resume = pause("check");
+  const sending = h.client.send([file("report.txt", "hello")]);
+  await vi.waitFor(() => expect(pauses.checked).toBe(1));
+  await h.client.setDraft("Note");
+  resume();
+  expect(await sending).toBe(true);
+  await vi.waitFor(() => expect(h.sent).toHaveLength(1));
+  expect((h.sent[0] as ReplyMessage).content).toBe("");
+  expect((h.sent[0] as ReplyMessage).attachments).toEqual(references);
+  expect(h.client.getSnapshot().draft).toBe("Note");
+  expect(h.client.getSnapshot().draftAttachmentsUnavailable).toBe(false);
+  h.client.dispose();
+});
+
+for (const content of ["Other", null])
+  it(`keeps the files record of a restored message ${content ? "with" : "without"} text edited in during a send`, async () => {
+    const h = harness({
+      storage: restoredStorage([
+        { id: "A", content: "Report", files: ["report.txt"] },
+        { id: "B", content, files: ["other.txt"] },
+      ]),
+    });
+    await h.client.ready;
+    await h.client.editRestored("A");
+    const resume = pause("stage");
+    const sending = h.client.send([file("report.txt", "hello")]);
+    await vi.waitFor(() => expect(pauses.staged).toBe(1));
+    await h.client.editRestored("B");
+    resume();
+    expect(await sending).toBe(true);
+    await vi.waitFor(() => expect(h.sent).toHaveLength(1));
+    await vi.waitFor(() => expect(h.client.getSnapshot().sending).toBe(false));
+    expect(h.client.getSnapshot().draftAttachmentsUnavailable).toBe(true);
+    if (content) {
+      // B's text changed the draft during the send: every requirement
+      // stays, A's first.
+      expect(await h.client.send()).toBe(false);
+      expect(h.client.getSnapshot().problem).toEqual({
+        code: "attachments-lost",
+        id: "A",
+      });
+    } else {
+      // The unchanged draft went out with A's files; only B's requirement
+      // is left.
+      await h.client.discardRestored("A");
+      expect(h.client.getSnapshot().draftAttachmentsUnavailable).toBe(true);
+      await h.client.discardRestored("B");
+      expect(h.client.getSnapshot().draftAttachmentsUnavailable).toBe(false);
+    }
+    h.client.dispose();
+  });

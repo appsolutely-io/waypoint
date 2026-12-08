@@ -153,7 +153,8 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
       try {
         return await read(id, invocation);
       } catch (error) {
-        if (error !== retired) await halt(readCause(error));
+        if (error !== retired)
+          await halt(readCause(error)).catch(() => undefined);
         throw error;
       }
     };
@@ -182,7 +183,7 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
           !invocation.signal.aborted &&
           invocation.acceptance
         )
-          await halt(readCause(error));
+          await halt(readCause(error)).catch(() => undefined);
         throw error;
       }
       if (invocation.signal.aborted) return;
@@ -252,7 +253,7 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
           JSON.stringify(latest.steps[position]?.request) !==
             JSON.stringify(step.request)
         ) {
-          await halt("plan-changed");
+          await halt("plan-changed").catch(() => undefined);
           throw new Error("invalid-plan");
         }
         const request = step.request!;
@@ -278,6 +279,7 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
           } catch (error) {
             // Stop delivery must not mask the adapter error needed for diagnosis.
             await halt("step-up-failed").catch(() => undefined);
+            if (invocation.signal.aborted) return;
             throw error;
           }
           if (!code) return halt("step-up-failed");
@@ -293,7 +295,7 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
             JSON.stringify(record.plan.steps[position]?.request) !==
               JSON.stringify(request)
           ) {
-            await halt("plan-changed");
+            await halt("plan-changed").catch(() => undefined);
             throw new Error("invalid-plan");
           }
           if (
@@ -345,7 +347,7 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
         !invocation.signal.aborted &&
         !halting
       )
-        await halt("plan-changed");
+        await halt("plan-changed").catch(() => undefined);
       throw error;
     } finally {
       endHeartbeat();
@@ -375,7 +377,7 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
       current = invocation;
       active = execute(id, confirmedDigest, invocation)
         .catch((error: unknown) => {
-          if (error !== retired) throw error;
+          if (!invocation.signal.aborted && error !== retired) throw error;
         })
         .finally(() => {
           scope.end();

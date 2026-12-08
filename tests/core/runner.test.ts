@@ -1,5 +1,9 @@
 import { it, expect } from "vitest";
-import { createPlanRunner, canTransition } from "../../src/core/runner";
+import {
+  createPlanRunner,
+  canTransition,
+  PlanReadRefused,
+} from "../../src/core/runner";
 import type {
   PlanRecord,
   CanonicalRequest,
@@ -585,12 +589,123 @@ for (const retirement of ["interrupt", "dispose"] as const)
     if (retirement === "interrupt") runner.interrupt!();
     else runner.dispose();
     reject(new Error("late adapter rejection"));
-    await running.catch(() => undefined);
+    await expect(running).resolves.toBeUndefined();
     expect(stops).toBe(0);
     expect(writes).toBe(0);
     expect(reads).toBe(readsBefore);
     runner.dispose();
   });
+for (const failure of [
+  "initial-read",
+  "forward-read",
+  "step-up-read",
+  "write-read",
+  "invalid-shape",
+  "changed-shape",
+  "changed-step-up-shape",
+] as const)
+  it(`preserves the ${failure} error when Stop delivery rejects`, async () => {
+    const record = plan();
+    if (record.plan.kind !== "immediate")
+      throw new Error("expected immediate fixture");
+    record.plan.steps[0]!.stepUp =
+      failure === "step-up-read" || failure === "changed-step-up-shape";
+    if (failure === "invalid-shape") record.plan.steps[0]!.request = undefined;
+    const refusal = new PlanReadRefused();
+    let reads = 0;
+    let stops = 0;
+    let readBacks = 0;
+    let writes = 0;
+    const runner = createPlanRunner({
+      read: async () => {
+        if (stops) {
+          readBacks++;
+          return record;
+        }
+        reads++;
+        if (
+          (failure === "initial-read" && reads === 1) ||
+          (failure === "forward-read" && reads === 2) ||
+          (failure === "step-up-read" && reads === 3) ||
+          (failure === "write-read" && writes === 1)
+        )
+          throw refusal;
+        if (
+          (failure === "changed-shape" && reads === 2) ||
+          (failure === "changed-step-up-shape" && reads === 3)
+        ) {
+          const changed = structuredClone(record);
+          if (
+            changed.plan.kind === "immediate" &&
+            changed.plan.stage === "final"
+          )
+            changed.plan.digest = "changed";
+          return changed;
+        }
+        return record;
+      },
+      heartbeat: async () => {},
+      stepUp: async () => "ephemeral",
+      interrupted: async () => {
+        stops++;
+        throw new Error("control unavailable");
+      },
+      request: async (_request, context) => {
+        writes++;
+        record.outcomes = [
+          { stepId: context.stepId, status: 200, attributed: true },
+        ];
+      },
+    });
+    const running = runner.run("plan-a", "plan-digest", {
+      planId: "plan-a",
+      executionId: "plan-a.e1",
+      fence: 1,
+    });
+    if (failure.endsWith("read")) await expect(running).rejects.toBe(refusal);
+    else await expect(running).rejects.toThrow("invalid-plan");
+    expect(stops).toBe(1);
+    expect(readBacks).toBe(1);
+    expect(writes).toBe(failure === "write-read" ? 1 : 0);
+    runner.dispose();
+  });
+
+for (const retirement of ["interrupt", "dispose"] as const)
+  it(`a late read rejection after ${retirement} resolves without Stop or further reads`, async () => {
+    let reject!: (error: Error) => void;
+    let reads = 0;
+    let stops = 0;
+    let writes = 0;
+    const runner = createPlanRunner({
+      read: () => {
+        reads++;
+        return new Promise<PlanRecord>((_resolve, fail) => {
+          reject = fail;
+        });
+      },
+      heartbeat: async () => {},
+      interrupted: async () => {
+        stops++;
+      },
+      request: async () => {
+        writes++;
+      },
+    });
+    const running = runner.run("plan-a", "plan-digest", {
+      planId: "plan-a",
+      executionId: "plan-a.e1",
+      fence: 1,
+    });
+    if (retirement === "interrupt") runner.interrupt!();
+    else runner.dispose();
+    reject(new PlanReadRefused());
+    await expect(running).resolves.toBeUndefined();
+    expect(reads).toBe(1);
+    expect(stops).toBe(0);
+    expect(writes).toBe(0);
+    runner.dispose();
+  });
+
 it("a rejected Stop submission still reads facts without resubmitting Stop", async () => {
   const record = plan();
   let stops = 0;

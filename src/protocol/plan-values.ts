@@ -6,6 +6,7 @@ import type {
   KeptFact,
   PlanIntentReply,
   RecoveryPhase,
+  WinnerKind,
 } from "./generated";
 
 export const RECOVERY_PHASES = [
@@ -20,15 +21,23 @@ export const RECOVERY_PHASES = [
   "left-reopened",
 ] as const satisfies readonly RecoveryPhase[];
 
-export const INTENT_KINDS: readonly IntentKind[] = [
+export const INTENT_KINDS = [
   "stop",
   "cancel-initial",
   "cancel-review",
   "leave",
   "keep",
-];
+] as const satisfies readonly IntentKind[];
 
-export const INTENT_CAUSES: readonly IntentCause[] = [
+export const WINNER_KINDS = [
+  "stop",
+  "cancel-initial",
+  "cancel-review",
+  "leave",
+  "keep",
+] as const satisfies readonly WinnerKind[];
+
+export const INTENT_CAUSES = [
   "user",
   "connection-lost",
   "renewal-refused",
@@ -38,7 +47,7 @@ export const INTENT_CAUSES: readonly IntentCause[] = [
   "attribution-missing",
   "plan-changed",
   "adapter-configuration",
-];
+] as const satisfies readonly IntentCause[];
 
 export const INTENT_TARGET_TYPES = [
   "generation",

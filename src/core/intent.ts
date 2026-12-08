@@ -15,6 +15,7 @@ import {
   KEEP_EFFECTS,
   RECOVERY_PHASES,
   SAVED_DISPOSITION_PHASES,
+  WINNER_KINDS,
 } from "../protocol/plan-values";
 import type {
   IntentCause,
@@ -153,7 +154,7 @@ const isReplyTexts = (
   return true;
 };
 const isWinner = shape({
-  kind: oneOf(INTENT_KINDS),
+  kind: oneOf(WINNER_KINDS),
   cause: oneOf(INTENT_CAUSES),
 });
 const isTarget = shape({

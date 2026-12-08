@@ -117,6 +117,8 @@ export function createProtectedFixture() {
   };
   const queues = new Map<string, Promise<unknown>>();
   const holds = new Map<string, { wait: Promise<void>; release(): void }>();
+  // Requests that reached each held boundary, counted only while it is held.
+  const arrivals = new Map<string, number>();
   // Whether this host offers Leave and Keep on the safety-control route.
   let leaveOffered = true;
   let keepOffered = true;
@@ -133,7 +135,10 @@ export function createProtectedFixture() {
     return next;
   };
   const hold = async (name: string) => {
-    await holds.get(name)?.wait;
+    const held = holds.get(name);
+    if (!held) return;
+    arrivals.set(name, (arrivals.get(name) ?? 0) + 1);
+    await held.wait;
   };
   const final = (planId: string): ImmediatePlan => {
     const definition = definitions.get(planId)!;
@@ -255,13 +260,20 @@ export function createProtectedFixture() {
           let release!: () => void;
           const wait = new Promise<void>((resolve) => (release = resolve));
           holds.set(String(body.boundary), { wait, release });
+          arrivals.delete(String(body.boundary));
           return { status: 200, body: {} };
         }
         if (body.operation === "release") {
           holds.get(String(body.boundary))?.release();
           holds.delete(String(body.boundary));
+          arrivals.delete(String(body.boundary));
           return { status: 200, body: {} };
         }
+        if (body.operation === "arrived")
+          return {
+            status: 200,
+            body: { count: arrivals.get(String(body.boundary)) ?? 0 },
+          };
         const plan = plans.get(planId);
         if (!plan) return { status: 404, body: {} };
         if (body.operation === "admitted") {
@@ -283,6 +295,10 @@ export function createProtectedFixture() {
         }
         if (body.operation === "grant") {
           access.get(planId)!.add(String(body.principal));
+          return { status: 200, body: {} };
+        }
+        if (body.operation === "revoke") {
+          access.get(planId)!.delete(String(body.principal));
           return { status: 200, body: {} };
         }
         if (body.operation === "replace-review") {
@@ -543,6 +559,7 @@ export function createProtectedFixture() {
           fence: Number(headers["waypoint-fence"]),
         };
         const stepId = `step-${row}`;
+        await hold(`admission:${planId}`);
         const admitted = await atomic(planId, () => {
           const current = plans.get(planId);
           if (!current) return undefined;

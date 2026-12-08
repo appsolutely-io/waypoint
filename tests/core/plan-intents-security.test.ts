@@ -4,7 +4,7 @@ import { protectedHost, until } from "../support/protected";
 import { createPlanRunner } from "../../src/core/runner";
 import { createWaypointClient } from "../../src/core/client";
 import { config } from "../support/client";
-import type { PlanRecord } from "../../src/protocol/generated";
+import type { ImmediatePlan, PlanRecord } from "../../src/protocol/generated";
 
 type Host = Awaited<ReturnType<typeof protectedHost>>;
 const truth = (record: PlanRecord) =>
@@ -55,13 +55,19 @@ async function asPrincipal(h: Host, principal: string) {
       method: "POST",
     })
   ).json()) as { session: string; csrf: string };
-  return (path: string, body?: unknown, method = body ? "POST" : "GET") =>
+  return (
+    path: string,
+    body?: unknown,
+    method = body ? "POST" : "GET",
+    headers: Record<string, string> = {},
+  ) =>
     fetch(h.host.url + path, {
       method,
       headers: {
         Cookie: `waypoint=${session.session}`,
         "X-CSRF-Token": session.csrf,
         "Content-Type": "application/json",
+        ...headers,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -1588,4 +1594,340 @@ describe("Keep over the safety-control route", () => {
         await h.close();
       }
     });
+});
+
+describe("the effect commit re-checks permission", () => {
+  type Reply = { status: number; body: unknown };
+  type Acceptance = { executionId: string; fence: number };
+  const writeHeaders = (acceptance: Acceptance) => ({
+    "Waypoint-Step": "plan-p.0",
+    "Waypoint-Execution": acceptance.executionId,
+    "Waypoint-Fence": String(acceptance.fence),
+  });
+  // The step write of row `a`, sent by `other` or, without it, the owner.
+  async function write(
+    h: Host,
+    acceptance: Acceptance,
+    other?: Awaited<ReturnType<typeof asPrincipal>>,
+  ): Promise<Reply> {
+    if (!other)
+      return h.request("/protected-items/a", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...writeHeaders(acceptance),
+        },
+        body: '{"title":"After"}',
+      });
+    const response = await other(
+      "/protected-items/a",
+      { title: "After" },
+      "PATCH",
+      writeHeaders(acceptance),
+    );
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : null };
+  }
+  // A host whose plan-p (row a) the owner accepted, with `other` granted.
+  async function setup() {
+    const h = await protectedHost(["a"]);
+    await h.control({ operation: "grant", principal: "other" });
+    const other = await asPrincipal(h, "other");
+    const acceptance = (await accept(h, "plan-p")).body as {
+      acceptance: Acceptance;
+    };
+    return { h, other, acceptance: acceptance.acceptance };
+  }
+  const admitted = async (h: Host) =>
+    (
+      (await h.control({ operation: "admitted", stepId: "step-a" })).body as {
+        admitted: boolean;
+      }
+    ).admitted;
+  const arrived = async (h: Host, boundary: string) =>
+    (
+      (await h.control({ operation: "arrived", boundary })).body as {
+        count: number;
+      }
+    ).count;
+  // Starts `other`'s write held at the commit boundary, once admitted. The
+  // pending write is wrapped so awaiting this does not await the write.
+  async function heldAtCommit(
+    h: Host,
+    other: Awaited<ReturnType<typeof asPrincipal>>,
+    acceptance: Acceptance,
+  ) {
+    await h.control({ operation: "hold", boundary: "commit:plan-p" });
+    const pending = write(h, acceptance, other);
+    await until(() => admitted(h));
+    return { pending };
+  }
+  const release = (h: Host, boundary = "commit:plan-p") =>
+    h.control({ operation: "release", boundary });
+  const permission = {
+    status: 403,
+    body: { code: "refused", id: "permission" },
+  };
+  const staleFence = {
+    status: 409,
+    body: { code: "refused", id: "staleFence" },
+  };
+  const replaced = {
+    status: 409,
+    body: {
+      code: "refused",
+      id: "recordReplaced",
+      replacement: { planId: "plan-p", generation: "plan-p.g2" },
+    },
+  };
+  const applied = { status: 200, body: { title: "After" } };
+  const outcomes = async (h: Host, id = "plan-p") =>
+    (await h.read(id)).outcomes;
+  // The host words each step's `before` from the row's current value.
+  const title = async (h: Host, id = "plan-p") =>
+    (
+      ((await h.read(id)).plan as ImmediatePlan).steps[0]!.before as {
+        title?: string;
+      }
+    ).title;
+  // The R3 sequence up to the refused commit: no Keep, no Stop.
+  async function refusedCommit() {
+    const { h, other, acceptance } = await setup();
+    const { pending } = await heldAtCommit(h, other, acceptance);
+    const revision = (await h.read()).recovery!.revision;
+    await h.control({ operation: "revoke", principal: "other" });
+    await release(h);
+    return { h, other, acceptance, reply: await pending, revision };
+  }
+  const keepBody = (record: PlanRecord) => {
+    const view = record.recovery!;
+    return {
+      kind: "keep",
+      planId: record.id,
+      target: { type: "execution", id: view.executionId },
+      capturedRound: view.round,
+      expectedSlotVersion: view.slots.keep,
+      correlation: "keep-1",
+      cause: "user",
+      review: (view.remaining ?? 0) > 0 ? "forward-only" : "end-retention",
+      acknowledgment: {
+        sourceDecisionKey: view.decisionKey,
+        evidenceVersion: view.versions.evidence,
+        winnerVersion: view.versions.winner,
+        decisionResolutionVersion: view.versions.decisionResolution,
+        evidenceDigest: view.evidenceDigest,
+        unknownCount: view.unknownCount,
+      },
+    };
+  };
+
+  it("a granted principal's held write commits when released", async () => {
+    const { h, other, acceptance } = await setup();
+    try {
+      const { pending } = await heldAtCommit(h, other, acceptance);
+      await release(h);
+      expect(await pending).toEqual(applied);
+      expect(await outcomes(h)).toEqual([
+        { stepId: "step-a", status: 200, attributed: true },
+      ]);
+      expect(truth(await h.read())).toEqual({ "step-a": "done" });
+    } finally {
+      await h.close();
+    }
+  });
+  it("a write after revocation is refused before admission", async () => {
+    const { h, other, acceptance } = await setup();
+    try {
+      const revision = (await h.read()).recovery!.revision;
+      await h.control({ operation: "revoke", principal: "other" });
+      expect(await write(h, acceptance, other)).toEqual(permission);
+      expect(await admitted(h)).toBe(false);
+      expect((await h.read()).recovery!.revision).toBe(revision);
+    } finally {
+      await h.close();
+    }
+  });
+  it("revocation after the early check refuses the admission", async () => {
+    const { h, other, acceptance } = await setup();
+    try {
+      const revision = (await h.read()).recovery!.revision;
+      await h.control({ operation: "hold", boundary: "admission:plan-p" });
+      const pending = write(h, acceptance, other);
+      await until(async () => (await arrived(h, "admission:plan-p")) >= 1);
+      await h.control({ operation: "revoke", principal: "other" });
+      await release(h, "admission:plan-p");
+      expect(await pending).toEqual(permission);
+      expect(await admitted(h)).toBe(false);
+      expect((await h.read()).recovery!.revision).toBe(revision);
+    } finally {
+      await h.close();
+    }
+  });
+  it("revocation while the write waits refuses the commit with no effect", async () => {
+    const { h, reply, revision } = await refusedCommit();
+    try {
+      expect(reply).toEqual(permission);
+      // Read before any Keep or Stop, so nothing else moved the revision.
+      const record = await h.read();
+      expect(record.recovery!.revision).toBe(revision);
+      expect(record.outcomes).toEqual([]);
+      expect(truth(record)).toEqual({ "step-a": "unknown" });
+      expect(await title(h)).toBe("Before");
+      // Context: any running execution blocks Keep this way.
+      const active = await h.post(
+        "/plans/plan-p/safety-control",
+        keepBody(record),
+      );
+      expect(active.body).toMatchObject({ keys: ["keepBlockedActive"] });
+      // The accepted cost: after a Stop, the refused step still blocks Keep.
+      const stop = await h.post(
+        "/plans/plan-p/safety-control",
+        stopBody(await h.read()),
+      );
+      expect(stop.body).toMatchObject({ result: "applied" });
+      const unknown = await h.post(
+        "/plans/plan-p/safety-control",
+        keepBody(await h.read()),
+      );
+      expect(unknown.body).toMatchObject({ keys: ["keepBlockedUnknown"] });
+    } finally {
+      await h.close();
+    }
+  });
+  it("a grant moved to another plan while the write waits refuses the commit", async () => {
+    const { h, other, acceptance } = await setup();
+    try {
+      await h.control({
+        operation: "create",
+        planId: "plan-q",
+        rows: ["b"],
+        conversationId: h.conversation,
+      });
+      const { pending } = await heldAtCommit(h, other, acceptance);
+      await h.control({ operation: "revoke", principal: "other" });
+      await h.control({
+        operation: "grant",
+        planId: "plan-q",
+        principal: "other",
+      });
+      await release(h);
+      expect(await pending).toEqual(permission);
+      expect(await title(h)).toBe("Before");
+      expect(await title(h, "plan-q")).toBe("Before");
+      expect(await outcomes(h)).toEqual([]);
+      expect(await outcomes(h, "plan-q")).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  });
+  it("a grant restored before release lets the held commit apply", async () => {
+    const { h, other, acceptance } = await setup();
+    try {
+      const { pending } = await heldAtCommit(h, other, acceptance);
+      await h.control({ operation: "revoke", principal: "other" });
+      await h.control({ operation: "grant", principal: "other" });
+      await release(h);
+      expect(await pending).toEqual(applied);
+      expect(truth(await h.read())).toEqual({ "step-a": "done" });
+    } finally {
+      await h.close();
+    }
+  });
+  it("a retry after a refused commit and a restored grant applies once", async () => {
+    const { h, other, acceptance, reply } = await refusedCommit();
+    try {
+      expect(reply).toEqual(permission);
+      await h.control({ operation: "grant", principal: "other" });
+      expect(await write(h, acceptance, other)).toEqual(applied);
+      expect(await outcomes(h)).toEqual([
+        { stepId: "step-a", status: 200, attributed: true },
+      ]);
+    } finally {
+      await h.close();
+    }
+  });
+  it("a granted principal commits a step admitted for another principal's request", async () => {
+    const { h, acceptance, reply } = await refusedCommit();
+    try {
+      expect(reply).toEqual(permission);
+      expect(await write(h, acceptance)).toEqual(applied);
+      expect(await outcomes(h)).toEqual([
+        { stepId: "step-a", status: 200, attributed: true },
+      ]);
+    } finally {
+      await h.close();
+    }
+  });
+  it("a revoked and fenced held write is refused for permission", async () => {
+    const { h, other, acceptance } = await setup();
+    try {
+      const { pending } = await heldAtCommit(h, other, acceptance);
+      const stop = await h.post(
+        "/plans/plan-p/safety-control",
+        stopBody(await h.read()),
+      );
+      expect(stop.body).toMatchObject({ result: "applied" });
+      await h.control({ operation: "revoke", principal: "other" });
+      await release(h);
+      expect(await pending).toEqual(permission);
+      expect(await title(h)).toBe("Before");
+      expect(await outcomes(h)).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  });
+  it("a held write whose record was replaced gets the request-start answer for each principal", async () => {
+    const { h, other, acceptance } = await setup();
+    try {
+      await h.control({ operation: "hold", boundary: "commit:plan-p" });
+      const byOther = write(h, acceptance, other);
+      const byOwner = write(h, acceptance);
+      await until(async () => (await arrived(h, "commit:plan-p")) >= 2);
+      await h.control({
+        operation: "create",
+        rows: ["a"],
+        conversationId: h.conversation,
+      });
+      await release(h);
+      expect(await byOwner).toEqual(replaced);
+      expect(await byOther).toEqual(staleFence);
+      expect(await title(h)).toBe("Before");
+    } finally {
+      await h.close();
+    }
+  });
+  it("a write waiting for admission when the record is replaced gets the request-start answer for each principal", async () => {
+    const { h, other, acceptance } = await setup();
+    try {
+      await h.control({ operation: "hold", boundary: "admission:plan-p" });
+      const byOther = write(h, acceptance, other);
+      const byOwner = write(h, acceptance);
+      await until(async () => (await arrived(h, "admission:plan-p")) >= 2);
+      await h.control({
+        operation: "create",
+        rows: ["a"],
+        conversationId: h.conversation,
+      });
+      await release(h, "admission:plan-p");
+      expect(await byOwner).toEqual(replaced);
+      expect(await byOther).toEqual(staleFence);
+      expect(truth(await h.read())).toEqual({});
+      expect(await title(h)).toBe("Before");
+    } finally {
+      await h.close();
+    }
+  });
+  it("a revoked principal's retry of a committed write is refused for permission", async () => {
+    const { h, other, acceptance } = await setup();
+    try {
+      expect(await write(h, acceptance, other)).toEqual(applied);
+      await h.control({ operation: "revoke", principal: "other" });
+      expect(await write(h, acceptance, other)).toEqual(permission);
+      expect(await outcomes(h)).toEqual([
+        { stepId: "step-a", status: 200, attributed: true },
+      ]);
+    } finally {
+      await h.close();
+    }
+  });
 });

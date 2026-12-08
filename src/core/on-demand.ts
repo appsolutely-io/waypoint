@@ -15,7 +15,7 @@ import {
   type WaypointClient,
   type WaypointEvent,
 } from "./client";
-import { bindFlow, validateFlowDocument } from "./flows";
+import { bindFlow, takeFlowDocument } from "./flows";
 import type { ExecutionAcceptance, Flow, Problem } from "../protocol/generated";
 import type { Scope, ScopeSignal } from "./scope";
 import {
@@ -525,7 +525,7 @@ export function createOnDemand(context: OnDemandContext) {
       const document = kept
         ? prepared!.document
         : loaded
-          ? validateFlowDocument(loaded, config.flowOperations ?? [])
+          ? takeFlowDocument(loaded, config.flowOperations ?? [])
           : undefined;
       // Checked before the host is called; a refusal keeps the prepared
       // document. Without a loader the host owns all of this.
@@ -539,8 +539,8 @@ export function createOnDemand(context: OnDemandContext) {
       let result;
       try {
         // The host gets its own copy, so the kept document and what the user
-        // reviewed stay as they were; validation admits only JSON data, so
-        // the JSON copy is exact.
+        // reviewed stay as they were; a document is taken as JSON data when
+        // loaded, so the JSON copy is exact.
         const copy = document && (JSON.parse(JSON.stringify(document)) as Flow);
         result = await config.flowSource?.run(id, values, copy, { runId });
       } catch (error) {
@@ -583,7 +583,7 @@ export function createOnDemand(context: OnDemandContext) {
       const load = config.flowSource?.load;
       if (!id || !load) return;
       await context.ready;
-      const document = validateFlowDocument(
+      const document = takeFlowDocument(
         await load(id),
         config.flowOperations ?? [],
       );

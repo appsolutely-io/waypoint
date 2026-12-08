@@ -1,9 +1,5 @@
 import { it, expect } from "vitest";
-import {
-  parseFlow,
-  bindFlow,
-  validateFlowDocument,
-} from "../../src/core/flows";
+import { parseFlow, bindFlow } from "../../src/core/flows";
 it("parses structured parameters and rejects unknown operations, refs and unsafe documents", async () => {
   const source =
     '---\nformat: "1.0"\nid: fixture/rename\ntitle: Rename\nkind: structured\nparameters:\n  - {name: title, type: string, label: Title, required: true}\nsteps:\n  - operation: items.update\n    arguments: {title: "{{title}}"}\ntags: []\n---\nDescription';

@@ -4047,6 +4047,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (!current()) return notSent;
         boundResponse(bound);
         if (reply.kind === "message") acceptEntry(reply.clientMessageId);
+        // An answered retry of a confirmation settles the doubt its lost
+        // attempt left; any other problem stays.
+        if (
+          reply.kind === "confirm" &&
+          state.problem?.code === "in-doubt" &&
+          state.problem.id === reply.clientReplyId
+        )
+          update({ problem: null });
         if (current()) await readAfter(refresh(owner), owner ?? scope);
         return current() ? { accepted: true } : notSent;
       } catch (error) {

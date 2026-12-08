@@ -27,11 +27,12 @@ export interface ScriptedTurn {
  * the client offers, and issues no agreement, so a client never reaches the
  * features it does not list, Stop among them. `negotiated` answers as a
  * conforming host: protocol 1.0, the capabilities it implements (`plans`,
- * `flows`, `widgets`, `reply-stop` and `client-message-ids`) that the client
- * also offered, and a new agreement for each negotiation that carries an
- * offer. A negotiation without an offer gets the legacy answer, `plans`,
- * `flows` and `widgets` without an agreement: a host that issues no agreement
- * must not answer `reply-stop`.
+ * `flows`, `widgets`, `reply-stop`, `client-message-ids` and
+ * `attachment-only-messages`) that the client also offered, and a new
+ * agreement for each negotiation that carries an offer. A negotiation
+ * without an offer gets the legacy answer, `plans`, `flows` and `widgets`
+ * without an agreement: a host that issues no agreement must not answer
+ * `reply-stop`. A message's attachments come back in its reads.
  */
 export type ScriptedProfile = "legacy" | "negotiated";
 /** Options for `createScriptedTransport`. */
@@ -44,6 +45,7 @@ const NEGOTIATED_CAPABILITIES = [
   ...LEGACY_CAPABILITIES,
   "reply-stop",
   "client-message-ids",
+  "attachment-only-messages",
 ];
 // A reply's JSON with every object's keys in order and without its
 // `protocol`: two replies are the same request when these match, whatever
@@ -216,6 +218,7 @@ export function createScriptedTransport(
           clientMessageId: reply.clientMessageId,
           role: "user",
           content: reply.content,
+          ...(reply.attachments ? { attachments: reply.attachments } : {}),
           blocks: [],
           createdAt: now(),
         });

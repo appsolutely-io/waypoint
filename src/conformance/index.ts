@@ -1,4 +1,4 @@
-import type { Block, Problem } from "../protocol/generated";
+import type { Block, MessageAttachment, Problem } from "../protocol/generated";
 import type { ScopeSignal } from "../core/scope";
 export interface HttpResult {
   status: number;
@@ -71,6 +71,15 @@ export interface ConformanceConfig extends ConformanceAuthOptions {
    * the check reads only.
    */
   stream?: ConformanceStream;
+  /**
+   * One file reference the host's store already holds, stored by whatever
+   * means the host's own tests use: the runner has no upload port. With it,
+   * a host that negotiates `attachment-only-messages` and
+   * `client-message-ids` is checked to take a message with empty content
+   * that carries the file and to return the file in its reads; without it
+   * the check is skipped. The command-line runner has no such hook.
+   */
+  attachmentReference?(): MessageAttachment | Promise<MessageAttachment>;
 }
 export interface ConformanceResult {
   passed: boolean;

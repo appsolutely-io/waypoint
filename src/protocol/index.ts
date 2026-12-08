@@ -24,6 +24,10 @@ export const CAPABILITIES = [
   // holds the message's body (an outline entry need not carry it), and
   // carries it on every `message.start` it streams for that message.
   "client-message-ids",
+  // The host accepts a message whose `content` is empty when it carries at
+  // least one attachment, and returns those attachments in its reads. A
+  // client offers it only when it has an upload port.
+  "attachment-only-messages",
 ] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 /** Drops a capability whose prerequisite is not also in `chosen`. */

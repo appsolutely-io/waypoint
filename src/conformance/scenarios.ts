@@ -6,6 +6,7 @@ export const CONFORMANCE_CAPABILITIES = {
   replyStop: "reply-stop",
   widgets: "widgets",
   clientMessageIds: "client-message-ids",
+  attachmentOnlyMessages: "attachment-only-messages",
 } as const satisfies Record<string, Capability>;
 export const PLAN_SCENARIOS = {
   run: "plan run",
@@ -29,10 +30,17 @@ export const REPLY_STOP_SCENARIO = "reply stop";
 export const CLIENT_ID_SCENARIO = "client message ids";
 /** The content of the client id check's message, posted by no other check. */
 export const CLIENT_ID_CHECK_CONTENT = "Client id check";
+/**
+ * Posts a message with empty content and a stored file, and reads until
+ * the stored copy carries the file. It needs client-message-ids too, to
+ * find the copy, and the file reference `attachmentReference` supplies.
+ */
+export const ATTACHMENT_ONLY_SCENARIO = "attachment-only message";
 export const CAPABILITY_SCENARIOS = {
   [CONFORMANCE_CAPABILITIES.plans]: Object.values(PLAN_SCENARIOS),
   [CONFORMANCE_CAPABILITIES.forms]: Object.values(FORM_SCENARIOS),
   [CONFORMANCE_CAPABILITIES.replyStop]: [REPLY_STOP_SCENARIO],
   [CONFORMANCE_CAPABILITIES.widgets]: [],
   [CONFORMANCE_CAPABILITIES.clientMessageIds]: [CLIENT_ID_SCENARIO],
+  [CONFORMANCE_CAPABILITIES.attachmentOnlyMessages]: [ATTACHMENT_ONLY_SCENARIO],
 };

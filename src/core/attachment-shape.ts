@@ -114,3 +114,34 @@ export const acceptsFile = (
   size: number,
 ): boolean =>
   acceptsMediaType(accept, mediaType) && acceptsSize(maxBytes, size);
+
+/**
+ * Whether a message without text may carry these files: one to twenty of
+ * them, an upload port to store them, and each one well formed and of a
+ * type and size the port takes. A message with text queues its files and
+ * a refused one fails the row at upload instead.
+ */
+export const filesSendable = (
+  files: readonly { name: string; mediaType: string; data: Uint8Array }[],
+  port: { accept?: readonly string[]; maxBytes?: number } | undefined,
+): boolean =>
+  port !== undefined &&
+  files.length >= 1 &&
+  files.length <= MAX_ATTACHMENTS &&
+  files.every(
+    (file) =>
+      attachmentWellFormed(
+        {
+          name: file.name,
+          mediaType: file.mediaType,
+          size: file.data.byteLength,
+        },
+        false,
+      ) &&
+      acceptsFile(
+        port.accept,
+        port.maxBytes,
+        file.mediaType,
+        file.data.byteLength,
+      ),
+  );

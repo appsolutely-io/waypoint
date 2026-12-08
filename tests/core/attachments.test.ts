@@ -3,6 +3,7 @@ import {
   createWaypointClient,
   type AttachmentPort,
   type AttachmentUpload,
+  type ClientConfig,
   type StoragePort,
   type TransportPort,
 } from "../../src/core/client";
@@ -26,9 +27,36 @@ function harness(
     storage?: StoragePort;
     send?: TransportPort["send"];
     read?: TransportPort["read"];
+    /** The capabilities the host answers: always the whole list. */
+    capabilities?: readonly string[];
+    /**
+     * With it, every negotiation issues a new agreement, and every one
+     * after the first answers this list instead of `capabilities`.
+     */
+    renegotiate?: readonly string[];
+    contributions?: ClientConfig["contributions"];
+    beforeSend?: ClientConfig["beforeSend"];
   } = {},
 ) {
   const base = config();
+  const offers: (readonly string[] | undefined)[] = [];
+  const answer = options.capabilities ?? [
+    "plans",
+    "flows",
+    "widgets",
+    "attachment-only-messages",
+  ];
+  const negotiate: TransportPort["negotiate"] = async (_supported, offer) => {
+    offers.push(offer?.capabilities);
+    const calls = offers.length;
+    if (!options.renegotiate)
+      return { protocol: "1.0", capabilities: [...answer] };
+    return {
+      protocol: "1.0",
+      capabilities: [...(calls === 1 ? answer : options.renegotiate)],
+      agreementId: `agreement-${calls}`,
+    };
+  };
   const sent: Reply[] = [];
   const stored: {
     data: Uint8Array;
@@ -44,8 +72,11 @@ function harness(
     ...base,
     ...(options.port === null ? {} : { attachments: port }),
     ...(options.storage ? { storage: options.storage } : {}),
+    ...(options.contributions ? { contributions: options.contributions } : {}),
+    ...(options.beforeSend ? { beforeSend: options.beforeSend } : {}),
     transport: {
       ...base.transport,
+      negotiate,
       ...(options.read ? { read: options.read } : {}),
       send:
         options.send ??
@@ -55,7 +86,7 @@ function harness(
         }),
     },
   });
-  return { client, sent, stored };
+  return { client, sent, stored, offers };
 }
 
 const references = [
@@ -1199,4 +1230,646 @@ it("a navigate inside the same conversation shows the settled failure", async ()
   // the row as one of unknown outcome.
   expect(client.getSnapshot().pending[0]?.failure?.code).toBe("unavailable");
   client.dispose();
+});
+
+// Messages that carry files and no text: sent only to a host that
+// negotiated attachment-only-messages, and only when every file is one
+// the host takes.
+const memoryStorage = () => {
+  const values = new Map<string, string>();
+  const storage: StoragePort = {
+    get: (key) => values.get(key) ?? null,
+    set: (key, value) => {
+      values.set(key, value);
+    },
+    remove: (key) => {
+      values.delete(key);
+    },
+  };
+  return { values, storage };
+};
+const png = (name: string): AttachmentUpload => ({
+  name,
+  mediaType: "image/png",
+  data: new Uint8Array([1, 2, 3]),
+});
+const spies = () => {
+  const evaluate = vi.fn(async () => ({}));
+  const beforeSend = vi.fn((reply: Reply) => reply);
+  return {
+    evaluate,
+    beforeSend,
+    contributions: [{ id: "spy", evaluate }],
+  };
+};
+const WITH_IDS = [
+  "plans",
+  "flows",
+  "widgets",
+  "client-message-ids",
+  "attachment-only-messages",
+];
+
+it("sends a message that carries files and no text", async () => {
+  const { client, sent, stored } = harness();
+  await client.ready;
+  await client.setDraft("");
+  expect(await client.send([file("report.txt", "hello")])).toBe(true);
+  const id = client.getSnapshot().pending[0]?.id;
+  expect(client.getSnapshot().pending[0]?.content).toBe("");
+  await flush();
+  expect(sent[0]).toEqual(
+    expect.objectContaining({
+      kind: "message",
+      content: "",
+      clientMessageId: id,
+      attachments: references,
+    }),
+  );
+  expect(stored[0]?.context.clientMessageId).toBe(id);
+  expect(stored[0]?.context.index).toBe(0);
+  client.dispose();
+});
+
+it("sends whitespace-only text with files as a message of files", async () => {
+  const { client, sent } = harness();
+  await client.ready;
+  await client.setDraft("  \n");
+  expect(await client.send([file("report.txt", "hello")])).toBe(true);
+  await flush();
+  expect((sent[0] as ReplyMessage).content).toBe("  \n");
+  client.dispose();
+});
+
+it("sends exactly 20 files without text", async () => {
+  const { client, sent, stored } = harness();
+  await client.ready;
+  const twenty = Array.from({ length: MAX_ATTACHMENTS }, (_, at) =>
+    file(`report-${at}.txt`, "x"),
+  );
+  expect(await client.send(twenty)).toBe(true);
+  await flush();
+  expect(stored.map((each) => each.context.index)).toEqual(
+    Array.from({ length: MAX_ATTACHMENTS }, (_, at) => at),
+  );
+  expect((sent[0] as ReplyMessage).attachments).toHaveLength(MAX_ATTACHMENTS);
+  client.dispose();
+});
+
+it("still refuses a message with neither text nor files", async () => {
+  const watch = spies();
+  const { client, sent } = harness({ contributions: watch.contributions });
+  await client.ready;
+  expect(await client.send()).toBe(false);
+  expect(await client.send([])).toBe(false);
+  expect(client.getSnapshot().pending).toHaveLength(0);
+  expect(client.getSnapshot().problem).toBeFalsy();
+  expect(watch.evaluate).not.toHaveBeenCalled();
+  expect(sent).toHaveLength(0);
+  client.dispose();
+});
+
+const refusedBeforeRunning = async (
+  options: Parameters<typeof harness>[0],
+  files: readonly AttachmentUpload[],
+) => {
+  const watch = spies();
+  const { client, sent, stored } = harness({
+    ...options,
+    contributions: watch.contributions,
+    beforeSend: watch.beforeSend,
+  });
+  await client.ready;
+  await client.setDraft("");
+  expect(await client.send(files)).toBe(false);
+  await flush();
+  expect(client.getSnapshot().pending).toHaveLength(0);
+  expect(client.getSnapshot().problem).toEqual({
+    code: "refused",
+    id: "attachments",
+  });
+  expect(watch.evaluate).not.toHaveBeenCalled();
+  expect(watch.beforeSend).not.toHaveBeenCalled();
+  expect(stored).toHaveLength(0);
+  expect(sent).toHaveLength(0);
+  // The picked files and the empty draft stay for the person to change.
+  expect(client.getSnapshot().draft).toBe("");
+  client.dispose();
+};
+
+it("refuses a textless message whose file the host does not take, before contributions and middleware", async () => {
+  const uploaded: number[] = [];
+  await refusedBeforeRunning(
+    {
+      port: {
+        accept: ["image/png"],
+        upload: async (_data, context) => {
+          uploaded.push(context.index);
+          return { id: "file-1" };
+        },
+      },
+    },
+    [file("report.txt", "hello")],
+  );
+  expect(uploaded).toEqual([]);
+});
+
+it("refuses a textless message when no upload port was given", async () => {
+  await refusedBeforeRunning({ port: null }, [file("report.txt", "hello")]);
+});
+
+it.each([
+  ["an empty name", { name: "" }],
+  ["a name over 300 code units", { name: "x".repeat(301) }],
+  ["an empty media type", { mediaType: "" }],
+  ["a media type over 255 code units", { mediaType: "x".repeat(256) }],
+])("refuses a textless message with a file of %s", async (_label, change) => {
+  await refusedBeforeRunning({}, [
+    { ...file("report.txt", "hello"), ...change },
+  ]);
+});
+
+it("refuses more than 20 files without text, before contributions and middleware", async () => {
+  await refusedBeforeRunning(
+    {},
+    Array.from({ length: MAX_ATTACHMENTS + 1 }, (_, at) =>
+      file(`report-${at}.txt`, "x"),
+    ),
+  );
+});
+
+it("refuses the whole textless message when one of its files is illegal, uploading none", async () => {
+  const uploaded: string[] = [];
+  const upload: AttachmentPort["upload"] = async (_data, context) => {
+    uploaded.push(context.fileName);
+    return { id: `file-${context.index}` };
+  };
+  await refusedBeforeRunning({ port: { accept: ["image/png"], upload } }, [
+    png("photo.png"),
+    file("report.txt", "hello"),
+  ]);
+  await refusedBeforeRunning({ port: { maxBytes: 3, upload } }, [
+    png("photo.png"),
+    file("report.txt", "hello"),
+  ]);
+  expect(uploaded).toEqual([]);
+});
+
+it("does not send a textless message in a form-fill conversation", async () => {
+  const cfg = config();
+  const send = vi.fn(async () => ({ id: "stored" }));
+  const client = createWaypointClient({
+    ...cfg,
+    attachments: { upload: async () => ({ id: "file-1" }) },
+    transport: {
+      ...cfg.transport,
+      negotiate: async () => ({
+        protocol: "1.1",
+        capabilities: ["form-fill", "attachment-only-messages"],
+      }),
+      read: async (id) => ({
+        protocol: "1.1",
+        id,
+        title: "Form",
+        messages: [],
+        mode: "form-fill",
+        subject: {
+          key: "draft-a",
+          resource: "items",
+          label: "Item",
+          route: "/items/new",
+          state: "pending",
+        },
+      }),
+      send,
+    },
+  });
+  await client.ready;
+  expect(await client.send([file("report.txt", "hello")])).toBe(false);
+  await flush();
+  expect(send).not.toHaveBeenCalled();
+  expect(client.getSnapshot().problem).toBeFalsy();
+  client.dispose();
+});
+
+it("an attachment-only message waits for the send gate", async () => {
+  const { client, stored } = harness({
+    capabilities: WITH_IDS,
+    send: () => new Promise(() => {}),
+  });
+  await client.ready;
+  void client.reply({
+    kind: "message",
+    clientReplyId: "direct",
+    clientMessageId: "direct",
+    content: "A direct message",
+  });
+  await flush();
+  const before = client.getSnapshot().problem;
+  expect(await client.send([file("report.txt", "hello")])).toBe(false);
+  await flush();
+  expect(stored).toHaveLength(0);
+  // The gate refused it, not the files or the capability.
+  expect(client.getSnapshot().problem).toEqual(before);
+  client.dispose();
+});
+
+it("does not queue an attachment-only message whose conversation changed while its files were being staged", async () => {
+  let switching: Promise<unknown> | undefined;
+  const h = harness({
+    // The switch starts once the files passed their check, and lands
+    // while the message is on its way to its row.
+    beforeSend: (reply) => {
+      switching = h.client.switchConversation("conversation-b");
+      return reply;
+    },
+  });
+  await h.client.ready;
+  await h.client.setDraft("");
+  expect(await h.client.send([file("report.txt", "hello")])).toBe(false);
+  await switching;
+  await flush();
+  expect(switching).toBeDefined();
+  expect(h.sent).toHaveLength(0);
+  expect(h.stored).toHaveLength(0);
+  expect(h.client.getSnapshot().conversationId).toBe("conversation-b");
+  expect(h.client.getSnapshot().pending).toHaveLength(0);
+  expect(h.client.getSnapshot().problem).toBeFalsy();
+  h.client.dispose();
+});
+
+it("does not queue an attachment-only message in the conversation it switched to while its files were checked", async () => {
+  const watch = spies();
+  const { client, sent, stored } = harness({
+    contributions: watch.contributions,
+  });
+  await client.ready;
+  await client.setDraft("");
+  const sending = client.send([file("report.txt", "hello")]);
+  await client.switchConversation("conversation-b");
+  expect(await sending).toBe(false);
+  await flush();
+  expect(watch.evaluate).not.toHaveBeenCalled();
+  expect(sent).toHaveLength(0);
+  expect(stored).toHaveLength(0);
+  expect(client.getSnapshot().pending).toHaveLength(0);
+  expect(client.getSnapshot().problem).toBeFalsy();
+  client.dispose();
+});
+
+it("retries an attachment-only message under the same id, sending only the missing file", async () => {
+  const uploaded: number[] = [];
+  let failed = false;
+  const { client, sent } = harness({
+    port: {
+      upload: async (_data, context) => {
+        if (context.index === 1 && !failed) {
+          failed = true;
+          throw new Error("no storage");
+        }
+        uploaded.push(context.index);
+        return { id: `file-${context.index + 1}` };
+      },
+    },
+  });
+  await client.ready;
+  expect(
+    await client.send([file("first.txt", "one"), file("second.txt", "two")]),
+  ).toBe(true);
+  await flush();
+  const id = client.getSnapshot().pending[0]!.id;
+  expect(client.getSnapshot().pending[0]?.failure?.code).toBe("unavailable");
+  await client.retry(id);
+  await flush();
+  expect(uploaded).toEqual([0, 1]);
+  expect(sent[0]).toEqual(
+    expect.objectContaining({
+      clientMessageId: id,
+      content: "",
+      attachments: [
+        expect.objectContaining({ id: "file-1" }),
+        expect.objectContaining({ id: "file-2" }),
+      ],
+    }),
+  );
+  client.dispose();
+});
+
+it("fails an attachment-only row restored without its bytes with attachments-lost", async () => {
+  const { storage } = memoryStorage();
+  const first = harness({
+    storage,
+    port: {
+      upload: async () => {
+        throw new Error("no storage");
+      },
+    },
+  });
+  await first.client.ready;
+  expect(await first.client.send([file("report.txt", "hello")])).toBe(true);
+  await flush();
+  const id = first.client.getSnapshot().pending[0]!.id;
+  first.client.dispose();
+  const second = harness({ storage });
+  await second.client.ready;
+  await flush();
+  await second.client.retry(id);
+  await vi.waitFor(() =>
+    expect(second.client.getSnapshot().pending[0]?.failure?.code).toBe(
+      "attachments-lost",
+    ),
+  );
+  expect(second.sent).toHaveLength(0);
+  second.client.dispose();
+});
+
+it("withdrawing an attachment-only message keeps its file names on the restored item", async () => {
+  const { client } = harness({
+    port: {
+      upload: async () => {
+        throw { code: "refused", id: "store" };
+      },
+    },
+  });
+  await client.ready;
+  expect(await client.send([file("report.txt", "hello")])).toBe(true);
+  await flush();
+  await client.withdraw(client.getSnapshot().pending[0]!.id);
+  await flush();
+  const restored = client.getSnapshot().restored[0];
+  expect(restored?.content).toBe("");
+  expect(restored?.files).toEqual(["report.txt"]);
+  client.dispose();
+});
+
+it("refuses a message the middleware leaves without text and without files", async () => {
+  const { client, sent } = harness({
+    beforeSend: (reply) => ({ ...reply, content: "" }) as Reply,
+  });
+  await client.ready;
+  await client.setDraft("Hello");
+  expect(await client.send()).toBe(false);
+  await flush();
+  expect(sent).toHaveLength(0);
+  expect(client.getSnapshot().pending).toHaveLength(0);
+  const problem = client.getSnapshot().problem;
+  expect(problem?.code).toBe("refused");
+  expect(problem?.id).toMatch(/^id-/);
+  client.dispose();
+});
+
+it("sends a message the middleware leaves without text when it carries legal files", async () => {
+  const { client, sent } = harness({
+    beforeSend: (reply) => ({ ...reply, content: "" }) as Reply,
+  });
+  await client.ready;
+  await client.setDraft("Hello");
+  expect(await client.send([file("report.txt", "hello")])).toBe(true);
+  await flush();
+  expect((sent[0] as ReplyMessage).content).toBe("");
+  expect((sent[0] as ReplyMessage).attachments).toEqual(references);
+  client.dispose();
+});
+
+it("refuses a textless message whose capability was lost while a contribution was awaited", async () => {
+  let rebind: () => Promise<void> = async () => {};
+  const evaluate = vi.fn(async () => {
+    await rebind();
+    return {};
+  });
+  let expire = false;
+  const sent: Reply[] = [];
+  const h = harness({
+    renegotiate: ["plans", "flows", "widgets"],
+    contributions: [{ id: "rebind", evaluate }],
+    send: async (reply) => {
+      if (expire) {
+        expire = false;
+        throw { code: "agreement-expired", id: "binding" };
+      }
+      sent.push(reply as Reply);
+      return { id: "stored" };
+    },
+  });
+  await h.client.ready;
+  // While the contribution is awaited, a text message sent earlier meets
+  // an expired agreement and the client negotiates again.
+  rebind = async () => {
+    rebind = async () => {};
+    expire = true;
+    await h.client.reply({
+      kind: "message",
+      clientReplyId: "earlier",
+      clientMessageId: "earlier",
+      content: "Earlier",
+    });
+    await vi.waitFor(() => expect(h.offers).toHaveLength(2));
+    await flush();
+  };
+  await h.client.setDraft("");
+  expect(await h.client.send([file("report.txt", "hello")])).toBe(false);
+  await flush();
+  expect(evaluate).toHaveBeenCalledTimes(1);
+  expect(h.client.getSnapshot().capabilities).not.toContain(
+    "attachment-only-messages",
+  );
+  expect(h.stored).toHaveLength(0);
+  expect(h.client.getSnapshot().pending).toHaveLength(0);
+  const problem = h.client.getSnapshot().problem;
+  expect(problem?.code).toBe("refused");
+  expect(problem?.id).toMatch(/^id-/);
+  expect(sent.some((reply) => (reply as ReplyMessage).content === "")).toBe(
+    false,
+  );
+  h.client.dispose();
+});
+
+it.each([
+  [
+    "an empty list of files",
+    (row: Record<string, unknown>) => {
+      row.attachments = [];
+    },
+  ],
+  [
+    "no files",
+    (row: Record<string, unknown>) => {
+      delete row.attachments;
+    },
+  ],
+])(
+  "never sends a stored row that has no text and %s",
+  async (_label, damage) => {
+    const { values, storage } = memoryStorage();
+    const first = harness({
+      storage,
+      capabilities: WITH_IDS,
+      send: async () => {
+        throw { code: "refused", id: "host" };
+      },
+    });
+    await first.client.ready;
+    await first.client.setDraft("Hello");
+    expect(await first.client.send()).toBe(true);
+    await flush();
+    const id = first.client.getSnapshot().pending[0]!.id;
+    first.client.dispose();
+    const [key, raw] = [...values.entries()][0]!;
+    const record = JSON.parse(raw) as { pending: Record<string, unknown>[] };
+    record.pending[0]!.content = "";
+    damage(record.pending[0]!);
+    values.set(key, JSON.stringify(record));
+    const second = harness({ storage, capabilities: WITH_IDS });
+    await second.client.ready;
+    await flush();
+    expect(second.client.getSnapshot().pending[0]?.id).toBe(id);
+    await second.client.retry(id);
+    await flush();
+    expect(second.sent).toHaveLength(0);
+    expect(second.stored).toHaveLength(0);
+    expect(second.client.getSnapshot().problem).toEqual({
+      code: "refused",
+      id,
+    });
+    expect(second.client.getSnapshot().pending[0]?.failure).toEqual({
+      code: "refused",
+      id,
+    });
+    expect(
+      (second.client.getSnapshot().awaitedReplies ?? []).some(
+        (entry) => entry.id === id,
+      ),
+    ).toBe(false);
+    second.client.dispose();
+  },
+);
+
+it("does not send a textless message to a host without attachment-only-messages", async () => {
+  await refusedBeforeRunning({ capabilities: ["plans", "flows", "widgets"] }, [
+    file("report.txt", "hello"),
+  ]);
+  const { client, sent } = harness({
+    capabilities: ["plans", "flows", "widgets"],
+  });
+  await client.ready;
+  await client.setDraft("Here is the report");
+  expect(await client.send([file("report.txt", "hello")])).toBe(true);
+  await flush();
+  expect((sent[0] as ReplyMessage).attachments).toEqual(references);
+  client.dispose();
+});
+
+it("offers attachment-only-messages only with an upload port", async () => {
+  const withPort = harness();
+  await withPort.client.ready;
+  expect(withPort.offers[0]).toContain("attachment-only-messages");
+  expect(withPort.client.getSnapshot().capabilities).toContain(
+    "attachment-only-messages",
+  );
+  withPort.client.dispose();
+  const without = harness({ port: null });
+  await without.client.ready;
+  expect(without.offers[0]).not.toContain("attachment-only-messages");
+  // A host that answers it anyway does not enable it.
+  expect(without.client.getSnapshot().capabilities).not.toContain(
+    "attachment-only-messages",
+  );
+  without.client.dispose();
+});
+
+it("a textless row whose host stopped offering attachment-only-messages is refused before any upload, after a rebind", async () => {
+  const uploaded: number[] = [];
+  let failed = false;
+  let expire = false;
+  const sent: Reply[] = [];
+  const h = harness({
+    renegotiate: ["plans", "flows", "widgets"],
+    port: {
+      upload: async (_data, context) => {
+        if (context.index === 1 && !failed) {
+          failed = true;
+          throw new Error("no storage");
+        }
+        uploaded.push(context.index);
+        return { id: `file-${context.index + 1}` };
+      },
+    },
+    send: async (reply) => {
+      if (expire) {
+        expire = false;
+        throw { code: "agreement-expired", id: "binding" };
+      }
+      sent.push(reply as Reply);
+      return { id: "stored" };
+    },
+  });
+  await h.client.ready;
+  expect(
+    await h.client.send([file("first.txt", "one"), file("second.txt", "two")]),
+  ).toBe(true);
+  await flush();
+  const rowId = h.client.getSnapshot().pending[0]!.id;
+  expect(h.client.getSnapshot().pending[0]?.failure?.code).toBe("unavailable");
+  expect(uploaded).toEqual([0]);
+  expire = true;
+  await h.client.setDraft("Hello");
+  expect(await h.client.send()).toBe(true);
+  await vi.waitFor(() => expect(h.offers).toHaveLength(2));
+  await vi.waitFor(() =>
+    expect(h.client.getSnapshot().capabilities).not.toContain(
+      "attachment-only-messages",
+    ),
+  );
+  await flush();
+  await h.client.retry(rowId);
+  await flush();
+  expect(uploaded).toEqual([0]);
+  expect(sent.some((reply) => (reply as ReplyMessage).content === "")).toBe(
+    false,
+  );
+  expect(h.client.getSnapshot().problem).toEqual({
+    code: "refused",
+    id: rowId,
+  });
+  h.client.dispose();
+});
+
+it("a textless row whose host stopped offering attachment-only-messages is refused before any upload, after a reload", async () => {
+  const { storage } = memoryStorage();
+  const uploaded: number[] = [];
+  const first = harness({
+    storage,
+    port: {
+      upload: async (_data, context) => {
+        if (context.index === 1) throw new Error("no storage");
+        uploaded.push(context.index);
+        return { id: `file-${context.index + 1}` };
+      },
+    },
+  });
+  await first.client.ready;
+  expect(
+    await first.client.send([
+      file("first.txt", "one"),
+      file("second.txt", "two"),
+    ]),
+  ).toBe(true);
+  await flush();
+  const rowId = first.client.getSnapshot().pending[0]!.id;
+  first.client.dispose();
+  const second = harness({
+    storage,
+    capabilities: ["plans", "flows", "widgets"],
+  });
+  await second.client.ready;
+  await flush();
+  await second.client.retry(rowId);
+  await flush();
+  expect(second.stored).toHaveLength(0);
+  expect(second.sent).toHaveLength(0);
+  expect(second.client.getSnapshot().problem).toEqual({
+    code: "refused",
+    id: rowId,
+  });
+  second.client.dispose();
 });

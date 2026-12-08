@@ -27,6 +27,7 @@ import type {
 import {
   CAPABILITY_SCENARIOS,
   CLIENT_ID_CHECK_CONTENT,
+  ATTACHMENT_ONLY_SCENARIO,
   CLIENT_ID_SCENARIO,
   CONFORMANCE_CAPABILITIES,
   REPLY_STOP_SCENARIO,
@@ -440,6 +441,57 @@ async function runSuite(
   else
     skipped.push(
       ...CAPABILITY_SCENARIOS[CONFORMANCE_CAPABILITIES.clientMessageIds],
+    );
+  // Right after the client id check, with no scripted turn set between:
+  // this message takes no turn meant for a later check.
+  if (
+    config.attachmentReference &&
+    enabled(CONFORMANCE_CAPABILITIES.attachmentOnlyMessages, peer) &&
+    enabled(CONFORMANCE_CAPABILITIES.clientMessageIds, peer)
+  ) {
+    const supply = config.attachmentReference;
+    await check(ATTACHMENT_ONLY_SCENARIO, async () => {
+      const reference = await supply();
+      const clientMessageId = `attachment-only-${Math.random().toString(36).slice(2)}`;
+      await post(conversationPath(id, "messages"), {
+        clientMessageId,
+        content: "",
+        attachments: [reference],
+      });
+      const posted = Date.now();
+      for (let next = posted; ; next += poll) {
+        const last = Date.now() - posted >= deadline;
+        // A read that fails or has no messages is not yet an answer.
+        const read = await readBound(conversationPath(id)).catch(
+          () => undefined,
+        );
+        const messages = (read?.body as { messages?: unknown } | undefined)
+          ?.messages;
+        const copy =
+          read &&
+          read.status >= 200 &&
+          read.status < 300 &&
+          Array.isArray(messages)
+            ? (messages as Message[]).find(
+                (message) => message?.clientMessageId === clientMessageId,
+              )
+            : undefined;
+        if (copy)
+          return (
+            copy.content === "" &&
+            (copy.attachments ?? []).some(
+              (attachment) => attachment?.id === reference.id,
+            )
+          );
+        if (last || runSignal.aborted) return false;
+        const wait = Math.min(next + poll, posted + deadline) - Date.now();
+        if (wait > 0)
+          await new Promise<void>((resolve) => setTimeout(resolve, wait));
+      }
+    });
+  } else
+    skipped.push(
+      ...CAPABILITY_SCENARIOS[CONFORMANCE_CAPABILITIES.attachmentOnlyMessages],
     );
   async function clientIdCopy(
     clientMessageId: string,

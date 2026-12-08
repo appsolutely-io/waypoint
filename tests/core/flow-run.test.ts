@@ -181,8 +181,10 @@ describe("older runs", () => {
     b.reject(new Error("busy"));
     await expect(runB).rejects.toThrow("busy");
     await h.client.runFlow("flow-a", { title: "C" });
+    // Still the kept document, never loaded again; each run gets its copy.
     expect(h.load).toHaveBeenCalledTimes(1);
-    expect(h.run.mock.calls[2]![2]).toBe(h.run.mock.calls[0]![2]);
+    expect(h.run.mock.calls[2]![2]).toEqual(h.run.mock.calls[0]![2]);
+    expect(h.run.mock.calls[2]![2]).not.toBe(h.run.mock.calls[0]![2]);
     h.client.dispose();
   });
 

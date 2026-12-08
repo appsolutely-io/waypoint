@@ -538,7 +538,10 @@ export function createOnDemand(context: OnDemandContext) {
       if (document) bindFlow(document, values);
       let result;
       try {
-        result = await config.flowSource?.run(id, values, document, { runId });
+        // The host gets its own copy, so the kept document and what the user
+        // reviewed stay as they were; a validated document is plain JSON.
+        const copy = document && (JSON.parse(JSON.stringify(document)) as Flow);
+        result = await config.flowSource?.run(id, values, copy, { runId });
       } catch (error) {
         // A superseded run's failure is no one's to show.
         if (!live()) return;

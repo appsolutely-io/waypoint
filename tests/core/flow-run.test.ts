@@ -9,6 +9,7 @@ import {
   type FlowSource,
 } from "../../src/core/client";
 import type { Flow } from "../../src/protocol/generated";
+import { parseFlow } from "../../src/core/flows";
 import { config, platform } from "../support/client";
 
 const flowA: Flow = {
@@ -323,6 +324,41 @@ describe("documents taken at load", () => {
     expect(
       (h.run.mock.calls[0]![2] as Flow).steps![0]!.arguments,
     ).toStrictEqual({ n: null });
+    h.client.dispose();
+  });
+
+  it("a YAML `.inf` in step arguments is reviewed and run as the same null", async () => {
+    const yaml =
+      '---\nformat: "1.0"\nid: flow-a\ntitle: Rename\nkind: structured\nparameters: []\nsteps:\n  - operation: items.update\n    arguments: {n: .inf, list: [.nan]}\ntags: []\n---\n';
+    const h = setup(
+      { load: () => parseFlow(yaml, ["items.update"]) },
+      { flowOperations: ["items.update"] },
+    );
+    await h.client.ready;
+    const reviewed = (await h.client.prepareFlow("flow-a")) as Flow;
+    await h.client.runFlow("flow-a", {}, { reviewed });
+    expect(h.run).toHaveBeenCalledTimes(1);
+    const ran = (h.run.mock.calls[0]![2] as Flow).steps![0]!.arguments;
+    expect(reviewed.steps![0]!.arguments).toStrictEqual(ran);
+    expect(ran).toStrictEqual({ n: null, list: [null] });
+    h.client.dispose();
+  });
+
+  it("a document nested too deeply to check is refused as invalid data", async () => {
+    let deep: unknown = "{{x}}";
+    for (let level = 0; level < 10000; level++) deep = { level: deep };
+    const h = setup(
+      { load: async () => structured({ deep }) },
+      { flowOperations: ["items.update"] },
+    );
+    await h.client.ready;
+    await expect(h.client.prepareFlow("flow-a")).rejects.toThrow(
+      "Invalid flow data",
+    );
+    await expect(h.client.runFlow("flow-a", {})).rejects.toThrow(
+      "Invalid flow data",
+    );
+    expect(h.run).not.toHaveBeenCalled();
     h.client.dispose();
   });
 

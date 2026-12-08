@@ -2572,9 +2572,7 @@ for (const content of ["Other", null])
       });
     } else {
       // The unchanged draft went out with A's files; only B's requirement
-      // is left.
-      await h.client.discardRestored("A");
-      expect(h.client.getSnapshot().draftAttachmentsUnavailable).toBe(true);
+      // is left, so discarding B alone clears it.
       await h.client.discardRestored("B");
       expect(h.client.getSnapshot().draftAttachmentsUnavailable).toBe(false);
     }

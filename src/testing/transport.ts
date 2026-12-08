@@ -28,7 +28,9 @@ export interface ScriptedTurn {
  * features it does not list, Stop among them. `negotiated` answers as a
  * conforming host: protocol 1.0, the capabilities it implements (`plans`,
  * `flows`, `widgets`, `reply-stop` and `client-message-ids`) that the client
- * also offered, and a new agreement each time.
+ * also offered, and a new agreement for each negotiation that carries an
+ * offer. A negotiation without an offer gets the legacy answer of the shared
+ * `negotiate` helper, all of those capabilities, and no agreement.
  */
 export type ScriptedProfile = "legacy" | "negotiated";
 /** Options for `createScriptedTransport`. */
@@ -138,6 +140,8 @@ export function createScriptedTransport(
         NEGOTIATED_CAPABILITIES,
         offer,
       );
+      // The two-argument form is the legacy path: no agreement.
+      if (!offer) return answer;
       const agreementId = `agreement-${++issued}`;
       agreements.set(agreementId, answer.capabilities);
       return { ...answer, agreementId };
@@ -226,7 +230,7 @@ export function createScriptedTransport(
       const agreed = agreementOf(context);
       if (agreed === null) {
         // A refused stream opens nothing and reports itself unavailable,
-        // as a stream the host answered 409 does.
+        // as a stream that gives up does.
         let open = true;
         queueMicrotask(() => {
           if (open) listener({ type: "status", status: "unavailable" });

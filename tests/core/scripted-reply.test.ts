@@ -357,8 +357,75 @@ it("under the negotiated profile a negotiation without an offer is the shared he
     ).capabilities,
   );
   expect(answer.capabilities).toContain("reply-stop");
-  // reply-stop is answered only under an agreement.
-  expect(answer.agreementId).toEqual(expect.any(String));
+  // The two-argument form is the legacy path: no agreement.
+  expect(answer).not.toHaveProperty("agreementId");
+});
+it("under the negotiated profile a negotiation without an offer stores no agreement, and its reads are reads without one", async () => {
+  const fixture = createScriptedTransport(() => 5, { profile: "negotiated" });
+  const { transport } = fixture;
+  fixture.enqueue({ content: "Half an answer", writing: true });
+  await transport.send(
+    {
+      kind: "message",
+      protocol: "1.0",
+      clientReplyId: "m",
+      clientMessageId: "m",
+      content: "Hi",
+    },
+    "conversation-a",
+  );
+  const id = (await transport.read("conversation-a")).messages.at(-1)!.id;
+  await transport.negotiate(SUPPORTED_PROTOCOLS);
+  await transport.send(
+    { kind: "stop", protocol: "1.0", clientReplyId: "s", messageId: id },
+    "conversation-a",
+  );
+  // A read that presents no agreement may be sent stopped.
+  expect(
+    (await transport.read("conversation-a")).messages.at(-1),
+  ).toMatchObject({ status: "stopped", content: "Half an answer" });
+  // Nothing was stored: the id an agreement would have had is unknown.
+  await expect(
+    transport.read("conversation-a", { agreementId: "agreement-1" }),
+  ).rejects.toMatchObject({ status: 409 });
+  // An offer still gets an agreement.
+  const offered = await transport.negotiate(SUPPORTED_PROTOCOLS, {
+    capabilities: ["reply-stop"],
+  });
+  expect(offered.agreementId).toEqual(expect.any(String));
+});
+it("under the negotiated profile a repeated stop gets its first response and changes nothing", async () => {
+  const fixture = createScriptedTransport(() => 5, { profile: "negotiated" });
+  const { transport } = fixture;
+  fixture.enqueue({ content: "Half an answer", writing: true });
+  await transport.send(
+    {
+      kind: "message",
+      protocol: "1.0",
+      clientReplyId: "m",
+      clientMessageId: "m",
+      content: "Hi",
+    },
+    "conversation-a",
+  );
+  const id = (await transport.read("conversation-a")).messages.at(-1)!.id;
+  const { agreementId } = await transport.negotiate(SUPPORTED_PROTOCOLS, {
+    capabilities: ["reply-stop"],
+  });
+  const context = { agreementId: agreementId! };
+  const stop = () =>
+    transport.send(
+      { kind: "stop", protocol: "1.0", clientReplyId: "s-1", messageId: id },
+      "conversation-a",
+      context,
+    );
+  const first = await stop();
+  const before = (await transport.read("conversation-a", context)).messages;
+  expect(before.at(-1)!.status).toBe("stopped");
+  expect(await stop()).toEqual(first);
+  expect((await transport.read("conversation-a", context)).messages).toEqual(
+    before,
+  );
 });
 it("the scripted host refuses a null profile", () => {
   expect(() =>

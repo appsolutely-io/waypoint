@@ -414,12 +414,31 @@ it("under the negotiated profile a repeated stop gets its first response and cha
       context,
     );
   const first = await stop();
-  const before = (await transport.read("conversation-a", context)).messages;
-  expect(before.at(-1)!.status).toBe("stopped");
-  expect(await stop()).toEqual(first);
-  expect((await transport.read("conversation-a", context)).messages).toEqual(
-    before,
+  expect(
+    (await transport.read("conversation-a", context)).messages.at(-1)!.status,
+  ).toBe("stopped");
+  // A new reply is being written when the stop is repeated.
+  fixture.enqueue({ content: "Another answer", writing: true });
+  await transport.send(
+    {
+      kind: "message",
+      protocol: "1.0",
+      clientReplyId: "m-2",
+      clientMessageId: "m-2",
+      content: "Again",
+    },
+    "conversation-a",
+    context,
   );
+  const before = (await transport.read("conversation-a", context)).messages;
+  expect(before.at(-1)!).toMatchObject({
+    content: "Another answer",
+    status: "writing",
+  });
+  expect(await stop()).toEqual(first);
+  const after = (await transport.read("conversation-a", context)).messages;
+  expect(after).toEqual(before);
+  expect(after.at(-1)!.status).toBe("writing");
 });
 it("the scripted host refuses a null profile", () => {
   expect(() =>

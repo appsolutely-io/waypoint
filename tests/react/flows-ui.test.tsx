@@ -1235,8 +1235,22 @@ describe("a list refresh while rows are shown", () => {
     const held = heldLists();
     const h = await loadedChat(held, rows);
     expect(screen.getByRole("button", { name: "Rename" })).toBeDefined();
-    const status = await screen.findByText(REFRESHING);
-    expect(status.getAttribute("role")).toBe("status");
+    expect((await screen.findByText(REFRESHING)).getAttribute("role")).toBe(
+      "status",
+    );
+    held.calls[1]!.resolve(rows);
+    await settle();
+    // The live region is there before the next refresh, and it is the one
+    // that says it.
+    const panel = screen.getByRole("tabpanel");
+    const status = within(panel).getByRole("status");
+    expect(status.textContent).toBe("");
+    await act(async () => {
+      void h.client.loadFlows();
+    });
+    await waitFor(() => expect(status.textContent).toBe(REFRESHING));
+    expect(within(panel).getByRole("status")).toBe(status);
+    expect(screen.getByRole("button", { name: "Rename" })).toBeDefined();
     h.client.dispose();
   });
 

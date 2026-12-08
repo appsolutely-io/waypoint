@@ -808,8 +808,8 @@
 }
 /* Under reduced motion a reply being written fades in rather than typing
    out: a change of opacity only, nothing moves. It fades once, when it first
-   appears or when the preference turns on while it is written; text added
-   after that appears whole at once. */
+   appears or, if the preference turns on while it is written, on its next
+   update after that; text added after the fade appears whole at once. */
 @keyframes wp-fade-in {
   from {
     opacity: 0.4;

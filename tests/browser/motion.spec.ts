@@ -188,6 +188,8 @@ const replyMotion = (page: Page) =>
       fadeProperties,
     };
   }, NEW);
+// prose=1: without it the fixture draws each message as a sized box
+// instead of markdown, so a reply has no .wp-markdown to look at.
 const openReplies = async (page: Page, skin: string) => {
   await page.goto(
     `/tests/browser/transcript.html?skin=${skin}&prose=1&last=writing`,
@@ -229,6 +231,10 @@ for (const skin of ["neutral", "antd"]) {
     await expect(page.locator(NEW)).toHaveText(first);
     await watchReply(page);
     await page.emulateMedia({ reducedMotion: "reduce" });
+    // The preference is read when the reply renders: nothing changes until
+    // the reply's next update.
+    await settle(page);
+    await expect(page.locator(NEW)).not.toHaveAttribute("data-fade");
     const second = `${first} ${words(40, 40)}`;
     await show(page, [...ten, second]);
     await expect(page.locator(NEW)).toHaveText(second);
@@ -243,6 +249,27 @@ for (const skin of ["neutral", "antd"]) {
       texts: [first, second, third],
       fades: 1,
     });
+  });
+  test(`reduced motion: a reply that has finished has no fade: ${skin}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openReplies(page, skin);
+    const text = words(40);
+    await show(page, [...ten, text]);
+    await expect(page.locator(NEW)).toHaveAttribute("data-fade", "");
+    // A newer reply makes m11 an earlier, finished one.
+    await show(page, [...ten, text, words(5, 40)]);
+    await expect(
+      page.locator('article[data-message-id="m12"] .wp-markdown'),
+    ).toBeVisible();
+    await expect(page.locator(NEW)).toHaveText(text);
+    await expect(page.locator(NEW)).not.toHaveAttribute("data-fade");
+    expect(
+      await page
+        .locator(NEW)
+        .evaluate((element) => getComputedStyle(element).animationName),
+    ).toBe("none");
   });
   test(`reduced motion: the writing dot does not pulse: ${skin}`, async ({
     page,

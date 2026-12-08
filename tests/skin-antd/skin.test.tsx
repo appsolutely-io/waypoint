@@ -172,3 +172,8 @@ it("antd datePicker keeps the picker's own invalid state for unparseable text", 
   fireEvent.change(dateField(), { target: { value: "not a date" } });
   expect(dateField().getAttribute("aria-invalid")).toBe("true");
 });
+it("antd datePicker stays invalid when invalid is passed and the typed text does not parse", () => {
+  render(<DatePicker value="" label="Due" invalid onChange={() => {}} />);
+  fireEvent.change(dateField(), { target: { value: "not a date" } });
+  expect(dateField().getAttribute("aria-invalid")).toBe("true");
+});

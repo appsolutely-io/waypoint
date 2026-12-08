@@ -1,4 +1,26 @@
 import type { Flow } from "../protocol/generated";
+const PLACEHOLDER = /\{\{[^}]+\}\}/;
+const WHOLE_PLACEHOLDER = /^\{\{([^}]+)\}\}$/;
+// A parameter's value has the parameter's type; a number is also finite,
+// which a YAML document (`.inf`, `.nan`) or a caller can break.
+const isValueOf = (type: string, value: unknown) =>
+  typeof value === type && (type !== "number" || Number.isFinite(value));
+// Binding replaces only a string that is exactly one placeholder, and
+// never a key, so any other use of one would be sent unchanged.
+function checkReferences(value: unknown, names: ReadonlySet<string>): void {
+  if (typeof value === "string") {
+    if (!PLACEHOLDER.test(value)) return;
+    const whole = WHOLE_PLACEHOLDER.exec(value);
+    if (!whole) throw new Error("Unsupported placeholder");
+    if (!names.has(whole[1]!)) throw new Error("Unknown parameter");
+  } else if (Array.isArray(value))
+    for (const item of value) checkReferences(item, names);
+  else if (value && typeof value === "object")
+    for (const [key, item] of Object.entries(value)) {
+      if (PLACEHOLDER.test(key)) throw new Error("Unsupported placeholder");
+      checkReferences(item, names);
+    }
+}
 export async function parseFlow(
   source: string,
   operations: readonly string[],
@@ -30,7 +52,7 @@ export function validateFlowDocument(
     !["prompt", "structured"].includes(flow.kind) ||
     !Array.isArray(flow.parameters) ||
     !Array.isArray(flow.tags) ||
-    !flow.tags.every((tag) => typeof tag === "string") ||
+    !flow.tags.every((tag) => typeof tag === "string" && tag !== "") ||
     typeof flow.body !== "string"
   )
     throw new Error("Invalid flow");
@@ -44,8 +66,9 @@ export function validateFlowDocument(
       !["string", "number", "boolean"].includes(parameter.type) ||
       typeof parameter.required !== "boolean" ||
       typeof parameter.label !== "string" ||
+      !parameter.label ||
       (parameter.default !== undefined &&
-        typeof parameter.default !== parameter.type)
+        !isValueOf(parameter.type, parameter.default))
     )
       throw new Error("Invalid flow parameter");
     names.add(parameter.name);
@@ -62,10 +85,7 @@ export function validateFlowDocument(
         Array.isArray(step.arguments)
       )
         throw new Error("Unknown operation");
-      for (const reference of JSON.stringify(step.arguments).matchAll(
-        /\{\{([^}]+)\}\}/g,
-      ))
-        if (!names.has(reference[1]!)) throw new Error("Unknown parameter");
+      checkReferences(step.arguments, names);
     }
   } else if (flow.steps !== undefined)
     throw new Error("Prompt cannot contain steps");
@@ -80,13 +100,13 @@ export function bindFlow(
     const value = values[parameter.name] ?? parameter.default;
     if (value === undefined && parameter.required)
       throw new Error("Missing parameter");
-    if (value !== undefined && typeof value !== parameter.type)
+    if (value !== undefined && !isValueOf(parameter.type, value))
       throw new Error("Invalid parameter type");
     resolved[parameter.name] = value;
   }
   const bind = (value: unknown): unknown => {
     if (typeof value === "string") {
-      const reference = /^\{\{([^}]+)\}\}$/.exec(value);
+      const reference = WHOLE_PLACEHOLDER.exec(value);
       return reference ? resolved[reference[1]!] : value;
     }
     if (Array.isArray(value)) return value.map(bind);

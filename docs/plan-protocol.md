@@ -82,7 +82,7 @@ Reply recovery and frame reconciliation budgets use the larger Node 22 measureme
 | Entry                    | Limit (gzip) | Reason                                                                                                                                  |
 | ------------------------ | -----------: | --------------------------------------------------------------------------------------------------------------------------------------- |
 | core with lazy recovery  |      33.2 KB | Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard.                                   |
-| core                     |      24.2 KB | Synchronous reply state, recovery eligibility, frame reconciliation and cancellation ownership belong to every core consumer.           |
+| core                     |      25.5 KB | Synchronous reply state, recovery eligibility, frame reconciliation and cancellation ownership belong to every core consumer.           |
 | lazy intent client       |       5.0 KB | Complete reply envelope and nested-fact validation remains behind the on-demand intent entry.                                           |
 | lazy client actions      |       3.5 KB | Host failure observation joins scoped recovery and other optional client actions behind the on-demand entry.                            |
 | lazy conformance runners |       8.7 KB | Authenticated sessions, safe adapter failures, negotiated scenario selection and the bounded client id check stay in the opt-in runner. |

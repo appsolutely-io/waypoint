@@ -115,3 +115,12 @@ it("an error that refuses the new property comes first in an AggregateError", ()
   expect(thrown.errors[0]).toBe(failure);
   expect((thrown.errors[1] as Error).message).toBe("dispose failed");
 });
+it("a revoked Proxy comes first in an AggregateError", () => {
+  const scope = scopeWithClient();
+  const { proxy, revoke } = Proxy.revocable(new Error("contract failed"), {});
+  revoke();
+  const thrown = scope.closeAfter(proxy) as AggregateError;
+  expect(thrown).toBeInstanceOf(AggregateError);
+  expect(thrown.errors[0]).toBe(proxy);
+  expect((thrown.errors[1] as Error).message).toBe("dispose failed");
+});

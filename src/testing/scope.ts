@@ -41,9 +41,9 @@ function attach(error: unknown, teardown: unknown): unknown {
     (typeof error === "object" && error !== null) ||
     typeof error === "function"
   ) {
-    const key = "cause" in error ? "teardownError" : "cause";
-    if (Object.isExtensible(error) && !(key in error)) {
-      try {
+    try {
+      const key = "cause" in error ? "teardownError" : "cause";
+      if (Object.isExtensible(error) && !(key in error)) {
         Object.defineProperty(error, key, {
           value: teardown,
           writable: true,
@@ -51,10 +51,11 @@ function attach(error: unknown, teardown: unknown): unknown {
           enumerable: key === "teardownError",
         });
         return error;
-      } catch {
-        // An object that refuses the property, such as a Proxy whose trap
-        // returns false, falls back to the AggregateError below.
       }
+    } catch {
+      // An object that cannot be inspected or refuses the property, such as
+      // a revoked Proxy or one whose trap returns false, falls back to the
+      // AggregateError below.
     }
   }
   return new AggregateError(

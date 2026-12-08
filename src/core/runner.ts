@@ -122,84 +122,39 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
     confirmedDigest: string,
     invocation: Invocation,
   ): Promise<void> => {
-    let record: PlanRecord;
-    try {
-      record = await read(id, invocation);
-    } catch (error) {
-      // An accepted execution whose read fails is interrupted at once.
-      if (
-        error !== retired &&
-        !invocation.signal.aborted &&
-        invocation.acceptance &&
-        ports.interrupted
-      )
-        await ports.interrupted(id, readCause(error));
-      throw error;
-    }
-    if (invocation.signal.aborted) return;
-    // A protected plan runs only under its own private acceptance; any other
-    // entry point is refused before renewal or dispatch.
-    if (
-      record.recovery &&
-      (invocation.acceptance?.planId !== id ||
-        invocation.acceptance.executionId !== record.recovery.executionId)
-    )
-      throw new Error("unauthorized-run");
-    if (
-      record.plan.kind !== "immediate" ||
-      record.plan.stage !== "final" ||
-      record.state !== "running"
-    )
-      return;
-    if (!confirmedDigest || record.plan.digest !== confirmedDigest)
-      throw new Error("invalid-plan");
-    const confirmed = {
-      ...record.plan,
-      steps: record.plan.steps.map((step) => ({
-        ...step,
-        request: step.request
-          ? { ...step.request, headers: { ...step.request.headers } }
-          : undefined,
-      })),
-    } as ImmediatePlan;
-    const steps = confirmed.steps;
-    const irreversible = steps.filter((step) => step.undo === "none");
-    if (
-      irreversible.length > 1 ||
-      (irreversible.length === 1 && steps.at(-1)?.undo !== "none") ||
-      steps.some(
-        (step) =>
-          !step.request ||
-          !["POST", "PUT", "PATCH"].includes(step.request.method),
-      )
-    )
-      throw new Error("invalid-plan");
     let timer: unknown;
     let finished = false;
+    let halting = false;
     const endHeartbeat = () => {
       finished = true;
       if (timer !== undefined) ports.clock?.clearTimeout(timer);
       timer = undefined;
     };
     const releaseHeartbeat = onAbort(invocation.signal, endHeartbeat);
-    // A stopped or interrupted run dispatches nothing more and asks for no
-    // remote stop or undo: it submits the interruption's cause, if the
-    // client takes one, and then reads every step again.
+    // The client owns protected Stop delivery; read-back remains necessary
+    // even when delivery fails, because failure proves nothing about effects.
     const halt = async (cause?: IntentCause) => {
+      if (halting) return;
+      halting = true;
       endHeartbeat();
       if (invocation.context) delete invocation.context.stepUpCode;
       if (invocation.signal.aborted) return;
-      if (cause && ports.interrupted) await ports.interrupted(id, cause);
-      // A failing read-back never stops again.
-      if (!invocation.signal.aborted)
-        await read(id, invocation).catch(() => undefined);
+      if (invocation.acceptance) stoppedPlans.add(id);
+      try {
+        if (cause && ports.interrupted) await ports.interrupted(id, cause);
+      } finally {
+        // A failing read-back never stops again.
+        if (!invocation.signal.aborted)
+          await read(id, invocation).catch(() => undefined);
+      }
     };
     // Every read during the run is an interruption point when it fails.
     const guardedRead = async () => {
       try {
         return await read(id, invocation);
       } catch (error) {
-        if (error !== retired) await halt(readCause(error));
+        if (error !== retired)
+          await halt(readCause(error)).catch(() => undefined);
         throw error;
       }
     };
@@ -216,8 +171,61 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
           void tick();
         }, ports.heartbeatMs ?? 10000);
     };
-    await tick();
+    let authorized = false;
     try {
+      let record: PlanRecord;
+      try {
+        record = await read(id, invocation);
+      } catch (error) {
+        // An accepted execution whose read fails is interrupted at once.
+        if (
+          error !== retired &&
+          !invocation.signal.aborted &&
+          invocation.acceptance
+        )
+          await halt(readCause(error)).catch(() => undefined);
+        throw error;
+      }
+      if (invocation.signal.aborted) return;
+      // A protected plan runs only under its own private acceptance; any other
+      // entry point is refused before renewal or dispatch.
+      if (
+        record.recovery &&
+        (invocation.acceptance?.planId !== id ||
+          invocation.acceptance.executionId !== record.recovery.executionId)
+      )
+        throw new Error("unauthorized-run");
+      authorized = true;
+      if (
+        record.plan.kind !== "immediate" ||
+        record.plan.stage !== "final" ||
+        record.state !== "running"
+      )
+        return;
+      if (!confirmedDigest || record.plan.digest !== confirmedDigest)
+        throw new Error("invalid-plan");
+      const confirmed = {
+        ...record.plan,
+        steps: record.plan.steps.map((step) => ({
+          ...step,
+          request: step.request
+            ? { ...step.request, headers: { ...step.request.headers } }
+            : undefined,
+        })),
+      } as ImmediatePlan;
+      const steps = confirmed.steps;
+      const irreversible = steps.filter((step) => step.undo === "none");
+      if (
+        irreversible.length > 1 ||
+        (irreversible.length === 1 && steps.at(-1)?.undo !== "none") ||
+        steps.some(
+          (step) =>
+            !step.request ||
+            !["POST", "PUT", "PATCH"].includes(step.request.method),
+        )
+      )
+        throw new Error("invalid-plan");
+      await tick();
       for (const [position, step] of steps.entries()) {
         if (invocation.signal.aborted) return;
         if (heartbeatFailed) return halt("renewal-refused");
@@ -245,7 +253,7 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
           JSON.stringify(latest.steps[position]?.request) !==
             JSON.stringify(step.request)
         ) {
-          await halt("plan-changed");
+          await halt("plan-changed").catch(() => undefined);
           throw new Error("invalid-plan");
         }
         const request = step.request!;
@@ -265,7 +273,15 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
           },
         };
         if (step.stepUp) {
-          const code = await ports.stepUp?.(id, step.id);
+          let code: string | null | undefined;
+          try {
+            code = await ports.stepUp?.(id, step.id);
+          } catch (error) {
+            // Stop delivery must not mask the adapter error needed for diagnosis.
+            await halt("step-up-failed").catch(() => undefined);
+            if (invocation.signal.aborted) return;
+            throw error;
+          }
           if (!code) return halt("step-up-failed");
           if (invocation.signal.aborted) return;
           if (heartbeatFailed) return halt("renewal-refused");
@@ -279,7 +295,7 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
             JSON.stringify(record.plan.steps[position]?.request) !==
               JSON.stringify(request)
           ) {
-            await halt("plan-changed");
+            await halt("plan-changed").catch(() => undefined);
             throw new Error("invalid-plan");
           }
           if (
@@ -324,6 +340,15 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
           return halt("attribution-missing");
         if (stoppedPlans.has(id)) return halt();
       }
+    } catch (error) {
+      if (
+        authorized &&
+        error !== retired &&
+        !invocation.signal.aborted &&
+        !halting
+      )
+        await halt("plan-changed").catch(() => undefined);
+      throw error;
     } finally {
       endHeartbeat();
       releaseHeartbeat();
@@ -352,7 +377,7 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
       current = invocation;
       active = execute(id, confirmedDigest, invocation)
         .catch((error: unknown) => {
-          if (error !== retired) throw error;
+          if (!invocation.signal.aborted && error !== retired) throw error;
         })
         .finally(() => {
           scope.end();

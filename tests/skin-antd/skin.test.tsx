@@ -11,6 +11,7 @@ import { WaypointChat } from "../../src/react/index";
 import { antdSkin, antdPrimitives } from "../../src/skin-antd/index";
 import { config } from "../support/client";
 import { createWaypointClient } from "../../src/core/client";
+import { defaults } from "../../src/react/ui";
 afterEach(cleanup);
 it("antd replaces presentation while preserving controlled composer and dark switching", async () => {
   const client = createWaypointClient(config());
@@ -55,4 +56,119 @@ it("disables the controlled textarea when the conversation is unavailable", () =
     (screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement)
       .disabled,
   ).toBe(true);
+});
+
+// The date picker's description, invalid and required state, read from the
+// element that takes focus, by what they mean to assistive technology.
+const DatePicker = antdPrimitives.datePicker;
+const dateField = (label = "Due") =>
+  screen.getByLabelText(label) as HTMLInputElement;
+const stateOf = (input: HTMLInputElement) => ({
+  describedBy: (input.getAttribute("aria-describedby") ?? "")
+    .split(/\s+/)
+    .filter(Boolean),
+  invalid: input.getAttribute("aria-invalid") === "true",
+  required: input.getAttribute("aria-required") === "true",
+});
+const picker = (input: HTMLInputElement) => input.closest(".ant-picker")!;
+
+it("antd datePicker exposes describedBy on its input", () => {
+  render(
+    <DatePicker value="" label="Due" describedBy="d1 d2" onChange={() => {}} />,
+  );
+  expect(dateField().getAttribute("aria-describedby")).toBe("d1 d2");
+});
+it("antd datePicker exposes invalid as aria-invalid and error status", () => {
+  render(<DatePicker value="" label="Due" invalid onChange={() => {}} />);
+  expect(dateField().getAttribute("aria-invalid")).toBe("true");
+  expect(picker(dateField()).className).toContain("ant-picker-status-error");
+});
+it("antd datePicker exposes required as aria-required", () => {
+  render(<DatePicker value="" label="Due" required onChange={() => {}} />);
+  expect(dateField().getAttribute("aria-required")).toBe("true");
+});
+it("antd datePicker without those props exposes none of them", () => {
+  const view = render(<DatePicker value="" label="Due" onChange={() => {}} />);
+  const none = { describedBy: [], invalid: false, required: false };
+  expect(stateOf(dateField())).toEqual(none);
+  expect(picker(dateField()).className).not.toContain(
+    "ant-picker-status-error",
+  );
+  view.rerender(
+    <DatePicker
+      value=""
+      label="Due"
+      invalid={false}
+      required={false}
+      onChange={() => {}}
+    />,
+  );
+  expect(stateOf(dateField())).toEqual(none);
+  expect(picker(dateField()).className).not.toContain(
+    "ant-picker-status-error",
+  );
+});
+it("antd datePicker updates the state on the same input when it changes", () => {
+  const view = render(
+    <DatePicker value="" label="Due" invalid onChange={() => {}} />,
+  );
+  const input = dateField();
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  view.rerender(
+    <DatePicker value="" label="Due" invalid={false} onChange={() => {}} />,
+  );
+  expect(dateField()).toBe(input);
+  expect(input.getAttribute("aria-invalid")).not.toBe("true");
+  expect(picker(input).className).not.toContain("ant-picker-status-error");
+});
+it("antd datePicker keeps description and state while disabled", () => {
+  render(
+    <DatePicker
+      value=""
+      label="Due"
+      disabled
+      describedBy="d1"
+      invalid
+      required
+      onChange={() => {}}
+    />,
+  );
+  expect(dateField().disabled).toBe(true);
+  expect(stateOf(dateField())).toEqual({
+    describedBy: ["d1"],
+    invalid: true,
+    required: true,
+  });
+});
+it.each([
+  ["neutral", defaults],
+  ["antd", antdPrimitives],
+])("%s datePicker exposes the three states by meaning", (_, primitives) => {
+  const Picker = primitives.datePicker;
+  const view = render(
+    <Picker
+      value=""
+      label="Due"
+      describedBy="d1 d2"
+      invalid
+      required
+      onChange={() => {}}
+    />,
+  );
+  expect(stateOf(dateField())).toEqual({
+    describedBy: ["d1", "d2"],
+    invalid: true,
+    required: true,
+  });
+  view.rerender(<Picker value="" label="Due" onChange={() => {}} />);
+  expect(stateOf(dateField())).toEqual({
+    describedBy: [],
+    invalid: false,
+    required: false,
+  });
+});
+it("antd datePicker keeps the picker's own invalid state for unparseable text", () => {
+  render(<DatePicker value="" label="Due" onChange={() => {}} />);
+  fireEvent.change(dateField(), { target: { value: "not a date" } });
+  expect(dateField().getAttribute("aria-invalid")).toBe("true");
 });

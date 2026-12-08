@@ -7,11 +7,7 @@ import {
   createScriptedTransport,
   createTestPlatform,
 } from "../../src/testing/transport";
-import {
-  CAPABILITIES,
-  SUPPORTED_PROTOCOLS,
-  negotiate,
-} from "../../src/protocol/index";
+import { CAPABILITIES, SUPPORTED_PROTOCOLS } from "../../src/protocol/index";
 import type { TransportEvent } from "../../src/core/client";
 it("a scripted send without an answer starts inside the reply grace period", async () => {
   const fixture = createScriptedTransport();
@@ -345,20 +341,15 @@ it("under the negotiated profile an agreement the host never issued is refused o
   // Nothing was stored for the refused send.
   expect((await transport.read("conversation-a")).messages).toEqual([]);
 });
-it("under the negotiated profile a negotiation without an offer is the shared helper's legacy answer", async () => {
+it("under the negotiated profile a negotiation without an offer gets the legacy answer", async () => {
   const { transport } = createScriptedTransport(Date.now, {
     profile: "negotiated",
   });
-  const answer = await transport.negotiate(SUPPORTED_PROTOCOLS);
-  expect(answer.capabilities).toEqual(
-    negotiate(
-      ["1.0"],
-      ["plans", "flows", "widgets", "reply-stop", "client-message-ids"],
-    ).capabilities,
-  );
-  expect(answer.capabilities).toContain("reply-stop");
-  // The two-argument form is the legacy path: no agreement.
-  expect(answer).not.toHaveProperty("agreementId");
+  // A host that issues no agreement must not answer reply-stop.
+  expect(await transport.negotiate(SUPPORTED_PROTOCOLS)).toStrictEqual({
+    protocol: "1.0",
+    capabilities: ["plans", "flows", "widgets"],
+  });
 });
 it("under the negotiated profile a negotiation without an offer stores no agreement, and its reads are reads without one", async () => {
   const fixture = createScriptedTransport(() => 5, { profile: "negotiated" });
@@ -375,7 +366,10 @@ it("under the negotiated profile a negotiation without an offer stores no agreem
     "conversation-a",
   );
   const id = (await transport.read("conversation-a")).messages.at(-1)!.id;
-  await transport.negotiate(SUPPORTED_PROTOCOLS);
+  expect(await transport.negotiate(SUPPORTED_PROTOCOLS)).toStrictEqual({
+    protocol: "1.0",
+    capabilities: ["plans", "flows", "widgets"],
+  });
   await transport.send(
     { kind: "stop", protocol: "1.0", clientReplyId: "s", messageId: id },
     "conversation-a",

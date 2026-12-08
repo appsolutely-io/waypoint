@@ -29,8 +29,9 @@ export interface ScriptedTurn {
  * conforming host: protocol 1.0, the capabilities it implements (`plans`,
  * `flows`, `widgets`, `reply-stop` and `client-message-ids`) that the client
  * also offered, and a new agreement for each negotiation that carries an
- * offer. A negotiation without an offer gets the legacy answer of the shared
- * `negotiate` helper, all of those capabilities, and no agreement.
+ * offer. A negotiation without an offer gets the legacy answer, `plans`,
+ * `flows` and `widgets` without an agreement: a host that issues no agreement
+ * must not answer `reply-stop`.
  */
 export type ScriptedProfile = "legacy" | "negotiated";
 /** Options for `createScriptedTransport`. */
@@ -140,8 +141,14 @@ export function createScriptedTransport(
         NEGOTIATED_CAPABILITIES,
         offer,
       );
-      // The two-argument form is the legacy path: no agreement.
-      if (!offer) return answer;
+      // The two-argument form is the legacy path, without an agreement, and
+      // a host without an agreement must not answer reply-stop: give the
+      // legacy answer.
+      if (!offer)
+        return {
+          protocol: answer.protocol,
+          capabilities: [...LEGACY_CAPABILITIES],
+        };
       const agreementId = `agreement-${++issued}`;
       agreements.set(agreementId, answer.capabilities);
       return { ...answer, agreementId };

@@ -29,7 +29,10 @@ const realWait = (ms: number) =>
   new Promise<void>((resolve) => realSetTimeout(resolve, ms));
 const realNow = performance.now.bind(performance);
 // What a contract sets up, torn down in reverse order when it ends. Every
-// step runs even if an earlier one throws, and the first error is rethrown.
+// step runs even if an earlier one throws. When the contract itself failed,
+// its own error is the one reported and teardown errors are dropped, so a
+// skin that also throws on unmount cannot hide the failure; otherwise the
+// first teardown error is rethrown.
 // A contract renders into a container of its own and removes only that: a
 // runner that gives up on a slow contract moves on while its body is still
 // running, so its teardown must not reach the render of the next test.
@@ -53,7 +56,7 @@ function createScope() {
     defer(step: () => void): void {
       teardown.push(step);
     },
-    close(): void {
+    close(contractFailed = false): void {
       const failures: unknown[] = [];
       for (const step of teardown.splice(0).reverse()) {
         try {
@@ -62,7 +65,7 @@ function createScope() {
           failures.push(error);
         }
       }
-      if (failures.length) throw failures[0];
+      if (failures.length && !contractFailed) throw failures[0];
     },
   };
 }
@@ -181,9 +184,11 @@ export function defineSkinContract(
         suite.assert.equal(client.getSnapshot().draft, "");
       });
       suite.assert.ok(view.getByRole("alert"));
-    } finally {
-      scope.close();
+    } catch (error) {
+      scope.close(true);
+      throw error;
     }
+    scope.close();
   });
 }
 export function defineOverrideContract(
@@ -288,9 +293,11 @@ export function defineOverrideContract(
       );
       suite.assert.ok(view.queryByText("Custom markdown"));
       suite.assert.equal(snapshot(), baseline);
-    } finally {
-      scope.close();
+    } catch (error) {
+      scope.close(true);
+      throw error;
     }
+    scope.close();
   });
 }
 export function defineWidgetContract(
@@ -349,9 +356,11 @@ export function defineWidgetContract(
           ),
         );
         suite.assert.ok(view.container.textContent);
-      } finally {
-        scope.close();
+      } catch (error) {
+        scope.close(true);
+        throw error;
       }
+      scope.close();
     });
 }
 export function defineAccessibilityContract(
@@ -385,9 +394,11 @@ export function defineAccessibilityContract(
         client.report({ id: "failure-a", code: "refused" });
       });
       suite.assert.equal(client.getSnapshot().announcement, first + 1);
-    } finally {
-      scope.close();
+    } catch (error) {
+      scope.close(true);
+      throw error;
     }
+    scope.close();
   });
 }
 export function defineFormFillContract(
@@ -446,8 +457,10 @@ export function defineFormFillContract(
       suite.assert.equal((input as HTMLInputElement).value, "Edited");
       fireEvent.click(await view.findByRole("button", { name: "Replace" }));
       suite.assert.equal((input as HTMLInputElement).value, "Proposal");
-    } finally {
-      scope.close();
+    } catch (error) {
+      scope.close(true);
+      throw error;
     }
+    scope.close();
   });
 }

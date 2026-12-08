@@ -17,13 +17,24 @@ import {
   defineAccessibilityContract,
 } from "../../src/testing/index";
 // Every contract must leave the document as it found it: its render
-// unmounted and its container removed.
+// unmounted and its container removed, and the caller's own nodes in place
+// and untouched. A node of the caller's sits in the document while it runs.
 const suite = {
   test: (name: string, run: () => Promise<void>) =>
     it(name, async () => {
-      const before = document.body.childElementCount;
-      await run();
-      expect(document.body.childElementCount).toBe(before);
+      const caller = document.body.appendChild(document.createElement("p"));
+      caller.textContent = "Caller node";
+      try {
+        const children = [...document.body.children];
+        const markup = document.body.innerHTML;
+        await run();
+        const after = [...document.body.children];
+        expect(after.length).toBe(children.length);
+        after.forEach((child, index) => expect(child).toBe(children[index]));
+        expect(document.body.innerHTML).toBe(markup);
+      } finally {
+        caller.remove();
+      }
     }),
   assert: {
     equal: (a: unknown, b: unknown) => expect(a).toEqual(b),
@@ -163,6 +174,32 @@ it("the keyboard contract stops once its waiting passes the total cap", async ()
   );
   expect(messageField()).toBeNull();
 }, 15000);
+// A skin that fails the keyboard contract (Shift+Enter replaces the draft)
+// and whose field also throws when it is unmounted.
+function FailingAndThrowingTextarea(props: PartProps) {
+  useEffect(
+    () => () => {
+      throw new Error("skin unmount failed");
+    },
+    [],
+  );
+  return textarea(props, (event) => {
+    if (event.key === "Enter" && event.shiftKey) props.onChange?.("Replaced");
+    else props.onKeyDown?.(event);
+  });
+}
+it("a contract failure is reported even when the skin also throws on unmount", async () => {
+  const run = captureSkinContract({
+    primitives: { textarea: FailingAndThrowingTextarea },
+  });
+  const failure = await run().then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  expect(String(failure)).toMatch(/Replaced/);
+  expect(String(failure)).not.toMatch(/skin unmount failed/);
+  expect(messageField()).toBeNull();
+});
 it("a keyboard contract still running after its test has moved on leaves a later render mounted", async () => {
   const running = captureSkinContract()();
   // Wait until the contract has rendered and is inside its window, as when a

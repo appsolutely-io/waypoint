@@ -994,7 +994,10 @@ describe("transitions", () => {
     timers.fire();
     expect(h.snapshot.intentAlert).toEqual({ serial, action: "retry" });
   });
-  it("a Retry before a late wait timer runs keeps the second wait's alert", async () => {
+  // The clock already allows Retry while the wait timer has not run yet: a
+  // 429 then is a further 429 under a wait alert still shown, so it raises
+  // no new alert, and Retry is offered only when the second wait ends.
+  it("a 429 on a Retry made before the wait timer ran raises no new alert, and Retry follows the second wait", async () => {
     const timers = lateTimerClock();
     const h = harness({ clock: timers.clock });
     const pressed = h.press("leave");

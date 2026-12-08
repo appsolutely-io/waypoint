@@ -424,11 +424,14 @@ describe("the stock renderer while its chunk is not there", () => {
       chunk.fail = 1;
       await chat([reply(marked), reply("Also failed", "m-2")]);
       await waitFor(() => expect(unavailable()).toHaveLength(1));
+      const first = fallbacks()[0];
       const release = hold();
       await act(async () => {
         fireEvent.click(retry());
       });
       expect(loadingShown()).toBe(false);
+      // The same node: the text is not replaced while the Retry loads.
+      expect(fallbacks()[0]).toBe(first);
       expect(fallbacks().map((shown) => shown.textContent)).toEqual([
         marked,
         "Also failed",

@@ -60,3 +60,27 @@ it("documents reconfirmation after a page reload", () => {
   );
   expect(readme).toContain("confirmations are never persisted");
 });
+it("documents that a usable fallback for an unknown widget gets no update notice", () => {
+  const readme = readFileSync("README.md", "utf8");
+  expect(readme).not.toContain("fallback with update guidance");
+  expect(readme).toContain("with no update notice added");
+  expect(readme).toContain(
+    "a missing, empty or whitespace-only fallback shows the generic unsupported-content guidance",
+  );
+  expect(readme).toContain("cannot submit a reply");
+});
+it("documents the platform globals the client reads", () => {
+  const readme = readFileSync("README.md", "utf8");
+  expect(readme).not.toContain("reads no browser global");
+  expect(readme).toContain("The client needs no DOM");
+  expect(readme).toContain(
+    "Beyond ECMAScript built-ins, the client reads only these platform globals",
+  );
+  expect(readme).toContain(
+    "Beyond the injected ports and ECMAScript built-ins, the client reads only",
+  );
+  expect(readme).toContain(
+    "`AbortController` for cancellation (the runtime must provide it), `AbortSignal.any` where present",
+  );
+  expect(readme).toContain("Web Locks (`navigator.locks`) where present");
+});

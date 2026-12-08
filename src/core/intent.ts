@@ -243,8 +243,11 @@ export type IntentFailure =
 export type IntentNotice = Omit<PlanIntentReply, "slotVersion"> & {
   resolvedSlotVersion: number;
 };
-// One alert per new failure, with the one action to focus; a success
-// clears it and asks once to restore the previous focus.
+// The alert for the most recent failure among live intents, with the one
+// action to focus. A new serial is raised only when that failure's cause or
+// action differs from the alert shown; a wait alert turns to Retry under the
+// same serial once no wait is still running. With no failure left, a success
+// asks once to restore the previous focus; a withdrawal clears it to null.
 export type IntentAlert =
   | {
       serial: number;
@@ -351,6 +354,8 @@ interface Live {
   autoRetried: boolean;
   retryTimer?: unknown;
   retryWait?: RetryWait;
+  // Order of its latest failure among all intents, for the shared alert.
+  failed?: number;
 }
 /**
  * Whether a sign-in-blocked intent may be sent once more after a successful
@@ -430,7 +435,15 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
   >();
   let sequence = 0;
   let serial = 0;
-  let alertCause: IntentFailure | undefined;
+  let failures = 0;
+  // The alert currently shown, so a change is compared with what the user
+  // sees.
+  let shown:
+    | {
+        cause: IntentFailure;
+        action: Extract<IntentAlert, { action: unknown }>["action"];
+      }
+    | undefined;
   const reads = new Map<string, () => void>();
   const publish = () => {
     const intentOverlays: Record<string, IntentOverlay> = {};
@@ -441,6 +454,50 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
   const settleAll = (waiters: (() => void)[]) => {
     for (const waiter of waiters.splice(0)) waiter();
   };
+  // Derives the shared alert from the live intents, after any change to
+  // them, their problems or their wait timers: the most recent failure, its
+  // action, and for a rate limit "wait" while any rate-limited intent still
+  // holds its wait timer. "Still waiting" is that timer, never a clock
+  // comparison: the timer re-arms itself until the clock reaches the
+  // deadline, and only then clears its handle. A Retry in flight (its
+  // deadline dropped when delivery started) has finished waiting.
+  const syncAlert = (resolved = false) => {
+    let latest: Live | undefined;
+    let waiting = false;
+    for (const live of lives.values()) {
+      const cause = live.overlay.lastProblem?.cause;
+      if (cause === undefined) continue;
+      if ((live.failed ?? 0) >= (latest?.failed ?? 0)) latest = live;
+      if (
+        cause === "rate-limited" &&
+        live.overlay.retryAt !== undefined &&
+        live.retryTimer !== undefined
+      )
+        waiting = true;
+    }
+    const cause = latest?.overlay.lastProblem?.cause;
+    if (cause === undefined) {
+      if (shown === undefined) return;
+      shown = undefined;
+      context.publish({
+        intentAlert: resolved ? { serial, restoreFocus: true } : null,
+      });
+      return;
+    }
+    const action =
+      cause === "rate-limited" && !waiting ? "retry" : ALERT[cause];
+    if (shown?.cause === cause && shown.action === action) return;
+    // The end of a wait offers Retry without moving focus again.
+    const waitEnded =
+      cause === "rate-limited" &&
+      shown?.cause === cause &&
+      shown.action === "wait" &&
+      action === "retry";
+    shown = { cause, action };
+    context.publish({
+      intentAlert: { serial: waitEnded ? serial : ++serial, action },
+    });
+  };
   const retire = (planId: string, live: Live) => {
     if (live.attempt) {
       clock.clearTimeout(live.attempt.timer);
@@ -450,13 +507,6 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     if (live.retryTimer !== undefined) clock.clearTimeout(live.retryTimer);
     settleAll(live.waiting);
     if (lives.get(planId) === live) lives.delete(planId);
-  };
-  const alert = (failure: IntentFailure) => {
-    if (alertCause === failure) return;
-    alertCause = failure;
-    context.publish({
-      intentAlert: { serial: ++serial, action: ALERT[failure] },
-    });
   };
   // The factual read after an outcome where the host may have acted: in the
   // background, with its own budget, never changing the overlay.
@@ -520,7 +570,8 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       ...overlay,
       lastProblem: { key: keyOf(overlay, failure), cause: failure },
     };
-    alert(failure);
+    live.failed = ++failures;
+    syncAlert();
     publish();
   };
   const attempt = (planId: string, live: Live, deadlineAt: number) => {
@@ -528,6 +579,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     if (live.scope.aborted) {
       settleAll(waiters);
       retire(planId, live);
+      syncAlert();
       publish();
       return;
     }
@@ -535,6 +587,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       context.report({ code: "unavailable", id: live.capability });
       settleAll(waiters);
       retire(planId, live);
+      syncAlert();
       publish();
       return;
     }
@@ -546,6 +599,10 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     const { retryAt: ignored, ...overlay } = live.overlay;
     void ignored;
     live.overlay = { ...overlay, delivery: "sending" };
+    // A rate-limited intent being sent has finished its wait, so the shared
+    // alert may now offer Retry. A replacing intent with no failure of its
+    // own leaves the shown alert until it settles.
+    if (live.overlay.lastProblem?.cause === "rate-limited") syncAlert();
     // Proven not dispatched (offline, or the operation's budget already
     // spent): the port is not called.
     const spent = clock.now() >= deadlineAt;
@@ -587,10 +644,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
           // Resolved: the notice copies the reply's own facts.
           const { slotVersion, ...facts } = reply;
           retire(planId, live);
-          if (alertCause !== undefined) {
-            alertCause = undefined;
-            context.publish({ intentAlert: { serial, restoreFocus: true } });
-          }
+          syncAlert(true);
           context.publish({
             intentNotice: { ...facts, resolvedSlotVersion: slotVersion },
           });
@@ -663,8 +717,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
                   return;
                 }
                 notified = true;
-                if (alertCause === "rate-limited")
-                  context.publish({ intentAlert: { serial, action: "retry" } });
+                syncAlert();
               };
               live.retryTimer = clock.setTimeout(
                 notify,
@@ -744,6 +797,8 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       context.report({ code: "refused", id: "intentPending" });
       return item.done();
     }
+    // The replacing intent carries the plan on: the shown alert stays until
+    // it settles, so its own failure is compared with what the user sees.
     if (live) retire(planId, live);
     const next: Live = {
       overlay: {
@@ -776,6 +831,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       () => {
         if (lives.get(planId) !== live) return;
         retire(planId, live);
+        syncAlert();
         publish();
       },
       { once: true },

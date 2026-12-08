@@ -357,6 +357,198 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     expect(document.activeElement).toBe(document.body);
     expect(button("retry").getAttribute("aria-disabled")).not.toBe("true");
   });
+  const rateLimited = (retryAt: number) =>
+    overlay({
+      delivery: "not-sent",
+      retryAt,
+      lastProblem: { key: "leaveNotSent", cause: "rate-limited" },
+    });
+  it("a repeated wait alert keeps the way back to where the user was", async () => {
+    const { update } = await pressLeave();
+    const transcript = screen.getByTestId("transcript");
+    transcript.focus();
+    update({
+      overlay: rateLimited(4000),
+      alert: { serial: 5, action: "wait" },
+      now: 1000,
+    });
+    expect(document.activeElement).toBe(button("retry"));
+    update({
+      overlay: rateLimited(4000),
+      alert: { serial: 5, action: "retry" },
+      now: 4000,
+    });
+    fireEvent.click(button("retry"));
+    expect(document.activeElement).toBe(button("retry"));
+    update({
+      overlay: rateLimited(7000),
+      alert: { serial: 6, action: "wait" },
+      now: 4000,
+    });
+    expect(document.activeElement).toBe(button("retry"));
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "You can try again in 3 seconds.",
+    );
+    update({ alert: { serial: 6, restoreFocus: true } });
+    expect(document.activeElement).toBe(transcript);
+  });
+  it("a new alert after the earlier target left keeps the way back to where the user was", async () => {
+    const { update } = await pressLeave();
+    const transcript = screen.getByTestId("transcript");
+    transcript.focus();
+    update({
+      overlay: rateLimited(4000),
+      alert: { serial: 5, action: "retry" },
+      now: 4000,
+    });
+    expect(document.activeElement).toBe(button("retry"));
+    fireEvent.click(button("retry"));
+    update({
+      overlay: overlay({
+        lastProblem: { key: "leaveUnconfirmed", cause: "connection-lost" },
+      }),
+      alert: { serial: 6, action: "checkStatus" },
+      now: 4000,
+    });
+    expect(button("retry")).toBeNull();
+    expect(document.activeElement).toBe(button("status"));
+    update({ alert: { serial: 6, restoreFocus: true } });
+    expect(document.activeElement).toBe(transcript);
+  });
+  it("a success while another plan's failure remains returns focus to where the user was", async () => {
+    const { update } = await pressLeave();
+    const transcript = screen.getByTestId("transcript");
+    transcript.focus();
+    update({
+      overlay: rateLimited(4000),
+      alert: { serial: 5, action: "retry" },
+      now: 4000,
+    });
+    expect(document.activeElement).toBe(button("retry"));
+    fireEvent.click(button("retry"));
+    // This plan's request succeeded; the shared alert now shows another
+    // plan's failure, so this panel has no alert left.
+    update({ alert: { serial: 6, action: "checkStatus" }, now: 4000 });
+    expect(button("retry")).toBeNull();
+    expect(document.activeElement).toBe(transcript);
+  });
+  it("a withdrawn alert's way back is not reused by a later alert", async () => {
+    const { update } = await pressLeave();
+    const transcript = screen.getByTestId("transcript");
+    transcript.focus();
+    update({
+      overlay: rateLimited(4000),
+      alert: { serial: 5, action: "wait" },
+      now: 1000,
+    });
+    expect(document.activeElement).toBe(button("retry"));
+    heading().focus();
+    update({ alert: null });
+    expect(document.activeElement).toBe(heading());
+    update({
+      overlay: overlay({
+        delivery: "not-sent",
+        lastProblem: { key: "leaveNotSent", cause: "offline" },
+      }),
+      alert: { serial: 8, action: "retry" },
+    });
+    expect(document.activeElement).toBe(heading());
+    button("retry").focus();
+    fireEvent.click(button("retry"));
+    // The pressed Retry leaves with the new alert and focus falls to the body.
+    update({
+      overlay: overlay({
+        lastProblem: { key: "leaveUnconfirmed", cause: "connection-lost" },
+      }),
+      alert: { serial: 9, action: "checkStatus" },
+    });
+    expect(document.activeElement).toBe(button("status"));
+    update({ alert: { serial: 9, restoreFocus: true } });
+    expect(document.activeElement).toBe(heading());
+  });
+  it("an alert that ends while a request is still pending here returns focus that went with it, once", async () => {
+    const before = keptOrigins(document);
+    const { update } = await pressLeave();
+    const transcript = screen.getByTestId("transcript");
+    transcript.focus();
+    update({
+      overlay: rateLimited(4000),
+      alert: { serial: 5, action: "retry" },
+      now: 4000,
+    });
+    expect(document.activeElement).toBe(button("retry"));
+    expect(keptOrigins(document)).toBeGreaterThan(before);
+    fireEvent.click(button("retry"));
+    const pressedAndMoved = keptOrigins(document);
+    // Another plan's withdrawal leaves no alert while this request is sent.
+    update({
+      overlay: overlay({ delivery: "sending" }),
+      alert: null,
+      now: 4000,
+    });
+    expect(button("retry")).toBeNull();
+    // Focus went with Retry, and the pending request may end with no alert
+    // to restore it, so it returns now.
+    expect(document.activeElement).toBe(transcript);
+    // The way back is retired; the pending Retry's own press is kept.
+    expect(keptOrigins(document)).toBe(pressedAndMoved - 1);
+    heading().focus();
+    update({ alert: { serial: 5, restoreFocus: true } });
+    expect(document.activeElement).toBe(heading());
+    update({ alert: null });
+    expect(keptOrigins(document)).toBe(before);
+  });
+  it("an alert that ends while a request is pending and focus is in the composer leaves focus there", async () => {
+    const before = keptOrigins(document);
+    const { update } = await pressLeave();
+    const composer = document.createElement("textarea");
+    screen.getByTestId("chat").append(composer);
+    screen.getByTestId("transcript").focus();
+    update({
+      overlay: rateLimited(4000),
+      alert: { serial: 5, action: "retry" },
+      now: 4000,
+    });
+    expect(document.activeElement).toBe(button("retry"));
+    fireEvent.click(button("retry"));
+    const pressedAndMoved = keptOrigins(document);
+    composer.focus();
+    update({
+      overlay: overlay({ delivery: "sending" }),
+      alert: null,
+      now: 4000,
+    });
+    expect(button("retry")).toBeNull();
+    expect(document.activeElement).toBe(composer);
+    expect(keptOrigins(document)).toBe(pressedAndMoved - 1);
+    update({ alert: null });
+    expect(keptOrigins(document)).toBe(before);
+    composer.remove();
+  });
+  it("a longer wait under the same alert moves the panel's countdown", async () => {
+    const { update } = await pressLeave();
+    update({
+      overlay: rateLimited(4000),
+      alert: { serial: 5, action: "wait" },
+      now: 1000,
+    });
+    const alertRegion = () => document.querySelector('[role="alert"]');
+    expect(alertRegion()?.textContent).toContain(
+      "You can try again in 3 seconds.",
+    );
+    expect(button("retry").getAttribute("aria-disabled")).toBe("true");
+    const focused = document.activeElement;
+    update({
+      overlay: rateLimited(11000),
+      alert: { serial: 5, action: "wait" },
+      now: 1000,
+    });
+    expect(alertRegion()?.textContent).toContain(
+      "You can try again in 10 seconds.",
+    );
+    expect(button("retry").getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(focused);
+  });
   it("CK-I9 (R3) an alert does not take focus from an editable field, even after a press", async () => {
     const result = render(
       wrap(

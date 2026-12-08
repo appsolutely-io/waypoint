@@ -309,7 +309,12 @@ const budgets = [
   {
     name: "lazy recovery panel",
     path: "dist/recovery-panel-*.js",
-    limit: "8 KB",
+    // A repeated alert, or one that ends without a restore, keeps focus's
+    // way back to where the user was before the first alert.
+    // Node 22 lockfile install when the limit last changed: 8,012 B; add
+    // 5% and round up to 100 B. Lowest peers measure the same: the chunk's
+    // only peer import is react, which this budget ignores.
+    limit: "8.5 KB",
     gzip: true,
     brotli: false,
     ignore: ["react", "react-dom", "./chunk-*"],

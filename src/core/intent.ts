@@ -243,8 +243,10 @@ export type IntentFailure =
 export type IntentNotice = Omit<PlanIntentReply, "slotVersion"> & {
   resolvedSlotVersion: number;
 };
-// One alert per new failure, with the one action to focus; a success
-// clears it and asks once to restore the previous focus.
+// One alert per failure that differs, by cause or action, from the alert
+// currently shown, with the one action to focus. A wait alert turns to Retry
+// under the same serial once no wait is still running. A success clears it
+// and asks once to restore the previous focus.
 export type IntentAlert =
   | {
       serial: number;
@@ -430,7 +432,14 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
   >();
   let sequence = 0;
   let serial = 0;
-  let alertCause: IntentFailure | undefined;
+  // The alert currently shown, so a new failure is compared with what the
+  // user sees, not with the failure that first raised it.
+  let shown:
+    | {
+        cause: IntentFailure;
+        action: Extract<IntentAlert, { action: unknown }>["action"];
+      }
+    | undefined;
   const reads = new Map<string, () => void>();
   const publish = () => {
     const intentOverlays: Record<string, IntentOverlay> = {};
@@ -441,6 +450,26 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
   const settleAll = (waiters: (() => void)[]) => {
     for (const waiter of waiters.splice(0)) waiter();
   };
+  // The shared wait alert offers Retry only when no rate-limited intent still
+  // waits and at least one has finished its wait. "Still waiting" is its wait
+  // timer, never a clock comparison: the timer re-arms itself until the
+  // clock reaches the deadline, and only then clears its handle.
+  const endWait = () => {
+    if (shown?.cause !== "rate-limited" || shown.action !== "wait") return;
+    let finished = false;
+    for (const live of lives.values()) {
+      if (
+        live.overlay.lastProblem?.cause !== "rate-limited" ||
+        live.overlay.retryAt === undefined
+      )
+        continue;
+      if (live.retryTimer !== undefined) return;
+      finished = true;
+    }
+    if (!finished) return;
+    shown = { cause: "rate-limited", action: "retry" };
+    context.publish({ intentAlert: { serial, action: "retry" } });
+  };
   const retire = (planId: string, live: Live) => {
     if (live.attempt) {
       clock.clearTimeout(live.attempt.timer);
@@ -450,13 +479,14 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     if (live.retryTimer !== undefined) clock.clearTimeout(live.retryTimer);
     settleAll(live.waiting);
     if (lives.get(planId) === live) lives.delete(planId);
+    // The intent still waiting may be the one withdrawn.
+    endWait();
   };
   const alert = (failure: IntentFailure) => {
-    if (alertCause === failure) return;
-    alertCause = failure;
-    context.publish({
-      intentAlert: { serial: ++serial, action: ALERT[failure] },
-    });
+    const action = ALERT[failure];
+    if (shown?.cause === failure && shown.action === action) return;
+    shown = { cause: failure, action };
+    context.publish({ intentAlert: { serial: ++serial, action } });
   };
   // The factual read after an outcome where the host may have acted: in the
   // background, with its own budget, never changing the overlay.
@@ -587,8 +617,8 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
           // Resolved: the notice copies the reply's own facts.
           const { slotVersion, ...facts } = reply;
           retire(planId, live);
-          if (alertCause !== undefined) {
-            alertCause = undefined;
+          if (shown !== undefined) {
+            shown = undefined;
             context.publish({ intentAlert: { serial, restoreFocus: true } });
           }
           context.publish({
@@ -663,8 +693,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
                   return;
                 }
                 notified = true;
-                if (alertCause === "rate-limited")
-                  context.publish({ intentAlert: { serial, action: "retry" } });
+                endWait();
               };
               live.retryTimer = clock.setTimeout(
                 notify,

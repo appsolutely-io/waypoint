@@ -173,7 +173,8 @@ export default function RecoveryPanel({
   }, [pendingKind, alert]);
   // Focus moves once to a new alert only when it answers a press made in
   // this panel; a resolved request returns it only while focus is still
-  // where that move put it (chat-focus).
+  // where that move put it (chat-focus). A repeated alert that finds focus
+  // still where the earlier move put it keeps the earlier way back.
   useEffect(() => {
     if (!alert) return;
     const document = root.current?.ownerDocument;
@@ -232,8 +233,14 @@ export default function RecoveryPanel({
         keep: true,
       })
     ) {
-      retireOrigin(moved.current?.origin);
-      moved.current = { origin: press.origin, target, previous };
+      const earlier = moved.current;
+      retireOrigin(earlier?.origin);
+      moved.current = {
+        origin: press.origin,
+        target,
+        previous:
+          earlier && previous === earlier.target ? earlier.previous : previous,
+      };
     }
   }, [alert, chatFocus, pendingKind]);
   // A press here records the origin a later alert may answer.

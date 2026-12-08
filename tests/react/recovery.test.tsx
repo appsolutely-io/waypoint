@@ -357,6 +357,65 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     expect(document.activeElement).toBe(document.body);
     expect(button("retry").getAttribute("aria-disabled")).not.toBe("true");
   });
+  const rateLimited = (retryAt: number) =>
+    overlay({
+      delivery: "not-sent",
+      retryAt,
+      lastProblem: { key: "leaveNotSent", cause: "rate-limited" },
+    });
+  it("a repeated wait alert keeps the way back to where the user was", async () => {
+    const { update } = await pressLeave();
+    const transcript = screen.getByTestId("transcript");
+    transcript.focus();
+    update({
+      overlay: rateLimited(4000),
+      alert: { serial: 5, action: "wait" },
+      now: 1000,
+    });
+    expect(document.activeElement).toBe(button("retry"));
+    update({
+      overlay: rateLimited(4000),
+      alert: { serial: 5, action: "retry" },
+      now: 4000,
+    });
+    fireEvent.click(button("retry"));
+    expect(document.activeElement).toBe(button("retry"));
+    update({
+      overlay: rateLimited(7000),
+      alert: { serial: 6, action: "wait" },
+      now: 4000,
+    });
+    expect(document.activeElement).toBe(button("retry"));
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "You can try again in 3 seconds.",
+    );
+    update({ alert: { serial: 6, restoreFocus: true } });
+    expect(document.activeElement).toBe(transcript);
+  });
+  it("a longer wait under the same alert moves the panel's countdown", async () => {
+    const { update } = await pressLeave();
+    update({
+      overlay: rateLimited(4000),
+      alert: { serial: 5, action: "wait" },
+      now: 1000,
+    });
+    const alertRegion = () => document.querySelector('[role="alert"]');
+    expect(alertRegion()?.textContent).toContain(
+      "You can try again in 3 seconds.",
+    );
+    expect(button("retry").getAttribute("aria-disabled")).toBe("true");
+    const focused = document.activeElement;
+    update({
+      overlay: rateLimited(11000),
+      alert: { serial: 5, action: "wait" },
+      now: 1000,
+    });
+    expect(alertRegion()?.textContent).toContain(
+      "You can try again in 10 seconds.",
+    );
+    expect(button("retry").getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(focused);
+  });
   it("CK-I9 (R3) an alert does not take focus from an editable field, even after a press", async () => {
     const result = render(
       wrap(

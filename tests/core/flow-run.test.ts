@@ -287,3 +287,71 @@ describe("the document the user reviewed", () => {
     h.client.dispose();
   });
 });
+
+describe("documents taken at load", () => {
+  const structured = (args: unknown) =>
+    ({
+      ...flowA,
+      kind: "structured",
+      parameters: [],
+      steps: [{ operation: "items.update", arguments: args }],
+    }) as Flow;
+
+  it("a loaded object the host changes after prepare changes neither the reviewed document nor the run", async () => {
+    const source = structuredClone(flowA);
+    const h = setup({ load: async () => source });
+    await h.client.ready;
+    const reviewed = (await h.client.prepareFlow("flow-a")) as Flow;
+    source.title = "Changed by the host";
+    await h.client.runFlow("flow-a", { title: "A" }, { reviewed });
+    expect(reviewed.title).toBe("Rename");
+    expect(h.run).toHaveBeenCalledTimes(1);
+    expect((h.run.mock.calls[0]![2] as Flow).title).toBe("Rename");
+    h.client.dispose();
+  });
+
+  it("values JSON cannot represent are converted once, so the run gets what was reviewed", async () => {
+    const h = setup(
+      { load: async () => structured({ n: Infinity, gone: undefined }) },
+      { flowOperations: ["items.update"] },
+    );
+    await h.client.ready;
+    const reviewed = (await h.client.prepareFlow("flow-a")) as Flow;
+    expect(reviewed.steps![0]!.arguments).toStrictEqual({ n: null });
+    await h.client.runFlow("flow-a", {}, { reviewed });
+    expect(h.run).toHaveBeenCalledTimes(1);
+    expect(
+      (h.run.mock.calls[0]![2] as Flow).steps![0]!.arguments,
+    ).toStrictEqual({ n: null });
+    h.client.dispose();
+  });
+
+  it("a document JSON cannot carry is refused as invalid data", async () => {
+    const cycle: Record<string, unknown> = {};
+    cycle.self = cycle;
+    const getter = {
+      get n(): never {
+        throw new TypeError("no");
+      },
+    };
+    for (const [name, args] of [
+      ["cycle", cycle],
+      ["BigInt", { n: BigInt(1) }],
+      ["throwing getter", getter],
+    ] as const) {
+      const h = setup(
+        { load: async () => structured(args) },
+        { flowOperations: ["items.update"] },
+      );
+      await h.client.ready;
+      await expect(h.client.prepareFlow("flow-a"), name).rejects.toThrow(
+        "Invalid flow data",
+      );
+      await expect(h.client.runFlow("flow-a", {}), name).rejects.toThrow(
+        "Invalid flow data",
+      );
+      expect(h.run, name).not.toHaveBeenCalled();
+      h.client.dispose();
+    }
+  });
+});

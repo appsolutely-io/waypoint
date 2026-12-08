@@ -23,8 +23,9 @@ function checkReferences(value: unknown, names: ReadonlySet<string>): void {
 }
 // A document is taken once as JSON data: what JSON converts (non-finite
 // numbers, undefined, functions, `toJSON`) is converted here, and one it
-// cannot serialise is refused. The client then uses only this copy, so
-// what is reviewed and what runs are the same data.
+// cannot serialise, or nests too deeply to check, is refused. The client
+// then uses only this copy, so what is reviewed and what runs are the same
+// data.
 export function takeFlowDocument(
   value: unknown,
   operations: readonly string[],
@@ -33,12 +34,19 @@ export function takeFlowDocument(
   try {
     text = JSON.stringify(value);
   } catch {
+    // A cycle, a BigInt, or a getter or `toJSON` that throws.
     throw new Error("Invalid flow data");
   }
-  return validateFlowDocument(
-    text === undefined ? undefined : (JSON.parse(text) as unknown),
-    operations,
-  );
+  try {
+    return validateFlowDocument(
+      text === undefined ? undefined : (JSON.parse(text) as unknown),
+      operations,
+    );
+  } catch (error) {
+    // Nesting too deep for the stack; any other failure keeps its message.
+    if (error instanceof RangeError) throw new Error("Invalid flow data");
+    throw error;
+  }
 }
 export async function parseFlow(
   source: string,

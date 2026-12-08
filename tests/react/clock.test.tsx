@@ -109,6 +109,38 @@ it("clears expired deadline history when its clock or latching mode changes", as
   }
 });
 
+it("retains issuance history across an absent record and resets a reissue", async () => {
+  const manual = createManualClock(100);
+  const { result, rerender, unmount } = renderHook(
+    ({
+      deadline,
+      version,
+    }: {
+      deadline: number | undefined;
+      version: string | undefined;
+    }) =>
+      useClockDeadline(manual.clock, deadline, { identity: "plan-a", version }),
+    {
+      initialProps: {
+        deadline: 200 as number | undefined,
+        version: "issued-a" as string | undefined,
+      },
+    },
+  );
+  try {
+    await act(() => manual.advance(100));
+    expect(result.current.expired).toBe(true);
+    rerender({ deadline: undefined, version: undefined });
+    await act(() => manual.advance(-150));
+    rerender({ deadline: 200, version: "issued-a" });
+    expect(result.current.expired).toBe(true);
+    rerender({ deadline: 200, version: "issued-b" });
+    expect(result.current.expired).toBe(false);
+  } finally {
+    unmount();
+  }
+});
+
 it("does not arm timers for non-finite render readings", () => {
   const observations = [NaN, Infinity, -Infinity].map((now) => {
     const manual = createManualClock(100);

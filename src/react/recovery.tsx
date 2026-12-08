@@ -66,8 +66,8 @@ export function usePlanView(client?: WaypointClient) {
       reportedOverlay?.lastProblem?.cause === "rate-limited" &&
       store.getIntentRetryAt
         ? {
-            deadline: (now?: number): number =>
-              store.getIntentRetryAt?.(planId, now) ??
+            deadline: (): number =>
+              store.getIntentRetryAt?.(planId) ??
               reportedOverlay.retryAt ??
               NaN,
           }
@@ -77,12 +77,19 @@ export function usePlanView(client?: WaypointClient) {
   useClockDeadline(store.clock, retryWait ?? reportedOverlay?.retryAt, {
     latchExpiry: false,
   });
-  const expiresAt = confirmationOf(plan, snapshot.conversationId)?.expiresAt;
+  const confirmation = confirmationOf(plan, snapshot.conversationId);
+  const expiresAt = confirmation?.expiresAt;
   const { now, expired: confirmationExpired } = useClockDeadline(
     store.clock,
     expiresAt === undefined ? undefined : Date.parse(expiresAt),
+    {
+      identity: JSON.stringify([snapshot.conversationId, planId]),
+      version: confirmation
+        ? JSON.stringify([confirmation.revision, confirmation.token])
+        : undefined,
+    },
   );
-  const retryAt = retryWait?.deadline(now) ?? reportedOverlay?.retryAt;
+  const retryAt = retryWait?.deadline() ?? reportedOverlay?.retryAt;
   const overlay =
     reportedOverlay && !Object.is(reportedOverlay.retryAt, retryAt)
       ? { ...reportedOverlay, retryAt }

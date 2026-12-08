@@ -5,23 +5,59 @@ import { MAX_TIMEOUT_MS, type RetryWait } from "../core/retry-wait";
 export function useClockDeadline(
   clock: PlatformPorts["clock"],
   target: number | Pick<RetryWait, "deadline"> | undefined,
-  { latchExpiry = true }: { latchExpiry?: boolean } = {},
+  {
+    latchExpiry = true,
+    identity,
+    version,
+  }: {
+    latchExpiry?: boolean;
+    identity?: string;
+    version?: string;
+  } = {},
 ): { now: number; expired: boolean } {
   const [, rerender] = useState(0);
-  const history = useRef({ clock, latchExpiry, expired: new Set<number>() });
+  const history = useRef({
+    clock,
+    latchExpiry,
+    identity,
+    version,
+    expired: new Set<number>(),
+  });
+  const currentVersion =
+    version ??
+    (history.current.identity === identity
+      ? history.current.version
+      : undefined);
   const currentHistory =
     history.current.clock === clock &&
-    history.current.latchExpiry === latchExpiry
+    history.current.latchExpiry === latchExpiry &&
+    history.current.identity === identity &&
+    history.current.version === currentVersion
       ? history.current
-      : { clock, latchExpiry, expired: new Set<number>() };
+      : {
+          clock,
+          latchExpiry,
+          identity,
+          version: currentVersion,
+          expired: new Set<number>(),
+        };
   const sampled = clock.now();
   const deadline =
     typeof target === "object" ? target.deadline(sampled) : target;
-  const observed = useRef({ clock, deadline, latchExpiry, invalid: false });
+  const observed = useRef({
+    clock,
+    deadline,
+    latchExpiry,
+    identity,
+    version: currentVersion,
+    invalid: false,
+  });
   const previous =
     observed.current.clock === clock &&
     Object.is(observed.current.deadline, deadline) &&
-    observed.current.latchExpiry === latchExpiry
+    observed.current.latchExpiry === latchExpiry &&
+    observed.current.identity === identity &&
+    observed.current.version === currentVersion
       ? observed.current
       : { invalid: false };
   const invalid = previous.invalid || !Number.isFinite(sampled);
@@ -62,6 +98,8 @@ export function useClockDeadline(
       clock,
       deadline: currentDeadline,
       latchExpiry,
+      identity,
+      version: currentVersion,
       invalid: nextInvalid,
     };
     if (

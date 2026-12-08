@@ -337,6 +337,151 @@ it("usePlanView waits the full Retry interval issued after a backwards clock cor
   }
 });
 
+it.each([NaN, Infinity, -Infinity])(
+  "usePlanView recovers Retry autonomously without an observer method after %s",
+  async (reading) => {
+    const host = await protectedHost();
+    const manual = createManualClock(100);
+    const sample = vi.spyOn(manual.clock, "now");
+    const requestIntent = vi.fn(async () => {
+      throw {
+        get status() {
+          sample.mockReturnValue(reading);
+          return 429;
+        },
+        retryAfter: 5,
+      };
+    });
+    const client = createWaypointClient({
+      accountId: "account-a",
+      conversationId: host.conversation,
+      platform: { ...platform, clock: manual.clock },
+      transport: createSseTransport(host.request, {
+        subscribe: () => () => {},
+      }),
+      plans: {
+        read: () => host.read(),
+        heartbeat: async () => {},
+        request: async () => {},
+        intent: requestIntent,
+      },
+    });
+    try {
+      await client.ready;
+      client.setPlan(await host.read());
+      const { getIntentRetryAt, ...adapter } = client;
+      expect(getIntentRetryAt).toBeTypeOf("function");
+      const { result } = renderHook(() => usePlanView(adapter));
+      await act(() => client.declinePlan());
+      const status = () =>
+        result.current.view!.actions.find((entry) => entry.id === "status")!;
+      expect(status().available).toBe(false);
+      await act(() => manual.advance(500));
+      sample.mockRestore();
+      await act(() => manual.advance(500));
+      expect(client.getSnapshot().intentOverlays["plan-p"]?.retryAt).toBe(6100);
+      expect(status()).toMatchObject({
+        available: false,
+        reasonValues: { seconds: 5 },
+      });
+      await act(() => manual.advance(4999));
+      expect(status().available).toBe(false);
+      await act(() => manual.advance(1));
+      expect(status().available).toBe(true);
+      expect(requestIntent).toHaveBeenCalledTimes(1);
+    } finally {
+      sample.mockRestore();
+      cleanup();
+      client.dispose();
+      expect(manual.pending()).toBe(0);
+      await host.close();
+    }
+  },
+);
+
+it("the Retry observer ignores caller-supplied clock values", async () => {
+  const host = await protectedHost();
+  const manual = createManualClock(100);
+  const sample = vi.spyOn(manual.clock, "now");
+  const client = createWaypointClient({
+    accountId: "account-a",
+    conversationId: host.conversation,
+    platform: { ...platform, clock: manual.clock },
+    transport: createSseTransport(host.request, { subscribe: () => () => {} }),
+    plans: {
+      read: () => host.read(),
+      heartbeat: async () => {},
+      request: async () => {},
+      intent: async () => {
+        throw {
+          get status() {
+            sample.mockReturnValue(NaN);
+            return 429;
+          },
+          retryAfter: 5,
+        };
+      },
+    },
+  });
+  try {
+    await client.ready;
+    client.setPlan(await host.read());
+    await client.declinePlan();
+    expect(
+      Reflect.apply(client.getIntentRetryAt!, client, ["plan-p", 0]),
+    ).toBeNaN();
+    await manual.advance(1000);
+    sample.mockRestore();
+    expect(Reflect.apply(client.getIntentRetryAt!, client, ["plan-p", 0])).toBe(
+      6100,
+    );
+    await flush();
+    expect(client.getSnapshot().intentOverlays["plan-p"]?.retryAt).toBe(6100);
+  } finally {
+    sample.mockRestore();
+    client.dispose();
+    expect(manual.pending()).toBe(0);
+    await host.close();
+  }
+});
+
+it.each(["plan", "issuance"])(
+  "usePlanView starts fresh confirmation history for another %s with the same expiry",
+  async (replacementKind) => {
+    const manual = createManualClock(100);
+    const base = config();
+    const client = createWaypointClient({
+      ...base,
+      platform: { ...base.platform, clock: manual.clock },
+    });
+    try {
+      await client.ready;
+      const record = structuredClone(samples.PlanRecord) as PlanRecord;
+      record.state = "awaiting-confirmation";
+      record.confirmation!.expiresAt = new Date(200).toISOString();
+      client.setPlan(record);
+      const { result } = renderHook(() => usePlanView(client));
+      const confirm = () =>
+        result.current.view!.actions.find((entry) => entry.id === "confirm")!;
+      await act(() => manual.advance(100));
+      expect(confirm().available).toBe(false);
+      await act(() => manual.advance(-150));
+      const replacement = structuredClone(record);
+      if (replacementKind === "plan") {
+        replacement.id = "another-plan";
+        replacement.confirmation!.planId = replacement.id;
+      } else replacement.confirmation!.token += "x";
+      act(() => client.setPlan(replacement));
+      expect(confirm().available).toBe(true);
+      await act(() => manual.advance(150));
+      expect(confirm().available).toBe(false);
+    } finally {
+      cleanup();
+      client.dispose();
+    }
+  },
+);
+
 it("usePlanView judges a replacement confirmation against the corrected clock", async () => {
   const manual = createManualClock(600_000);
   const base = config();

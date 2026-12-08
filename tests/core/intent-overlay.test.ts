@@ -83,7 +83,10 @@ function lateTimerClock() {
   };
 }
 function harness(
-  options: { clock?: ReturnType<typeof createManualClock>["clock"] } = {},
+  options: {
+    clock?: ReturnType<typeof createManualClock>["clock"];
+    onPublish?: IntentContext["publish"];
+  } = {},
 ) {
   const manual = createManualClock(0);
   const clock = options.clock ?? manual.clock;
@@ -126,7 +129,10 @@ function harness(
         ids: () => `id-${++ids}`,
       },
     },
-    publish: (patch) => Object.assign(snapshot, patch),
+    publish: (patch) => {
+      Object.assign(snapshot, patch);
+      options.onPublish?.(patch);
+    },
     client: {
       getSnapshot: () => ({ capabilities }),
       setPlan: (published) => setPlans.push(published),
@@ -669,7 +675,7 @@ describe("transitions", () => {
         h.calls[0]!.reject(status(429, 5));
         await pressed.done;
         expect(h.overlay()?.lastProblem?.cause).toBe("rate-limited");
-        expect(manual.pending()).toBe(0);
+        expect(manual.pending()).toBe(1);
         const checking = h.machine.status("p");
         expect(h.calls).toHaveLength(1);
         await checking;
@@ -693,6 +699,91 @@ describe("transitions", () => {
         expect(h.calls).toHaveLength(2);
         h.calls[1]!.resolve(h.answer(h.calls[1]!));
         await retried;
+      } finally {
+        h.navigate();
+      }
+    },
+  );
+
+  it.each(["alert", "overlay"] as const)(
+    "retires the unresolved Retry timer during synchronous %s publication",
+    async (notification) => {
+      const manual = createManualClock(100);
+      let invalid = false;
+      let acceptOutcome = false;
+      let retired = false;
+      const clock = {
+        ...manual.clock,
+        now: () => {
+          if (acceptOutcome) {
+            acceptOutcome = false;
+            return manual.clock.now();
+          }
+          return invalid ? NaN : manual.clock.now();
+        },
+      };
+      const h = harness({
+        clock,
+        onPublish: (patch) => {
+          const notified =
+            notification === "alert"
+              ? patch.intentAlert !== undefined
+              : patch.intentOverlays?.p?.lastProblem?.cause === "rate-limited";
+          if (notified && !retired) {
+            retired = true;
+            h.navigate();
+          }
+        },
+      });
+      try {
+        const pressed = h.press("leave");
+        invalid = true;
+        acceptOutcome = true;
+        h.calls[0]!.reject(status(429, 5));
+        await pressed.done;
+        expect(retired).toBe(true);
+        expect(manual.pending()).toBe(0);
+        await manual.advance(10_000);
+        expect(h.calls).toHaveLength(1);
+      } finally {
+        h.navigate();
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "retires unresolved Retry timers after recovery %s",
+    async (recover) => {
+      const manual = createManualClock(100);
+      let invalid = false;
+      let acceptOutcome = false;
+      const clock = {
+        ...manual.clock,
+        now: () => {
+          if (acceptOutcome) {
+            acceptOutcome = false;
+            return manual.clock.now();
+          }
+          return invalid ? NaN : manual.clock.now();
+        },
+      };
+      const h = harness({ clock });
+      try {
+        const pressed = h.press("leave");
+        invalid = true;
+        acceptOutcome = true;
+        h.calls[0]!.reject(status(429, 5));
+        await pressed.done;
+        expect(manual.pending()).toBe(1);
+        invalid = !recover;
+        await manual.advance(1000);
+        expect(manual.pending()).toBe(1);
+        if (recover) expect(h.overlay()?.retryAt).toBe(6100);
+        else expect(h.overlay()?.retryAt).toBeNaN();
+        h.navigate();
+        expect(manual.pending()).toBe(0);
+        await manual.advance(10_000);
+        expect(h.calls).toHaveLength(1);
       } finally {
         h.navigate();
       }

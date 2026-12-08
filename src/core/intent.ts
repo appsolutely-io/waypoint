@@ -35,6 +35,7 @@ interface Clock {
 // Every intent submission keeps a 10 s logical budget; a timeout releases
 // only the local owner and proves nothing about delivery.
 const INTENT_BUDGET_MS = 10000;
+const RETRY_CLOCK_RECHECK_MS: number = 1_000;
 const RESULTS: readonly PlanIntentReply["result"][] = [
   "applied",
   "replaced",
@@ -516,11 +517,18 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
             live.retryTimer = undefined;
           }
           let notified = false;
+          let checkingClock = false;
           const wait: RetryWait = createRetryWait(
             clock,
             seconds,
             (deadline, now) => {
               if (lives.get(planId) !== live || live.retryWait !== wait) return;
+              if (checkingClock) {
+                if (live.retryTimer !== undefined)
+                  clock.clearTimeout(live.retryTimer);
+                live.retryTimer = undefined;
+                checkingClock = false;
+              }
               if (!Object.is(live.overlay.retryAt, deadline)) {
                 live.overlay = { ...live.overlay, retryAt: deadline };
                 // A renderer can observe clock recovery during its render.
@@ -556,6 +564,24 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
             ...live.overlay,
             retryAt: wait.deadline(),
           };
+          const recheck = (): void => {
+            if (
+              !checkingClock ||
+              lives.get(planId) !== live ||
+              live.retryWait !== wait
+            )
+              return;
+            live.retryTimer = undefined;
+            if (!Number.isFinite(wait.deadline()))
+              live.retryTimer = clock.setTimeout(
+                recheck,
+                RETRY_CLOCK_RECHECK_MS,
+              );
+          };
+          if (!Number.isFinite(live.overlay.retryAt)) {
+            checkingClock = true;
+            live.retryTimer = clock.setTimeout(recheck, RETRY_CLOCK_RECHECK_MS);
+          }
           fail(live, "rate-limited", "not-sent");
         } else {
           // The request may have left: the outcome is unknown.

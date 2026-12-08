@@ -28,26 +28,57 @@ const realSetTimeout = globalThis.setTimeout.bind(globalThis);
 const realWait = (ms: number) =>
   new Promise<void>((resolve) => realSetTimeout(resolve, ms));
 const realNow = performance.now.bind(performance);
-// Unmounts only the contract's own render. A runner that gives up on a slow
-// contract moves on while its body is still running, so what the body does
-// on the way out must not reach the render of the test that runs next.
-function release(view: RenderResult | undefined): void {
-  if (!view) return;
-  view.unmount();
-  view.container.remove();
+// What a contract sets up, torn down in reverse order when it ends. Every
+// step runs even if an earlier one throws, and the first error is rethrown.
+// A contract renders into a container of its own and removes only that: a
+// runner that gives up on a slow contract moves on while its body is still
+// running, so its teardown must not reach the render of the next test.
+function createScope() {
+  const teardown: (() => void)[] = [];
+  return {
+    client(options: Parameters<typeof createWaypointClient>[0]) {
+      const client = createWaypointClient(options);
+      teardown.push(() => client.dispose());
+      return client;
+    },
+    render(element: ReactElement): RenderResult {
+      const container = document.body.appendChild(
+        document.createElement("div"),
+      );
+      teardown.push(() => container.remove());
+      const view = render(element, { container });
+      teardown.push(() => view.unmount());
+      return view;
+    },
+    defer(step: () => void): void {
+      teardown.push(step);
+    },
+    close(): void {
+      const failures: unknown[] = [];
+      for (const step of teardown.splice(0).reverse()) {
+        try {
+          step();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length) throw failures[0];
+    },
+  };
 }
 export type Skin = Partial<Omit<WaypointProviderProps, "client" | "children">>;
+function withWaypoint(
+  element: ReactElement,
+  client: WaypointClient,
+  skin?: Skin,
+): ReactElement {
+  return createElement(WaypointProvider, { client, ...skin }, element);
+}
 export function renderWithWaypoint(
   element: ReactElement,
   options: { client: WaypointClient; skin?: Skin },
 ): RenderResult {
-  return render(
-    createElement(
-      WaypointProvider,
-      { client: options.client, ...options.skin },
-      element,
-    ),
-  );
+  return render(withWaypoint(element, options.client, options.skin));
 }
 export interface ContractAssertions {
   equal(actual: unknown, expected: unknown): void;
@@ -89,39 +120,39 @@ export function defineSkinContract(
         return fixture.transport.send(reply, ...rest);
       },
     };
-    const client = createWaypointClient({
-      accountId: "test-account",
-      conversationId: "test-conversation",
-      platform: createTestPlatform(),
-      transport,
-    });
-    await client.ready;
-    // A send can arrive after a delay of the skin's own, so the outcome
-    // has to hold for a while, not only once the event loop turns. The
-    // window is counted in waits, not read from the clock, so a suite that
-    // fakes Date still reaches the end of it.
-    let waited = 0;
-    const wait = async () => {
-      if (waited > WAIT_BUDGET_MS)
-        throw new Error(
-          `keyboard contract: waiting took more than ${WAIT_BUDGET_MS} ms in total`,
-        );
-      const start = realNow();
-      await act(() => realWait(10));
-      waited += realNow() - start;
-    };
-    const holds = async (check: () => void) => {
-      check();
-      for (let count = 0; count < 10; count++) {
-        await wait();
-        check();
-      }
-    };
-    let rendered: RenderResult | undefined;
+    const scope = createScope();
     try {
-      const view = (rendered = render(
+      const client = scope.client({
+        accountId: "test-account",
+        conversationId: "test-conversation",
+        platform: createTestPlatform(),
+        transport,
+      });
+      await client.ready;
+      // A send can arrive after a delay of the skin's own, so the outcome
+      // has to hold for a while, not only once the event loop turns. Time is
+      // read from the clock captured at load, so a suite that fakes Date or
+      // timers still reaches the end of each window.
+      let waited = 0;
+      const wait = async () => {
+        if (waited > WAIT_BUDGET_MS)
+          throw new Error(
+            `keyboard contract: waiting took more than ${WAIT_BUDGET_MS} ms in total`,
+          );
+        const start = realNow();
+        await act(() => realWait(10));
+        waited += realNow() - start;
+      };
+      const holds = async (check: () => void) => {
+        check();
+        for (let count = 0; count < 10; count++) {
+          await wait();
+          check();
+        }
+      };
+      const view = scope.render(
         createElement(WaypointChat, { client, ...skin }),
-      ));
+      );
       const field = view.getByRole("textbox", { name: "Message" });
       await act(async () => {
         fireEvent.change(field, { target: { value: "Keep" } });
@@ -151,8 +182,7 @@ export function defineSkinContract(
       });
       suite.assert.ok(view.getByRole("alert"));
     } finally {
-      release(rendered);
-      client.dispose();
+      scope.close();
     }
   });
 }
@@ -173,20 +203,20 @@ export function defineOverrideContract(
         },
       ],
     });
-    const client = createWaypointClient({
-      accountId: "test-account",
-      conversationId: "test-conversation",
-      platform: createTestPlatform(),
-      transport: fixture.transport,
-    });
-    await client.ready;
-    await client.setDraft("Start");
-    await client.send();
-    let rendered: RenderResult | undefined;
+    const scope = createScope();
     try {
-      const view = (rendered = render(
+      const client = scope.client({
+        accountId: "test-account",
+        conversationId: "test-conversation",
+        platform: createTestPlatform(),
+        transport: fixture.transport,
+      });
+      await client.ready;
+      await client.setDraft("Start");
+      await client.send();
+      const view = scope.render(
         createElement(WaypointChat, { client, ...skin }),
-      ));
+      );
       await waitFor(() => {
         if (
           !view.container.querySelector(
@@ -259,8 +289,7 @@ export function defineOverrideContract(
       suite.assert.ok(view.queryByText("Custom markdown"));
       suite.assert.equal(snapshot(), baseline);
     } finally {
-      release(rendered);
-      client.dispose();
+      scope.close();
     }
   });
 }
@@ -293,29 +322,35 @@ export function defineWidgetContract(
   for (const [type, body] of Object.entries(bodies))
     suite.test(`widget contract: ${type}`, async () => {
       const fixture = createScriptedTransport();
-      const client = createWaypointClient({
-        accountId: "test-account",
-        conversationId: "test-conversation",
-        platform: createTestPlatform(),
-        transport: fixture.transport,
-      });
-      await client.ready;
-      let rendered: RenderResult | undefined;
+      const scope = createScope();
       try {
+        const client = scope.client({
+          accountId: "test-account",
+          conversationId: "test-conversation",
+          platform: createTestPlatform(),
+          transport: fixture.transport,
+        });
+        await client.ready;
         const block = {
           type,
           id: "widget-a",
           fallback: "Readable",
           body,
         } as Block;
-        const view = (rendered = renderWithWaypoint(
-          createElement(Widget, { block, disabled: false, onReply: () => {} }),
-          { client, skin },
-        ));
+        const view = scope.render(
+          withWaypoint(
+            createElement(Widget, {
+              block,
+              disabled: false,
+              onReply: () => {},
+            }),
+            client,
+            skin,
+          ),
+        );
         suite.assert.ok(view.container.textContent);
       } finally {
-        release(rendered);
-        client.dispose();
+        scope.close();
       }
     });
 }
@@ -325,18 +360,18 @@ export function defineAccessibilityContract(
 ): void {
   suite.test("failure announcement and direction contract", async () => {
     const fixture = createScriptedTransport();
-    const client = createWaypointClient({
-      accountId: "test-account",
-      conversationId: "test-conversation",
-      platform: createTestPlatform(),
-      transport: fixture.transport,
-    });
-    await client.ready;
-    let rendered: RenderResult | undefined;
+    const scope = createScope();
     try {
-      const view = (rendered = render(
+      const client = scope.client({
+        accountId: "test-account",
+        conversationId: "test-conversation",
+        platform: createTestPlatform(),
+        transport: fixture.transport,
+      });
+      await client.ready;
+      const view = scope.render(
         createElement(WaypointChat, { client, ...skin, dir: "rtl" }),
-      ));
+      );
       await act(async () => {
         client.report({ id: "failure-a", code: "refused" });
       });
@@ -351,8 +386,7 @@ export function defineAccessibilityContract(
       });
       suite.assert.equal(client.getSnapshot().announcement, first + 1);
     } finally {
-      release(rendered);
-      client.dispose();
+      scope.close();
     }
   });
 }
@@ -362,23 +396,29 @@ export function defineFormFillContract(
 ): void {
   suite.test("form drafts and field adornment contract", async () => {
     const fixture = createScriptedTransport();
-    const client = createWaypointClient({
-      accountId: "form-account",
-      conversationId: "form-chat",
-      platform: createTestPlatform(),
-      transport: fixture.transport,
-    });
-    await client.ready;
-    const session = createFormSession({
-      fields: [{ name: "title", label: "Title", tier: "low", value: "Draft" }],
-      ids: () => "form-contract",
-    });
-    let rendered: RenderResult | undefined;
+    const scope = createScope();
     try {
-      const view = (rendered = renderWithWaypoint(
-        createElement(FormFillFields, { session, onRegenerate: () => {} }),
-        { client, skin },
-      ));
+      const client = scope.client({
+        accountId: "form-account",
+        conversationId: "form-chat",
+        platform: createTestPlatform(),
+        transport: fixture.transport,
+      });
+      await client.ready;
+      const session = createFormSession({
+        fields: [
+          { name: "title", label: "Title", tier: "low", value: "Draft" },
+        ],
+        ids: () => "form-contract",
+      });
+      scope.defer(() => session.dispose());
+      const view = scope.render(
+        withWaypoint(
+          createElement(FormFillFields, { session, onRegenerate: () => {} }),
+          client,
+          skin,
+        ),
+      );
       const input = view.getByRole("textbox", { name: "Title" });
       act(() => {
         input.focus();
@@ -407,9 +447,7 @@ export function defineFormFillContract(
       fireEvent.click(await view.findByRole("button", { name: "Replace" }));
       suite.assert.equal((input as HTMLInputElement).value, "Proposal");
     } finally {
-      release(rendered);
-      session.dispose();
-      client.dispose();
+      scope.close();
     }
   });
 }

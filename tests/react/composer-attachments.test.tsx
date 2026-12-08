@@ -118,6 +118,133 @@ async function chatWith(client: WaypointClient): Promise<{
   };
 }
 
+for (const failure of [null, "in-doubt"] as const)
+  it(`shows unavailable files without suggesting withdrawal for an unknown ${failure} outcome`, async () => {
+    await Promise.all([
+      import("../../src/react/composer-attachments"),
+      import("../../src/react/problem-messages"),
+    ]);
+    const base = config();
+    const send = vi.fn(base.transport.send);
+    const client = createWaypointClient({
+      ...base,
+      storage: seededStorage({
+        revision: 1,
+        draft: "",
+        pending: [
+          {
+            id: "uncertain",
+            content: "A delivery still awaiting confirmation",
+            failure:
+              failure === null ? null : { code: failure, id: "uncertain" },
+            open: [],
+            attachments: null,
+          },
+        ],
+      }),
+      attachments: port(),
+      transport: { ...base.transport, send },
+    });
+    try {
+      await client.ready;
+      await chatWith(client);
+      const pending = await screen.findByRole("article", { name: "You" });
+      expect(pending.textContent).toContain(
+        "We couldn't confirm what happened",
+      );
+      expect(pending.textContent).toContain("Files unavailable.");
+      expect(pending.textContent).not.toContain("Withdraw");
+      expect(
+        within(pending).queryByRole("button", { name: "Withdraw" }),
+      ).toBeNull();
+      expect(
+        within(pending).queryByRole("button", { name: "Retry" }),
+      ).toBeNull();
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      client.dispose();
+    }
+  });
+
+for (const recovery of ["discard", "reselect"] as const)
+  it(`blocks text-only sending after editing damaged restored files until ${recovery}`, async () => {
+    await Promise.all([
+      import("../../src/react/composer-attachments"),
+      import("../../src/react/problem-messages"),
+    ]);
+    const base = config();
+    const send = vi.fn(base.transport.send);
+    const client = createWaypointClient({
+      ...base,
+      storage: seededStorage({
+        revision: 1,
+        draft: "",
+        pending: [
+          {
+            id: "damaged",
+            content: "Report with unavailable files",
+            failure: { code: "retryable", id: "damaged" },
+            open: [],
+            attachments: [
+              { name: "broken.txt", mediaType: "text/plain", size: -1 },
+            ],
+          },
+        ],
+      }),
+      attachments: port(),
+      transport: { ...base.transport, send },
+    });
+    try {
+      await client.ready;
+      const { input } = await chatWith(client);
+      const pending = await screen.findByRole("article", { name: "You" });
+      await waitFor(() =>
+        expect(pending.textContent).toContain("Files not kept"),
+      );
+      expect(
+        within(pending).queryByRole("button", { name: "Retry" }),
+      ).toBeNull();
+      fireEvent.click(
+        within(pending).getByRole("button", { name: "Withdraw" }),
+      );
+      const restored = await screen.findByRole("region", {
+        name: "Withdrawn messages",
+      });
+      fireEvent.click(within(restored).getByRole("button", { name: "Edit" }));
+      const textbox = screen.getByRole("textbox", { name: "Message" });
+      const sendButton = screen.getByRole("button", {
+        name: "Send",
+      }) as HTMLButtonElement;
+      await waitFor(() => expect(sendButton.disabled).toBe(true));
+      expect(describedBy(sendButton)).toContain("Pick the files again");
+      fireEvent.keyDown(textbox, { key: "Enter", code: "Enter" });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(send).not.toHaveBeenCalled();
+      if (recovery === "discard") {
+        fireEvent.click(
+          within(restored).getByRole("button", { name: "Discard" }),
+        );
+      } else {
+        fireEvent.change(input, {
+          target: { files: [file("replacement.txt", "hello")] },
+        });
+        await waitFor(() =>
+          expect(screen.getByText("replacement.txt")).toBeTruthy(),
+        );
+      }
+      await waitFor(() => expect(sendButton.disabled).toBe(false));
+      fireEvent.click(sendButton);
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(send.mock.calls[0]![0]).toMatchObject({
+        content: "Report with unavailable files",
+      });
+    } finally {
+      client.dispose();
+    }
+  });
+
 it("offers attachments only when the client has an upload port", async () => {
   const plain = createWaypointClient(config());
   await plain.ready;
@@ -1604,3 +1731,170 @@ it("starts the picker's news over on a new conversation", async () => {
   );
   client.dispose();
 });
+
+it("keeps the storage capability notice alongside failures, successful sends and another conversation", async () => {
+  await Promise.all([
+    import("../../src/react/composer-attachments"),
+    import("../../src/react/problem-messages"),
+  ]);
+  vi.stubGlobal("navigator", { locks: undefined });
+  const client = createWaypointClient({
+    ...config(),
+    storage: seededStorage({ revision: 1, draft: "", pending: [] }),
+    attachments: port(),
+  });
+  try {
+    await client.ready;
+    await chatWith(client);
+    const notice = () =>
+      screen.getByText(/Concurrent writers are not safely supported/);
+    expect(notice()).toBeTruthy();
+    await act(async () => {
+      client.report({ code: "refused", id: "separate-problem" });
+    });
+    expect(client.getSnapshot().problem).toEqual({
+      code: "refused",
+      id: "separate-problem",
+    });
+    expect(notice()).toBeTruthy();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "refused",
+    );
+    await act(async () => {
+      await client.setDraft("A successful message");
+      await client.send();
+    });
+    await waitFor(() => expect(client.getSnapshot().sending).toBe(false));
+    expect(notice()).toBeTruthy();
+    await act(async () => {
+      await client.switchConversation("conversation-b");
+    });
+    expect(notice()).toBeTruthy();
+  } finally {
+    client.dispose();
+  }
+});
+
+it("offers Discard for a damaged restored source that still blocks the draft", async () => {
+  await Promise.all([
+    import("../../src/react/composer-attachments"),
+    import("../../src/react/problem-messages"),
+  ]);
+  const base = config();
+  const send = vi.fn(base.transport.send);
+  const client = createWaypointClient({
+    ...base,
+    storage: seededStorage({
+      revision: 1,
+      draft: "Keep this draft",
+      pending: [],
+      draftAttachmentSources: ["r1"],
+      restored: [{ id: "r1", content: 5 }],
+    }),
+    attachments: port(),
+    transport: { ...base.transport, send },
+  });
+  try {
+    await client.ready;
+    await chatWith(client);
+    const restoredRegion = await screen.findByRole("region", {
+      name: "Withdrawn messages",
+    });
+    const sendButton = screen.getByRole("button", {
+      name: "Send",
+    }) as HTMLButtonElement;
+    expect(sendButton.disabled).toBe(true);
+    fireEvent.click(
+      within(restoredRegion).getByRole("button", { name: "Discard" }),
+    );
+    await waitFor(() => expect(sendButton.disabled).toBe(false));
+    fireEvent.click(sendButton);
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send.mock.calls[0]![0]).toMatchObject({
+      content: "Keep this draft",
+    });
+  } finally {
+    client.dispose();
+  }
+});
+
+for (const recovery of ["discard", "reselect"] as const)
+  it(`keeps dismissed uncertain text blocked until ${recovery}`, async () => {
+    await Promise.all([
+      import("../../src/react/composer-attachments"),
+      import("../../src/react/problem-messages"),
+    ]);
+    const base = config();
+    const send = vi.fn(base.transport.send);
+    const client = createWaypointClient({
+      ...base,
+      storage: seededStorage({
+        revision: 1,
+        draft: "",
+        pending: [
+          {
+            id: "uncertain",
+            content: "Keep uncertain text",
+            failure: { code: "in-doubt", id: "uncertain" },
+            open: [],
+            attachments: null,
+          },
+        ],
+      }),
+      attachments: port(),
+      transport: { ...base.transport, send },
+    });
+    try {
+      await client.ready;
+      const { input } = await chatWith(client);
+      await act(async () => {
+        await client.retry("uncertain");
+      });
+      expect(client.getSnapshot().problem).toMatchObject({
+        code: "attachments-lost",
+        id: "uncertain",
+      });
+      const pending = screen.getByRole("article", { name: "You" });
+      expect(pending.textContent).toContain(
+        "We couldn't confirm what happened",
+      );
+      expect(
+        within(pending).queryByRole("button", { name: "Withdraw" }),
+      ).toBeNull();
+      fireEvent.click(within(pending).getByRole("button", { name: "Dismiss" }));
+      const restoredRegion = await screen.findByRole("region", {
+        name: "Withdrawn messages",
+      });
+      expect(restoredRegion.textContent).toContain("Keep uncertain text");
+      fireEvent.click(
+        within(restoredRegion).getByRole("button", { name: "Edit" }),
+      );
+      const sendButton = screen.getByRole("button", {
+        name: "Send",
+      }) as HTMLButtonElement;
+      await waitFor(() => expect(sendButton.disabled).toBe(true));
+      fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), {
+        key: "Enter",
+        code: "Enter",
+      });
+      expect(send).not.toHaveBeenCalled();
+      if (recovery === "discard")
+        fireEvent.click(
+          within(restoredRegion).getByRole("button", { name: "Discard" }),
+        );
+      else {
+        fireEvent.change(input, {
+          target: { files: [file("replacement.txt", "hello")] },
+        });
+        await screen.findByText("replacement.txt");
+      }
+      await waitFor(() => expect(sendButton.disabled).toBe(false));
+      fireEvent.click(sendButton);
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(send.mock.calls[0]![0]).toMatchObject({
+        content: "Keep uncertain text",
+      });
+    } finally {
+      client.dispose();
+    }
+  });

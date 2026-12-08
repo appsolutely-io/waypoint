@@ -517,34 +517,37 @@ describe("the reference host through the HTTP transport", () => {
     expect(client.getSnapshot().problem).toBeNull();
     client.dispose();
   });
-  it("CK-M3-other an answered retry leaves a problem that is not its own in-doubt one", async () => {
-    let lost = true;
-    const { client, sent } = capture((reply) => {
-      if (reply.kind !== "confirm") return { id: "x" };
-      if (lost) {
-        lost = false;
-        return new Error("connection lost after enrollment");
-      }
-      return { id: reply.clientReplyId };
-    });
-    await client.ready;
-    const record = awaiting();
-    record.plan = structuredClone(samples.TimedPlan) as PlanRecord["plan"];
-    client.setPlan(record);
-    await client.confirmPlan();
-    expect(client.getSnapshot().problem).toEqual({
-      code: "in-doubt",
-      id: sent[0]!.clientReplyId,
-    });
-    client.report({ code: "refused", id: "unrelated" });
-    await client.confirmPlan();
-    expect(sent).toHaveLength(2);
-    expect(client.getSnapshot().problem).toEqual({
-      code: "refused",
-      id: "unrelated",
-    });
-    client.dispose();
-  });
+  it.each([
+    { code: "refused", id: "unrelated" },
+    { code: "in-doubt", id: "other" },
+  ] as const)(
+    "CK-M3-other an answered retry leaves the problem $code $id, which is not its own in-doubt one",
+    async (other) => {
+      let lost = true;
+      const { client, sent } = capture((reply) => {
+        if (reply.kind !== "confirm") return { id: "x" };
+        if (lost) {
+          lost = false;
+          return new Error("connection lost after enrollment");
+        }
+        return { id: reply.clientReplyId };
+      });
+      await client.ready;
+      const record = awaiting();
+      record.plan = structuredClone(samples.TimedPlan) as PlanRecord["plan"];
+      client.setPlan(record);
+      await client.confirmPlan();
+      expect(client.getSnapshot().problem).toEqual({
+        code: "in-doubt",
+        id: sent[0]!.clientReplyId,
+      });
+      client.report(other);
+      await client.confirmPlan();
+      expect(sent).toHaveLength(2);
+      expect(client.getSnapshot().problem).toEqual(other);
+      client.dispose();
+    },
+  );
 });
 
 describe("the reference host's timed plan", () => {

@@ -28,6 +28,7 @@ export type { FormatMessage, MessageValues } from "../react/i18n";
 export type {
   ActionEntry,
   ActionId,
+  DeprecatedActionId,
   KeepSheetView,
   PlanView,
   PlanViewAlert,
@@ -43,6 +44,7 @@ export type * from "../core/client";
 export type { IntentNotice } from "../core/intent";
 export type { MessageKey, english } from "../react/i18n";
 export type {
+  DeprecatedRecoveryMessageKey,
   RecoveryCatalogue,
   RecoveryMessageKey,
 } from "../react/recovery-messages";

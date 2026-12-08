@@ -13,6 +13,7 @@ import {
 } from "./plan-view";
 import { clientOf, shallowEqual, useWaypointSelector } from "./headless";
 import { useClockDeadline } from "./clock";
+import { deprecatedPress } from "./missing-message";
 
 export interface KeepSheet {
   messages: ViewMessage[];
@@ -116,6 +117,10 @@ export function usePlanView(client?: WaypointClient) {
   }, []);
   const press = useCallback(
     (id: ActionId | "retry") => {
+      if (id === "undoSelected" || id === "continue") {
+        deprecatedPress(id);
+        return;
+      }
       if (!planId) return;
       switch (id) {
         case "confirm":

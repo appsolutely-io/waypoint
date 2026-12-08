@@ -7,6 +7,7 @@ export type * from "../protocol/generated";
 export type * from "../react/index";
 export type { KeepSheet } from "../react/recovery";
 export type {
+  DeprecatedRecoveryMessageKey,
   RecoveryCatalogue,
   RecoveryMessageKey,
 } from "../react/recovery-messages";

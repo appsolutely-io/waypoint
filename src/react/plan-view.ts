@@ -35,6 +35,8 @@ export interface StepStatus {
   textKey: MessageKey;
   lateReport?: "contradicted";
 }
+/** @deprecated Not offered by any plan view; pressing one does nothing. */
+export type DeprecatedActionId = "undoSelected" | "continue";
 export type ActionId =
   | "confirm"
   | "stop"
@@ -42,8 +44,7 @@ export type ActionId =
   | "leave"
   | "keep"
   | "status"
-  | "undoSelected"
-  | "continue";
+  | DeprecatedActionId;
 export interface ActionEntry {
   id: ActionId;
   /** The label; it takes no values. */
@@ -289,7 +290,6 @@ const KEEP_PHASES = new Set([
   "left-known",
 ]);
 const LEAVE_PHASES = new Set(["forward-active", "readback", "left-reopened"]);
-const DEFERRED_PHASES = new Set(["readback", "left-reopened"]);
 
 const entry = (
   id: ActionId,
@@ -376,9 +376,6 @@ function protectedActions(
       if (reason) actions.push(entry("keep", k("keepChanges"), reason));
     }
   }
-  if (DEFERRED_PHASES.has(phase))
-    for (const id of ["undoSelected", "continue"] as const)
-      actions.push(entry(id, k(id), k("notAvailableYet")));
   return actions;
 }
 

@@ -707,7 +707,9 @@ function Drawer({
     </div>
   ) : null;
 }
-const defaults: PrimitiveComponents = {
+// Exported for the package's own tests only; the package entry does not
+// re-export it.
+export const defaults: PrimitiveComponents = {
   button: Button,
   textarea: Textarea,
   input: Input,

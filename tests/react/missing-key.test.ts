@@ -1,5 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { recoveryEnglish } from "../../src/react/recovery-messages";
+import {
+  recoveryEnglish,
+  recoverySimplifiedChinese,
+} from "../../src/react/recovery-messages";
 import { confirmationEnglish } from "../../src/react/confirmation-messages";
 import { blockEnglish } from "../../src/react/block-messages";
 import { problemEnglish } from "../../src/react/problem-messages";
@@ -171,5 +174,61 @@ it("every key of a lazily loaded catalogue counts as loading until that catalogu
   ])
     for (const key of Object.keys(catalogue))
       if (!(key in web.english)) expect([key, t(key)]).toEqual([key, ""]);
+  expect(warn).not.toHaveBeenCalled();
+});
+
+const DEPRECATED_KEYS = [
+  "chat.recovery.undoSelected",
+  "chat.recovery.continue",
+  "chat.recovery.notAvailableYet",
+] as const;
+
+it("CK-AD3 formatting a deprecated recovery key warns once per catalogue", async () => {
+  vi.stubEnv("NODE_ENV", "development");
+  const warn = warnings();
+  const { web, standalone } = await entries();
+  web.addMessages(recoveryEnglish, recoverySimplifiedChinese);
+  const deprecated = (catalogue: string, key: string) => [
+    `waypoint: the ${catalogue} catalogue's "${key}" is deprecated; the recovery panel no longer shows it`,
+  ];
+  const expected: string[][] = [];
+  for (const key of DEPRECATED_KEYS) {
+    const webEnglish = web.createFormatter("en") as Format;
+    expect(webEnglish(key)).toBe(recoveryEnglish[key]);
+    expect(webEnglish(key)).toBe(recoveryEnglish[key]);
+    expected.push(deprecated("en", key));
+    expect((web.createFormatter("zh-CN") as Format)(key)).toBe(
+      recoverySimplifiedChinese[key],
+    );
+    expected.push(deprecated("zh-Hans", key));
+    // Shared with the web formatter by catalogue name, as a missing key is.
+    expect((standalone.createFormatter("en", en) as Format)(key)).toBe(en[key]);
+    // The standalone formatter names the catalogue by the locale it is given.
+    expect((standalone.createFormatter("zh-CN", zhHans) as Format)(key)).toBe(
+      zhHans[key],
+    );
+    expected.push(deprecated("zh-CN", key));
+  }
+  expect(recoverySimplifiedChinese["chat.recovery.continue"]).toBe("继续");
+  expect(warn.mock.calls).toEqual(expected);
+  const { DEPRECATED_MESSAGE_KEYS } =
+    await import("../../src/react/missing-message");
+  expect([...DEPRECATED_MESSAGE_KEYS]).toEqual([...DEPRECATED_KEYS]);
+});
+
+it("CK-AD4 deprecated keys format silently in production", async () => {
+  vi.stubEnv("NODE_ENV", "production");
+  const warn = warnings();
+  const { web, standalone } = await entries();
+  web.addMessages(recoveryEnglish, recoverySimplifiedChinese);
+  for (const key of DEPRECATED_KEYS) {
+    expect((web.createFormatter("en") as Format)(key)).toBe(
+      recoveryEnglish[key],
+    );
+    expect((web.createFormatter("zh-CN") as Format)(key)).toBe(
+      recoverySimplifiedChinese[key],
+    );
+    expect((standalone.createFormatter("en", en) as Format)(key)).toBe(en[key]);
+  }
   expect(warn).not.toHaveBeenCalled();
 });

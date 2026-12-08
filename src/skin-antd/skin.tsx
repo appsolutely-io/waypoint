@@ -437,7 +437,15 @@ export const antdPrimitives: PrimitiveComponents = {
       />
     </label>
   ),
-  datePicker: ({ value, onChange, label, disabled }) => (
+  datePicker: ({
+    value,
+    onChange,
+    label,
+    disabled,
+    invalid,
+    describedBy,
+    required,
+  }) => (
     <label>
       {label}
       <DatePicker
@@ -446,6 +454,12 @@ export const antdPrimitives: PrimitiveComponents = {
         value={value ? dayjs(value) : null}
         onChange={(date) => onChange(date?.toISOString() ?? "")}
         aria-label={label}
+        aria-describedby={describedBy}
+        aria-required={required || undefined}
+        status={invalid ? "error" : undefined}
+        // The picker marks typed text that does not parse as invalid itself
+        // and lets a passed aria-invalid replace that, so pass only true.
+        {...(invalid ? { "aria-invalid": true } : {})}
       />
     </label>
   ),

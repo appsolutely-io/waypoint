@@ -194,8 +194,6 @@ describe.each(skins)("rendered recovery tables (%s)", (_, wrap) => {
       {
         leave: null,
         keep: null,
-        undoSelected: "notAvailableYet",
-        continue: "notAvailableYet",
       },
     ],
     [
@@ -216,8 +214,6 @@ describe.each(skins)("rendered recovery tables (%s)", (_, wrap) => {
       {
         leave: "capabilityMissing",
         keep: null,
-        undoSelected: "notAvailableYet",
-        continue: "notAvailableYet",
       },
     ],
   ] as const)(

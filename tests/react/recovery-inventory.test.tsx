@@ -298,8 +298,6 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       {
         leave: null,
         keep: null,
-        undoSelected: "notAvailableYet",
-        continue: "notAvailableYet",
       },
     ],
     [
@@ -311,8 +309,6 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       {
         leave: null,
         keep: "keepReasonUnknown",
-        undoSelected: "notAvailableYet",
-        continue: "notAvailableYet",
       },
     ],
     [
@@ -346,8 +342,6 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       { keepReview: { disabled: "capabilityMissing" } },
       {
         leave: null,
-        undoSelected: "notAvailableYet",
-        continue: "notAvailableYet",
       },
     ],
     [
@@ -355,8 +349,6 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       { keepReview: { disabled: "keepNoDecision" } },
       {
         leave: null,
-        undoSelected: "notAvailableYet",
-        continue: "notAvailableYet",
       },
     ],
     [
@@ -364,8 +356,6 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       { keepReview: { disabled: "sealed" } },
       {
         leave: null,
-        undoSelected: "notAvailableYet",
-        continue: "notAvailableYet",
       },
     ],
     [
@@ -374,8 +364,6 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       {
         leave: null,
         keep: "actionLoading",
-        undoSelected: "notAvailableYet",
-        continue: "notAvailableYet",
       },
     ],
     [
@@ -384,8 +372,6 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       {
         leave: null,
         keep: "keepReasonUnavailable",
-        undoSelected: "notAvailableYet",
-        continue: "notAvailableYet",
       },
     ],
     [
@@ -394,8 +380,6 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       {
         leave: "refreshConversation",
         keep: "refreshConversation",
-        undoSelected: "refreshConversation",
-        continue: "refreshConversation",
       },
     ],
     [
@@ -426,8 +410,6 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       {
         status: null,
         keep: null,
-        undoSelected: "notAvailableYet",
-        continue: "notAvailableYet",
       },
     ],
     [
@@ -436,8 +418,6 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       {
         leave: "intentPendingReason",
         status: null,
-        undoSelected: "notAvailableYet",
-        continue: "notAvailableYet",
       },
     ],
     [
@@ -459,8 +439,6 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       {
         leave: null,
         keep: null,
-        undoSelected: "notAvailableYet",
-        continue: "notAvailableYet",
       },
     ],
     [
@@ -499,8 +477,6 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       {
         status: null,
         keep: null,
-        undoSelected: "notAvailableYet",
-        continue: "notAvailableYet",
       },
     ],
   ];

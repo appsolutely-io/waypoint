@@ -1069,6 +1069,78 @@ describe("transitions", () => {
     expect(h.overlay("q")).toBeUndefined();
     expect(h.snapshot.intentAlert).toEqual({ serial, action: "retry" });
   });
+  it.each(["sign-in", "offline"] as const)(
+    "a rate-limited plan is offered its wait and Retry again after another plan's %s failure resolves",
+    async (failure) => {
+      const h = harness();
+      const p = h.press("leave");
+      h.calls[0]!.reject(status(429, 5));
+      await p.done;
+      const serial = (h.snapshot.intentAlert as { serial: number }).serial;
+      if (failure === "offline") h.setOnline(false);
+      const q = h.press("leave", { from: record({}, "q") });
+      if (failure === "sign-in") h.calls[1]!.reject(status(401));
+      await q.done;
+      h.setOnline(true);
+      expect(h.overlay("q")?.lastProblem?.cause).toBe(failure);
+      expect(h.snapshot.intentAlert).toMatchObject({ serial: serial + 1 });
+      await h.manual.advance(2_000);
+      const retry = h.machine.status("q");
+      const call = h.calls.at(-1)!;
+      call.resolve(h.answer(call, { kind: "leave" }));
+      await retry;
+      expect(h.overlay("q")).toBeUndefined();
+      expect(h.snapshot.intentAlert).toEqual({
+        serial: serial + 2,
+        action: "wait",
+      });
+      await h.manual.advance(3_000);
+      expect(h.snapshot.intentAlert).toEqual({
+        serial: serial + 2,
+        action: "retry",
+      });
+    },
+  );
+  it("an unconfirmed plan keeps its status check after another plan's lost connection resolves", async () => {
+    const h = harness();
+    h.press("leave");
+    await h.manual.advance(10_000);
+    expect(h.overlay("p")?.lastProblem?.cause).toBe("timeout");
+    const serial = (h.snapshot.intentAlert as { serial: number }).serial;
+    const q = h.press("leave", { from: record({}, "q") });
+    h.calls[1]!.reject(new Error("lost"));
+    await q.done;
+    expect(h.snapshot.intentAlert).toEqual({
+      serial: serial + 1,
+      action: "checkStatus",
+    });
+    const retry = h.machine.status("q");
+    h.calls[2]!.resolve(h.answer(h.calls[2]!, { kind: "leave" }));
+    await retry;
+    expect(h.overlay("q")).toBeUndefined();
+    expect(h.snapshot.intentAlert).toEqual({
+      serial: serial + 2,
+      action: "checkStatus",
+    });
+  });
+  it("a 429 after the only waiting intent was withdrawn raises a new wait alert", async () => {
+    const h = harness();
+    const scope = new AbortController();
+    const first = h.press("leave", { scope: scope.signal });
+    h.calls[0]!.reject(status(429, 5));
+    await first.done;
+    const serial = (h.snapshot.intentAlert as { serial: number }).serial;
+    scope.abort();
+    expect(h.overlay()).toBeUndefined();
+    expect(h.snapshot.intentAlert).toBeNull();
+    const second = h.press("leave");
+    h.calls[1]!.reject(status(429, 5));
+    await second.done;
+    expect(h.snapshot.intentAlert).toEqual({
+      serial: serial + 1,
+      action: "wait",
+    });
+  });
   it.each([NaN, Infinity, -Infinity])(
     "publishes Retry once after a fixed deadline notification observes %s",
     async (reading) => {

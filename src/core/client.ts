@@ -578,9 +578,14 @@ export interface WaypointClient {
    *
    * A draft without text is sent only when the host negotiated
    * `attachment-only-messages` and it carries 1 to 20 files the host
-   * takes; otherwise it resolves `false`, reporting `refused` when files
-   * were given. A message with text queues its files, and a file the host
-   * refuses fails the row.
+   * takes; otherwise it resolves `false`. It reports `refused` with the id
+   * `attachments` only when such a draft carries files, the send is
+   * otherwise allowed and the capability, the upload port or a file check
+   * is missing; a draft without files, a form-fill conversation,
+   * incomplete negotiation, an unavailable conversation or a busy send
+   * gate report nothing, and a file check that cannot load reports
+   * `before-send`. A message with text queues its files, and a file the
+   * host refuses fails the row.
    */
   send(attachments?: readonly AttachmentUpload[]): Promise<boolean>;
   /**

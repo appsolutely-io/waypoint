@@ -68,11 +68,15 @@ describe("values are checked against a loaded document before the host runs it",
   it("CK-FL12 missing or mistyped values are refused and the host is not called", async () => {
     const h = setup();
     await h.client.ready;
-    for (const values of [{}, { title: 5 }, { title: "x", count: NaN }])
+    for (const [values, message] of [
+      [{}, "Missing parameter"],
+      [{ title: 5 }, "Invalid parameter type"],
+      [{ title: "x", count: NaN }, "Invalid parameter type"],
+    ] as const)
       await expect(
         h.client.runFlow("flow-a", values),
         JSON.stringify(values),
-      ).rejects.toThrow();
+      ).rejects.toThrow(message);
     expect(h.run).not.toHaveBeenCalled();
     h.client.dispose();
   });

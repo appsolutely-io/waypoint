@@ -158,6 +158,31 @@ it("CK-FL27 the list status is the client's own, and only the latest load sets i
   ]);
   client.dispose();
 });
+it("CK-FL27 an older load that fails while a newer one is pending changes nothing", async () => {
+  const l = lists();
+  const client = createWaypointClient({
+    ...config(),
+    tabs: ["presets"],
+    flowSource: {
+      list: l.list,
+      setFavourite: () => {},
+      run: () => ({ conversationId: "conversation-a" }),
+    },
+  });
+  await client.ready;
+  const older = client.loadFlows();
+  await l.settle();
+  const newer = client.loadFlows();
+  await l.settle();
+  l.calls[0]!.reject(new Error("late"));
+  await expect(older).resolves.toBeUndefined();
+  expect(client.getSnapshot().flowsLoad).toBe("loading");
+  expect(client.getSnapshot().flows).toEqual({});
+  l.calls[1]!.resolve([{ id: "flow-a", title: "Rename" }]);
+  await newer;
+  expect(client.getSnapshot().flowsLoad).toBe("done");
+  client.dispose();
+});
 it("CK-FL27b a favourite written but not reloaded resolves, and the list status says the reload failed", async () => {
   const l = lists();
   const setFavourite = vi.fn(async () => {});

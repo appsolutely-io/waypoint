@@ -22,6 +22,12 @@ import {
   type WaypointClient,
 } from "../core/client";
 import { createScriptedTransport, createTestPlatform } from "./transport";
+// The keyboard contract waits out its window on the timer the environment
+// had when this module loaded, so a suite that fakes timers afterwards does
+// not stop the window from ending.
+const realSetTimeout = globalThis.setTimeout.bind(globalThis);
+const realWait = (ms: number) =>
+  new Promise<void>((resolve) => realSetTimeout(resolve, ms));
 export type Skin = Partial<Omit<WaypointProviderProps, "client" | "children">>;
 export function renderWithWaypoint(
   element: ReactElement,
@@ -44,13 +50,16 @@ export interface ContractSuite {
   assert: ContractAssertions;
 }
 /**
- * Checks the composer's keyboard behaviour with the given skin: Enter sends
- * the draft once and clears it, Shift+Enter keeps it. A send can come late,
- * so after Shift+Enter it checks that nothing is sent within about 100 ms,
- * and after Enter that no second delivery follows within about 100 ms.
+ * Checks the composer's keyboard behaviour with the given skin: Shift+Enter
+ * keeps the draft, and Enter sends the draft then in the field once and
+ * clears it. A send can come late, so after Shift+Enter it checks that
+ * nothing is sent within about 100 ms, and after Enter that no other
+ * delivery follows within about 100 ms. The text sent on Enter differs from
+ * the text present at Shift+Enter, so a late Shift+Enter send is told apart.
  *
- * Needs real timers: the window is waited out with `setTimeout`, so a suite
- * that fakes `setTimeout` cannot advance it. Faking only `Date` is fine.
+ * The window runs on the real `setTimeout` captured when this module loads,
+ * so a suite that fakes timers or `Date` after importing it still reaches
+ * the end of the window.
  */
 export function defineSkinContract(
   suite: ContractSuite,
@@ -82,9 +91,7 @@ export function defineSkinContract(
     const holds = async (check: () => void) => {
       check();
       for (let wait = 0; wait < 10; wait++) {
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        });
+        await act(() => realWait(10));
         check();
       }
     };
@@ -102,13 +109,15 @@ export function defineSkinContract(
         suite.assert.equal(sent, []);
       });
       await act(async () => {
+        fireEvent.change(field, { target: { value: "Send" } });
+      });
+      await act(async () => {
         fireEvent.keyDown(field, { key: "Enter" });
       });
-      await waitFor(() => {
-        if (!sent.length) throw new Error("Nothing was sent");
-      });
+      for (let wait = 0; wait < 100 && !sent.length; wait++)
+        await act(() => realWait(10));
       await holds(() => {
-        suite.assert.equal(sent, ["Keep"]);
+        suite.assert.equal(sent, ["Send"]);
         suite.assert.equal(client.getSnapshot().draft, "");
       });
       suite.assert.ok(view.getByRole("alert"));

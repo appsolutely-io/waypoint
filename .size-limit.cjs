@@ -120,11 +120,13 @@ const budgets = [
     path: "dist/conformance.js",
     // Authenticated sessions, safe adapter failures, negotiated scenario
     // selection and the bounded client id check, with its read of the
-    // stream's user starts, stay in the opt-in runner.
-    // Node 22 lockfile install when the limit last changed: 7,096 B; add 5%
+    // stream's user starts, stay in the opt-in runner, as do the request
+    // and run time limits, the agreement checks and the refusal of a
+    // conversation id that would change the path asked.
+    // Node 22 lockfile install when the limit last changed: 8,202 B; add 5%
     // and round up to 100 B. Lowest peers measure the same: the runner
     // imports no peer dependency.
-    limit: "7.5 KB",
+    limit: "8.7 KB",
     gzip: true,
     brotli: false,
   },

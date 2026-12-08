@@ -12,6 +12,7 @@ import { antdSkin, antdPrimitives } from "../../src/skin-antd/index";
 import { config } from "../support/client";
 import { createWaypointClient } from "../../src/core/client";
 import { defaults } from "../../src/react/ui";
+import { DatePicker as AntdDatePicker } from "antd";
 afterEach(cleanup);
 it("antd replaces presentation while preserving controlled composer and dark switching", async () => {
   const client = createWaypointClient(config());
@@ -167,10 +168,23 @@ it.each([
     required: false,
   });
 });
-it("antd datePicker keeps the picker's own invalid state for unparseable text", () => {
-  render(<DatePicker value="" label="Due" onChange={() => {}} />);
+it("antd datePicker keeps the invalid state the picker gives typed text that does not parse", () => {
+  // Whether the picker marks such text at all depends on the antd version
+  // (later pickers do, the one antd 5.0 ships does not), so the adapter is
+  // held to what antd's own picker does with the same text. Hosts pass
+  // invalid={false} for a valid field; that must not clear the picker's mark.
+  render(
+    <>
+      <AntdDatePicker showTime aria-label="Bare" />
+      <DatePicker value="" label="Due" invalid={false} onChange={() => {}} />
+    </>,
+  );
+  const bare = screen.getByLabelText("Bare") as HTMLInputElement;
+  fireEvent.change(bare, { target: { value: "not a date" } });
   fireEvent.change(dateField(), { target: { value: "not a date" } });
-  expect(dateField().getAttribute("aria-invalid")).toBe("true");
+  expect(dateField().getAttribute("aria-invalid")).toBe(
+    bare.getAttribute("aria-invalid"),
+  );
 });
 it("antd datePicker is invalid for a date that parses only while invalid is passed", () => {
   // The picker finds nothing wrong with this date, so "true" can only come

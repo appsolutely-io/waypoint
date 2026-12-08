@@ -15,12 +15,9 @@ import {
   type WaypointProviderProps,
 } from "../react/ui";
 import type { Block } from "../protocol/generated";
-import {
-  createWaypointClient,
-  type TransportPort,
-  type WaypointClient,
-} from "../core/client";
+import type { TransportPort, WaypointClient } from "../core/client";
 import { createScriptedTransport, createTestPlatform } from "./transport";
+import { createScope } from "./scope";
 // The keyboard contract waits out its window on the timer the environment
 // had when this module loaded, so a suite that fakes timers afterwards does
 // not stop the window from ending.
@@ -28,47 +25,6 @@ const realSetTimeout = globalThis.setTimeout.bind(globalThis);
 const realWait = (ms: number) =>
   new Promise<void>((resolve) => realSetTimeout(resolve, ms));
 const realNow = performance.now.bind(performance);
-// What a contract sets up, torn down in reverse order when it ends. Every
-// step runs even if an earlier one throws. When the contract itself failed,
-// its own error is the one reported and teardown errors are dropped, so a
-// skin that also throws on unmount cannot hide the failure; otherwise the
-// first teardown error is rethrown.
-// A contract renders into a container of its own and removes only that: a
-// runner that gives up on a slow contract moves on while its body is still
-// running, so its teardown must not reach the render of the next test.
-function createScope() {
-  const teardown: (() => void)[] = [];
-  return {
-    client(options: Parameters<typeof createWaypointClient>[0]) {
-      const client = createWaypointClient(options);
-      teardown.push(() => client.dispose());
-      return client;
-    },
-    render(element: ReactElement): RenderResult {
-      const container = document.body.appendChild(
-        document.createElement("div"),
-      );
-      teardown.push(() => container.remove());
-      const view = render(element, { container });
-      teardown.push(() => view.unmount());
-      return view;
-    },
-    defer(step: () => void): void {
-      teardown.push(step);
-    },
-    close(contractFailed = false): void {
-      const failures: unknown[] = [];
-      for (const step of teardown.splice(0).reverse()) {
-        try {
-          step();
-        } catch (error) {
-          failures.push(error);
-        }
-      }
-      if (failures.length && !contractFailed) throw failures[0];
-    },
-  };
-}
 export type Skin = Partial<Omit<WaypointProviderProps, "client" | "children">>;
 function withWaypoint(
   element: ReactElement,
@@ -185,8 +141,7 @@ export function defineSkinContract(
       });
       suite.assert.ok(view.getByRole("alert"));
     } catch (error) {
-      scope.close(true);
-      throw error;
+      throw scope.closeAfter(error);
     }
     scope.close();
   });
@@ -294,8 +249,7 @@ export function defineOverrideContract(
       suite.assert.ok(view.queryByText("Custom markdown"));
       suite.assert.equal(snapshot(), baseline);
     } catch (error) {
-      scope.close(true);
-      throw error;
+      throw scope.closeAfter(error);
     }
     scope.close();
   });
@@ -357,8 +311,7 @@ export function defineWidgetContract(
         );
         suite.assert.ok(view.container.textContent);
       } catch (error) {
-        scope.close(true);
-        throw error;
+        throw scope.closeAfter(error);
       }
       scope.close();
     });
@@ -395,8 +348,7 @@ export function defineAccessibilityContract(
       });
       suite.assert.equal(client.getSnapshot().announcement, first + 1);
     } catch (error) {
-      scope.close(true);
-      throw error;
+      throw scope.closeAfter(error);
     }
     scope.close();
   });
@@ -458,8 +410,7 @@ export function defineFormFillContract(
       fireEvent.click(await view.findByRole("button", { name: "Replace" }));
       suite.assert.equal((input as HTMLInputElement).value, "Proposal");
     } catch (error) {
-      scope.close(true);
-      throw error;
+      throw scope.closeAfter(error);
     }
     scope.close();
   });

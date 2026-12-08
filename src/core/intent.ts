@@ -599,6 +599,10 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     const { retryAt: ignored, ...overlay } = live.overlay;
     void ignored;
     live.overlay = { ...overlay, delivery: "sending" };
+    // A rate-limited intent being sent has finished its wait, so the shared
+    // alert may now offer Retry. A replacing intent with no failure of its
+    // own leaves the shown alert until it settles.
+    if (live.overlay.lastProblem?.cause === "rate-limited") syncAlert();
     // Proven not dispatched (offline, or the operation's budget already
     // spent): the port is not called.
     const spent = clock.now() >= deadlineAt;

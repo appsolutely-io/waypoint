@@ -466,6 +466,28 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     update({ alert: { serial: 9, restoreFocus: true } });
     expect(document.activeElement).toBe(heading());
   });
+  it("an alert that ends while a request is still pending here moves no focus and leaves no way back", async () => {
+    const { update } = await pressLeave();
+    const transcript = screen.getByTestId("transcript");
+    transcript.focus();
+    update({
+      overlay: rateLimited(4000),
+      alert: { serial: 5, action: "retry" },
+      now: 4000,
+    });
+    expect(document.activeElement).toBe(button("retry"));
+    fireEvent.click(button("retry"));
+    // Another plan's withdrawal leaves no alert while this request is sent.
+    update({
+      overlay: overlay({ delivery: "sending" }),
+      alert: null,
+      now: 4000,
+    });
+    expect(button("retry")).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+    update({ alert: { serial: 5, restoreFocus: true } });
+    expect(document.activeElement).toBe(document.body);
+  });
   it("a longer wait under the same alert moves the panel's countdown", async () => {
     const { update } = await pressLeave();
     update({

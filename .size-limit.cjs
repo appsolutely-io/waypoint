@@ -9,9 +9,9 @@ const budgets = [
     // Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard, which also counts the
     // attachments' lazy upload chunk — the upload of a message's files, and the settle it leaves on the conversation it started in
     // when that conversation moves on — and the reply steps a host runs.
-    // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it: 29,978 B
-    // when the limit last changed; add 5% and round up to 100 B.
-    limit: "31.5 KB",
+    // Measured with Node 22's zlib: 31,530 B;
+    // add 5% and round up to 100 B.
+    limit: "33.2 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -66,7 +66,9 @@ const budgets = [
   {
     name: "lazy intent client",
     path: "dist/intent.js",
-    limit: "4 KB",
+    // Complete reply validation measures 4,690 B on Node 22;
+    // add 5% and round up to 100 B.
+    limit: "5.0 KB",
     gzip: true,
     brotli: false,
   },
@@ -120,11 +122,13 @@ const budgets = [
     path: "dist/conformance.js",
     // Authenticated sessions, safe adapter failures, negotiated scenario
     // selection and the bounded client id check, with its read of the
-    // stream's user starts, stay in the opt-in runner.
-    // Node 22 lockfile install when the limit last changed: 7,096 B; add 5%
+    // stream's user starts, stay in the opt-in runner, as do the request
+    // and run time limits, the agreement checks and the refusal of a
+    // conversation id that would change the path asked.
+    // Node 22 lockfile install when the limit last changed: 8,202 B; add 5%
     // and round up to 100 B. Lowest peers measure the same: the runner
     // imports no peer dependency.
-    limit: "7.5 KB",
+    limit: "8.7 KB",
     gzip: true,
     brotli: false,
   },
@@ -147,10 +151,10 @@ const budgets = [
     path: "dist/react/index.js",
     // Reply recovery, host activity, named senders, notice rows, paged navigation and, under client-message-ids, the
     // awaited-reply feed with its placeholder retain synchronous UI behavior.
-    // Node 22 lockfile install when the limit last changed: 49,270 B; add
+    // Node 22 lockfile install when the limit last changed: 52,040 B; add
     // 5% and round up to 100 B. Lowest peers measure the same: the entry's
     // only peer import is react, which this budget ignores.
-    limit: "51.8 KB",
+    limit: "54.7 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -184,9 +188,9 @@ const budgets = [
     name: "hooks",
     path: "dist/hooks/index.js",
     // Renderer-neutral reply presentations share recovery eligibility and host-activity decisions with the web UI.
-    // Node 22 maximum across lockfile/lowest peers: 6,136 B;
+    // Node 22 maximum across lockfile/lowest peers: 6,697 B;
     // add 5% and round up to 100 B.
-    limit: "6.5 KB",
+    limit: "7.1 KB",
     gzip: true,
     brotli: false,
     ignore: ["react"],
@@ -217,8 +221,9 @@ const budgets = [
     path: "dist/messages/zh-Hans/index.js",
     // Simplified Chinese reply recovery, host activity and named-sender/notice text matches the English catalogue, and its
     // composer adds the words for a file that arrived too late and for the files a withdrawn message names to pick again.
-    // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it.
-    limit: "6.8 KB",
+    // Node 22 lockfile install when the limit last changed: 6,869 B; add 5%
+    // and round up to 100 B.
+    limit: "7.3 KB",
     gzip: true,
     brotli: false,
   },

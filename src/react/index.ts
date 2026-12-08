@@ -48,6 +48,7 @@ export type {
   ActionEntry,
   ActionId,
   BlockSummary,
+  DeprecatedActionId,
   KeepSheetView,
   PlanView,
   PlanViewAlert,
@@ -63,6 +64,7 @@ export { stepName } from "./step-name";
 export { useBlockReply, cardReplyId } from "./block-reply";
 export type { BlockAnswer, BlockReply } from "./block-reply";
 export type {
+  DeprecatedRecoveryMessageKey,
   RecoveryCatalogue,
   RecoveryMessageKey,
 } from "./recovery-messages";

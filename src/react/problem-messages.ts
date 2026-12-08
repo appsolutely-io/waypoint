@@ -9,6 +9,7 @@ export type ProblemMessageKey =
   | "chat.problem.full"
   | "chat.problem.declined"
   | "chat.problem.unavailable"
+  | "chat.problem.storageConcurrency"
   | "chat.problem.stepUp"
   | "chat.problem.invalid"
   | "chat.problem.mismatch"
@@ -34,6 +35,8 @@ export const problemEnglish: ProblemCatalogue = {
     "There is no room for more right now. Free some space, then try again.",
   "chat.problem.declined": "This plan was declined.",
   "chat.problem.unavailable": "The site is unavailable right now. Try again.",
+  "chat.problem.storageConcurrency":
+    "Concurrent writers are not safely supported by this storage. Use one writer, or provide atomic storage.",
   "chat.problem.stepUp": "Verification was cancelled.",
   "chat.problem.invalid":
     "This plan can't be used as it is. Ask for a new plan.",
@@ -63,6 +66,8 @@ export const problemSimplifiedChinese: ProblemCatalogue = {
   "chat.problem.full": "目前已达上限。请先释放一些空间，再重试。",
   "chat.problem.declined": "此计划已被拒绝。",
   "chat.problem.unavailable": "网站暂时无法使用，请重试。",
+  "chat.problem.storageConcurrency":
+    "当前存储无法安全支持并发写入。请仅使用一个写入端，或提供原子存储。",
   "chat.problem.stepUp": "验证已取消。",
   "chat.problem.invalid": "此计划无法按原样使用。请提出新的计划。",
   "chat.problem.mismatch": "自计划生成以来，相关内容已有变化。请查看当前的值。",

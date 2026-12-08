@@ -5,12 +5,13 @@ import { readHeaders } from "./conformance/auth";
 import { sameOriginRequest, sameOriginStream } from "./conformance/http";
 
 const USAGE =
-  "Use waypoint-conformance <test-base-url> [--app-host] [--headers-file <file>]";
+  "Use waypoint-conformance <test-base-url> [--app-host] [--headers-file <file>] [--request-timeout <ms>]";
 async function main(): Promise<void> {
   let baseUrl: string | undefined;
   let file: string | undefined;
   let profile: "admin-host" | "app-host" = "admin-host";
   let selectedProfile = false;
+  let requestTimeoutMs: number | undefined;
   const args = process.argv.slice(2);
   for (let index = 0; index < args.length; index++) {
     const argument = args[index]!;
@@ -24,6 +25,12 @@ async function main(): Promise<void> {
       !args[index + 1]!.startsWith("--")
     )
       file = args[++index];
+    else if (
+      argument === "--request-timeout" &&
+      requestTimeoutMs === undefined &&
+      /^[1-9][0-9]{0,8}$/.test(args[index + 1] ?? "")
+    )
+      requestTimeoutMs = Number(args[++index]);
     else if (!argument.startsWith("-") && !baseUrl) baseUrl = argument;
     else throw new Error(USAGE);
   }
@@ -55,6 +62,7 @@ async function main(): Promise<void> {
     headers,
     request: sameOriginRequest(baseUrl),
     stream: sameOriginStream(baseUrl),
+    ...(requestTimeoutMs === undefined ? {} : { requestTimeoutMs }),
   });
   process.stdout.write(JSON.stringify(result) + "\n");
   if (!result.passed) process.exitCode = 1;

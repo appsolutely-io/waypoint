@@ -1,6 +1,7 @@
 import { it, expect, vi } from "vitest";
 import {
   createWaypointClient,
+  createMemoryStorage,
   ConversationReadError,
 } from "../../src/core/client";
 import { createHttpTransport } from "../../src/core/transports";
@@ -45,6 +46,118 @@ it("does not treat another conversation's missing response as this one's disappe
   });
   client.dispose();
 });
+it("rejects a foreign full read during startup and recovers with the requested conversation", async () => {
+  const cfg = config();
+  const read = cfg.transport.read;
+  cfg.transport.read = vi.fn(read).mockResolvedValueOnce({
+    protocol: "1.0",
+    id: "another",
+    title: "Foreign conversation",
+    messages: [],
+  });
+  const client = createWaypointClient(cfg);
+  try {
+    await client.ready;
+    expect(client.getSnapshot().conversation).toBeNull();
+    expect(client.getSnapshot().problem).toEqual({
+      code: "unavailable",
+      id: "conversation-read",
+    });
+    expect((await client.refresh()).kind).toBe("loaded");
+    expect(client.getSnapshot().conversation?.id).toBe(cfg.conversationId);
+    expect(client.getSnapshot().problem).toBeNull();
+  } finally {
+    client.dispose();
+  }
+});
+it.each([false, true])(
+  "rejects a foreign full read without adopting its transcript or acknowledging a pending send (client message ids=%s)",
+  async (echoes) => {
+    const storage = createMemoryStorage();
+    const cfg = config({ storage });
+    cfg.transport.negotiate = async () => ({
+      protocol: "1.0",
+      capabilities: echoes ? ["client-message-ids"] : [],
+    });
+    cfg.transport.read = async (id) => ({
+      protocol: "1.0",
+      id,
+      title: "Current conversation",
+      messages: [
+        {
+          id: "existing",
+          role: "assistant",
+          content: "Previous reply",
+          blocks: [],
+          createdAt: 100,
+        },
+      ],
+    });
+    cfg.transport.send = async () => {
+      throw new Error("Delivery unknown");
+    };
+    const client = createWaypointClient(cfg);
+    try {
+      await client.ready;
+      await client.setDraft("Pending request");
+      await client.send();
+      await flush();
+      const before = client.getSnapshot();
+      expect(before.pending).toHaveLength(1);
+      expect(before.pending[0]?.failure?.code).toBe("in-doubt");
+      const storageKey = JSON.stringify([
+        "waypoint",
+        cfg.accountId,
+        cfg.conversationId,
+      ]);
+      const stored = await storage.get(storageKey);
+      expect(stored).not.toBeNull();
+      const event = vi.fn();
+      client.on(event);
+      const read = vi.fn(async (_id: string) => {
+        return {
+          protocol: "1.0",
+          id: "another",
+          title: "Foreign conversation",
+          messages: [
+            {
+              id: "foreign-message",
+              clientMessageId: before.pending[0]!.id,
+              role: "user" as const,
+              content: "Pending request",
+              blocks: [],
+              createdAt: 100,
+            },
+          ],
+        };
+      });
+      cfg.transport.read = read;
+      const result = await client.refresh();
+      expect(read).toHaveBeenCalledOnce();
+      expect(read.mock.calls[0]?.[0]).toBe(cfg.conversationId);
+      const after = client.getSnapshot();
+      expect({
+        result,
+        conversation: after.conversation,
+        pending: after.pending,
+        problem: after.problem,
+      }).toEqual({
+        result: { kind: "unavailable", conversationId: cfg.conversationId },
+        conversation: before.conversation,
+        pending: before.pending,
+        problem: { code: "unavailable", id: "conversation-read" },
+      });
+      expect(after.conversation).toBe(before.conversation);
+      expect(event).toHaveBeenCalledWith({
+        type: "problem",
+        problemId: "conversation-read",
+      });
+      expect(await storage.get(storageKey)).toBe(stored);
+    } finally {
+      client.dispose();
+    }
+  },
+);
 for (const method of ["refresh", "switchConversation"] as const)
   for (const newer of ["missing", "loaded"] as const)
     for (const newestFirst of [false, true])

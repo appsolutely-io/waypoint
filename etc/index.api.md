@@ -407,6 +407,7 @@ export interface ClientSnapshot {
     conversationUnavailable: boolean;
     // (undocumented)
     draft: string;
+    draftAttachmentsUnavailable?: boolean;
     // (undocumented)
     flows: Partial<Record<string, FlowSummary[]>>;
     // (undocumented)
@@ -449,6 +450,7 @@ export interface ClientSnapshot {
     sending: boolean;
     // (undocumented)
     status: string;
+    storageConcurrencyUnsupported?: boolean;
     streamUnavailable: boolean;
     toolSteps: readonly ToolStep[];
     unreadReplies?: readonly string[];
@@ -553,6 +555,8 @@ export interface ConformanceConfig extends ConformanceAuthOptions {
     profile?: "admin-host" | "app-host";
     // (undocumented)
     request: HttpRequest;
+    requestTimeoutMs?: number;
+    runTimeoutMs?: number;
     stream?: ConformanceStream;
 }
 
@@ -1231,7 +1235,12 @@ export interface HttpInit {
 }
 
 // @public (undocumented)
-export type HttpRequest = (path: string, init?: HttpInit) => Promise<HttpResult>;
+export type HttpRequest = (path: string, init?: HttpInit, options?: HttpRequestOptions) => Promise<HttpResult>;
+
+// @public
+export interface HttpRequestOptions {
+    signal?: ScopeSignal;
+}
 
 // @public (undocumented)
 export interface HttpResult {
@@ -1607,6 +1616,7 @@ export type PendingAttachment = Omit<MessageAttachment, "id" | "url"> & {
 // @public (undocumented)
 export interface PendingSend {
     attachments?: readonly PendingAttachment[];
+    attachmentsUnavailable?: boolean;
     // (undocumented)
     content: string;
     // (undocumented)
@@ -2116,6 +2126,7 @@ export interface ReplyToolResult {
 
 // @public (undocumented)
 export interface RestoredMessage {
+    attachmentsUnavailable?: boolean;
     // (undocumented)
     content: string;
     files?: readonly string[];
@@ -2372,6 +2383,7 @@ export interface WaypointClient {
     // (undocumented)
     editMessage(messageId: string, content: string): Promise<void>;
     editRestored(id: string): Promise<void>;
+    getIntentRetryAt?(id: string): number | undefined;
     // (undocumented)
     getSnapshot(): ClientSnapshot;
     keepChanges(review: KeepChangesReviewResult): Promise<void>;

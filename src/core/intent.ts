@@ -6,6 +6,18 @@
 import { acknowledgmentOf } from "./acknowledgment";
 import { readProblem } from "./client";
 import { onAbort, type ScopeSignal } from "./scope";
+import { createRetryWait, MAX_TIMEOUT_MS, type RetryWait } from "./retry-wait";
+import {
+  FINAL_HISTORY_RELATIONS,
+  INTENT_CAUSES,
+  INTENT_KINDS,
+  INTENT_REQUEST_KEYS,
+  INTENT_TARGET_TYPES,
+  KEEP_EFFECTS,
+  RECOVERY_PHASES,
+  SAVED_DISPOSITION_PHASES,
+  WINNER_KINDS,
+} from "../protocol/plan-values";
 import type {
   IntentCause,
   IntentKind,
@@ -34,6 +46,7 @@ interface Clock {
 // Every intent submission keeps a 10 s logical budget; a timeout releases
 // only the local owner and proves nothing about delivery.
 const INTENT_BUDGET_MS = 10000;
+const RETRY_CLOCK_RECHECK_MS: number = 1_000;
 const RESULTS: readonly PlanIntentReply["result"][] = [
   "applied",
   "replaced",
@@ -100,23 +113,108 @@ export function buildIntent(
   };
 }
 
-/** A reply is accepted only when it answers this exact request. */
+const MAX_REPLY_TOKEN_LENGTH = 128;
+const MAX_NOTICE_KEY_LENGTH = 64;
+const MAX_CONTRADICTED_STEPS = 256;
+type Check = (value: unknown) => boolean;
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const optional =
+  (check: Check): Check =>
+  (value) =>
+    value === undefined || check(value);
+const oneOf =
+  (values: readonly unknown[]): Check =>
+  (value) =>
+    values.includes(value);
+const shape =
+  (
+    fields: Readonly<Record<string, Check>>,
+  ): ((value: unknown) => value is Record<string, unknown>) =>
+  (value): value is Record<string, unknown> =>
+    isObject(value) &&
+    Object.keys(value).every((key) => Object.hasOwn(fields, key)) &&
+    Object.entries(fields).every(([key, check]) => check(value[key]));
+const isReplyText = (
+  value: unknown,
+  max: number = MAX_REPLY_TOKEN_LENGTH,
+): value is string =>
+  typeof value === "string" &&
+  value.length > 0 &&
+  value.length <= max * 2 &&
+  [...value].length <= max;
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const isBoolean = (value: unknown): value is boolean =>
+  typeof value === "boolean";
+const isReplyTexts = (
+  value: unknown,
+  max: number = MAX_REPLY_TOKEN_LENGTH,
+): value is string[] => {
+  if (!Array.isArray(value)) return false;
+  for (const item of value) if (!isReplyText(item, max)) return false;
+  return true;
+};
+const isWinner = shape({
+  kind: oneOf(WINNER_KINDS),
+  cause: oneOf(INTENT_CAUSES),
+});
+const isTarget = shape({
+  type: oneOf(INTENT_TARGET_TYPES),
+  id: isReplyText,
+});
+const isSavedDisposition = shape({
+  phase: oneOf(SAVED_DISPOSITION_PHASES),
+  count: isCount,
+});
+const isKeptFact = shape({
+  keepEffect: oneOf(KEEP_EFFECTS),
+  actorCause: oneOf(INTENT_CAUSES),
+  round: isCount,
+});
+const isFinalHistory = shape({
+  winner: isWinner,
+  keptFact: isKeptFact,
+  relation: optional(oneOf(FINAL_HISTORY_RELATIONS)),
+  requestedTargetApplied: optional(isBoolean),
+  contradictedAfterSeal: optional(
+    (value) => isReplyTexts(value) && value.length <= MAX_CONTRADICTED_STEPS,
+  ),
+});
+const isReply = shape({
+  planId: isReplyText,
+  kind: oneOf(INTENT_KINDS),
+  capturedRound: isCount,
+  correlation: isReplyText,
+  effectiveRound: isCount,
+  slotVersion: isCount,
+  resolvedTarget: optional(isReplyText),
+  requestedTargetApplied: optional(isBoolean),
+  replacement: optional(isTarget),
+  result: oneOf(RESULTS),
+  keys: (value) => isReplyTexts(value, MAX_NOTICE_KEY_LENGTH),
+  winner: optional(isWinner),
+  phase: oneOf(RECOVERY_PHASES),
+  safetyApplied: optional(isBoolean),
+  dispositionApplied: optional(isBoolean),
+  forwardClosed: optional(isBoolean),
+  count: optional(isCount),
+  requestKey: optional(oneOf(INTENT_REQUEST_KEYS)),
+  savedDisposition: optional(isSavedDisposition),
+  finalHistory: optional(isFinalHistory),
+} satisfies Record<keyof PlanIntentReply, Check>);
+
+/** A reply is accepted only when its full shape answers this exact request. */
 export function answers(
   reply: unknown,
   request: IntentRequest,
 ): reply is PlanIntentReply {
-  const value = reply as Partial<PlanIntentReply> | null;
   return (
-    typeof value === "object" &&
-    value !== null &&
-    value.planId === request.planId &&
-    value.kind === request.kind &&
-    value.correlation === request.correlation &&
-    value.capturedRound === request.capturedRound &&
-    typeof value.slotVersion === "number" &&
-    RESULTS.includes(value.result as PlanIntentReply["result"]) &&
-    Array.isArray(value.keys) &&
-    value.keys.every((key) => typeof key === "string")
+    isReply(reply) &&
+    reply.planId === request.planId &&
+    reply.kind === request.kind &&
+    reply.correlation === request.correlation &&
+    reply.capturedRound === request.capturedRound
   );
 }
 
@@ -216,6 +314,7 @@ export interface IntentMachine {
     pressedAt?: number,
   ): Promise<void>;
   status(planId: string): Promise<void>;
+  retryAt(planId: string, now: number): number | undefined;
   authenticated(): void;
   pending(planId: string): boolean;
   // What "Keep these changes" would confirm for an adopted record, or why
@@ -251,6 +350,7 @@ interface Live {
   waiting: (() => void)[];
   autoRetried: boolean;
   retryTimer?: unknown;
+  retryWait?: RetryWait;
 }
 /**
  * Whether a sign-in-blocked intent may be sent once more after a successful
@@ -438,7 +538,14 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       publish();
       return;
     }
-    live.overlay = { ...live.overlay, delivery: "sending" };
+    if (live.retryTimer !== undefined) {
+      clock.clearTimeout(live.retryTimer);
+      live.retryTimer = undefined;
+    }
+    live.retryWait = undefined;
+    const { retryAt: ignored, ...overlay } = live.overlay;
+    void ignored;
+    live.overlay = { ...overlay, delivery: "sending" };
     // Proven not dispatched (offline, or the operation's budget already
     // spent): the port is not called.
     const spent = clock.now() >= deadlineAt;
@@ -475,11 +582,11 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     context.config.plans!.intent!(live.overlay.request).then(
       (reply) => {
         if (!isCurrent()) return;
-        end();
         if (answers(reply, live.overlay.request)) {
+          end();
           // Resolved: the notice copies the reply's own facts.
           const { slotVersion, ...facts } = reply;
-          lives.delete(planId);
+          retire(planId, live);
           if (alertCause !== undefined) {
             alertCause = undefined;
             context.publish({ intentAlert: { serial, restoreFocus: true } });
@@ -488,7 +595,11 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
             intentNotice: { ...facts, resolvedSlotVersion: slotVersion },
           });
           publish();
-        } else fail(live, "connection-lost", "uncertain");
+        } else {
+          end();
+          context.report({ code: "unavailable", id: "intent" });
+          fail(live, "connection-lost", "uncertain");
+        }
         factualRead(planId, live.scope);
         settleAll(waiters);
       },
@@ -508,17 +619,83 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
             (error.retryAfter as number) >= 0
               ? (error.retryAfter as number)
               : 1;
+          if (live.retryTimer !== undefined) {
+            clock.clearTimeout(live.retryTimer);
+            live.retryTimer = undefined;
+          }
+          let notified = false;
+          let checkingClock = false;
+          const wait: RetryWait = createRetryWait(
+            clock,
+            seconds,
+            (deadline, now) => {
+              if (lives.get(planId) !== live || live.retryWait !== wait) return;
+              if (checkingClock) {
+                if (live.retryTimer !== undefined)
+                  clock.clearTimeout(live.retryTimer);
+                live.retryTimer = undefined;
+                checkingClock = false;
+              }
+              if (!Object.is(live.overlay.retryAt, deadline)) {
+                live.overlay = { ...live.overlay, retryAt: deadline };
+                // A renderer can observe clock recovery during its render.
+                void Promise.resolve().then(() => {
+                  if (lives.get(planId) === live && live.retryWait === wait)
+                    publish();
+                });
+              }
+              if (live.retryTimer !== undefined || notified) return;
+              const notify = () => {
+                if (lives.get(planId) !== live || live.retryWait !== wait)
+                  return;
+                live.retryTimer = undefined;
+                if (live.overlay.lastProblem?.cause !== "rate-limited") return;
+                const current = clock.now();
+                if (!Number.isFinite(current)) {
+                  live.retryTimer = clock.setTimeout(
+                    notify,
+                    RETRY_CLOCK_RECHECK_MS,
+                  );
+                  return;
+                }
+                if (current < deadline) {
+                  wait.deadline(current);
+                  return;
+                }
+                notified = true;
+                if (alertCause === "rate-limited")
+                  context.publish({ intentAlert: { serial, action: "retry" } });
+              };
+              live.retryTimer = clock.setTimeout(
+                notify,
+                Math.min(Math.max(deadline - now, 0), MAX_TIMEOUT_MS),
+              );
+            },
+          );
+          live.retryWait = wait;
           live.overlay = {
             ...live.overlay,
-            retryAt: clock.now() + seconds * 1000,
+            retryAt: wait.deadline(),
           };
-          fail(live, "rate-limited", "not-sent");
-          live.retryTimer = clock.setTimeout(() => {
+          const recheck = (): void => {
+            if (
+              !checkingClock ||
+              lives.get(planId) !== live ||
+              live.retryWait !== wait
+            )
+              return;
             live.retryTimer = undefined;
-            // Retry becomes possible; nothing is sent.
-            if (lives.get(planId) === live && alertCause === "rate-limited")
-              context.publish({ intentAlert: { serial, action: "retry" } });
-          }, seconds * 1000);
+            if (!Number.isFinite(wait.deadline()))
+              live.retryTimer = clock.setTimeout(
+                recheck,
+                RETRY_CLOCK_RECHECK_MS,
+              );
+          };
+          if (!Number.isFinite(live.overlay.retryAt)) {
+            checkingClock = true;
+            live.retryTimer = clock.setTimeout(recheck, RETRY_CLOCK_RECHECK_MS);
+          }
+          fail(live, "rate-limited", "not-sent");
         } else {
           // The request may have left: the outcome is unknown.
           fail(live, "connection-lost", "uncertain");
@@ -626,6 +803,11 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
           pressedAt !== undefined,
         ),
       ),
+    retryAt(planId, now) {
+      const live = lives.get(planId);
+      if (live?.overlay.lastProblem?.cause !== "rate-limited") return undefined;
+      return live.retryWait?.deadline(now) ?? live.overlay.retryAt;
+    },
     status(planId) {
       const live = lives.get(planId);
       if (!live) return Promise.resolve();
@@ -634,18 +816,28 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
           live.attempt.waiters.push(resolve);
           return;
         }
-        if (
-          live.overlay.retryAt !== undefined &&
-          live.overlay.lastProblem?.cause === "rate-limited" &&
-          clock.now() < live.overlay.retryAt
-        ) {
-          context.report({
-            code: "rate-limited",
-            id: "intent",
-            retryAfter: Math.ceil((live.overlay.retryAt - clock.now()) / 1000),
-          });
-          resolve();
-          return;
+        if (live.overlay.lastProblem?.cause === "rate-limited") {
+          const now = clock.now();
+          const retryAt = live.retryWait?.deadline(now) ?? live.overlay.retryAt;
+          if (
+            !Number.isFinite(now) ||
+            retryAt === undefined ||
+            !Number.isFinite(retryAt) ||
+            now < retryAt
+          ) {
+            context.report({
+              code: "rate-limited",
+              id: "intent",
+              retryAfter:
+                Number.isFinite(now) &&
+                retryAt !== undefined &&
+                Number.isFinite(retryAt)
+                  ? Math.ceil((retryAt - now) / 1000)
+                  : (live.retryWait?.seconds ?? 1),
+            });
+            resolve();
+            return;
+          }
         }
         live.waiting.push(resolve);
         attempt(planId, live, clock.now() + INTENT_BUDGET_MS);

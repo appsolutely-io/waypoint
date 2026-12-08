@@ -76,6 +76,7 @@ function harness(
     renegotiate?: readonly string[];
     contributions?: ClientConfig["contributions"];
     beforeSend?: ClientConfig["beforeSend"];
+    formSession?: ClientConfig["formSession"];
   } = {},
 ) {
   const base = config();
@@ -114,6 +115,7 @@ function harness(
     ...(options.storage ? { storage: options.storage } : {}),
     ...(options.contributions ? { contributions: options.contributions } : {}),
     ...(options.beforeSend ? { beforeSend: options.beforeSend } : {}),
+    ...(options.formSession ? { formSession: options.formSession } : {}),
     transport: {
       ...base.transport,
       negotiate,
@@ -1556,6 +1558,52 @@ it("does not queue an attachment-only message in the conversation it switched to
   expect(stored).toHaveLength(0);
   expect(client.getSnapshot().pending).toHaveLength(0);
   expect(client.getSnapshot().problem).toBeFalsy();
+  client.dispose();
+});
+
+it("does not send a textless message whose conversation turned to form-fill while its files were checked", async () => {
+  let form = false;
+  const begin = vi.fn(() => ({ requestId: "form-1" }));
+  const { client, sent, stored } = harness({
+    read: async (id) => ({
+      protocol: "1.0",
+      id,
+      title: "Chat",
+      messages: [],
+      ...(form
+        ? {
+            mode: "form-fill" as const,
+            subject: {
+              key: "draft-a",
+              resource: "items",
+              label: "Item",
+              route: "/items/new",
+              state: "pending" as const,
+            },
+          }
+        : {}),
+    }),
+    formSession: {
+      begin,
+      getSnapshot: () => ({ fields: {} }),
+      dispose: () => {},
+    } as unknown as ClientConfig["formSession"],
+  });
+  await client.ready;
+  await client.setDraft("");
+  const resume = pause("check");
+  const sending = client.send([file("report.txt", "hello")]);
+  await vi.waitFor(() => expect(pauses.checked).toBe(1));
+  // A read of the same conversation turns it to form-fill meanwhile.
+  form = true;
+  await client.refresh();
+  resume();
+  expect(await sending).toBe(false);
+  await flush();
+  expect(begin).not.toHaveBeenCalled();
+  expect(sent).toHaveLength(0);
+  expect(stored).toHaveLength(0);
+  expect(client.getSnapshot().pending).toHaveLength(0);
   client.dispose();
 });
 

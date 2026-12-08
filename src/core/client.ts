@@ -3425,7 +3425,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         } catch {
           // A chunk that cannot load leaves the message unsent.
         }
-        if (scope.aborted || refused()) return false;
+        // A read meanwhile may have turned the conversation to form-fill,
+        // which takes no files; text added meanwhile is sent as a message
+        // with text, and the capability is checked again after the
+        // middleware.
+        if (scope.aborted || refused() || formMode()) return false;
         if (sendable === undefined) {
           report({ code: "refused", id: "before-send" });
           return false;

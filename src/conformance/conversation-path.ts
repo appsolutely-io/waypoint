@@ -1,4 +1,4 @@
-/** The failure a run reports when a host names a conversation . or .. */
+/** The failure a run reports when a host gives an empty, . or .. id. */
 export const CONVERSATION_ID_FAILURE = "conversation id";
 
 class RefusedConversationId extends Error {}
@@ -15,12 +15,17 @@ export function noteRefusedId(error: unknown, failures: string[]): void {
 // A host chooses its conversation ids, so each is encoded as one path
 // segment, and a slash, hash, query mark or percent sign in it cannot
 // change which path is asked. An id of . or .. would still be read as a
-// dot segment, encoded or not (%2E counts as a dot), so it is refused.
+// dot segment, encoded or not (%2E counts as a dot), and an empty id names
+// the conversation collection, so these are refused.
 export function conversationPath(
   conversationId: string,
   resource?: "messages" | "replies" | "stream",
 ): string {
-  if (conversationId === "." || conversationId === "..")
+  if (
+    conversationId === "" ||
+    conversationId === "." ||
+    conversationId === ".."
+  )
     throw new RefusedConversationId("Conformance conversation id refused");
   const path = `/conversations/${encodeURIComponent(conversationId)}`;
   return resource === undefined ? path : `${path}/${resource}`;

@@ -372,6 +372,7 @@ async function runSuite(
   // The user starts the conversation stream carries, kept from before the
   // check's post; none when no stream was given or it cannot be opened.
   const userStarts = async (conversationId: string) => {
+    const path = streamPath(conversationId, agreementId);
     const seen: Partial<FrameMessageStart>[] = [];
     const controller = new AbortController();
     const stop = () => controller.abort();
@@ -386,7 +387,7 @@ async function runSuite(
     let timer: unknown;
     const chunks = await Promise.race([
       config
-        .stream?.(streamPath(conversationId, agreementId), {
+        .stream?.(path, {
           headers,
           signal: controller.signal,
         })

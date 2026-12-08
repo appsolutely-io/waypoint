@@ -55,8 +55,8 @@ it("recognises only a conversation's own stream path", () => {
   expect(isStreamPath("/messages")).toBe(false);
 });
 
-it("refuses an id of . or .., which a URL reads as a dot segment encoded or not", () => {
-  for (const id of [".", ".."]) {
+it("refuses an empty id, and an id of . or .., which a URL reads as a dot segment encoded or not", () => {
+  for (const id of ["", ".", ".."]) {
     expect(() => conversationPath(id)).toThrow();
     expect(() => streamPath(id)).toThrow();
   }
@@ -171,6 +171,63 @@ it("judges a redirect outside the base path by the path first asked for", async 
     await host.close();
   }
 });
+
+it("a stream redirected to the base path itself fails the stream check, not the request limit", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  // Under /api, sends every stream request on to /api/, which answers a
+  // live 200 without an event-stream type; everything else goes to the
+  // fixture.
+  const proxy = await serve((request, response) => {
+    const url = request.url ?? "";
+    if (/^\/api\/+conversations\/[^/]+\/stream(\?|$)/.test(url)) {
+      response.writeHead(307, { Location: "/api/" });
+      response.end();
+      return;
+    }
+    if (url === "/api/") {
+      response.writeHead(200);
+      response.write(": open\n\n");
+      return;
+    }
+    void (async () => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      const headers = Object.fromEntries(
+        Object.entries(request.headers).filter(
+          (entry): entry is [string, string] =>
+            typeof entry[1] === "string" &&
+            !["host", "connection", "content-length"].includes(entry[0]),
+        ),
+      );
+      const upstream = await fetch(host.url + url.replace(/^\/api\/*/, "/"), {
+        method: request.method,
+        headers,
+        ...(chunks.length && { body: Buffer.concat(chunks) }),
+      });
+      response.statusCode = upstream.status;
+      const setCookie = upstream.headers.get("set-cookie");
+      if (setCookie) response.setHeader("Set-Cookie", setCookie);
+      response.setHeader("Content-Type", "application/json");
+      response.end(await upstream.text());
+    })().catch(() => {
+      response.statusCode = 502;
+      response.end();
+    });
+  });
+  try {
+    const result = await runConformance({
+      baseUrl: proxy.url + "/api",
+      profile: "app-host",
+      requestTimeoutMs: 3000,
+      request: sameOriginRequest(proxy.url + "/api"),
+    });
+    expect(result.failures).toEqual(["agreement bound stream"]);
+  } finally {
+    await proxy.close();
+    await host.close();
+  }
+  // Runs the whole conformance suite.
+}, 20000);
 
 it("a host that names a conversation .. fails conversation id without asking another path", async () => {
   const host = await createFixtureServer({ testMode: true });

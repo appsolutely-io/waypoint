@@ -72,12 +72,13 @@ export function sameOriginRequest(baseUrl: string): HttpRequest {
   // A hop's path as the runner would have written it, so a redirected
   // answer is judged by where it finally came from. The runner appends its
   // paths to the base URL as written, which may double the slash after the
-  // prefix. A hop outside the base path names no runner path.
+  // prefix. A hop outside the base path, or to the base path itself,
+  // names no runner path.
   const pathOf = (url: URL) => {
     const pathname = upperEscapes(url.pathname);
-    return pathname.startsWith(prefix + "/")
-      ? pathname.slice(prefix.length).replace(/^\/+/, "/") + url.search
-      : undefined;
+    if (!pathname.startsWith(prefix + "/")) return undefined;
+    const rest = pathname.slice(prefix.length).replace(/^\/+/, "/");
+    return rest === "/" ? undefined : rest + url.search;
   };
   return async (path, init, options) => {
     let url = new URL(baseUrl + path);

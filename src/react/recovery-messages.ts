@@ -1,6 +1,12 @@
 // The recovery panel's whole messages, en and zh-CN, loaded with the panel.
+/** @deprecated No longer shown by the recovery panel. */
+export type DeprecatedRecoveryMessageKey =
+  | "chat.recovery.undoSelected"
+  | "chat.recovery.continue"
+  | "chat.recovery.notAvailableYet";
 // Every key of the recovery panel's messages.
 export type RecoveryMessageKey =
+  | DeprecatedRecoveryMessageKey
   | "chat.recovery.heading"
   | "chat.recovery.updateToControl"
   | "chat.recovery.stopping"
@@ -67,8 +73,6 @@ export type RecoveryMessageKey =
   | "chat.recovery.leaveNeedsReview"
   | "chat.recovery.leaveSafetyNeedsReview"
   | "chat.recovery.laterReceiptAfterKeep"
-  | "chat.recovery.undoSelected"
-  | "chat.recovery.continue"
   | "chat.recovery.statusProposal"
   | "chat.recovery.statusCompleted"
   | "chat.recovery.stepsNotKnownYet"
@@ -76,7 +80,6 @@ export type RecoveryMessageKey =
   | "chat.recovery.stepsNotDone"
   | "chat.recovery.laterReportAfterKeep"
   | "chat.recovery.reportedDifferently"
-  | "chat.recovery.notAvailableYet"
   | "chat.recovery.actionLoading"
   | "chat.recovery.retryAfterSeconds"
   | "chat.recovery.keepPending"

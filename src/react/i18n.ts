@@ -1,6 +1,6 @@
 import { IntlMessageFormat } from "intl-messageformat";
 import { intlLocale } from "./intl-locale";
-import { missingMessage } from "./missing-message";
+import { deprecatedMessage, missingMessage } from "./missing-message";
 import type { RecoveryCatalogue } from "./recovery-messages";
 import type { BlockCatalogue } from "./block-messages";
 import type { ConfirmationCatalogue } from "./confirmation-messages";
@@ -415,6 +415,7 @@ export function createFormatter(locale = "en"): FormatMessage {
         // every tag that picks that catalogue reports a gap once.
         return missingMessage(simplified ? "zh-Hans" : "en", key);
       }
+      deprecatedMessage(simplified ? "zh-Hans" : "en", key);
       formatter = new IntlMessageFormat(message, formatLocale);
       cache.set(key, formatter);
     }

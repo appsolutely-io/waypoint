@@ -5,7 +5,7 @@
 import { IntlMessageFormat } from "intl-messageformat";
 import type { FormatMessage, MessageKey } from "../react/i18n";
 import { intlLocale } from "../react/intl-locale";
-import { missingMessage } from "../react/missing-message";
+import { deprecatedMessage, missingMessage } from "../react/missing-message";
 
 /** A language's text, by message key, as a locale entry exports it. */
 export type Catalogue = Readonly<Partial<Record<MessageKey, string>>>;
@@ -25,6 +25,7 @@ export function createFormatter(
   return (key, values) => {
     const text = catalogue[key];
     if (text === undefined) return missingMessage(locale, key);
+    deprecatedMessage(locale, key);
     let format = cache.get(key);
     if (!format) cache.set(key, (format = new IntlMessageFormat(text, intl)));
     return String(format.format(values));
@@ -39,6 +40,7 @@ export type {
   english,
 } from "../react/i18n";
 export type {
+  DeprecatedRecoveryMessageKey,
   RecoveryCatalogue,
   RecoveryMessageKey,
 } from "../react/recovery-messages";

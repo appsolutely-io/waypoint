@@ -174,7 +174,8 @@ export default function RecoveryPanel({
   // Focus moves once to a new alert only when it answers a press made in
   // this panel; a resolved request returns it only while focus is still
   // where that move put it (chat-focus). A repeated alert that finds focus
-  // still where the earlier move put it keeps the earlier way back.
+  // still where the earlier move put it, or gone with the element that move
+  // focused, keeps the earlier way back.
   useEffect(() => {
     if (!alert) return;
     const document = root.current?.ownerDocument;
@@ -239,7 +240,12 @@ export default function RecoveryPanel({
         origin: press.origin,
         target,
         previous:
-          earlier && previous === earlier.target ? earlier.previous : previous,
+          earlier &&
+          (previous === earlier.target ||
+            (!earlier.target.isConnected &&
+              (!previous || previous === document.body)))
+            ? earlier.previous
+            : previous,
       };
     }
   }, [alert, chatFocus, pendingKind]);

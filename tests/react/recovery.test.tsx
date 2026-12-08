@@ -392,6 +392,29 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     update({ alert: { serial: 6, restoreFocus: true } });
     expect(document.activeElement).toBe(transcript);
   });
+  it("a new alert after the earlier target left keeps the way back to where the user was", async () => {
+    const { update } = await pressLeave();
+    const transcript = screen.getByTestId("transcript");
+    transcript.focus();
+    update({
+      overlay: rateLimited(4000),
+      alert: { serial: 5, action: "retry" },
+      now: 4000,
+    });
+    expect(document.activeElement).toBe(button("retry"));
+    fireEvent.click(button("retry"));
+    update({
+      overlay: overlay({
+        lastProblem: { key: "leaveUnconfirmed", cause: "connection-lost" },
+      }),
+      alert: { serial: 6, action: "checkStatus" },
+      now: 4000,
+    });
+    expect(button("retry")).toBeNull();
+    expect(document.activeElement).toBe(button("status"));
+    update({ alert: { serial: 6, restoreFocus: true } });
+    expect(document.activeElement).toBe(transcript);
+  });
   it("a longer wait under the same alert moves the panel's countdown", async () => {
     const { update } = await pressLeave();
     update({

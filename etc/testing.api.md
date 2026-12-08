@@ -808,7 +808,7 @@ export function createMemoryStorage(asynchronous?: boolean): StoragePort;
 export function createPlanRunner(ports: RunnerPorts): PlanRunner;
 
 // @public
-export function createScriptedTransport(now?: () => number): {
+export function createScriptedTransport(now?: () => number, options?: ScriptedTransportOptions): {
     transport: TransportPort;
     enqueue: (turn: ScriptedTurn) => void;
     emit: (id: string, event: TransportEvent) => void;
@@ -2939,6 +2939,14 @@ export interface ScopeSignal {
     }): void;
     // (undocumented)
     removeEventListener(type: "abort", listener: () => void): void;
+}
+
+// @public
+export type ScriptedProfile = "legacy" | "negotiated";
+
+// @public
+export interface ScriptedTransportOptions {
+    profile?: ScriptedProfile;
 }
 
 // @public (undocumented)

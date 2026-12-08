@@ -814,6 +814,73 @@ describe("transitions", () => {
     expect(h.calls).toHaveLength(1);
     expect(h.snapshot.intentAlert).toEqual({ serial, action: "retry" });
   });
+  it.each([NaN, Infinity, -Infinity])(
+    "publishes Retry once after a fixed deadline notification observes %s",
+    async (reading) => {
+      const manual = createManualClock(0);
+      let invalid = false;
+      let alerts = 0;
+      const h = harness({
+        clock: {
+          ...manual.clock,
+          now: () => (invalid ? reading : manual.clock.now()),
+        },
+        onPublish: (patch) => {
+          if (
+            patch.intentAlert &&
+            "action" in patch.intentAlert &&
+            patch.intentAlert.action === "retry"
+          )
+            alerts++;
+        },
+      });
+      try {
+        const pressed = h.press("leave");
+        h.calls[0]!.reject(status(429, 5));
+        await pressed.done;
+        expect(h.overlay()?.retryAt).toBe(5000);
+        invalid = true;
+        await manual.advance(5000);
+        expect(alerts).toBe(0);
+        expect(manual.pending()).toBe(1);
+        invalid = false;
+        await manual.advance(1000);
+        expect(alerts).toBe(1);
+        expect(h.snapshot.intentAlert).toMatchObject({ action: "retry" });
+        expect(h.calls).toHaveLength(1);
+        await manual.advance(5000);
+        expect(alerts).toBe(1);
+        expect(manual.pending()).toBe(0);
+      } finally {
+        h.navigate();
+      }
+    },
+  );
+
+  it("clears a pending Retry notification when a retry resolves after a forward clock jump", async () => {
+    const manual = createManualClock(0);
+    let reading = 0;
+    const h = harness({ clock: { ...manual.clock, now: () => reading } });
+    try {
+      const pressed = h.press("leave");
+      h.calls[0]!.reject(status(429, 5));
+      await pressed.done;
+      expect(manual.pending()).toBe(1);
+      reading = 5000;
+      const retried = h.machine.status("p");
+      expect(h.calls).toHaveLength(2);
+      h.calls[1]!.resolve(h.answer(h.calls[1]!));
+      await retried;
+      expect(h.overlay()).toBeUndefined();
+      expect(h.reads).toHaveLength(1);
+      h.reads[0]!.resolve(true);
+      await flush();
+      expect(manual.pending()).toBe(0);
+    } finally {
+      h.navigate();
+    }
+  });
+
   it("a user Retry after Retry-After redelivers", async () => {
     const h = harness();
     const pressed = h.press("leave");

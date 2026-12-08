@@ -445,6 +445,54 @@ it("the Retry observer ignores caller-supplied clock values", async () => {
   }
 });
 
+it.each(["another plan", "no plan"] as const)(
+  "usePlanView retains an expired confirmation after displaying %s",
+  async (intervening) => {
+    const manual = createManualClock(100);
+    const base = config();
+    const client = createWaypointClient({
+      ...base,
+      platform: { ...base.platform, clock: manual.clock },
+    });
+    try {
+      await client.ready;
+      const record = structuredClone(samples.PlanRecord) as PlanRecord;
+      record.state = "awaiting-confirmation";
+      record.confirmation!.expiresAt = new Date(200).toISOString();
+      client.setPlan(record);
+      const original = client.getSnapshot();
+      let visible = original;
+      const adapter = { ...client, getSnapshot: () => visible };
+      const { result, rerender } = renderHook(() => usePlanView(adapter));
+      const confirm = () =>
+        result.current.view!.actions.find((entry) => entry.id === "confirm")!;
+      await act(() => manual.advance(101));
+      expect(confirm().available).toBe(false);
+      if (intervening === "another plan") {
+        const replacement = structuredClone(record);
+        replacement.id = "another-plan";
+        replacement.confirmation!.planId = replacement.id;
+        replacement.confirmation!.expiresAt = new Date(400).toISOString();
+        visible = { ...original, plan: replacement };
+        rerender();
+        expect(confirm().available).toBe(true);
+      } else {
+        visible = { ...original, plan: null };
+        rerender();
+        expect(result.current.view).toBeNull();
+      }
+      await act(() => manual.advance(-150));
+      visible = original;
+      rerender();
+      expect(confirm().available).toBe(false);
+      expect(manual.pending()).toBe(0);
+    } finally {
+      cleanup();
+      client.dispose();
+    }
+  },
+);
+
 it.each(["plan", "issuance"])(
   "usePlanView starts fresh confirmation history for another %s with the same expiry",
   async (replacementKind) => {

@@ -141,6 +141,66 @@ it("retains issuance history across an absent record and resets a reissue", asyn
   }
 });
 
+it("retains an expired issuance after another issuance was displayed", async () => {
+  const manual = createManualClock(100);
+  const { result, rerender, unmount } = renderHook(
+    ({ deadline, version }: { deadline: number; version: string }) =>
+      useClockDeadline(manual.clock, deadline, { identity: "plan-a", version }),
+    { initialProps: { deadline: 200, version: "issued-a" } },
+  );
+  try {
+    await act(() => manual.advance(101));
+    expect(result.current.expired).toBe(true);
+    rerender({ deadline: 400, version: "issued-b" });
+    expect(result.current.expired).toBe(false);
+    await act(() => manual.advance(-150));
+    rerender({ deadline: 200, version: "issued-a" });
+    expect(result.current.expired).toBe(true);
+  } finally {
+    unmount();
+  }
+});
+
+it.each(["identity", "version"] as const)(
+  "bounds expired confirmation history to the most recent 64 entries across %s changes",
+  async (axis) => {
+    const manual = createManualClock(100);
+    const owner = (index: number) => ({
+      identity: axis === "identity" ? `plan-${index}` : "plan",
+      version: axis === "version" ? `issued-${index}` : "issued",
+    });
+    const { result, rerender, unmount } = renderHook(
+      (options: { identity: string; version: string }) =>
+        useClockDeadline(manual.clock, 200, options),
+      { initialProps: owner(0) },
+    );
+    try {
+      await act(() => manual.advance(101));
+      expect(result.current.expired).toBe(true);
+      for (let index = 1; index <= 64; index++) {
+        rerender(owner(index));
+        expect(result.current.expired).toBe(true);
+      }
+      rerender(owner(1));
+      rerender(owner(65));
+      await act(() => manual.advance(-150));
+      rerender(owner(0));
+      expect(result.current.expired).toBe(false);
+      rerender(owner(2));
+      expect(result.current.expired).toBe(false);
+      rerender(owner(1));
+      expect(result.current.expired).toBe(true);
+      for (let index = 3; index <= 65; index++) {
+        rerender(owner(index));
+        expect(result.current.expired).toBe(true);
+      }
+      expect(manual.pending()).toBe(0);
+    } finally {
+      unmount();
+    }
+  },
+);
+
 it("does not arm timers for non-finite render readings", () => {
   const observations = [NaN, Infinity, -Infinity].map((now) => {
     const manual = createManualClock(100);

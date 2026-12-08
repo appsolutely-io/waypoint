@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { PlatformPorts } from "../core/client";
 import { MAX_TIMEOUT_MS, type RetryWait } from "../core/retry-wait";
 
+const MAX_EXPIRED_DEADLINES: number = 64;
+
 export function useClockDeadline(
   clock: PlatformPorts["clock"],
   target: number | Pick<RetryWait, "deadline"> | undefined,
@@ -21,7 +23,7 @@ export function useClockDeadline(
     latchExpiry,
     identity,
     version,
-    expired: new Set<number>(),
+    expired: new Set<string>(),
   });
   const currentVersion =
     version ??
@@ -30,17 +32,11 @@ export function useClockDeadline(
       : undefined);
   const currentHistory =
     history.current.clock === clock &&
-    history.current.latchExpiry === latchExpiry &&
-    history.current.identity === identity &&
-    history.current.version === currentVersion
-      ? history.current
-      : {
-          clock,
-          latchExpiry,
-          identity,
-          version: currentVersion,
-          expired: new Set<number>(),
-        };
+    history.current.latchExpiry === latchExpiry
+      ? history.current.expired
+      : new Set<string>();
+  const deadlineKey = (value: number): string =>
+    JSON.stringify([identity, currentVersion, value]);
   const sampled = clock.now();
   const deadline =
     typeof target === "object" ? target.deadline(sampled) : target;
@@ -64,7 +60,7 @@ export function useClockDeadline(
   const passed =
     (latchExpiry &&
       deadline !== undefined &&
-      currentHistory.expired.has(deadline)) ||
+      currentHistory.has(deadlineKey(deadline))) ||
     (Number.isFinite(sampled) && deadline !== undefined && sampled >= deadline);
   const expired =
     deadline !== undefined && (!Number.isFinite(deadline) || invalid || passed);
@@ -79,21 +75,34 @@ export function useClockDeadline(
       (latchExpiry &&
         (passed ||
           (currentDeadline !== undefined &&
-            currentHistory.expired.has(currentDeadline)))) ||
+            currentHistory.has(deadlineKey(currentDeadline))))) ||
       (Number.isFinite(current) &&
         currentDeadline !== undefined &&
         current >= currentDeadline);
     const nextExpired =
       currentDeadline !== undefined &&
       (!Number.isFinite(currentDeadline) || nextInvalid || nextPassed);
-    history.current = currentHistory;
+    history.current = {
+      clock,
+      latchExpiry,
+      identity,
+      version: currentVersion,
+      expired: currentHistory,
+    };
     if (
       latchExpiry &&
       nextPassed &&
       currentDeadline !== undefined &&
       Number.isFinite(currentDeadline)
-    )
-      currentHistory.expired.add(currentDeadline);
+    ) {
+      const key = deadlineKey(currentDeadline);
+      currentHistory.delete(key);
+      currentHistory.add(key);
+      if (currentHistory.size > MAX_EXPIRED_DEADLINES) {
+        const oldest = currentHistory.values().next();
+        if (!oldest.done) currentHistory.delete(oldest.value);
+      }
+    }
     observed.current = {
       clock,
       deadline: currentDeadline,

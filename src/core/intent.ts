@@ -483,7 +483,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
         if (answers(reply, live.overlay.request)) {
           // Resolved: the notice copies the reply's own facts.
           const { slotVersion, ...facts } = reply;
-          lives.delete(planId);
+          retire(planId, live);
           if (alertCause !== undefined) {
             alertCause = undefined;
             context.publish({ intentAlert: { serial, restoreFocus: true } });
@@ -544,7 +544,13 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
                 live.retryTimer = undefined;
                 if (live.overlay.lastProblem?.cause !== "rate-limited") return;
                 const current = clock.now();
-                if (!Number.isFinite(current)) return;
+                if (!Number.isFinite(current)) {
+                  live.retryTimer = clock.setTimeout(
+                    notify,
+                    RETRY_CLOCK_RECHECK_MS,
+                  );
+                  return;
+                }
                 if (current < deadline) {
                   wait.deadline(current);
                   return;

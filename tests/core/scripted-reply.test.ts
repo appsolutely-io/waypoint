@@ -180,6 +180,7 @@ it("the scripted host's negotiated profile answers only what both sides offer, u
       "widgets",
       "reply-stop",
       "client-message-ids",
+      "attachment-only-messages",
     ],
     agreementId: expect.any(String),
   });
@@ -470,4 +471,29 @@ it("under the legacy profile the scripted host takes a stop whatever agreement i
   expect((await transport.read("conversation-a")).messages.at(-1)!.status).toBe(
     "stopped",
   );
+});
+it("the scripted host returns a message's attachments in its read", async () => {
+  const { transport } = createScriptedTransport();
+  const attachment = {
+    id: "file-1",
+    name: "report.txt",
+    mediaType: "text/plain",
+    size: 5,
+  };
+  await transport.send(
+    {
+      kind: "message",
+      protocol: "1.0",
+      clientReplyId: "files",
+      clientMessageId: "files",
+      content: "",
+      attachments: [attachment],
+    },
+    "conversation-a",
+  );
+  const read = await transport.read("conversation-a");
+  const message = read.messages.find(
+    (each) => each.clientMessageId === "files",
+  );
+  expect(message?.attachments).toEqual([attachment]);
 });

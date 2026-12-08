@@ -15,6 +15,9 @@ import {
   isStoreFailure,
   type StoreFailure,
 } from "./attachment-shape";
+// The check of a message without text loads with the upload it precedes,
+// so the eager core does not carry the host's file policy.
+export { filesSendable } from "./attachment-shape";
 
 /** The files a message will carry, and the ids the host has given so far. */
 export interface StagedFiles {

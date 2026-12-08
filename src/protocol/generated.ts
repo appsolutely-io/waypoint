@@ -840,6 +840,9 @@ export interface ReplyMessage {
   kind: 'message';
   protocol: string;
   clientReplyId: string;
+  /**
+   * Empty only on a message that carries at least one attachment, sent to a host that negotiated `attachment-only-messages`.
+   */
   content: string;
   clientMessageId: string;
   /**

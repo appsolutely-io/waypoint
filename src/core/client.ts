@@ -3558,14 +3558,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         // Every path a message takes crosses here after its last await, and
         // no row keeps the bytes of a message stopped here. A conversation
         // that changed meanwhile does not get the message: it belongs to the
-        // conversation before. One that turned to form-fill, became
-        // unavailable, lost its negotiation or was disposed takes none, and
-        // the draft stays. The send gate is this send's own, so it is not
+        // conversation before. One that turned to form-fill or became
+        // unavailable, or a disposed client, takes none, and the draft
+        // stays. The send gate is this send's own, so it is not
         // checked again.
         if (
           scope.aborted ||
           formMode() ||
-          !negotiated ||
           isDisposed() ||
           state.conversationUnavailable
         ) {

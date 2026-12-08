@@ -54,7 +54,11 @@ async function chat(
   const run = vi.fn(async (..._args: unknown[]) => ({
     conversationId: "conversation-a",
   }));
-  const load = vi.fn(async () => flowDocument(parameters));
+  // Each row's own document.
+  const load = vi.fn(async (id: string) => ({
+    ...flowDocument(parameters),
+    id,
+  }));
   const flowSource: FlowSource = {
     list: () => list,
     setFavourite: () => {},

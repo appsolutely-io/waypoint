@@ -281,15 +281,36 @@ export interface FeedbackPort {
    */
   send(input: FeedbackInput): MaybePromise<void>;
 }
+/** One logical run of a saved request. */
+export interface FlowRunContext {
+  /**
+   * The run's idempotency key: a Retry of the run sends the same id, so a
+   * host must not execute a repeated `runId` twice.
+   */
+  runId: string;
+}
 export interface FlowSource {
   load?(id: string): MaybePromise<Flow>;
   list(tab: FlowTab): MaybePromise<FlowSummary[]>;
   setFavourite(id: string, favourite: boolean): MaybePromise<void>;
+  /**
+   * Runs a saved request. With `load`, the client has already checked the
+   * document's identity and the values against it; the host still
+   * validates on its side. Without `load`, `document` is undefined and the
+   * host owns all validation.
+   */
   run(
     id: string,
     values: Record<string, unknown>,
-    document?: Flow,
+    document: Flow | undefined,
+    run: FlowRunContext,
   ): MaybePromise<{ conversationId: string; plan?: PlanRecord }>;
+  /**
+   * Whether the document `documentId` may run as the selected request
+   * `selectedId`; without it, a document whose `id` differs is refused
+   * (`refused` / `flow-identity`).
+   */
+  isAlias?(selectedId: string, documentId: string): boolean;
 }
 export type BuiltinFlowTab = "favourites" | "most-used" | "recent" | "presets";
 export type FlowTab = BuiltinFlowTab | { id: string; labelKey: string };
@@ -411,6 +432,12 @@ export interface ClientSnapshot {
   status: string;
   plan: PlanRecord | null;
   flows: Partial<Record<string, FlowSummary[]>>;
+  /**
+   * The flow lists' load: `idle` until the first `loadFlows()`, `loading`
+   * (`retrying` after a failure) from a call, then `done` or `failed`.
+   * Only the latest load sets it. A client without `flowSource` is `done`.
+   */
+  flowsLoad: "idle" | "loading" | "retrying" | "failed" | "done";
   flowTab: string;
   flowTabs: readonly FlowTab[];
   hints: readonly string[];
@@ -665,14 +692,36 @@ export interface WaypointClient {
   retryUndo(): Promise<void>;
   /** Reads the plan's record from the host again and shows it. */
   readPlan(id?: string): Promise<void>;
+  /**
+   * Loads every flow tab's list; a newer call supersedes this one, which
+   * then resolves with nothing. Rejects when the latest load fails.
+   */
   loadFlows(): Promise<void>;
   selectFlowTab(tab: FlowTab): void;
+  /**
+   * Writes a favourite, then loads the lists again. Rejects only when the
+   * write fails; a failed reload is reported by `flowsLoad`.
+   */
   setFavourite(id: string, favourite: boolean): Promise<void>;
   /**
    * Runs a flow; resolves with the conversation this run opened when its
-   * own navigation succeeded and is still shown, otherwise with nothing.
+   * own navigation succeeded and is still shown, otherwise with nothing (a
+   * run superseded by a newer one, which also does not reject).
+   *
+   * With a document loader, the document must be the request's own (or a
+   * host-declared alias, else `refused` / `flow-identity`), structurally
+   * equal to `options.reviewed` when given (else `refused` /
+   * `flow-changed`), and the values must bind to it; otherwise the host is
+   * not called. `options.runId` is the run id the host receives; without
+   * it, each call gets a new one.
    */
-  runFlow(id: string, values: Record<string, unknown>): Promise<string | void>;
+  runFlow(
+    id: string,
+    values: Record<string, unknown>,
+    options?: { runId?: string; reviewed?: Flow },
+  ): Promise<string | void>;
+  /** A new run id, for a run whose Retry must send the same one. */
+  flowRunId(): string;
   /** Whether `prepareFlow` can read a flow's document (the source has `load`). */
   canPrepareFlow(): boolean;
   /** Whether the reply being written can be stopped (`reply-stop`). */
@@ -710,7 +759,9 @@ export interface WaypointClient {
    * with nothing when the source cannot load documents or without an id
    * (also when the client actions' code cannot load, which reports the
    * retryable `on-demand-load` problem). Rejects with what `load` or the
-   * document's validation threw, and with `{ code: "refused", id:
+   * document's validation threw, with `{ code: "refused", id:
+   * "flow-identity" }` when the document is another request's (and not an
+   * alias the source declares), and with `{ code: "refused", id:
    * "flow-prepare" }` when the conversation changed or a later
    * preparation (or forgetting) superseded this one: nothing is kept then.
    */
@@ -837,6 +888,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     status: "unsubscribed",
     plan: null,
     flows: {},
+    // Nothing to load without a source: its lists are empty, not loading.
+    flowsLoad: config.flowSource ? "idle" : "done",
     flowTab: flowTabId(
       (config.tabs ?? DEFAULT_FLOW_TABS)[0] ?? DEFAULT_FLOW_TABS[0]!,
     ),
@@ -3894,7 +3947,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       // A newer load supersedes this one from its call.
       flowLoad?.abort();
       const load = (flowLoad = createScope("flow-load", clientScope.signal));
-      return later((actions) => actions.loadFlows(load));
+      update({
+        flowsLoad: state.flowsLoad === "failed" ? "retrying" : "loading",
+      });
+      return later((actions) => actions.loadFlows(load)).then(() => {
+        // The client actions' code could not load, so no load ended it.
+        if (
+          flowLoad === load &&
+          !load.signal.aborted &&
+          (state.flowsLoad === "loading" || state.flowsLoad === "retrying")
+        )
+          update({ flowsLoad: "failed" });
+      });
     },
     selectFlowTab(tab) {
       const flowTab = flowTabId(tab);
@@ -3910,6 +3974,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     setFavourite: (id, favourite) =>
       later((actions) => actions.setFavourite(id, favourite)),
     canPrepareFlow: () => !!config.flowSource?.load,
+    flowRunId: () => config.platform.ids(),
     keepWaiting() {
       const held = config.platform.clock.now() + REPLY_STALL_MS;
       // The waiting send the row is about keeps its own hold, through the
@@ -4007,14 +4072,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const scope = conversationScope.signal;
       return later((actions) => actions.prepareFlow(scope, id));
     },
-    runFlow(id, values) {
+    runFlow(id, values, options = {}) {
       if (restricted()) return sendsNothing;
       // A flow run owns a scope: a newer flow run or dispose aborts it, and a
       // navigation away from the conversation it started in retires it.
       flowRun?.abort();
       const run = (flowRun = createScope("flow-run", clientScope.signal));
       const origin = conversationScope.signal;
-      return later((actions) => actions.runFlow(run, origin, id, values));
+      return later((actions) =>
+        actions.runFlow(run, origin, id, values, options),
+      );
     },
     dispose() {
       heldFrames = [];

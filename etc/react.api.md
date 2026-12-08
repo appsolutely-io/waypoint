@@ -509,6 +509,7 @@ export interface ClientSnapshot {
     draftAttachmentsUnavailable?: boolean;
     // (undocumented)
     flows: Partial<Record<string, FlowSummary[]>>;
+    flowsLoad: "idle" | "loading" | "retrying" | "failed" | "done";
     // (undocumented)
     flowTab: string;
     // (undocumented)
@@ -1070,14 +1071,19 @@ export interface FlowParameter {
     type: 'string' | 'number' | 'boolean';
 }
 
+// @public
+export interface FlowRunContext {
+    runId: string;
+}
+
 // @public (undocumented)
 export interface FlowSource {
+    isAlias?(selectedId: string, documentId: string): boolean;
     // (undocumented)
     list(tab: FlowTab): MaybePromise<FlowSummary[]>;
     // (undocumented)
     load?(id: string): MaybePromise<Flow>;
-    // (undocumented)
-    run(id: string, values: Record<string, unknown>, document?: Flow): MaybePromise<{
+    run(id: string, values: Record<string, unknown>, document: Flow | undefined, run: FlowRunContext): MaybePromise<{
         conversationId: string;
         plan?: PlanRecord;
     }>;
@@ -3130,7 +3136,10 @@ export function useFlows(client?: WaypointClient): {
     load: () => Promise<void>;
     select: (tab: FlowTab) => void;
     setFavourite: (id: string, favourite: boolean) => Promise<void>;
-    run: (id: string, values: Record<string, unknown>) => Promise<string | void>;
+    run: (id: string, values: Record<string, unknown>, options?: {
+        runId?: string;
+        reviewed?: Flow;
+    }) => Promise<string | void>;
 };
 
 // @public (undocumented)
@@ -3241,6 +3250,7 @@ export interface WaypointClient {
     // (undocumented)
     editMessage(messageId: string, content: string): Promise<void>;
     editRestored(id: string): Promise<void>;
+    flowRunId(): string;
     getIntentRetryAt?(id: string): number | undefined;
     // (undocumented)
     getSnapshot(): ClientSnapshot;
@@ -3248,7 +3258,6 @@ export interface WaypointClient {
     keepChangesReview(id?: string): KeepChangesReviewResult;
     keepWaiting(): void;
     leavePlan(id?: string): Promise<void>;
-    // (undocumented)
     loadFlows(): Promise<void>;
     // (undocumented)
     loadMessage(messageId: string): Promise<boolean>;
@@ -3277,7 +3286,10 @@ export interface WaypointClient {
     retryReply(): Promise<void>;
     // (undocumented)
     retryUndo(): Promise<void>;
-    runFlow(id: string, values: Record<string, unknown>): Promise<string | void>;
+    runFlow(id: string, values: Record<string, unknown>, options?: {
+        runId?: string;
+        reviewed?: Flow;
+    }): Promise<string | void>;
     // (undocumented)
     runPlan(id: string, confirmedDigest: string): Promise<void>;
     // (undocumented)
@@ -3288,7 +3300,6 @@ export interface WaypointClient {
     sendFeedback(messageId: string, rating: FeedbackInput["rating"]): Promise<boolean>;
     // (undocumented)
     setDraft(value: string): Promise<void>;
-    // (undocumented)
     setFavourite(id: string, favourite: boolean): Promise<void>;
     // (undocumented)
     setPlan(plan: PlanRecord): void;

@@ -15,7 +15,7 @@ import {
   type WaypointClient,
   type WaypointEvent,
 } from "./client";
-import { validateFlowDocument } from "./flows";
+import { bindFlow, validateFlowDocument } from "./flows";
 import type { ExecutionAcceptance, Flow, Problem } from "../protocol/generated";
 import type { Scope, ScopeSignal } from "./scope";
 import {
@@ -135,6 +135,24 @@ export interface OnDemandContext {
 }
 export type OnDemand = ReturnType<typeof createOnDemand>;
 
+// Key order carries no meaning in a document, so two documents with the
+// same content compare equal however their keys were written.
+const canonical = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(canonical)
+    : value && typeof value === "object"
+      ? Object.fromEntries(
+          Object.keys(value)
+            .sort()
+            .map((key) => [
+              key,
+              canonical((value as Record<string, unknown>)[key]),
+            ]),
+        )
+      : value;
+const sameDocument = (a: Flow, b: Flow) =>
+  JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+
 export function createOnDemand(context: OnDemandContext) {
   const { config, client, report } = context;
   const versionAttempts = new Map<
@@ -147,6 +165,15 @@ export function createOnDemand(context: OnDemandContext) {
   let preparation = 0;
   const feedbackAttempts = new Map<string, Promise<boolean>>();
   const replyReplay = new Map<string, string>();
+  // A document runs as the selected request only when it is that request's
+  // own, or one the host declares an alias of it.
+  const checkIdentity = (id: string, document: Flow) => {
+    if (
+      document.id !== id &&
+      config.flowSource?.isAlias?.(id, document.id) !== true
+    )
+      throw { code: "refused", id: "flow-identity" } satisfies Problem;
+  };
   return {
     dispose() {
       replyReplay.clear();
@@ -477,10 +504,12 @@ export function createOnDemand(context: OnDemandContext) {
       origin: ScopeSignal,
       id: string,
       values: Record<string, unknown>,
+      options: { runId?: string; reviewed?: Flow } = {},
     ): Promise<string | void> {
       const live = () => !run.signal.aborted && !origin.aborted;
       await context.ready;
       if (context.restricted() || !live()) return;
+      const runId = options.runId ?? config.platform.ids();
       const kept = prepared?.id === id && !prepared.scope.aborted;
       const loaded = kept
         ? prepared!.document
@@ -491,10 +520,28 @@ export function createOnDemand(context: OnDemandContext) {
         : loaded
           ? validateFlowDocument(loaded, config.flowOperations ?? [])
           : undefined;
-      const result = await config.flowSource?.run(id, values, document);
-      // A run that went through uses up its prepared document; a failed one
-      // keeps it for its Retry.
-      if (kept && prepared?.document === document) prepared = undefined;
+      // Checked before the host is called; a refusal keeps the prepared
+      // document. Without a loader the host owns all of this.
+      if (document) checkIdentity(id, document);
+      if (
+        options.reviewed &&
+        (!document || !sameDocument(options.reviewed, document))
+      )
+        throw { code: "refused", id: "flow-changed" } satisfies Problem;
+      if (document) bindFlow(document, values);
+      let result;
+      try {
+        result = await config.flowSource?.run(id, values, document, { runId });
+      } catch (error) {
+        // A superseded run's failure is no one's to show.
+        if (!live()) return;
+        throw error;
+      }
+      // A current run that went through uses up its prepared document; a
+      // failed one keeps it for its Retry, and a superseded one leaves it to
+      // the run that superseded it.
+      if (kept && live() && prepared?.document === document)
+        prepared = undefined;
       if (!result || !live()) return;
       const switched = await context.switchTo(result.conversationId, [
         run.signal,
@@ -533,23 +580,32 @@ export function createOnDemand(context: OnDemandContext) {
       // preparation (or forgetting) superseded, is kept by no one.
       if (scope.aborted || ticket !== preparation)
         throw { code: "refused", id: "flow-prepare" } satisfies Problem;
+      checkIdentity(id, document);
       prepared = { id, document, scope };
       return document;
     },
     // Lists every flow tab under the load scope its call created; a newer
-    // load supersedes it.
+    // load supersedes it, and only the latest one sets the lists and
+    // their status.
     async loadFlows(load: Scope): Promise<void> {
       const flows: ClientSnapshot["flows"] = {};
       const tabs = config.tabs ?? DEFAULT_FLOW_TABS;
-      for (const tab of tabs) {
+      try {
+        for (const tab of tabs) {
+          if (load.signal.aborted) return;
+          flows[flowTabId(tab)] = await config.flowSource!.list(tab);
+        }
+      } catch (error) {
         if (load.signal.aborted) return;
-        flows[flowTabId(tab)] = await config.flowSource!.list(tab);
+        context.update({ flowsLoad: "failed" });
+        throw error;
       }
       if (load.signal.aborted) return;
       load.end();
       const first = tabs.find((tab) => flows[flowTabId(tab)]?.length);
       context.update({
         flows,
+        flowsLoad: "done",
         ...(!context.tabSelected() && first
           ? { flowTab: flowTabId(first) }
           : {}),
@@ -557,7 +613,9 @@ export function createOnDemand(context: OnDemandContext) {
     },
     async setFavourite(id: string, favourite: boolean): Promise<void> {
       await config.flowSource?.setFavourite(id, favourite);
-      await client.loadFlows();
+      // A failed reload is the lists' own failure, reported by their status
+      // with the lists' Retry; the favourite itself was written.
+      await client.loadFlows().catch(() => {});
     },
     // Reads the plan's record from the host again and shows its facts.
     async readPlan(scope: ScopeSignal, planId?: string): Promise<void> {

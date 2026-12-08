@@ -579,7 +579,10 @@ export interface WaypointClient {
   /**
    * Sends a queued message again under its own id. It resolves once the
    * attempt is queued; the delivery continues on its own and settles the
-   * row.
+   * row. It does nothing while negotiation is incomplete, the conversation
+   * is unavailable or the send gate is busy, preserving the current problem.
+   * Otherwise, unavailable files report `attachments-lost` without changing
+   * the delivery outcome.
    */
   retry(id: string): Promise<void>;
   withdraw(id: string): Promise<void>;
@@ -1415,12 +1418,27 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     };
   };
   const readOutbox = (value: StoredRecord | null): Outbox => {
+    const sources = [
+      ...new Set(
+        Array.isArray(value?.draftAttachmentSources)
+          ? value.draftAttachmentSources.filter(
+              (id): id is string => typeof id === "string",
+            )
+          : [],
+      ),
+    ];
     const restoredItems: RestoredMessage[] = (
       Array.isArray(value?.restored) ? value.restored : []
     )
       .filter(
         (item): item is RestoredMessage =>
           typeof (item as RestoredMessage | null)?.id === "string",
+      )
+      .filter(
+        (item) =>
+          typeof item.content === "string" ||
+          sources.includes(item.id) ||
+          item.files !== undefined,
       )
       .map((item) => {
         const files = item.files;
@@ -1444,15 +1462,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             : undefined,
         };
       });
-    const sources = [
-      ...new Set(
-        Array.isArray(value?.draftAttachmentSources)
-          ? value.draftAttachmentSources.filter(
-              (id): id is string => typeof id === "string",
-            )
-          : [],
-      ),
-    ];
     for (const id of sources)
       if (!restoredItems.some((item) => item.id === id))
         restoredItems.push({ id, content: "", attachmentsUnavailable: true });
@@ -3533,6 +3542,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (formMode() || isDisposed()) return;
       const row = viewRow(id);
       if (!row) return;
+      if (!negotiated || state.conversationUnavailable || gateBusy()) return;
       if (
         row.attachmentsUnavailable ||
         row.failure?.code === "attachments-lost"
@@ -3540,7 +3550,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         report({ code: "attachments-lost", id });
         return;
       }
-      if (!negotiated || state.conversationUnavailable || gateBusy()) return;
       awaitEntry(id, row.content, true, row.attachments);
       replySteps.begin(
         state.conversation?.messages ?? [],

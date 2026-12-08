@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  ConversationReadError,
   createMemoryStorage,
   createWaypointClient,
   type WaypointClient,
@@ -402,6 +403,57 @@ it("needs no storage coordination when no storage port is configured", async () 
   expect(client.getSnapshot().storageConcurrencyUnsupported).toBe(false);
 });
 
+it("drops corrupt text-only restored items that no draft source references", async () => {
+  const memory = createMemoryStorage();
+  await memory.set(
+    JSON.stringify(["waypoint", "account-a", "conversation-a"]),
+    JSON.stringify({
+      revision: 1,
+      draft: "Keep this draft",
+      pending: [],
+      restored: [{ id: "r2", content: null }],
+    }),
+  );
+  const client = track(createWaypointClient({ ...config(), storage: memory }));
+  await client.ready;
+  expect(client.getSnapshot().restored).toEqual([]);
+  await client.editRestored("r2");
+  expect(client.getSnapshot().draft).toBe("Keep this draft");
+  expect(client.getSnapshot().draftAttachmentsUnavailable).toBe(false);
+  expect(await client.send()).toBe(true);
+});
+
+for (const files of [["report.txt"], null])
+  it("keeps corrupt restored text with file metadata discardable without a draft source", async () => {
+    const memory = createMemoryStorage();
+    await memory.set(
+      JSON.stringify(["waypoint", "account-a", "conversation-a"]),
+      JSON.stringify({
+        revision: 1,
+        draft: "Keep this draft",
+        pending: [],
+        restored: [{ id: "r2", content: null, files }],
+      }),
+    );
+    const client = track(
+      createWaypointClient({ ...config(), storage: memory }),
+    );
+    await client.ready;
+    expect(client.getSnapshot().restored).toEqual([
+      {
+        id: "r2",
+        content: "",
+        files: Array.isArray(files) ? files : undefined,
+        attachmentsUnavailable: true,
+      },
+    ]);
+    await client.editRestored("r2");
+    expect(await client.send()).toBe(false);
+    await client.discardRestored("r2");
+    expect(client.getSnapshot().draft).toBe("Keep this draft");
+    expect(await client.send()).toBe(true);
+  });
+
 for (const restoredItems of [[{ id: "r1", content: 5 }], []])
   it("makes a damaged or missing restored source discardable without releasing its file requirement", async () => {
     const memory = createMemoryStorage();
@@ -460,6 +512,24 @@ it("normalizes duplicate sources and invalid restored ids without orphaning a re
   await client.discardRestored("r2");
   expect(client.getSnapshot().draft).toBe("Keep this draft");
   expect(await client.send()).toBe(true);
+});
+
+it("preserves the conversation read problem when unavailable files cannot be retried", async () => {
+  const { client, settings, send } = await restored(null, [], "in-doubt");
+  settings.transport.read = async (id) => {
+    throw new ConversationReadError(id, 404);
+  };
+  await client.refresh();
+  expect(client.getSnapshot().conversationUnavailable).toBe(true);
+  const problem = client.getSnapshot().problem;
+  expect(problem).toMatchObject({
+    code: "unavailable",
+    id: "conversation-read",
+  });
+  await client.retry("restored");
+  expect(client.getSnapshot().problem).toBe(problem);
+  expect(client.getSnapshot().pending[0]?.failure?.code).toBe("in-doubt");
+  expect(send).not.toHaveBeenCalled();
 });
 
 for (const failure of [null, "in-doubt"] as const)

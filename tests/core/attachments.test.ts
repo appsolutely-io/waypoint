@@ -2386,21 +2386,45 @@ for (const cause of releaseCauses)
     h.client.dispose();
   });
 
-it("releases the send gate when a message without text stops because the conversation switched", async () => {
-  const h = harness();
+it("leaves the next conversation's send gate alone when a message without text stops because the conversation switched", async () => {
+  let settle: (() => void) | undefined;
+  let holdInB = false;
+  const h = harness({
+    contributions: [
+      {
+        id: "slow",
+        evaluate: () =>
+          holdInB
+            ? new Promise((resolve) => {
+                settle = () => resolve({});
+              })
+            : Promise.resolve({}),
+      },
+    ],
+  });
   await h.client.ready;
   await h.client.setDraft("");
   const resume = pause("check");
   const sending = h.client.send([file("report.txt", "hello")]);
   await vi.waitFor(() => expect(pauses.checked).toBe(1));
   await h.client.switchConversation("conversation-b");
+  expect(h.client.getSnapshot().sending).toBe(false);
+  // A message with text in the conversation switched to holds the gate.
+  holdInB = true;
+  await h.client.setDraft("Hi");
+  const sendingInB = h.client.send();
+  await vi.waitFor(() => expect(settle).toBeDefined());
+  expect(h.client.getSnapshot().sending).toBe(true);
+  // The stopped send of the conversation before leaves that gate as it is.
   resume();
   expect(await sending).toBe(false);
   await flush();
-  expect(h.client.getSnapshot().sending).toBe(false);
-  await h.client.setDraft("Hello");
-  expect(await h.client.send()).toBe(true);
+  expect(h.client.getSnapshot().sending).toBe(true);
+  expect(await h.client.send()).toBe(false);
+  settle!();
+  expect(await sendingInB).toBe(true);
   await vi.waitFor(() => expect(h.sent).toHaveLength(1));
+  expect((h.sent[0] as ReplyMessage).content).toBe("Hi");
   h.client.dispose();
 });
 

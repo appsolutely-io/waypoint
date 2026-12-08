@@ -511,9 +511,16 @@ export function createOnDemand(context: OnDemandContext) {
       if (context.restricted() || !live()) return;
       const runId = options.runId ?? config.platform.ids();
       const kept = prepared?.id === id && !prepared.scope.aborted;
-      const loaded = kept
-        ? prepared!.document
-        : await config.flowSource?.load?.(id);
+      let loaded;
+      try {
+        loaded = kept
+          ? prepared!.document
+          : await config.flowSource?.load?.(id);
+      } catch (error) {
+        // A superseded run's failure is no one's to show.
+        if (!live()) return;
+        throw error;
+      }
       if (!live()) return;
       const document = kept
         ? prepared!.document

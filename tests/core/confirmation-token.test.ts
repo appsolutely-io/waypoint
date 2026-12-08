@@ -9,7 +9,8 @@ import { createSseTransport } from "../../src/core/transports";
 import type { PlanRecord, Reply } from "../../src/protocol/generated";
 import samples from "../protocol/samples.json";
 import { config, platform } from "../support/client";
-import { protectedHost, until } from "../support/protected";
+import { refusalBody } from "../../src/host/confirmation";
+import { protectedHost, stopBody, until } from "../support/protected";
 import { createFixtureServer } from "../../fixtures/server/index";
 
 const awaiting = (confirmation = true) => {
@@ -36,6 +37,158 @@ const capture = (answer: (reply: Reply) => unknown = () => ({ id: "x" })) => {
   });
   return { client, sent };
 };
+type Host = Awaited<ReturnType<typeof protectedHost>>;
+type Acceptance = { planId: string; executionId: string; fence: number };
+// A client confirming a protected plan whose first acceptance response is
+// lost after the host committed it; the dropped body is kept for the test.
+async function lostAcceptance(h: Host) {
+  let drop = true;
+  let dropped: { acceptance: Acceptance } | undefined;
+  const replies: { acceptance?: Acceptance }[] = [];
+  const writes: string[] = [];
+  const heartbeats: string[] = [];
+  const intents: string[] = [];
+  const lossy: typeof h.request = async (path, init) => {
+    const result = await h.request(path, init);
+    if (path.endsWith("/replies")) {
+      if (drop) {
+        drop = false;
+        dropped = result.body as { acceptance: Acceptance };
+        throw new Error("connection lost after the host committed");
+      }
+      replies.push(result.body as { acceptance?: Acceptance });
+    }
+    return result;
+  };
+  const client = createWaypointClient({
+    accountId: "account-a",
+    conversationId: h.conversation,
+    platform,
+    transport: createSseTransport(lossy, { subscribe: () => () => {} }),
+    plans: {
+      read: (id) => h.read(id),
+      heartbeat: async (id, acceptance) => {
+        heartbeats.push(id);
+        const result = await h.post(`/plans/${id}/heartbeat`, acceptance ?? {});
+        if (result.status !== 200) throw new Error("renewal refused");
+      },
+      request: async (canonical, context) => {
+        writes.push(canonical.path);
+        const result = await h.request(canonical.path, {
+          method: canonical.method,
+          headers: {
+            "Content-Type": "application/json",
+            ...canonical.headers,
+            ...context.headers,
+          },
+          body: canonical.body,
+        });
+        if (result.status >= 400) throw new Error("step refused");
+      },
+      intent: async (body) => {
+        intents.push(body.kind);
+        return (await h.post(`/plans/${body.planId}/safety-control`, body))
+          .body as never;
+      },
+    },
+  });
+  await client.ready;
+  const shown = await h.read();
+  client.setPlan(shown);
+  await client.confirmPlan();
+  return {
+    client,
+    shown,
+    writes,
+    heartbeats,
+    intents,
+    replies,
+    dropped: () => dropped!.acceptance,
+  };
+}
+// A step write of the accepted execution made outside the client.
+const step = (h: Host, acceptance: Acceptance, row: string, position: number) =>
+  h.request(`/protected-items/${row}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      "Waypoint-Step": `plan-p.${position}`,
+      "Waypoint-Execution": acceptance.executionId,
+      "Waypoint-Fence": String(acceptance.fence),
+    },
+    body: '{"title":"After"}',
+  });
+// Calls to a reference host over HTTP, as the owner unless another
+// principal's session is given.
+async function httpCalls(host: { url: string }) {
+  const sessionFor = async (principal?: string) =>
+    (await (
+      await fetch(
+        host.url +
+          "/__conformance/session" +
+          (principal ? `?principal=${principal}` : ""),
+        { method: "POST" },
+      )
+    ).json()) as { session: string; csrf: string };
+  const owner = await sessionFor();
+  const call = async (
+    path: string,
+    options: {
+      method?: string;
+      body?: unknown;
+      headers?: Record<string, string>;
+      session?: string;
+    } = {},
+  ) => {
+    const response = await fetch(host.url + path, {
+      method: options.method ?? (options.body === undefined ? "GET" : "POST"),
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `waypoint=${options.session ?? owner.session}`,
+        "X-CSRF-Token": owner.csrf,
+        ...options.headers,
+      },
+      body:
+        options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
+    const text = await response.text();
+    return {
+      status: response.status,
+      body: text ? (JSON.parse(text) as unknown) : null,
+      text,
+    };
+  };
+  return { call, sessionFor };
+}
+type Call = Awaited<ReturnType<typeof httpCalls>>["call"];
+// The legacy immediate plan made final from the item's values, as the
+// conformance kit drives it, with a confirmation of its issued token.
+async function legacyPlan(call: Call) {
+  await call("/__conformance/script", { body: { planScenario: "run" } });
+  const values = (await call("/items/a")).body as object;
+  await call("/conversations/conversation-a/replies", {
+    body: {
+      kind: "plan.values",
+      clientReplyId: "values-a",
+      planId: "plan-a",
+      steps: [{ stepId: "step-a", ...values }],
+    },
+  });
+  const record = (await call("/plans/plan-a")).body as PlanRecord;
+  const confirm = (session?: string) =>
+    call("/conversations/conversation-a/replies", {
+      session,
+      body: {
+        kind: "confirm",
+        protocol: "1.0",
+        clientReplyId: "confirm-a",
+        planId: "plan-a",
+        digest: (record.plan as { digest: string }).digest,
+        confirmationToken: record.confirmation!.token,
+      },
+    });
+  return { record, confirm };
+}
 
 describe("confirming with the host's token", () => {
   it("CK-E1 a plan without a confirmation record sends nothing", async () => {
@@ -205,61 +358,103 @@ describe("the reference host through the HTTP transport", () => {
       await h.close();
     }
   });
-  it("CK-M1 a lost acceptance response leaves the plan accepted; the retry is refused as used and nothing runs", async () => {
+  it("CK-M1 a lost acceptance response: the retry gets the original acceptance and the accepted run completes once", async () => {
     const h = await protectedHost();
     try {
-      let drop = true;
-      const writes: string[] = [];
-      const lossy: typeof h.request = async (path, init) => {
-        const result = await h.request(path, init);
-        if (path.endsWith("/replies") && drop) {
-          drop = false;
-          throw new Error("connection lost after the host committed");
-        }
-        return result;
-      };
-      const client = createWaypointClient({
-        accountId: "account-a",
-        conversationId: h.conversation,
-        platform,
-        transport: createSseTransport(lossy, { subscribe: () => () => {} }),
-        plans: {
-          read: () => h.read(),
-          heartbeat: async () => {},
-          request: async (canonical) => {
-            writes.push(canonical.path);
-          },
-          intent: async (body) =>
-            (await h.post(`/plans/${body.planId}/safety-control`, body))
-              .body as never,
-        },
-      });
-      await client.ready;
-      const record = await h.read();
-      client.setPlan(record);
-      await client.confirmPlan();
+      const run = await lostAcceptance(h);
       expect((await h.read()).recovery?.phase).toBe("forward-active");
-      await client.confirmPlan();
-      expect(client.getSnapshot().problem).toMatchObject({
-        code: "refused",
-        confirmation: { reason: "used" },
-      });
-      await new Promise((resolve) => setTimeout(resolve, 30));
-      expect(writes).toEqual([]);
+      await run.client.confirmPlan();
+      await until(async () => (await h.read()).state === "completed");
+      expect(run.client.getSnapshot().problem?.code).not.toBe("refused");
+      expect(run.writes).toEqual(["/protected-items/a", "/protected-items/b"]);
+      expect(run.replies).toHaveLength(1);
+      expect(run.replies[0]!.acceptance).toEqual(run.dropped());
       const replies = h.calls.filter((call) => call.path.endsWith("/replies"));
       expect(replies).toHaveLength(2);
       expect(JSON.parse(replies[0]!.body!).clientReplyId).toBe(
         JSON.parse(replies[1]!.body!).clientReplyId,
       );
-      client.setPlan(await h.read());
-      await until(
-        () => client.getSnapshot().plan?.recovery?.phase === "forward-active",
-      );
-      client.dispose();
+      expect((await h.read()).outcomes).toEqual([
+        { stepId: "step-a", status: 200, attributed: true },
+        { stepId: "step-b", status: 200, attributed: true },
+      ]);
+      run.client.dispose();
     } finally {
       await h.close();
     }
   });
+  it("CK-M1b a step committed while the acceptance response was lost: the retry writes only the remaining step", async () => {
+    const h = await protectedHost();
+    try {
+      const run = await lostAcceptance(h);
+      expect((await step(h, run.dropped(), "a", 0)).status).toBe(200);
+      await run.client.confirmPlan();
+      await until(async () => (await h.read()).state === "completed");
+      expect(run.writes).toEqual(["/protected-items/b"]);
+      expect(
+        h.calls.filter((call) => call.path === "/protected-items/a"),
+      ).toHaveLength(1);
+      run.client.dispose();
+    } finally {
+      await h.close();
+    }
+  });
+  it("CK-M1c a replay after the accepted run completed sends nothing", async () => {
+    const h = await protectedHost();
+    try {
+      const run = await lostAcceptance(h);
+      expect((await step(h, run.dropped(), "a", 0)).status).toBe(200);
+      expect((await step(h, run.dropped(), "b", 1)).status).toBe(200);
+      expect((await h.read()).state).toBe("completed");
+      await run.client.confirmPlan();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(run.replies).toHaveLength(1);
+      expect(run.replies[0]!.acceptance).toEqual(run.dropped());
+      expect(run.writes).toEqual([]);
+      expect(run.heartbeats).toEqual([]);
+      expect(run.intents).toEqual([]);
+      run.client.dispose();
+    } finally {
+      await h.close();
+    }
+  });
+  it.each(["stop", "cancel-initial", "cancel-review"] as const)(
+    "CK-M1d a replay after a %s that fenced the accepted execution sends nothing",
+    async (kind) => {
+      const h = await protectedHost();
+      try {
+        const run = await lostAcceptance(h);
+        const record = await h.read();
+        const intent =
+          kind === "stop"
+            ? stopBody(record)
+            : {
+                ...stopBody(record),
+                kind,
+                cause: "user",
+                target:
+                  kind === "cancel-initial"
+                    ? { type: "generation", id: record.recovery!.generation }
+                    : { type: "review", id: run.shown.recovery!.reviewId! },
+                expectedSlotVersion: record.recovery!.slots[kind],
+              };
+        expect(
+          (await h.post("/plans/plan-p/safety-control", intent)).status,
+        ).toBe(200);
+        expect((await h.read()).recovery?.phase).toBe("readback");
+        await run.client.confirmPlan();
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        expect(run.replies).toHaveLength(1);
+        expect(run.replies[0]!.acceptance).toEqual(run.dropped());
+        expect(run.writes).toEqual([]);
+        expect(run.heartbeats).toEqual([]);
+        expect((await h.read()).recovery?.phase).toBe("readback");
+        run.client.dispose();
+      } finally {
+        await h.close();
+      }
+    },
+  );
   it("CK-M1-reread after a refusal, reading the plan again shows its factual state and runs nothing", async () => {
     const h = await protectedHost();
     try {
@@ -289,18 +484,20 @@ describe("the reference host through the HTTP transport", () => {
       await h.close();
     }
   });
-  it("CK-M3 a lost schedule response: the retry is refused as used, never enrolled twice", async () => {
+  it("CK-M3 a lost schedule response: the exact retry is answered with the original reply, never enrolled twice, and shows no refusal", async () => {
     let enrolled = 0;
-    const consumed = new Set<string>();
+    const consumed = new Map<string, string>();
     const { client, sent } = capture((reply) => {
       if (reply.kind !== "confirm") return { id: "x" };
-      if (consumed.has(reply.confirmationToken))
+      const by = consumed.get(reply.confirmationToken);
+      if (by === reply.clientReplyId) return { id: reply.clientReplyId };
+      if (by !== undefined)
         return {
           code: "refused",
           id: reply.clientReplyId,
           confirmation: { reason: "used" },
         };
-      consumed.add(reply.confirmationToken);
+      consumed.set(reply.confirmationToken, reply.clientReplyId);
       enrolled++;
       return new Error("connection lost after enrollment");
     });
@@ -312,37 +509,23 @@ describe("the reference host through the HTTP transport", () => {
     await client.confirmPlan();
     expect(enrolled).toBe(1);
     expect(sent).toHaveLength(2);
-    expect(client.getSnapshot().problem).toMatchObject({
-      confirmation: { reason: "used" },
+    expect(sent[1]!.clientReplyId).toBe(sent[0]!.clientReplyId);
+    // The retry adds no refusal; what stays is the lost attempt's own
+    // in-doubt problem.
+    expect(client.getSnapshot().problem).toEqual({
+      code: "in-doubt",
+      id: sent[0]!.clientReplyId,
     });
     client.dispose();
   });
 });
 
 describe("the reference host's timed plan", () => {
-  it("CK-I-issue-timed CK-M3-host a timed plan's record carries every field; its token enrolls it once, the readback shows it scheduled, and a retry is refused as used", async () => {
+  it("CK-I-issue-timed CK-M3-host a timed plan's record carries every field; its token enrolls it once, the readback shows it scheduled, an exact retry gets the original reply and another reply is refused as used", async () => {
     const host = await createFixtureServer({ testMode: true });
     try {
-      const session = (await (
-        await fetch(host.url + "/__conformance/session", { method: "POST" })
-      ).json()) as { session: string; csrf: string };
-      const call = async (path: string, body?: unknown) => {
-        const response = await fetch(host.url + path, {
-          method: body ? "POST" : "GET",
-          headers: {
-            "Content-Type": "application/json",
-            Cookie: `waypoint=${session.session}`,
-            "X-CSRF-Token": session.csrf,
-          },
-          body: body === undefined ? undefined : JSON.stringify(body),
-        });
-        const text = await response.text();
-        return {
-          status: response.status,
-          body: text ? JSON.parse(text) : null,
-        };
-      };
-      await call("/__conformance/script", { planScenario: "timed" });
+      const { call } = await httpCalls(host);
+      await call("/__conformance/script", { body: { planScenario: "timed" } });
       const record = (await call("/plans/plan-a")).body as PlanRecord;
       expect(record.state).toBe("awaiting-confirmation");
       expect(Object.keys(record.confirmation!).sort()).toEqual([
@@ -373,31 +556,132 @@ describe("the reference host's timed plan", () => {
       });
       const confirm = (clientReplyId: string) =>
         call("/conversations/conversation-a/replies", {
-          kind: "confirm",
-          protocol: "1.0",
-          clientReplyId,
-          planId: "plan-a",
-          confirmationToken: record.confirmation!.token,
+          body: {
+            kind: "confirm",
+            protocol: "1.0",
+            clientReplyId,
+            planId: "plan-a",
+            confirmationToken: record.confirmation!.token,
+          },
         });
-      expect(await confirm("schedule-a")).toEqual({
+      const first = await confirm("schedule-a");
+      expect(first).toMatchObject({
         status: 200,
         body: { id: "schedule-a" },
       });
       const enrolled = (await call("/plans/plan-a")).body as PlanRecord;
       expect(enrolled.state).toBe("submitted");
       expect(enrolled.confirmation).toBeUndefined();
-      for (const retry of ["schedule-a", "schedule-b"])
-        expect(await confirm(retry)).toEqual({
-          status: 409,
-          body: {
-            code: "refused",
-            id: retry,
-            confirmation: { reason: "used" },
-          },
-        });
+      const again = await confirm("schedule-a");
+      expect(again.status).toBe(200);
+      expect(again.text).toBe(first.text);
+      expect(await confirm("schedule-b")).toMatchObject({
+        status: 409,
+        body: {
+          code: "refused",
+          id: "schedule-b",
+          confirmation: { reason: "used" },
+        },
+      });
       expect(((await call("/plans/plan-a")).body as PlanRecord).state).toBe(
         "submitted",
       );
+    } finally {
+      await host.close();
+    }
+  });
+});
+
+describe("the reference host's legacy immediate plan", () => {
+  it("CK-M4-host an exact confirmation replay gets the first response; the same body from another principal is refused as used", async () => {
+    const host = await createFixtureServer({ testMode: true });
+    try {
+      const { call, sessionFor } = await httpCalls(host);
+      const { confirm } = await legacyPlan(call);
+      const first = await confirm();
+      expect(first.status).toBe(200);
+      const again = await confirm();
+      expect(again.status).toBe(200);
+      expect(again.text).toBe(first.text);
+      expect(((await call("/plans/plan-a")).body as PlanRecord).state).toBe(
+        "running",
+      );
+      const bob = await sessionFor("bob");
+      expect(await confirm(bob.session)).toMatchObject({
+        status: 409,
+        body: refusalBody("confirm-a", "used"),
+      });
+    } finally {
+      await host.close();
+    }
+  });
+  it("CK-M4b-host a replay after the accepted step was committed writes nothing more", async () => {
+    const host = await createFixtureServer({ testMode: true });
+    try {
+      const { call } = await httpCalls(host);
+      const { record } = await legacyPlan(call);
+      let drop = true;
+      const writes: string[] = [];
+      const base = config();
+      const client = createWaypointClient({
+        ...base,
+        transport: {
+          ...base.transport,
+          send: async (reply) => {
+            const result = await call("/conversations/conversation-a/replies", {
+              body: reply,
+            });
+            if (drop) {
+              drop = false;
+              throw new Error("connection lost after the host committed");
+            }
+            if (result.status >= 400) throw result.body;
+            return result.body as never;
+          },
+        },
+        plans: {
+          read: async (id) => (await call(`/plans/${id}`)).body as PlanRecord,
+          heartbeat: async () => {},
+          request: async (canonical, context) => {
+            writes.push(canonical.path);
+            const result = await call(canonical.path, {
+              method: canonical.method,
+              body: JSON.parse(canonical.body),
+              headers: { ...canonical.headers, ...context.headers },
+            });
+            if (result.status >= 400) throw new Error("step refused");
+          },
+        },
+      });
+      await client.ready;
+      client.setPlan(record);
+      await client.confirmPlan();
+      expect(
+        (
+          await call("/items/a", {
+            method: "PATCH",
+            body: { title: "After" },
+            headers: { "If-Match": "v1" },
+          })
+        ).status,
+      ).toBe(200);
+      await client.confirmPlan();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(writes).toEqual([]);
+      expect(client.getSnapshot().problem?.code).not.toBe("refused");
+      expect((await call("/items/a")).body).toMatchObject({
+        versions: { a: "v2" },
+      });
+      expect(
+        (
+          await call("/items/a", {
+            method: "PATCH",
+            body: { title: "After" },
+            headers: { "If-Match": "v1" },
+          })
+        ).status,
+      ).toBe(412);
+      client.dispose();
     } finally {
       await host.close();
     }

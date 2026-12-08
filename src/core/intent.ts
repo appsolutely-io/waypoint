@@ -617,7 +617,15 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
           // Resolved: the notice copies the reply's own facts.
           const { slotVersion, ...facts } = reply;
           retire(planId, live);
-          if (shown !== undefined) {
+          // The alert is shared by every plan: it stays while another
+          // intent is still in the failure it shows.
+          const cause = shown?.cause;
+          if (
+            cause !== undefined &&
+            ![...lives.values()].some(
+              (other) => other.overlay.lastProblem?.cause === cause,
+            )
+          ) {
             shown = undefined;
             context.publish({ intentAlert: { serial, restoreFocus: true } });
           }

@@ -1013,6 +1013,38 @@ describe("transitions", () => {
     timers.fire();
     expect(h.snapshot.intentAlert).toEqual({ serial, action: "retry" });
   });
+  it("a success while another plan still waits keeps its wait alert until that wait ends", async () => {
+    let retries = 0;
+    const h = harness({
+      onPublish: (patch) => {
+        if (
+          patch.intentAlert &&
+          "action" in patch.intentAlert &&
+          patch.intentAlert.action === "retry"
+        )
+          retries++;
+      },
+    });
+    const p = h.press("leave");
+    h.calls[0]!.reject(status(429, 1));
+    await p.done;
+    const serial = (h.snapshot.intentAlert as { serial: number }).serial;
+    const q = h.press("leave", { from: record({}, "q") });
+    h.calls[1]!.reject(status(429, 10));
+    await q.done;
+    await h.manual.advance(2_000);
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "wait" });
+    const retry = h.machine.status("p");
+    h.calls[2]!.resolve(h.answer(h.calls[2]!, { kind: "leave" }));
+    await retry;
+    expect(h.overlay("p")).toBeUndefined();
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "wait" });
+    expect(h.overlay("q")?.retryAt).toBe(10_000);
+    expect(retries).toBe(0);
+    await h.manual.advance(8_000);
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "retry" });
+    expect(retries).toBe(1);
+  });
   it.each([NaN, Infinity, -Infinity])(
     "publishes Retry once after a fixed deadline notification observes %s",
     async (reading) => {

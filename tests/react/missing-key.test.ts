@@ -7,6 +7,7 @@ import { replyEnglish } from "../../src/react/reply-messages";
 import { formEnglish } from "../../src/react/form-messages";
 import { composerEnglish } from "../../src/react/composer-messages";
 import en from "../../src/messages/en";
+import zhHans from "../../src/messages/zh-Hans";
 
 type Format = (key: string, values?: Record<string, unknown>) => string;
 
@@ -117,6 +118,25 @@ it("both entries treat a confirmed missing key alike", async () => {
   ]);
   expect(standaloneReport).toEqual([
     'waypoint: the en catalogue has no "chat.alsoMissingHere"',
+  ]);
+});
+
+it("the standalone formatter reports a gap under the locale it is given", async () => {
+  vi.stubEnv("NODE_ENV", "development");
+  const warn = warnings();
+  const { web, standalone } = await entries();
+  // Handed a catalogue object, the standalone formatter cannot tell which
+  // shipped entry it is, so it names the gap after the locale passed; the
+  // web formatter names the catalogue it chose.
+  expect(
+    (standalone.createFormatter("zh-CN", zhHans) as Format)("chat.namedGap"),
+  ).toBe("chat.namedGap");
+  expect((web.createFormatter("zh-CN") as Format)("chat.namedGap")).toBe(
+    "chat.namedGap",
+  );
+  expect(warn.mock.calls).toEqual([
+    ['waypoint: the zh-CN catalogue has no "chat.namedGap"'],
+    ['waypoint: the zh-Hans catalogue has no "chat.namedGap"'],
   ]);
 });
 

@@ -16,31 +16,7 @@ import {
   defineOverrideContract,
   defineAccessibilityContract,
 } from "../../src/testing/index";
-// Every contract must leave the document as it found it: its render
-// unmounted and its container removed, and the caller's own nodes in place
-// and untouched. A node of the caller's sits in the document while it runs.
-const suite = {
-  test: (name: string, run: () => Promise<void>) =>
-    it(name, async () => {
-      const caller = document.body.appendChild(document.createElement("p"));
-      caller.textContent = "Caller node";
-      try {
-        const children = [...document.body.children];
-        const markup = document.body.innerHTML;
-        await run();
-        const after = [...document.body.children];
-        expect(after.length).toBe(children.length);
-        after.forEach((child, index) => expect(child).toBe(children[index]));
-        expect(document.body.innerHTML).toBe(markup);
-      } finally {
-        caller.remove();
-      }
-    }),
-  assert: {
-    equal: (a: unknown, b: unknown) => expect(a).toEqual(b),
-    ok: (a: unknown) => expect(a).toBeTruthy(),
-  },
-};
+import { contractSuite as suite } from "../support/contract-suite";
 defineSkinContract(suite);
 defineOverrideContract(suite);
 defineAccessibilityContract(suite);

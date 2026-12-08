@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { it, expect } from "vitest";
 import {
   defineSkinContract,
   defineFormFillContract,
@@ -8,13 +7,7 @@ import {
   defineAccessibilityContract,
 } from "../../src/testing/index";
 import { antdSkin } from "../../src/skin-antd/index";
-const suite = {
-  test: it,
-  assert: {
-    equal: (a: unknown, b: unknown) => expect(a).toEqual(b),
-    ok: (a: unknown) => expect(a).toBeTruthy(),
-  },
-};
+import { contractSuite as suite } from "../support/contract-suite";
 defineSkinContract(suite, antdSkin);
 defineOverrideContract(suite, antdSkin);
 defineAccessibilityContract(suite, antdSkin);

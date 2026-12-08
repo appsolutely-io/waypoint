@@ -63,11 +63,11 @@ it("documents reconfirmation after a page reload", () => {
 it("documents that a usable fallback for an unknown widget gets no update notice", () => {
   const readme = readFileSync("README.md", "utf8");
   expect(readme).not.toContain("fallback with update guidance");
-  expect(readme).toContain("with no update notice added");
+  expect(readme).toContain("alone, with no update guidance");
   expect(readme).toContain(
     "a missing, empty or whitespace-only fallback shows the generic unsupported-content guidance",
   );
-  expect(readme).toContain("cannot submit a reply");
+  expect(readme).toContain("Either way the widget cannot submit a reply.");
 });
 it("documents the platform globals the client reads", () => {
   const readme = readFileSync("README.md", "utf8");
@@ -83,4 +83,7 @@ it("documents the platform globals the client reads", () => {
     "`AbortController` for cancellation (the runtime must provide it), `AbortSignal.any` where present",
   );
   expect(readme).toContain("Web Locks (`navigator.locks`) where present");
+  expect(readme).toContain(
+    "only when the storage port has no `compareAndSet`, Web Locks (`navigator.locks`) where present",
+  );
 });

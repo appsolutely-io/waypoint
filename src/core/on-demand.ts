@@ -539,7 +539,8 @@ export function createOnDemand(context: OnDemandContext) {
       let result;
       try {
         // The host gets its own copy, so the kept document and what the user
-        // reviewed stay as they were; a validated document is plain JSON.
+        // reviewed stay as they were; validation admits only JSON data, so
+        // the JSON copy is exact.
         const copy = document && (JSON.parse(JSON.stringify(document)) as Flow);
         result = await config.flowSource?.run(id, values, copy, { runId });
       } catch (error) {

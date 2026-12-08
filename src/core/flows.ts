@@ -21,6 +21,33 @@ function checkReferences(value: unknown, names: ReadonlySet<string>): void {
       checkReferences(item, names);
     }
 }
+// A document is JSON data: no non-finite number, undefined, function,
+// symbol, BigInt, object other than a plain one or an array, array hole or
+// cycle. Its JSON copy and JSON comparison are then exact.
+function checkJsonData(value: unknown, ancestors = new Set<object>()): void {
+  if (value === null || typeof value === "string" || typeof value === "boolean")
+    return;
+  if (typeof value === "number" && Number.isFinite(value)) return;
+  if (typeof value !== "object" || ancestors.has(value))
+    throw new Error("Invalid flow data");
+  const array = Array.isArray(value);
+  const prototype = Object.getPrototypeOf(value) as object | null;
+  if (
+    (!array &&
+      prototype !== null &&
+      Object.getPrototypeOf(prototype) !== null) ||
+    Object.getOwnPropertySymbols(value).length
+  )
+    throw new Error("Invalid flow data");
+  ancestors.add(value);
+  if (array)
+    for (let index = 0; index < value.length; index++) {
+      if (!(index in value)) throw new Error("Invalid flow data");
+      checkJsonData(value[index], ancestors);
+    }
+  else for (const item of Object.values(value)) checkJsonData(item, ancestors);
+  ancestors.delete(value);
+}
 export async function parseFlow(
   source: string,
   operations: readonly string[],
@@ -73,6 +100,7 @@ export function validateFlowDocument(
       throw new Error("Invalid flow parameter");
     names.add(parameter.name);
   }
+  checkJsonData(flow);
   if (flow.kind === "structured") {
     if (!Array.isArray(flow.steps) || !flow.steps.length)
       throw new Error("Invalid flow steps");

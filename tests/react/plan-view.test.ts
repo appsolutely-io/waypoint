@@ -659,6 +659,44 @@ describe("Table A: actions", () => {
         reasonKey: "chat.confirmation.expired",
       });
     });
+    it("treats non-finite clock readings as expired", () => {
+      const plan = legacy({
+        state: "awaiting-confirmation",
+        confirmation: issued,
+      });
+      const readings = [NaN, Infinity, -Infinity];
+      expect(readings.map((now) => action({ plan, now }, "confirm"))).toEqual(
+        readings.map(() =>
+          expect.objectContaining({
+            available: false,
+            reasonKey: "chat.confirmation.expired",
+          }),
+        ),
+      );
+    });
+    it("treats unparseable confirmation expiry values as expired", () => {
+      const expiries = ["", "not-a-date", "Infinity"];
+      expect(
+        expiries.map((expiresAt) =>
+          action(
+            {
+              plan: legacy({
+                state: "awaiting-confirmation",
+                confirmation: { ...issued, expiresAt },
+              }),
+            },
+            "confirm",
+          ),
+        ),
+      ).toEqual(
+        expiries.map(() =>
+          expect.objectContaining({
+            available: false,
+            reasonKey: "chat.confirmation.expired",
+          }),
+        ),
+      );
+    });
     it("CK-AL2b a record issued for another plan is ignored", () => {
       const plan = legacy({
         state: "awaiting-confirmation",
@@ -780,6 +818,25 @@ describe("Table A modifiers", () => {
     });
     expect(at.alert).toMatchObject({ retryAvailable: true });
   });
+  it.each([NaN, Infinity, -Infinity])(
+    "keeps the status entry and Retry disabled without a countdown for invalid time %s",
+    (now) => {
+      const limited = overlay("leave", "not-sent", {
+        retryAt: 5000,
+        lastProblem: { key: "leaveNotSent", cause: "rate-limited" },
+      });
+      const result = view({
+        overlay: limited,
+        now,
+        alert: { serial: 1, action: "wait" },
+      });
+      const status = result.actions.find((entry) => entry.id === "status")!;
+      expect(status.available).toBe(false);
+      expect(status.reasonValues).toBeUndefined();
+      expect(result.alert?.retryAvailable).toBe(false);
+      expect(result.alert?.retryValues).toBeUndefined();
+    },
+  );
   it("CK-AM3 a press by this view with no overlay yet blocks its own and lower ranks", () => {
     const result = view({
       plan: recordOf(fresh()),

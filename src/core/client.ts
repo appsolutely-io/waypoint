@@ -132,6 +132,7 @@ export interface StoragePort {
 }
 export interface PlatformPorts {
   clock: {
+    /** Current time in finite Unix epoch milliseconds, like Date.now(). */
     now(): number;
     setTimeout(fn: () => void, ms: number): unknown;
     clearTimeout(handle: unknown): void;
@@ -624,6 +625,12 @@ export interface WaypointClient {
    * outcome if it applied, or applies it once.
    */
   checkIntentStatus(id?: string): Promise<void>;
+  /**
+   * Read the injected client clock for a pending rate-limit wait. Returns
+   * its fixed deadline, NaN until the first finite sample, or undefined
+   * without a rate-limit wait. Adapters delegate to the Retry owner.
+   */
+  getIntentRetryAt?(id: string): number | undefined;
   /** The same action as `checkIntentStatus`, named for Leave. */
   checkSavedChoice(id?: string): Promise<void>;
   /** The same action as `checkIntentStatus`, named for Keep. */
@@ -3762,6 +3769,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       await submitIntent(plan, "cancel-initial");
     },
     checkIntentStatus,
+    getIntentRetryAt: (id) => machine?.retryAt(id, config.platform.clock.now()),
     checkSavedChoice: checkIntentStatus,
     checkKeepStatus: checkIntentStatus,
     retryIntent: checkIntentStatus,

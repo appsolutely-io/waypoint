@@ -83,7 +83,10 @@ function lateTimerClock() {
   };
 }
 function harness(
-  options: { clock?: ReturnType<typeof lateTimerClock>["clock"] } = {},
+  options: {
+    clock?: ReturnType<typeof createManualClock>["clock"];
+    onPublish?: IntentContext["publish"];
+  } = {},
 ) {
   const manual = createManualClock(0);
   const clock = options.clock ?? manual.clock;
@@ -126,7 +129,10 @@ function harness(
         ids: () => `id-${++ids}`,
       },
     },
-    publish: (patch) => Object.assign(snapshot, patch),
+    publish: (patch) => {
+      Object.assign(snapshot, patch);
+      options.onPublish?.(patch);
+    },
     client: {
       getSnapshot: () => ({ capabilities }),
       setPlan: (published) => setPlans.push(published),
@@ -675,6 +681,145 @@ describe("transitions", () => {
     void h.machine.status("p");
     expect(h.calls).toHaveLength(3);
   });
+  it.each([NaN, Infinity, -Infinity])(
+    "starts an intent Retry wait at its first finite reading after arrival %s",
+    async (invalidReading) => {
+      const manual = createManualClock(100);
+      let reading: number | undefined;
+      let acceptOutcome = false;
+      const clock = {
+        ...manual.clock,
+        now: () => {
+          if (acceptOutcome) {
+            acceptOutcome = false;
+            return manual.clock.now();
+          }
+          return reading ?? manual.clock.now();
+        },
+      };
+      const h = harness({ clock });
+      try {
+        const pressed = h.press("leave");
+        reading = invalidReading;
+        acceptOutcome = true;
+        h.calls[0]!.reject(status(429, 5));
+        await pressed.done;
+        expect(h.overlay()?.lastProblem?.cause).toBe("rate-limited");
+        expect(manual.pending()).toBe(1);
+        const checking = h.machine.status("p");
+        expect(h.calls).toHaveLength(1);
+        await checking;
+        expect(h.reports.at(-1)).toEqual({
+          code: "rate-limited",
+          id: "intent",
+          retryAfter: 5,
+        });
+        await manual.advance(1000);
+        reading = undefined;
+        await h.machine.status("p");
+        await flush();
+        expect(h.overlay()?.retryAt).toBe(6100);
+        expect(h.calls).toHaveLength(1);
+        await manual.advance(4999);
+        await h.machine.status("p");
+        expect(h.calls).toHaveLength(1);
+        await manual.advance(1);
+        expect(h.calls).toHaveLength(1);
+        const retried = h.machine.status("p");
+        expect(h.calls).toHaveLength(2);
+        h.calls[1]!.resolve(h.answer(h.calls[1]!));
+        await retried;
+      } finally {
+        h.navigate();
+      }
+    },
+  );
+
+  it.each(["alert", "overlay"] as const)(
+    "retires the unresolved Retry timer during synchronous %s publication",
+    async (notification) => {
+      const manual = createManualClock(100);
+      let invalid = false;
+      let acceptOutcome = false;
+      let retired = false;
+      const clock = {
+        ...manual.clock,
+        now: () => {
+          if (acceptOutcome) {
+            acceptOutcome = false;
+            return manual.clock.now();
+          }
+          return invalid ? NaN : manual.clock.now();
+        },
+      };
+      const h = harness({
+        clock,
+        onPublish: (patch) => {
+          const notified =
+            notification === "alert"
+              ? patch.intentAlert !== undefined
+              : patch.intentOverlays?.p?.lastProblem?.cause === "rate-limited";
+          if (notified && !retired) {
+            retired = true;
+            h.navigate();
+          }
+        },
+      });
+      try {
+        const pressed = h.press("leave");
+        invalid = true;
+        acceptOutcome = true;
+        h.calls[0]!.reject(status(429, 5));
+        await pressed.done;
+        expect(retired).toBe(true);
+        expect(manual.pending()).toBe(0);
+        await manual.advance(10_000);
+        expect(h.calls).toHaveLength(1);
+      } finally {
+        h.navigate();
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "retires unresolved Retry timers after recovery %s",
+    async (recover) => {
+      const manual = createManualClock(100);
+      let invalid = false;
+      let acceptOutcome = false;
+      const clock = {
+        ...manual.clock,
+        now: () => {
+          if (acceptOutcome) {
+            acceptOutcome = false;
+            return manual.clock.now();
+          }
+          return invalid ? NaN : manual.clock.now();
+        },
+      };
+      const h = harness({ clock });
+      try {
+        const pressed = h.press("leave");
+        invalid = true;
+        acceptOutcome = true;
+        h.calls[0]!.reject(status(429, 5));
+        await pressed.done;
+        expect(manual.pending()).toBe(1);
+        invalid = !recover;
+        await manual.advance(1000);
+        expect(manual.pending()).toBe(1);
+        if (recover) expect(h.overlay()?.retryAt).toBe(6100);
+        else expect(h.overlay()?.retryAt).toBeNaN();
+        h.navigate();
+        expect(manual.pending()).toBe(0);
+        await manual.advance(10_000);
+        expect(h.calls).toHaveLength(1);
+      } finally {
+        h.navigate();
+      }
+    },
+  );
+
   it("Retry before Retry-After is refused", async () => {
     const h = harness();
     const pressed = h.press("leave");
@@ -699,6 +844,122 @@ describe("transitions", () => {
     expect(h.calls).toHaveLength(1);
     expect(h.snapshot.intentAlert).toEqual({ serial, action: "retry" });
   });
+  it.each([NaN, Infinity, -Infinity])(
+    "publishes Retry once after a fixed deadline notification observes %s",
+    async (reading) => {
+      const manual = createManualClock(0);
+      let invalid = false;
+      let alerts = 0;
+      const h = harness({
+        clock: {
+          ...manual.clock,
+          now: () => (invalid ? reading : manual.clock.now()),
+        },
+        onPublish: (patch) => {
+          if (
+            patch.intentAlert &&
+            "action" in patch.intentAlert &&
+            patch.intentAlert.action === "retry"
+          )
+            alerts++;
+        },
+      });
+      try {
+        const pressed = h.press("leave");
+        h.calls[0]!.reject(status(429, 5));
+        await pressed.done;
+        expect(h.overlay()?.retryAt).toBe(5000);
+        invalid = true;
+        await manual.advance(5000);
+        expect(alerts).toBe(0);
+        expect(manual.pending()).toBe(1);
+        invalid = false;
+        await manual.advance(1000);
+        expect(alerts).toBe(1);
+        expect(h.snapshot.intentAlert).toMatchObject({ action: "retry" });
+        expect(h.calls).toHaveLength(1);
+        await manual.advance(5000);
+        expect(alerts).toBe(1);
+        expect(manual.pending()).toBe(0);
+      } finally {
+        h.navigate();
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "clears a pending Retry notification when a retry starts after a forward clock jump (observe deadline: %s)",
+    async (observeDeadline) => {
+      const manual = createManualClock(0);
+      let reading = 0;
+      let retryAlerts = 0;
+      const h = harness({
+        clock: { ...manual.clock, now: () => reading },
+        onPublish: (patch) => {
+          if (
+            patch.intentAlert &&
+            "action" in patch.intentAlert &&
+            patch.intentAlert.action === "retry"
+          )
+            retryAlerts++;
+        },
+      });
+      try {
+        const pressed = h.press("leave");
+        h.calls[0]!.reject(status(429, 5));
+        await pressed.done;
+        expect(manual.pending()).toBe(1);
+        reading = 5000;
+        const retried = h.machine.status("p");
+        expect(h.calls).toHaveLength(2);
+        expect(h.overlay()?.delivery).toBe("sending");
+        expect(h.overlay()).not.toHaveProperty("retryAt");
+        expect(h.overlay()?.lastProblem?.cause).toBe("rate-limited");
+        if (observeDeadline)
+          expect(h.machine.retryAt("p", reading)).toBeUndefined();
+        const pendingAfterRetry = manual.pending();
+        await manual.advance(5000);
+        await manual.advance(1);
+        expect(retryAlerts).toBe(0);
+        expect(pendingAfterRetry).toBe(1);
+        expect(manual.pending()).toBe(1);
+        h.calls[1]!.resolve(h.answer(h.calls[1]!));
+        await retried;
+        expect(h.overlay()).toBeUndefined();
+        expect(h.reads).toHaveLength(1);
+        h.reads[0]!.resolve(true);
+        await flush();
+        expect(manual.pending()).toBe(0);
+      } finally {
+        h.navigate();
+      }
+    },
+  );
+
+  it("clears a pending Retry notification when a retry resolves after a forward clock jump", async () => {
+    const manual = createManualClock(0);
+    let reading = 0;
+    const h = harness({ clock: { ...manual.clock, now: () => reading } });
+    try {
+      const pressed = h.press("leave");
+      h.calls[0]!.reject(status(429, 5));
+      await pressed.done;
+      expect(manual.pending()).toBe(1);
+      reading = 5000;
+      const retried = h.machine.status("p");
+      expect(h.calls).toHaveLength(2);
+      h.calls[1]!.resolve(h.answer(h.calls[1]!));
+      await retried;
+      expect(h.overlay()).toBeUndefined();
+      expect(h.reads).toHaveLength(1);
+      h.reads[0]!.resolve(true);
+      await flush();
+      expect(manual.pending()).toBe(0);
+    } finally {
+      h.navigate();
+    }
+  });
+
   it("a user Retry after Retry-After redelivers", async () => {
     const h = harness();
     const pressed = h.press("leave");

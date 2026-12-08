@@ -1,7 +1,7 @@
 // The hook every renderer uses to read the current plan's view and press
 // its actions. What is shown is computed by plan-view; every press goes
 // through the client.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { confirmationOf } from "../core/confirmation";
 import type { KeepChangesReview, WaypointClient } from "../core/client";
 import type { IntentKind } from "../protocol/generated";
@@ -59,13 +59,41 @@ export function usePlanView(client?: WaypointClient) {
     setPending([]);
     setCaptured(null);
   }, [planId]);
-  const overlay = planId ? snapshot.intentOverlays[planId] : undefined;
-  useClockDeadline(store.clock, overlay?.retryAt);
-  const expiresAt = confirmationOf(plan, snapshot.conversationId)?.expiresAt;
-  const now = useClockDeadline(
-    store.clock,
-    expiresAt ? Date.parse(expiresAt) : undefined,
+  const reportedOverlay = planId ? snapshot.intentOverlays[planId] : undefined;
+  const retryWait = useMemo(
+    () =>
+      planId &&
+      reportedOverlay?.lastProblem?.cause === "rate-limited" &&
+      store.getIntentRetryAt
+        ? {
+            deadline: (): number =>
+              store.getIntentRetryAt?.(planId) ??
+              reportedOverlay.retryAt ??
+              NaN,
+          }
+        : undefined,
+    [store, planId, reportedOverlay],
   );
+  useClockDeadline(store.clock, retryWait ?? reportedOverlay?.retryAt, {
+    latchExpiry: false,
+  });
+  const confirmation = confirmationOf(plan, snapshot.conversationId);
+  const expiresAt = confirmation?.expiresAt;
+  const { now, expired: confirmationExpired } = useClockDeadline(
+    store.clock,
+    expiresAt === undefined ? undefined : Date.parse(expiresAt),
+    {
+      identity: JSON.stringify([snapshot.conversationId, planId]),
+      version: confirmation
+        ? JSON.stringify([confirmation.revision, confirmation.token])
+        : undefined,
+    },
+  );
+  const retryAt = retryWait?.deadline() ?? reportedOverlay?.retryAt;
+  const overlay =
+    reportedOverlay && !Object.is(reportedOverlay.retryAt, retryAt)
+      ? { ...reportedOverlay, retryAt }
+      : reportedOverlay;
   const view = planView({
     plan,
     capabilities: snapshot.capabilities,
@@ -76,6 +104,7 @@ export function usePlanView(client?: WaypointClient) {
     keepReview: snapshot.keepReview,
     pending,
     now,
+    confirmationExpired,
     conversationId: snapshot.conversationId,
     readOnly: snapshot.planReadOnly,
   });

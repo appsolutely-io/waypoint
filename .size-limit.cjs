@@ -66,9 +66,9 @@ const budgets = [
   {
     name: "lazy intent client",
     path: "dist/intent.js",
-    // Complete reply validation measures 4,224 B on Node 22;
+    // Complete reply validation measures 4,690 B on Node 22;
     // add 5% and round up to 100 B.
-    limit: "4.5 KB",
+    limit: "5.0 KB",
     gzip: true,
     brotli: false,
   },
@@ -151,10 +151,10 @@ const budgets = [
     path: "dist/react/index.js",
     // Reply recovery, host activity, named senders, notice rows, paged navigation and, under client-message-ids, the
     // awaited-reply feed with its placeholder retain synchronous UI behavior.
-    // Node 22 lockfile install when the limit last changed: 49,270 B; add
+    // Node 22 lockfile install when the limit last changed: 52,040 B; add
     // 5% and round up to 100 B. Lowest peers measure the same: the entry's
     // only peer import is react, which this budget ignores.
-    limit: "51.8 KB",
+    limit: "54.7 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -188,9 +188,9 @@ const budgets = [
     name: "hooks",
     path: "dist/hooks/index.js",
     // Renderer-neutral reply presentations share recovery eligibility and host-activity decisions with the web UI.
-    // Node 22 maximum across lockfile/lowest peers: 6,136 B;
+    // Node 22 maximum across lockfile/lowest peers: 6,697 B;
     // add 5% and round up to 100 B.
-    limit: "6.5 KB",
+    limit: "7.1 KB",
     gzip: true,
     brotli: false,
     ignore: ["react"],

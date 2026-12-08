@@ -1892,6 +1892,7 @@ export interface PlanViewInput {
     alert: IntentAlert | null;
     // (undocumented)
     capabilities: readonly string[];
+    confirmationExpired?: boolean;
     // (undocumented)
     conversationId: string;
     // (undocumented)
@@ -2673,6 +2674,7 @@ export interface WaypointClient {
     // (undocumented)
     editMessage(messageId: string, content: string): Promise<void>;
     editRestored(id: string): Promise<void>;
+    getIntentRetryAt?(id: string): number | undefined;
     // (undocumented)
     getSnapshot(): ClientSnapshot;
     keepChanges(review: KeepChangesReviewResult): Promise<void>;

@@ -109,6 +109,8 @@ export interface PlanViewInput {
   // overlay yet (a press made while the intent chunk loads).
   pending: readonly IntentKind[];
   now: number;
+  /** Whether this confirmation deadline was already observed as expired. */
+  confirmationExpired?: boolean;
   // The client's current conversation: a confirmation issued for another
   // one is not this plan's.
   conversationId: string;
@@ -314,12 +316,16 @@ function confirmEntry(
 ): ActionEntry | undefined {
   const record = confirmationOf(plan, input.conversationId);
   if (plan.state !== "awaiting-confirmation" || !record) return undefined;
+  const expiresAt = Date.parse(record.expiresAt);
   const confirm = entry(
     "confirm",
     (record.schedule
       ? "chat.confirmation.schedule"
       : "chat.confirmation.apply") as MessageKey,
-    input.now >= Date.parse(record.expiresAt)
+    input.confirmationExpired ||
+      !Number.isFinite(input.now) ||
+      !Number.isFinite(expiresAt) ||
+      input.now >= expiresAt
       ? ("chat.confirmation.expired" as MessageKey)
       : undefined,
   );
@@ -376,14 +382,23 @@ function protectedActions(
   return actions;
 }
 
-function waitGuard(input: PlanViewInput, overlay: IntentOverlay | undefined) {
+function waitGuard(
+  input: PlanViewInput,
+  overlay: IntentOverlay | undefined,
+):
+  { reasonKey: MessageKey; reasonValues?: Record<string, number> } | undefined {
   if (
     overlay?.retryAt === undefined ||
-    overlay.lastProblem?.cause !== "rate-limited" ||
-    input.now >= overlay.retryAt
+    overlay.lastProblem?.cause !== "rate-limited"
   )
     return undefined;
-  return { seconds: Math.ceil((overlay.retryAt - input.now) / 1000) };
+  if (!Number.isFinite(input.now) || !Number.isFinite(overlay.retryAt))
+    return { reasonKey: "chat.problem.rateLimited" };
+  if (input.now >= overlay.retryAt) return undefined;
+  return {
+    reasonKey: k("retryAfterSeconds"),
+    reasonValues: { seconds: Math.ceil((overlay.retryAt - input.now) / 1000) },
+  };
 }
 
 function applyModifiers(
@@ -399,8 +414,7 @@ function applyModifiers(
           id: "status",
           labelKey: STATUS_LABEL[overlay.kind],
           available: false,
-          reasonKey: k("retryAfterSeconds"),
-          reasonValues: wait,
+          ...wait,
         }
       : {
           id: "status",
@@ -576,7 +590,10 @@ export function planView(input: PlanViewInput): PlanView | null {
           ...(input.conversationUnavailable
             ? { retryReasonKey: k("refreshConversation") }
             : wait
-              ? { retryReasonKey: k("retryAfterSeconds"), retryValues: wait }
+              ? {
+                  retryReasonKey: wait.reasonKey,
+                  ...(wait.reasonValues && { retryValues: wait.reasonValues }),
+                }
               : {}),
         }
       : alertSource && "restoreFocus" in alertSource

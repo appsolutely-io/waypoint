@@ -144,14 +144,18 @@ it("each locale entry has the text of every key the plan view, cards and problem
 it("a missing key is the key itself, and reported in development", () => {
   const t = createFormatter("en", {}) as (key: string) => string;
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  vi.stubEnv("NODE_ENV", "development");
-  expect(t("chat.stop")).toBe("chat.stop");
-  expect(warn).toHaveBeenCalledWith(
-    'waypoint: the en catalogue has no "chat.stop"',
-  );
-  warn.mockRestore();
-  vi.stubEnv("NODE_ENV", "production");
-  expect(t("chat.stop")).toBe("chat.stop");
+  try {
+    vi.stubEnv("NODE_ENV", "development");
+    expect(t("chat.stop")).toBe("chat.stop");
+    expect(warn).toHaveBeenCalledWith(
+      'waypoint: the en catalogue has no "chat.stop"',
+    );
+    vi.stubEnv("NODE_ENV", "production");
+    expect(t("chat.stop")).toBe("chat.stop");
+  } finally {
+    // The environment is restored by afterEach.
+    warn.mockRestore();
+  }
 });
 
 // Confirm's label: `labelKey` alone is the plain words, so a UI that passes

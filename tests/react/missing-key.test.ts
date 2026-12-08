@@ -1,9 +1,4 @@
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  addMessages,
-  createFormatter as webFormatter,
-} from "../../src/react/i18n";
-import { createFormatter as standaloneFormatter } from "../../src/messages/index";
 import { recoveryEnglish } from "../../src/react/recovery-messages";
 import { confirmationEnglish } from "../../src/react/confirmation-messages";
 import { blockEnglish } from "../../src/react/block-messages";
@@ -20,6 +15,15 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+// Both entries, imported fresh: no lazy catalogue has joined and nothing has
+// been reported yet, whatever an earlier test did.
+async function entries() {
+  vi.resetModules();
+  const web = await import("../../src/react/i18n");
+  const standalone = await import("../../src/messages/index");
+  return { web, standalone };
+}
+
 function warnings() {
   return vi.spyOn(console, "warn").mockImplementation(() => {});
 }
@@ -27,62 +31,82 @@ function warnings() {
 it("a key of a catalogue still loading is not reported, and shows once it joins", async () => {
   vi.stubEnv("NODE_ENV", "development");
   const warn = warnings();
-  // A fresh module: the problem catalogue has not joined yet. It joins when
-  // its chunk loads; until then its keys are not missing, only not here yet.
-  vi.resetModules();
-  const fresh = await import("../../src/react/i18n");
-  const t = fresh.createFormatter("en") as Format;
+  const { web } = await entries();
+  const t = web.createFormatter("en") as Format;
+  // The problem catalogue joins when its chunk loads; until then its keys
+  // are not missing, only not here yet.
   expect(t("chat.problem.refresh")).toBe("");
   expect(warn).not.toHaveBeenCalled();
-  fresh.addMessages(problemEnglish, {});
+  web.addMessages(problemEnglish, {});
   expect(t("chat.problem.refresh")).toBe(
     problemEnglish["chat.problem.refresh"],
   );
   expect(warn).not.toHaveBeenCalled();
 });
 
-it("once a key's catalogue has loaded, a key it lacks is reported and shown as the key", () => {
+it("once a key's catalogue has loaded, a key it lacks is reported and shown as the key", async () => {
   vi.stubEnv("NODE_ENV", "development");
   const warn = warnings();
-  addMessages(problemEnglish, {});
-  const t = webFormatter("en") as Format;
+  const { web } = await entries();
+  web.addMessages(problemEnglish, {});
+  const t = web.createFormatter("en") as Format;
   expect(t("chat.problem.notThere")).toBe("chat.problem.notThere");
-  expect(warn).toHaveBeenCalledTimes(1);
-  expect(String(warn.mock.calls[0]![0])).toContain('"chat.problem.notThere"');
+  expect(warn.mock.calls).toEqual([
+    ['waypoint: the en catalogue has no "chat.problem.notThere"'],
+  ]);
   // A render loop does not repeat the report.
   t("chat.problem.notThere");
   expect(warn).toHaveBeenCalledTimes(1);
 });
 
-it("a key no catalogue could hold is missing at once", () => {
+it("a key no catalogue could hold is missing at once", async () => {
   vi.stubEnv("NODE_ENV", "development");
   const warn = warnings();
-  const t = webFormatter("zh-CN") as Format;
+  const { web } = await entries();
+  const t = web.createFormatter("zh-CN") as Format;
   expect(t("chat.noSuchLabel")).toBe("chat.noSuchLabel");
   expect(warn).toHaveBeenCalledTimes(1);
 });
 
-it("in production a missing key is the key itself, without a report", () => {
+it("tags that choose the same catalogue report a missing key once, naming that catalogue", async () => {
+  vi.stubEnv("NODE_ENV", "development");
+  const warn = warnings();
+  const { web } = await entries();
+  for (const locale of ["zh-CN", "zh-Hans", "zh"])
+    expect((web.createFormatter(locale) as Format)("chat.noSuchLabel")).toBe(
+      "chat.noSuchLabel",
+    );
+  for (const locale of ["en", "en-GB", "fr"])
+    (web.createFormatter(locale) as Format)("chat.noSuchLabel");
+  expect(warn.mock.calls).toEqual([
+    ['waypoint: the zh-Hans catalogue has no "chat.noSuchLabel"'],
+    ['waypoint: the en catalogue has no "chat.noSuchLabel"'],
+  ]);
+});
+
+it("in production a missing key is the key itself, without a report", async () => {
   vi.stubEnv("NODE_ENV", "production");
   const warn = warnings();
-  expect((webFormatter("en") as Format)("chat.quietlyMissing")).toBe(
+  const { web, standalone } = await entries();
+  expect((web.createFormatter("en") as Format)("chat.quietlyMissing")).toBe(
     "chat.quietlyMissing",
   );
-  expect((standaloneFormatter("en", {}) as Format)("chat.quietlyMissing")).toBe(
-    "chat.quietlyMissing",
-  );
+  expect(
+    (standalone.createFormatter("en", {}) as Format)("chat.quietlyMissing"),
+  ).toBe("chat.quietlyMissing");
   expect(warn).not.toHaveBeenCalled();
 });
 
-it("both entries treat a confirmed missing key alike", () => {
+it("both entries treat a confirmed missing key alike", async () => {
   vi.stubEnv("NODE_ENV", "development");
   const warn = warnings();
-  const web = webFormatter("en") as Format;
-  const standalone = standaloneFormatter("en", en) as Format;
-  const webLabel = web("chat.alsoMissing");
+  const { web, standalone } = await entries();
+  const webLabel = (web.createFormatter("en") as Format)("chat.alsoMissing");
   const webReport = warn.mock.calls.map((call) => String(call[0]));
   warn.mockClear();
-  const standaloneLabel = standalone("chat.alsoMissingHere");
+  const standaloneLabel = (standalone.createFormatter("en", en) as Format)(
+    "chat.alsoMissingHere",
+  );
   const standaloneReport = warn.mock.calls.map((call) => String(call[0]));
   expect([webLabel, standaloneLabel]).toEqual([
     "chat.alsoMissing",
@@ -96,13 +120,26 @@ it("both entries treat a confirmed missing key alike", () => {
   ]);
 });
 
+it("a key missing from the same catalogue in both entries is reported once", async () => {
+  vi.stubEnv("NODE_ENV", "development");
+  const warn = warnings();
+  const { web, standalone } = await entries();
+  expect((web.createFormatter("en") as Format)("chat.sharedGap")).toBe(
+    "chat.sharedGap",
+  );
+  expect(
+    (standalone.createFormatter("en", en) as Format)("chat.sharedGap"),
+  ).toBe("chat.sharedGap");
+  expect(warn.mock.calls).toEqual([
+    ['waypoint: the en catalogue has no "chat.sharedGap"'],
+  ]);
+});
+
 it("every key of a lazily loaded catalogue counts as loading until that catalogue joins", async () => {
   vi.stubEnv("NODE_ENV", "development");
   const warn = warnings();
-  // A fresh module: no lazy catalogue has joined yet.
-  vi.resetModules();
-  const fresh = await import("../../src/react/i18n");
-  const t = fresh.createFormatter("en") as Format;
+  const { web } = await entries();
+  const t = web.createFormatter("en") as Format;
   for (const catalogue of [
     recoveryEnglish,
     confirmationEnglish,
@@ -113,6 +150,6 @@ it("every key of a lazily loaded catalogue counts as loading until that catalogu
     composerEnglish,
   ])
     for (const key of Object.keys(catalogue))
-      if (!(key in fresh.english)) expect([key, t(key)]).toEqual([key, ""]);
+      if (!(key in web.english)) expect([key, t(key)]).toEqual([key, ""]);
   expect(warn).not.toHaveBeenCalled();
 });

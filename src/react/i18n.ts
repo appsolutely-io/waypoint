@@ -405,7 +405,9 @@ export function createFormatter(locale = "en"): FormatMessage {
         // A key of a chunk that has not loaded yet renders as nothing until
         // it does; any other is missing, and shows as the key.
         if (stillLoading(key)) return "";
-        return missingMessage(chosen.lang, key);
+        // Reported by the catalogue shown, named as its own entry is, so
+        // every tag that picks that catalogue reports a gap once.
+        return missingMessage(simplified ? "zh-Hans" : "en", key);
       }
       formatter = new IntlMessageFormat(message, formatLocale);
       cache.set(key, formatter);

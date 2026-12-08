@@ -1,5 +1,9 @@
 import { it, expect } from "vitest";
-import { parseFlow, bindFlow } from "../../src/core/flows";
+import {
+  parseFlow,
+  bindFlow,
+  validateFlowDocument,
+} from "../../src/core/flows";
 it("parses structured parameters and rejects unknown operations, refs and unsafe documents", async () => {
   const source =
     '---\nformat: "1.0"\nid: fixture/rename\ntitle: Rename\nkind: structured\nparameters:\n  - {name: title, type: string, label: Title, required: true}\nsteps:\n  - operation: items.update\n    arguments: {title: "{{title}}"}\ntags: []\n---\nDescription';
@@ -91,4 +95,74 @@ it("CK-FL11b another format and a non-boolean required are refused", async () =>
       ["items.update"],
     ),
   ).rejects.toThrow("Invalid flow parameter");
+});
+// A structured document whose one step has these arguments.
+const withArguments = (args: unknown): unknown => ({
+  format: "1.0",
+  id: "fixture/rename",
+  title: "Rename",
+  kind: "structured",
+  parameters: [],
+  steps: [{ operation: "items.update", arguments: args }],
+  tags: [],
+  body: "",
+});
+it("a document that is not JSON data is refused, from YAML or from a loader", async () => {
+  for (const value of [".inf", "-.inf", ".nan"])
+    await expect(
+      parseFlow(
+        header(
+          "  - {name: count, type: number, label: Count, required: false}",
+        ).replace("arguments: {n: 1}", `arguments: {n: ${value}}`),
+        ["items.update"],
+      ),
+      value,
+    ).rejects.toThrow("Invalid flow data");
+  class Box {
+    n = 1;
+  }
+  const cycle: Record<string, unknown> = { n: 1 };
+  cycle.self = cycle;
+  const nested: unknown[] = [];
+  nested.push({ back: nested });
+  const cases: [string, unknown][] = [
+    ["Infinity", withArguments({ n: Infinity })],
+    ["NaN", withArguments({ n: [NaN] })],
+    ["function", withArguments({ run: () => 1 })],
+    ["Date", withArguments({ at: new Date(0) })],
+    ["Map", withArguments({ map: new Map() })],
+    ["class instance", withArguments({ box: new Box() })],
+    ["cycle", withArguments(cycle)],
+    ["cycle through an array", withArguments({ list: nested })],
+    ["undefined", withArguments({ n: undefined })],
+    ["symbol", withArguments({ s: Symbol("s") })],
+    ["symbol key", withArguments({ [Symbol("k")]: 1 })],
+    ["BigInt", withArguments({ n: BigInt(1) })],
+    ["array hole", withArguments({ list: new Array(1) })],
+    [
+      "undefined outside the steps",
+      { ...(withArguments({ n: 1 }) as object), extra: undefined },
+    ],
+  ];
+  for (const [name, document] of cases)
+    expect(
+      () => validateFlowDocument(document, ["items.update"]),
+      name,
+    ).toThrow("Invalid flow data");
+});
+it("an ordinary JSON document still passes, shared values included", () => {
+  const shared = { a: 1 };
+  const document = withArguments({
+    text: "x",
+    n: -2.5,
+    ok: false,
+    none: null,
+    list: [1, "a", [true]],
+    nested: { deep: { v: 0 } },
+    first: shared,
+    second: shared,
+    bare: Object.create(null) as object,
+  });
+  expect(validateFlowDocument(document, ["items.update"])).toBe(document);
+  expect(JSON.parse(JSON.stringify(document))).toEqual(document);
 });

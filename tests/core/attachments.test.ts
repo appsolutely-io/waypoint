@@ -1607,6 +1607,179 @@ it("does not send a textless message whose conversation turned to form-fill whil
   client.dispose();
 });
 
+const formRead =
+  (form: () => boolean): TransportPort["read"] =>
+  async (id) => ({
+    protocol: "1.0",
+    id,
+    title: "Chat",
+    messages: [],
+    ...(form()
+      ? {
+          mode: "form-fill" as const,
+          subject: {
+            key: "draft-a",
+            resource: "items",
+            label: "Item",
+            route: "/items/new",
+            state: "pending" as const,
+          },
+        }
+      : {}),
+  });
+
+it.each([
+  [
+    "a textless message with a file, during a contribution",
+    "",
+    true,
+    "contribution",
+  ],
+  [
+    "a message with text and a file, during the middleware",
+    "Hello",
+    true,
+    "middleware",
+  ],
+  [
+    "a message with text and no files, during the middleware",
+    "Hello",
+    false,
+    "middleware",
+  ],
+] as const)(
+  "does not queue %s when the conversation turns to form-fill",
+  async (_label, text, withFile, during) => {
+    let form = false;
+    const begin = vi.fn(() => ({ requestId: "form-1" }));
+    const flip = async () => {
+      form = true;
+      await h.client.refresh();
+    };
+    const h = harness({
+      read: formRead(() => form),
+      formSession: {
+        begin,
+        getSnapshot: () => ({ fields: {} }),
+        dispose: () => {},
+      } as unknown as ClientConfig["formSession"],
+      ...(during === "contribution"
+        ? {
+            contributions: [
+              {
+                id: "flip",
+                evaluate: async () => {
+                  await flip();
+                  return {};
+                },
+              },
+            ],
+          }
+        : {
+            beforeSend: async (reply: Reply) => {
+              await flip();
+              return reply;
+            },
+          }),
+    });
+    const { client } = h;
+    await client.ready;
+    await client.setDraft(text);
+    expect(
+      await client.send(withFile ? [file("report.txt", "hello")] : undefined),
+    ).toBe(false);
+    await flush();
+    expect(begin).not.toHaveBeenCalled();
+    expect(h.sent).toHaveLength(0);
+    expect(h.stored).toHaveLength(0);
+    expect(client.getSnapshot().pending).toHaveLength(0);
+    client.dispose();
+  },
+);
+
+it("refuses a textless message whose capability was withdrawn while its files were checked", async () => {
+  let expire = false;
+  const evaluate = vi.fn(async () => ({}));
+  const h = harness({
+    renegotiate: ["plans", "flows", "widgets"],
+    contributions: [{ id: "spy", evaluate }],
+    send: async () => {
+      if (expire) {
+        expire = false;
+        throw { code: "agreement-expired", id: "binding" };
+      }
+      return { id: "stored" };
+    },
+  });
+  await h.client.ready;
+  await h.client.setDraft("");
+  const resume = pause("check");
+  const sending = h.client.send([file("report.txt", "hello")]);
+  await vi.waitFor(() => expect(pauses.checked).toBe(1));
+  // An earlier message meets an expired agreement; the new agreement
+  // drops the capability while the files are being checked.
+  expire = true;
+  await h.client.reply({
+    kind: "message",
+    clientReplyId: "earlier",
+    clientMessageId: "earlier",
+    content: "Earlier",
+  });
+  await vi.waitFor(() =>
+    expect(h.client.getSnapshot().capabilities).not.toContain(
+      "attachment-only-messages",
+    ),
+  );
+  resume();
+  expect(await sending).toBe(false);
+  await flush();
+  expect(evaluate).not.toHaveBeenCalled();
+  expect(h.stored).toHaveLength(0);
+  expect(h.client.getSnapshot().pending).toHaveLength(0);
+  expect(h.client.getSnapshot().problem).toEqual({
+    code: "refused",
+    id: "attachments",
+  });
+  h.client.dispose();
+});
+
+it("does not queue a textless message whose capability was withdrawn while its files were staged", async () => {
+  let expire = false;
+  const h = harness({
+    renegotiate: ["plans", "flows", "widgets"],
+    send: async () => {
+      if (expire) {
+        expire = false;
+        throw { code: "agreement-expired", id: "binding" };
+      }
+      return { id: "stored" };
+    },
+  });
+  await h.client.ready;
+  await h.client.setDraft("");
+  const resume = pause("stage");
+  const sending = h.client.send([file("report.txt", "hello")]);
+  await vi.waitFor(() => expect(pauses.staged).toBe(1));
+  expire = true;
+  await h.client.reply({
+    kind: "message",
+    clientReplyId: "earlier",
+    clientMessageId: "earlier",
+    content: "Earlier",
+  });
+  await vi.waitFor(() =>
+    expect(h.client.getSnapshot().capabilities).not.toContain(
+      "attachment-only-messages",
+    ),
+  );
+  resume();
+  expect(await sending).toBe(false);
+  await flush();
+  expect(h.stored).toHaveLength(0);
+  expect(h.client.getSnapshot().pending).toHaveLength(0);
+  h.client.dispose();
+});
+
 it("retries an attachment-only message under the same id, sending only the missing file", async () => {
   const uploaded: number[] = [];
   let failed = false;

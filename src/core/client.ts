@@ -3426,15 +3426,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           // A chunk that cannot load leaves the message unsent.
         }
         // A read meanwhile may have turned the conversation to form-fill,
-        // which takes no files; text added meanwhile is sent as a message
-        // with text, and the capability is checked again after the
-        // middleware.
+        // which takes no files and no message: the draft, with or without
+        // text added meanwhile, stays unsent. A new agreement meanwhile may
+        // have dropped messages without text.
         if (scope.aborted || refused() || formMode()) return false;
         if (sendable === undefined) {
           report({ code: "refused", id: "before-send" });
           return false;
         }
-        if (!sendable) {
+        if (!sendable || !attachmentOnly()) {
           report({ code: "refused", id: "attachments" });
           return false;
         }
@@ -3555,10 +3555,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               await import("./attachment-upload")
             ).stage(id, attachments, stagedFiles)
           : undefined;
-        // A conversation that changed while the files were being staged
-        // does not get the message: it belongs to the conversation before,
-        // and no row keeps the bytes.
-        if (scope.aborted) {
+        // Every path a message takes crosses here after its last await. A
+        // conversation that changed meanwhile does not get the message: it
+        // belongs to the conversation before. One that turned to form-fill
+        // takes no message, and one whose agreement dropped messages without
+        // text takes none without text. No row keeps the bytes.
+        if (
+          scope.aborted ||
+          formMode() ||
+          (!outgoing.content.trim() && !attachmentOnly())
+        ) {
           release(id);
           return false;
         }

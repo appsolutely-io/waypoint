@@ -13,6 +13,7 @@ import type {
   ReplyAction,
 } from "../protocol/generated";
 import { negotiate } from "../protocol/index";
+import { canonicalJson } from "../core/same-json";
 export interface ScriptedTurn {
   content?: string;
   blocks?: Block[];
@@ -47,20 +48,10 @@ const NEGOTIATED_CAPABILITIES = [
   "client-message-ids",
   "attachment-only-messages",
 ];
-// A reply's JSON with every object's keys in order and without its
-// `protocol`: two replies are the same request when these match, whatever
-// order their keys were set in. Array order still counts. It compares what
-// arrives over HTTP, so what JSON cannot tell apart is the same reply: a key
-// set to undefined and a missing key, NaN and null, -0 and 0, a Date and
-// its ISO string.
+// A reply's content without its `protocol`: two replies are the same
+// request when these match, whatever order their keys were set in.
 const replyBody = (reply: Reply) =>
-  JSON.stringify({ ...reply, protocol: undefined }, (_, value: unknown) =>
-    value && typeof value == "object" && !Array.isArray(value)
-      ? Object.fromEntries(
-          Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)),
-        )
-      : value,
-  );
+  canonicalJson({ ...reply, protocol: undefined });
 // Whether a message's block is, or holds, the block a reply answers.
 const holds = (block: Block, id: string): boolean =>
   block.id === id ||

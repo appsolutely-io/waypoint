@@ -9,6 +9,7 @@ import type {
   CanonicalRequest,
 } from "../../src/protocol/generated";
 import samples from "../protocol/samples.json";
+import { reorder } from "../support/reorder";
 const plan = () => structuredClone(samples.PlanRecord) as PlanRecord;
 it("sends canonical bytes, ephemeral code and verified outcome; refuses duplicate starts", async () => {
   const record = plan();
@@ -362,6 +363,45 @@ it("starting a different plan while active refuses instead of sharing its promis
     release();
     await active;
   }
+});
+it("a step request read again with its keys in another order is the same request, written byte for byte", async () => {
+  const record = plan();
+  const reordered = plan();
+  if (reordered.plan.kind === "immediate" && reordered.plan.stage === "final")
+    reordered.plan.steps[0]!.request = reorder(
+      reordered.plan.steps[0]!.request!,
+    );
+  expect(
+    JSON.stringify(
+      (reordered.plan as { steps: { request: unknown }[] }).steps[0]!.request,
+    ),
+  ).not.toBe(
+    JSON.stringify(
+      (record.plan as { steps: { request: unknown }[] }).steps[0]!.request,
+    ),
+  );
+  let reads = 0;
+  let stops = 0;
+  const written: CanonicalRequest[] = [];
+  const runner = createPlanRunner({
+    read: async () => (++reads === 1 ? record : reordered),
+    heartbeat: async () => {},
+    stop: async () => {
+      stops++;
+      return record;
+    },
+    request: async (request) => {
+      written.push(request);
+      record.outcomes = [{ stepId: "step-a", status: 200, attributed: true }];
+      record.state = "completed";
+      reordered.outcomes = record.outcomes;
+      reordered.state = "completed";
+    },
+  });
+  await runner.run("plan-a", "plan-digest");
+  expect(written).toHaveLength(1);
+  expect(written[0]!.body).toBe('{"title":"After"}');
+  expect(stops).toBe(0);
 });
 it("refuses a server plan whose digest differs from the confirmed digest", async () => {
   const record = plan();

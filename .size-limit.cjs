@@ -34,10 +34,11 @@ const budgets = [
     // send that settles where it started: it resolves once its row is queued, refuses an over-limit message under its own id before
     // the middleware runs, and leaves a withdrawn message's file names on its restored item. Under client-message-ids every
     // send waits for its reply: its entry, its state from each read, Keep waiting and Retry for it, and the one reply request
-    // at a time.
-    // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it: 23,009 B
+    // at a time. The protected plan gate compares a same-revision record by content, and an answered retry of a lost
+    // confirmation clears its own in-doubt problem.
+    // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it: 24,234 B
     // when the limit last changed; add 5% and round up to 100 B.
-    limit: "24.2 KB",
+    limit: "25.5 KB",
     gzip: true,
     brotli: false,
     ignore: [

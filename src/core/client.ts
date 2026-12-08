@@ -3,6 +3,12 @@ import { confirmationOf } from "./confirmation";
 import { loadReadHandlers, STREAM_READS_UNAVAILABLE } from "./reads";
 import { load as loadReads, loaded as readCode } from "./reads-load";
 import { createPlanRunner, PlanReadRefused, type RunnerPorts } from "./runner";
+import {
+  adoptedEntry,
+  gateDecision,
+  type AdoptedEntry,
+  type GateDecision,
+} from "./plan-gate";
 import { semanticKey, type CoreIntentKind } from "./same-intent";
 import { createScope, onAbort, type Scope, type ScopeSignal } from "./scope";
 import type { OnDemand } from "./on-demand";
@@ -2943,49 +2949,20 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (!scope.aborted) update({ sending: false });
     }
   };
-  // A protected plan record passes one monotone gate wherever it comes from:
-  // a lower revision never regresses facts, an equal revision must be the
-  // same record, and a record for another conversation or generation, an
-  // unknown phase or a profile without the negotiated capability is a peer
-  // error that keeps the stored record.
+  // A protected plan record passes one monotone gate wherever it comes from
+  // (see `gateDecision`); an unknown phase or a profile without the
+  // negotiated capability is shown read-only.
   // The gate remembers every protected plan it adopted, per conversation and
   // plan, for the client's lifetime: showing another plan, or a record that
   // omits its recovery view, never erases that history.
-  const adopted = new Map<
-    string,
-    { generation: string; revision: number; bytes: string; record: PlanRecord }
-  >();
+  const adopted = new Map<string, AdoptedEntry>();
   const gateKey = (planId: string) =>
     JSON.stringify([state.conversationId, planId]);
-  const recoveryGate = (plan: PlanRecord): "adopt" | "ignore" | "error" => {
-    const stored = adopted.get(gateKey(plan.id));
-    const view = plan.recovery;
-    // A protected plan never silently becomes a legacy one.
-    if (!view) return stored ? "error" : "adopt";
-    // A profile, phase or capability this client lacks is shown read-only;
-    // the monotone rules hold for every profile, so their fields must be
-    // there and well typed.
-    if (
-      typeof view.generation !== "string" ||
-      !Number.isSafeInteger(view.revision) ||
-      view.revision < 0 ||
-      view.conversationId !== state.conversationId ||
-      (stored && stored.generation !== view.generation)
-    )
-      return "error";
-    if (!stored || view.revision > stored.revision) return "adopt";
-    if (view.revision < stored.revision) return "ignore";
-    return JSON.stringify(plan) === stored.bytes ? "ignore" : "error";
-  };
+  const recoveryGate = (plan: PlanRecord): GateDecision =>
+    gateDecision(plan, adopted.get(gateKey(plan.id)), state.conversationId);
   const remember = (plan: PlanRecord) => {
     if (protectedPlan(plan)) preload();
-    if (plan.recovery)
-      adopted.set(gateKey(plan.id), {
-        generation: plan.recovery.generation,
-        revision: plan.recovery.revision,
-        bytes: JSON.stringify(plan),
-        record: JSON.parse(JSON.stringify(plan)) as PlanRecord,
-      });
+    if (plan.recovery) adopted.set(gateKey(plan.id), adoptedEntry(plan));
   };
   const adoptedRecord = (id: string) => adopted.get(gateKey(id))?.record;
   // A terminal action captures synchronously, before any await, the adopted
@@ -4194,6 +4171,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (!current()) return notSent;
         boundResponse(bound);
         if (reply.kind === "message") acceptEntry(reply.clientMessageId);
+        // An answered retry of a confirmation settles the doubt its lost
+        // attempt left; any other problem stays.
+        if (
+          reply.kind === "confirm" &&
+          state.problem?.code === "in-doubt" &&
+          state.problem.id === reply.clientReplyId
+        )
+          update({ problem: null });
         if (current()) await readAfter(refresh(owner), owner ?? scope);
         return current() ? { accepted: true } : notSent;
       } catch (error) {

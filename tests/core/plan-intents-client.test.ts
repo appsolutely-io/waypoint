@@ -1,5 +1,6 @@
 import { it, expect, describe, vi, afterEach } from "vitest";
 import { protectedHost, until } from "../support/protected";
+import { reorder } from "../support/reorder";
 import type { PlanRecord } from "../../src/protocol/generated";
 
 const truth = (record: PlanRecord) =>
@@ -459,6 +460,42 @@ describe("the recovery record gate", () => {
         at({ revision: current.recovery!.revision + 1, phase: "cancelled" }),
       );
       expect(client.getSnapshot().plan?.recovery?.phase).toBe("cancelled");
+      client.dispose();
+    } finally {
+      await h.close();
+    }
+  });
+  it("an equal-revision record whose keys arrive in another order is kept as first received; a step body in another byte order is a peer error", async () => {
+    const h = await protectedHost();
+    try {
+      const client = await h.open();
+      const shown = client.getSnapshot().plan!;
+      const first = structuredClone(shown);
+      first.recovery!.revision = shown.recovery!.revision + 1;
+      (
+        first.plan as { steps: { request: { body: string } }[] }
+      ).steps[0]!.request.body = '{"a":1,"b":2}';
+      client.setPlan(first);
+      expect(client.getSnapshot().problem).toBeNull();
+      const reordered = reorder(first);
+      expect(JSON.stringify(reordered)).not.toBe(JSON.stringify(first));
+      client.setPlan(reordered);
+      expect(client.getSnapshot().problem).toBeNull();
+      expect(JSON.stringify(client.getSnapshot().plan)).toBe(
+        JSON.stringify(first),
+      );
+      const changed = structuredClone(first);
+      (
+        changed.plan as { steps: { request: { body: string } }[] }
+      ).steps[0]!.request.body = '{"b":2,"a":1}';
+      client.setPlan(changed);
+      expect(client.getSnapshot().problem).toEqual({
+        code: "invalid-plan",
+        id: "plan-p",
+      });
+      expect(JSON.stringify(client.getSnapshot().plan)).toBe(
+        JSON.stringify(first),
+      );
       client.dispose();
     } finally {
       await h.close();

@@ -253,6 +253,36 @@ const status = (status: number, retryAfter?: number) =>
   });
 
 describe("answering a reply", () => {
+  for (const invalid of [
+    { effectiveRound: undefined },
+    { phase: "future-phase" },
+    { slotVersion: -1 },
+    { slotVersion: 0.5 },
+    { slotVersion: Number.MAX_SAFE_INTEGER + 1 },
+    { slotVersion: "2" },
+    { result: "already-closed", savedDisposition: { phase: "left-known" } },
+    { result: "sealed", finalHistory: {} },
+  ])
+    it(`retains uncertainty and reports a malformed reply: ${JSON.stringify(invalid)}`, async () => {
+      const h = harness();
+      const pressed = h.press("stop");
+      const call = h.calls[0]!;
+      call.resolve({ ...h.answer(call), ...invalid });
+      await pressed.done;
+      expect(h.snapshot.intentNotice).toBeNull();
+      expect(h.overlay()).toMatchObject({
+        delivery: "uncertain",
+        lastProblem: { cause: "connection-lost" },
+      });
+      expect(h.reports).toContainEqual({ code: "unavailable", id: "intent" });
+      expect(h.reads).toHaveLength(1);
+      h.reads[0]!.resolve(true);
+      await flush();
+      expect(h.setPlans).toHaveLength(1);
+      expect(h.calls).toHaveLength(1);
+      h.navigate();
+      expect(h.manual.pending()).toBe(0);
+    });
   it("a first Stop's reply resolves the overlay although its resolved slot version differs", async () => {
     const h = harness();
     const pressed = h.press("stop");

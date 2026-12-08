@@ -7,6 +7,11 @@
 // per plan). It is not part of the client bundle.
 
 import { sha256Base64Url } from "./digest";
+import {
+  RECOVERY_PHASES,
+  INTENT_KINDS,
+  INTENT_CAUSES,
+} from "../protocol/plan-values";
 import type {
   DecisionVersions,
   IntentCause,
@@ -29,24 +34,7 @@ export type {
 };
 export type IntentResult = IntentReply["result"];
 export const RECOVERY_PROFILE = "plan-recovery-v1";
-export const RECOVERY_PHASES = [
-  "proposal",
-  "initial-review",
-  "forward-active",
-  "readback",
-  "completed",
-  "cancelled",
-  "left-known",
-  "left-unconfirmed",
-  "left-reopened",
-] as const satisfies readonly RecoveryPhase[];
-export const INTENT_KINDS: readonly IntentKind[] = [
-  "stop",
-  "cancel-initial",
-  "cancel-review",
-  "leave",
-  "keep",
-];
+export { RECOVERY_PHASES, INTENT_KINDS };
 export interface Review {
   id: string;
   revision: number;
@@ -770,17 +758,6 @@ export function recordContradiction(
 export const MAX_INTENT_BODY_BYTES = 8192;
 const MAX_PAYLOAD_BYTES = 4096;
 const TOKEN = /^[A-Za-z0-9._~-]{1,128}$/;
-const CAUSES: readonly IntentCause[] = [
-  "user",
-  "connection-lost",
-  "renewal-refused",
-  "step-failed",
-  "step-up-failed",
-  "identity-lost",
-  "attribution-missing",
-  "plan-changed",
-  "adapter-configuration",
-];
 const FIELDS = new Set([
   "kind",
   "planId",
@@ -864,7 +841,7 @@ export function parseIntentRequest(body: unknown): IntentRequest | undefined {
     !count(value.expectedSlotVersion) ||
     typeof value.correlation !== "string" ||
     !TOKEN.test(value.correlation) ||
-    !CAUSES.includes(value.cause as IntentCause)
+    !INTENT_CAUSES.includes(value.cause as IntentCause)
   )
     return undefined;
   // Only a Leave carries an acknowledgment, and it must be complete; Stop

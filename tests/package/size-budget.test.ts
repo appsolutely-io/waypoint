@@ -6,6 +6,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -45,62 +46,62 @@ it.each(["22.0.0", "22.12.0"])(
   },
 );
 
-it("the production size budget refuses an oversized reachable recovery payload", () => {
-  const budgets = createRequire(import.meta.url)("../../.size-limit.cjs") as {
-    name: string;
-    limit: string;
-  }[];
-  const budget = budgets.find(
-    (check) => check.name === "core with lazy recovery",
-  )!;
-  mkdirSync(".api-temp", { recursive: true });
-  const root = mkdtempSync(".api-temp/production-size-");
-  const run = () =>
-    spawnSync(
-      process.execPath,
-      [
-        resolve("node_modules/size-limit/bin.js"),
-        "--config",
-        resolve(root, ".size-limit.cjs"),
-        "--json",
-      ],
-      { encoding: "utf8" },
-    );
-  try {
-    writeFileSync(
-      `${root}/.size-limit.cjs`,
-      `module.exports = require(${JSON.stringify(resolve(".size-limit.cjs"))})\n.filter(check => check.name === "core with lazy recovery")\n.map(check => ({ ...check, path: "index.js" }));\n`,
-    );
-    writeFileSync(
-      `${root}/index.js`,
-      'export const open=()=>import("./frame-decoder.js");',
-    );
-    writeFileSync(`${root}/frame-decoder.js`, 'export const value="small";');
-    const small = run();
-    expect(small.status, small.stdout + small.stderr).toBe(0);
-    writeFileSync(
-      `${root}/frame-decoder.js`,
-      `export const value=${JSON.stringify(randomBytes(35000).toString("hex"))};`,
-    );
-    const oversized = run();
-    expect(oversized.status, oversized.stdout + oversized.stderr).toBe(1);
-    const checks = JSON.parse(oversized.stdout) as {
+it.each(["core with lazy recovery", "lazy intent client"])(
+  "the production %s budget refuses an oversized reachable recovery payload",
+  (name) => {
+    const budgets = createRequire(import.meta.url)("../../.size-limit.cjs") as {
       name: string;
-      passed: boolean;
-      size: number;
-      sizeLimit: number;
+      limit: string;
     }[];
-    expect(checks).toHaveLength(1);
-    expect(checks[0]).toMatchObject({
-      name: "core with lazy recovery",
-      passed: false,
-      sizeLimit: Number.parseFloat(budget.limit) * 1000,
-    });
-    expect(checks[0]!.size).toBeGreaterThan(checks[0]!.sizeLimit);
-  } finally {
-    rmSync(root, { recursive: true });
-  }
-});
+    const budget = budgets.find((check) => check.name === name)!;
+    const root = mkdtempSync(resolve(tmpdir(), "waypoint-production-size-"));
+    const run = () =>
+      spawnSync(
+        process.execPath,
+        [
+          resolve("node_modules/size-limit/bin.js"),
+          "--config",
+          resolve(root, ".size-limit.cjs"),
+          "--json",
+        ],
+        { encoding: "utf8" },
+      );
+    try {
+      writeFileSync(
+        `${root}/.size-limit.cjs`,
+        `module.exports = require(${JSON.stringify(resolve(".size-limit.cjs"))})\n.filter(check => check.name === ${JSON.stringify(name)})\n.map(check => ({ ...check, path: "index.js" }));\n`,
+      );
+      writeFileSync(
+        `${root}/index.js`,
+        'export const open=()=>import("./frame-decoder.js");',
+      );
+      writeFileSync(`${root}/frame-decoder.js`, 'export const value="small";');
+      const small = run();
+      expect(small.status, small.stdout + small.stderr).toBe(0);
+      writeFileSync(
+        `${root}/frame-decoder.js`,
+        `export const value=${JSON.stringify(randomBytes(35000).toString("hex"))};`,
+      );
+      const oversized = run();
+      expect(oversized.status, oversized.stdout + oversized.stderr).toBe(1);
+      const checks = JSON.parse(oversized.stdout) as {
+        name: string;
+        passed: boolean;
+        size: number;
+        sizeLimit: number;
+      }[];
+      expect(checks).toHaveLength(1);
+      expect(checks[0]).toMatchObject({
+        name,
+        passed: false,
+        sizeLimit: Number.parseFloat(budget.limit) * 1000,
+      });
+      expect(checks[0]!.size).toBeGreaterThan(checks[0]!.sizeLimit);
+    } finally {
+      rmSync(root, { recursive: true });
+    }
+  },
+);
 
 // A fixture build: an entry, a lazy chunk it imports dynamically, and a
 // chunk only the lazy chunk imports, with the metafile the build writes.

@@ -209,6 +209,70 @@ describe("client delivery of terminal intents", () => {
       await h.close();
     }
   });
+  for (const failure of ["step-up", "shape"] as const)
+    it(`an accepted ${failure} exception submits Stop before factual read-back`, async () => {
+      const h = await protectedHost();
+      let client: Awaited<ReturnType<typeof h.open>> | undefined;
+      try {
+        let writes = 0;
+        let stopping = false;
+        const events: string[] = [];
+        client = await h.open({
+          read: async (id) => {
+            const record = await h.read(id);
+            if (stopping) events.push("read-back");
+            if (
+              record.recovery?.phase === "forward-active" &&
+              record.plan.kind === "immediate" &&
+              record.plan.stage === "final"
+            ) {
+              if (failure === "step-up") {
+                record.plan.steps[0]!.stepUp = true;
+                record.plan.stepUpCount = 1;
+              } else record.plan.steps[0]!.request = undefined;
+            }
+            return record;
+          },
+          stepUp: async () => {
+            throw new Error("adapter rejected");
+          },
+          request: async () => {
+            writes++;
+          },
+          intent: async (request) => {
+            stopping = true;
+            events.push(`stop:${request.cause}`);
+            return (
+              await h.post(`/plans/${request.planId}/safety-control`, request)
+            ).body as never;
+          },
+        });
+        await client.confirmPlan();
+        const record = await h.read();
+        expect(record.recovery?.winner).toEqual({
+          kind: "stop",
+          cause: failure === "step-up" ? "step-up-failed" : "plan-changed",
+        });
+        expect(events[0]).toBe(`stop:${record.recovery!.winner!.cause}`);
+        expect(events.slice(1)).toContain("read-back");
+        expect(client.getSnapshot().plan?.recovery?.phase).toBe("readback");
+        expect(truth(record)).toEqual({
+          "step-a": "not-done",
+          "step-b": "not-done",
+        });
+        await client.confirmPlan();
+        expect(writes).toBe(0);
+        expect(
+          h.calls.filter((call) => call.path.endsWith("/safety-control")),
+        ).toHaveLength(1);
+        expect(h.calls.some((call) => /\/(stop|undo)$/.test(call.path))).toBe(
+          false,
+        );
+      } finally {
+        client?.dispose();
+        await h.close();
+      }
+    });
   it("Decline is an initial Cancel on the intent route, never a normal reply", async () => {
     const h = await protectedHost();
     try {

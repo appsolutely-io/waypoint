@@ -66,7 +66,9 @@ const budgets = [
   {
     name: "lazy intent client",
     path: "dist/intent.js",
-    limit: "4 KB",
+    // Complete reply validation measures 4,224 B on Node 22;
+    // add 5% and round up to 100 B.
+    limit: "4.5 KB",
     gzip: true,
     brotli: false,
   },

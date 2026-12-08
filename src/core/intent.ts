@@ -6,6 +6,11 @@
 import { acknowledgmentOf } from "./acknowledgment";
 import { readProblem } from "./client";
 import { onAbort, type ScopeSignal } from "./scope";
+import {
+  INTENT_CAUSES,
+  INTENT_KINDS,
+  RECOVERY_PHASES,
+} from "../protocol/plan-values";
 import type {
   IntentCause,
   IntentKind,
@@ -100,23 +105,117 @@ export function buildIntent(
   };
 }
 
-/** A reply is accepted only when it answers this exact request. */
+const MAX_REPLY_TOKEN_LENGTH = 128;
+const MAX_NOTICE_KEY_LENGTH = 64;
+const MAX_CONTRADICTED_STEPS = 256;
+type Check = (value: unknown) => boolean;
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const optional =
+  (check: Check): Check =>
+  (value) =>
+    value === undefined || check(value);
+const oneOf =
+  (values: readonly unknown[]): Check =>
+  (value) =>
+    values.includes(value);
+const shape =
+  (
+    fields: Readonly<Record<string, Check>>,
+  ): ((value: unknown) => value is Record<string, unknown>) =>
+  (value): value is Record<string, unknown> =>
+    isObject(value) &&
+    Object.keys(value).every((key) => Object.hasOwn(fields, key)) &&
+    Object.entries(fields).every(([key, check]) => check(value[key]));
+const isReplyText = (
+  value: unknown,
+  max: number = MAX_REPLY_TOKEN_LENGTH,
+): value is string =>
+  typeof value === "string" &&
+  value.length > 0 &&
+  value.length <= max * 2 &&
+  [...value].length <= max;
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const isBoolean = (value: unknown): value is boolean =>
+  typeof value === "boolean";
+const isReplyTexts = (
+  value: unknown,
+  max: number = MAX_REPLY_TOKEN_LENGTH,
+): value is string[] => {
+  if (!Array.isArray(value)) return false;
+  for (const item of value) if (!isReplyText(item, max)) return false;
+  return true;
+};
+const isWinner = shape({
+  kind: oneOf(INTENT_KINDS),
+  cause: oneOf(INTENT_CAUSES),
+});
+const isTarget = shape({
+  type: oneOf(["generation", "review", "execution"]),
+  id: isReplyText,
+});
+const isSavedDisposition = shape({
+  phase: oneOf(["left-known", "left-unconfirmed"]),
+  count: isCount,
+});
+const isKeptFact = shape({
+  keepEffect: oneOf([
+    "forward-closed",
+    "decision-closed",
+    "retention-ended",
+    "leave-completed",
+  ]),
+  actorCause: oneOf(INTENT_CAUSES),
+  round: isCount,
+});
+const isFinalHistory = shape({
+  winner: isWinner,
+  keptFact: isKeptFact,
+  relation: optional(
+    oneOf(["keptElsewhere", "leaveCompletedByKeep", "leaveCoveredByKeep"]),
+  ),
+  requestedTargetApplied: optional(isBoolean),
+  contradictedAfterSeal: optional(
+    (value) => isReplyTexts(value) && value.length <= MAX_CONTRADICTED_STEPS,
+  ),
+});
+const isReply = shape({
+  planId: isReplyText,
+  kind: oneOf(INTENT_KINDS),
+  capturedRound: isCount,
+  correlation: isReplyText,
+  effectiveRound: isCount,
+  slotVersion: isCount,
+  resolvedTarget: optional(isReplyText),
+  requestedTargetApplied: optional(isBoolean),
+  replacement: optional(isTarget),
+  result: oneOf(RESULTS),
+  keys: (value) => isReplyTexts(value, MAX_NOTICE_KEY_LENGTH),
+  winner: optional(isWinner),
+  phase: oneOf(RECOVERY_PHASES),
+  safetyApplied: optional(isBoolean),
+  dispositionApplied: optional(isBoolean),
+  forwardClosed: optional(isBoolean),
+  count: optional(isCount),
+  requestKey: optional(
+    oneOf(["requestAlreadyStopped", "requestTargetStopped"]),
+  ),
+  savedDisposition: optional(isSavedDisposition),
+  finalHistory: optional(isFinalHistory),
+} satisfies Record<keyof PlanIntentReply, Check>);
+
+/** A reply is accepted only when its full shape answers this exact request. */
 export function answers(
   reply: unknown,
   request: IntentRequest,
 ): reply is PlanIntentReply {
-  const value = reply as Partial<PlanIntentReply> | null;
   return (
-    typeof value === "object" &&
-    value !== null &&
-    value.planId === request.planId &&
-    value.kind === request.kind &&
-    value.correlation === request.correlation &&
-    value.capturedRound === request.capturedRound &&
-    typeof value.slotVersion === "number" &&
-    RESULTS.includes(value.result as PlanIntentReply["result"]) &&
-    Array.isArray(value.keys) &&
-    value.keys.every((key) => typeof key === "string")
+    isReply(reply) &&
+    reply.planId === request.planId &&
+    reply.kind === request.kind &&
+    reply.correlation === request.correlation &&
+    reply.capturedRound === request.capturedRound
   );
 }
 
@@ -475,8 +574,8 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     context.config.plans!.intent!(live.overlay.request).then(
       (reply) => {
         if (!isCurrent()) return;
-        end();
         if (answers(reply, live.overlay.request)) {
+          end();
           // Resolved: the notice copies the reply's own facts.
           const { slotVersion, ...facts } = reply;
           lives.delete(planId);
@@ -488,7 +587,11 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
             intentNotice: { ...facts, resolvedSlotVersion: slotVersion },
           });
           publish();
-        } else fail(live, "connection-lost", "uncertain");
+        } else {
+          end();
+          context.report({ code: "unavailable", id: "intent" });
+          fail(live, "connection-lost", "uncertain");
+        }
         factualRead(planId, live.scope);
         settleAll(waiters);
       },

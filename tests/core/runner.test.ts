@@ -483,10 +483,10 @@ for (const failure of ["step-up", "initial-shape", "mid-run-shape"] as const)
         `stop:${failure === "step-up" ? "step-up-failed" : "plan-changed"}`,
         "read-back",
       ]);
-      expect(published.at(-1)).toBe(factual);
-      expect(published.at(-1)?.recovery?.steps).toEqual(
-        factual.recovery!.steps,
-      );
+      expect(published.at(-1)?.recovery?.steps).toEqual([
+        { stepId: "step-a", truth },
+        { stepId: "step-b", truth: "not-done" },
+      ]);
       expect(deprecatedStops).toBe(0);
       expect(timers.size).toBe(0);
       const dispatched = writes;

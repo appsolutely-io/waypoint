@@ -21,7 +21,7 @@ const record = (body: string) => {
 };
 
 describe("the protected plan gate compares an equal revision by content", () => {
-  it("GATE-1 an equal-revision record with its keys in another order is ignored and the first-received bytes stay; a step body in another byte order is an error", () => {
+  it("an equal-revision record with its keys in another order is ignored and the first-received bytes stay; a step body in another byte order is an error", () => {
     const first = record('{"a":1,"b":2}');
     const entry = adoptedEntry(first);
     const firstBytes = JSON.stringify(first);

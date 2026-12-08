@@ -365,7 +365,7 @@ describe("the reference host through the HTTP transport", () => {
       expect((await h.read()).recovery?.phase).toBe("forward-active");
       await run.client.confirmPlan();
       await until(async () => (await h.read()).state === "completed");
-      expect(run.client.getSnapshot().problem?.code).not.toBe("refused");
+      expect(run.client.getSnapshot().problem).toBeNull();
       expect(run.writes).toEqual(["/protected-items/a", "/protected-items/b"]);
       expect(run.replies).toHaveLength(1);
       expect(run.replies[0]!.acceptance).toEqual(run.dropped());
@@ -406,8 +406,11 @@ describe("the reference host through the HTTP transport", () => {
       expect((await step(h, run.dropped(), "a", 0)).status).toBe(200);
       expect((await step(h, run.dropped(), "b", 1)).status).toBe(200);
       expect((await h.read()).state).toBe("completed");
+      // The confirmation resolves once the run it started has returned; a
+      // read after it settles anything that run left behind.
       await run.client.confirmPlan();
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await run.client.readPlan();
+      expect(run.client.getSnapshot().sending).toBe(false);
       expect(run.replies).toHaveLength(1);
       expect(run.replies[0]!.acceptance).toEqual(run.dropped());
       expect(run.writes).toEqual([]);
@@ -443,7 +446,8 @@ describe("the reference host through the HTTP transport", () => {
         ).toBe(200);
         expect((await h.read()).recovery?.phase).toBe("readback");
         await run.client.confirmPlan();
-        await new Promise((resolve) => setTimeout(resolve, 30));
+        await run.client.readPlan();
+        expect(run.client.getSnapshot().sending).toBe(false);
         expect(run.replies).toHaveLength(1);
         expect(run.replies[0]!.acceptance).toEqual(run.dropped());
         expect(run.writes).toEqual([]);
@@ -484,7 +488,7 @@ describe("the reference host through the HTTP transport", () => {
       await h.close();
     }
   });
-  it("CK-M3 a lost schedule response: the exact retry is answered with the original reply, never enrolled twice, and shows no refusal", async () => {
+  it("CK-M3 a lost schedule response: the exact retry is answered with the original reply, never enrolled twice, and clears the lost attempt's in-doubt problem", async () => {
     let enrolled = 0;
     const consumed = new Map<string, string>();
     const { client, sent } = capture((reply) => {
@@ -510,11 +514,34 @@ describe("the reference host through the HTTP transport", () => {
     expect(enrolled).toBe(1);
     expect(sent).toHaveLength(2);
     expect(sent[1]!.clientReplyId).toBe(sent[0]!.clientReplyId);
-    // The retry adds no refusal; what stays is the lost attempt's own
-    // in-doubt problem.
+    expect(client.getSnapshot().problem).toBeNull();
+    client.dispose();
+  });
+  it("CK-M3-other an answered retry leaves a problem that is not its own in-doubt one", async () => {
+    let lost = true;
+    const { client, sent } = capture((reply) => {
+      if (reply.kind !== "confirm") return { id: "x" };
+      if (lost) {
+        lost = false;
+        return new Error("connection lost after enrollment");
+      }
+      return { id: reply.clientReplyId };
+    });
+    await client.ready;
+    const record = awaiting();
+    record.plan = structuredClone(samples.TimedPlan) as PlanRecord["plan"];
+    client.setPlan(record);
+    await client.confirmPlan();
     expect(client.getSnapshot().problem).toEqual({
       code: "in-doubt",
       id: sent[0]!.clientReplyId,
+    });
+    client.report({ code: "refused", id: "unrelated" });
+    await client.confirmPlan();
+    expect(sent).toHaveLength(2);
+    expect(client.getSnapshot().problem).toEqual({
+      code: "refused",
+      id: "unrelated",
     });
     client.dispose();
   });
@@ -666,9 +693,10 @@ describe("the reference host's legacy immediate plan", () => {
         ).status,
       ).toBe(200);
       await client.confirmPlan();
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await client.readPlan();
+      expect(client.getSnapshot().sending).toBe(false);
       expect(writes).toEqual([]);
-      expect(client.getSnapshot().problem?.code).not.toBe("refused");
+      expect(client.getSnapshot().problem).toBeNull();
       expect((await call("/items/a")).body).toMatchObject({
         versions: { a: "v2" },
       });

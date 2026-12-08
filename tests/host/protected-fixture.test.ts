@@ -411,6 +411,33 @@ describe("an exact confirmation replay is answered with its original response", 
     expect(Object.keys(f.host.state("p")!.executions)).toHaveLength(1);
     f.host.dispose();
   });
+  it("CK-H-replay-replaced a held first answer keeps its own acceptance when the record is replaced and accepted again meanwhile", async () => {
+    const f = fixture();
+    const { send } = await confirming(f);
+    await f.control({ operation: "hold", boundary: "confirm-response:p" });
+    const arrived = async () =>
+      (
+        (await f.control({
+          operation: "arrived",
+          boundary: "confirm-response:p",
+        }))!.body as { count: number }
+      ).count;
+    const first = send();
+    await until(async () => (await arrived()) === 1);
+    const own = f.host.state("p")!.acceptance!.executionId;
+    await f.create();
+    const replacement = f.accept();
+    await until(async () => (await arrived()) === 2);
+    await f.control({ operation: "release", boundary: "confirm-response:p" });
+    const answer = (await first)!;
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual({
+      id: "confirm-p",
+      acceptance: { planId: "p", executionId: own, fence: expect.any(Number) },
+    });
+    expect((await replacement).executionId).not.toBe(own);
+    f.host.dispose();
+  });
   it("CK-H-replay-revoked the confirming principal's exact replay after its permission was revoked is refused as a permission failure", async () => {
     const f = fixture();
     const { send } = await confirming(f);

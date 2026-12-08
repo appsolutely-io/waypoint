@@ -1225,7 +1225,7 @@ describe("client messages in both languages", () => {
 });
 // The reference host's own records, rendered.
 describe("the reference host's record in the chat", () => {
-  it("CK-M1-render after a lost acceptance the retry says used with Refresh, never applied, and Refresh reads the plan's factual state", async () => {
+  it("CK-M1-render after a lost acceptance the retry resumes the accepted run, shows no used or in-doubt problem, and applies each step once", async () => {
     const h = await protectedHost(["a"]);
     try {
       let drop = true;
@@ -1246,8 +1246,18 @@ describe("the reference host's record in the chat", () => {
         plans: {
           read: () => h.read(),
           heartbeat: async () => {},
-          request: async (canonical) => {
+          request: async (canonical, context) => {
             steps.push(canonical.path);
+            const result = await h.request(canonical.path, {
+              method: canonical.method,
+              headers: {
+                "Content-Type": "application/json",
+                ...canonical.headers,
+                ...context.headers,
+              },
+              body: canonical.body,
+            });
+            if (result.status >= 400) throw new Error("step refused");
           },
           intent: async (body) =>
             (await h.post(`/plans/${body.planId}/safety-control`, body))
@@ -1265,26 +1275,18 @@ describe("the reference host's record in the chat", () => {
       await waitFor(() =>
         expect(apply()?.getAttribute("aria-busy")).toBeNull(),
       );
+      expect(client.getSnapshot().problem).toEqual({
+        code: "in-doubt",
+        id: expect.any(String),
+      });
       fireEvent.click(apply()!);
-      await waitFor(() =>
-        expect(status()).toContain(t("chat.confirmation.used")),
-      );
-      expect(region()!.textContent).not.toContain(t("chat.failure"));
-      fireEvent.click(
-        within(region()!).getByRole("button", {
-          name: t("chat.confirmation.refresh"),
-        }),
-      );
+      await until(async () => (await h.read()).state === "completed");
       await waitFor(() => expect(region()).toBeNull());
-      expect(client.getSnapshot().plan?.recovery?.phase).toBe("forward-active");
-      // The recovery panel is its own chunk: wait for it, not for the
-      // confirmation to go.
-      await waitFor(() =>
-        expect(
-          document.querySelector('[data-part="recoveryPanel"]'),
-        ).not.toBeNull(),
+      expect(client.getSnapshot().problem).toBeNull();
+      expect(document.body.textContent).not.toContain(
+        t("chat.confirmation.used"),
       );
-      expect(steps).toEqual([]);
+      expect(steps).toEqual(["/protected-items/a"]);
       client.dispose();
     } finally {
       await h.close();

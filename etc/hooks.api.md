@@ -347,7 +347,7 @@ export interface CanonicalRequest {
 export function canTransition(from: PlanState, to: PlanState): boolean;
 
 // @public (undocumented)
-export const CAPABILITIES: readonly ["plans", "flows", "widgets", "step-up", "scheduled", "form-fill", "plan-recovery", "plan-leave", "plan-keep", "reply-stop", "notice-messages", "client-message-ids"];
+export const CAPABILITIES: readonly ["plans", "flows", "widgets", "step-up", "scheduled", "form-fill", "plan-recovery", "plan-leave", "plan-keep", "reply-stop", "notice-messages", "client-message-ids", "attachment-only-messages"];
 
 // @public (undocumented)
 export type Capability = (typeof CAPABILITIES)[number];
@@ -2258,7 +2258,6 @@ export interface ReplyMessage {
     clientMessageId: string;
     // (undocumented)
     clientReplyId: string;
-    // (undocumented)
     content: string;
     // (undocumented)
     kind: 'message';

@@ -96,12 +96,14 @@ describe("agreement offer and context", () => {
     await a.ready;
     await b.ready;
     expect(host.log.negotiate[0]?.offer).toEqual({
-      // Without an intent port, plan recovery, Leave and Keep are not offered.
+      // Without an intent port, plan recovery, Leave and Keep are not
+      // offered; without an upload port, messages without text are not.
       capabilities: CAPABILITIES.filter(
         (value) =>
           value !== "plan-recovery" &&
           value !== "plan-leave" &&
-          value !== "plan-keep",
+          value !== "plan-keep" &&
+          value !== "attachment-only-messages",
       ),
     });
     expect(host.log.reads.sort()).toEqual(["agreement-1", "agreement-2"]);

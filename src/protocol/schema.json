@@ -1834,8 +1834,8 @@
           "minLength": 1
         },
         "content": {
-          "type": "string",
-          "minLength": 1
+          "description": "Empty only on a message that carries at least one attachment, sent to a host that negotiated `attachment-only-messages`.",
+          "type": "string"
         },
         "clientMessageId": {
           "type": "string",
@@ -1856,7 +1856,24 @@
         "clientReplyId",
         "content",
         "clientMessageId"
-      ]
+      ],
+      "if": {
+        "not": {
+          "required": ["attachments"],
+          "properties": {
+            "attachments": {
+              "minItems": 1
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "content": {
+            "minLength": 1
+          }
+        }
+      }
     },
     "ReplyConfirm": {
       "type": "object",

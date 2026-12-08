@@ -14,6 +14,7 @@ import type {
   Block,
   Conversation,
   Message,
+  MessageAttachment,
   Problem,
   Source,
   ToolCall,
@@ -97,6 +98,10 @@ export type FixtureFault =
   | "stops-without-agreements"
   // Does not offer client-message-ids.
   | "no-client-message-ids"
+  // Does not offer attachment-only-messages.
+  | "no-attachment-only-messages"
+  // Offers attachment-only-messages but refuses a message with empty content.
+  | "refuses-attachment-only"
   // The faults below concern the client id check's message and the reads
   // of its conversation after it was posted; other messages are kept as
   // usual. Answers the first such read with 429.
@@ -432,6 +437,9 @@ export async function createFixtureServer(options: {
             ...(options.fault === "no-client-message-ids"
               ? []
               : ["client-message-ids"]),
+            ...(options.fault === "no-attachment-only-messages"
+              ? []
+              : ["attachment-only-messages"]),
           ],
           offer,
         );
@@ -533,6 +541,17 @@ export async function createFixtureServer(options: {
         send(200, stored);
         return;
       }
+      const attachments = Array.isArray(body.attachments)
+        ? (body.attachments as MessageAttachment[])
+        : undefined;
+      if (
+        options.fault === "refuses-attachment-only" &&
+        body.content === "" &&
+        attachments?.length
+      ) {
+        send(409, { code: "refused", id: "empty-content" });
+        return;
+      }
       const turn = turns.shift();
       if (turn?.problem) {
         send(
@@ -548,6 +567,7 @@ export async function createFixtureServer(options: {
         role: "user",
         clientMessageId: String(body.clientMessageId),
         content: String(body.content),
+        ...(attachments ? { attachments } : {}),
         blocks: [],
         createdAt: Date.now(),
       };

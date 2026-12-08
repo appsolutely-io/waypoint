@@ -73,9 +73,11 @@ function lateTimerClock() {
       },
     },
     jump: (ms: number) => (now += ms),
-    fire: () => {
+    // `early` also runs timers due that many milliseconds from now, as a
+    // host timer may run slightly before the clock reaches its deadline.
+    fire: (early = 0) => {
       for (const [id, timer] of [...timers])
-        if (timer.at <= now) {
+        if (timer.at <= now + early) {
           timers.delete(id);
           timer.fn();
         }
@@ -844,6 +846,324 @@ describe("transitions", () => {
     expect(h.calls).toHaveLength(1);
     expect(h.snapshot.intentAlert).toEqual({ serial, action: "retry" });
   });
+  // A wait that ended, then a Retry that is rate-limited again.
+  const waitedThenLimitedAgain = async () => {
+    const h = harness();
+    const pressed = h.press("leave");
+    h.calls[0]!.reject(status(429, 5));
+    await pressed.done;
+    const serial = (h.snapshot.intentAlert as { serial: number }).serial;
+    await h.manual.advance(5_000);
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "retry" });
+    const retry = h.machine.status("p");
+    h.calls[1]!.reject(status(429, 3));
+    await retry;
+    return { h, serial };
+  };
+  it("a 429 again after Retry raises a new wait alert", async () => {
+    const { h, serial } = await waitedThenLimitedAgain();
+    expect(h.snapshot.intentAlert).toEqual({
+      serial: serial + 1,
+      action: "wait",
+    });
+  });
+  it("the second wait ends under its own alert", async () => {
+    const { h, serial } = await waitedThenLimitedAgain();
+    await h.manual.advance(3_000);
+    expect(h.snapshot.intentAlert).toEqual({
+      serial: serial + 1,
+      action: "retry",
+    });
+    expect(h.calls).toHaveLength(2);
+  });
+  it("success after a repeated wait restores focus once", async () => {
+    const { h, serial } = await waitedThenLimitedAgain();
+    await h.manual.advance(3_000);
+    const retry = h.machine.status("p");
+    h.calls[2]!.resolve(h.answer(h.calls[2]!, { kind: "leave" }));
+    await retry;
+    expect(h.snapshot.intentAlert).toEqual({
+      serial: serial + 1,
+      restoreFocus: true,
+    });
+  });
+  it("one wait raises its wait alert once", async () => {
+    const h = harness();
+    const pressed = h.press("leave");
+    h.calls[0]!.reject(status(429, 5));
+    await pressed.done;
+    const first = h.snapshot.intentAlert;
+    await h.machine.status("p");
+    await h.manual.advance(4_000);
+    expect(h.calls).toHaveLength(1);
+    expect(h.snapshot.intentAlert).toBe(first);
+  });
+  it("an offline failure after a finished wait raises its own Retry alert", async () => {
+    const h = harness();
+    const pressed = h.press("leave");
+    h.calls[0]!.reject(status(429, 1));
+    await pressed.done;
+    await h.manual.advance(1_000);
+    const serial = (h.snapshot.intentAlert as { serial: number }).serial;
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "retry" });
+    h.setOnline(false);
+    await h.machine.status("p");
+    expect(h.snapshot.intentAlert).toEqual({
+      serial: serial + 1,
+      action: "retry",
+    });
+  });
+  it("a wait ending while another plan still waits keeps the wait alert", async () => {
+    const h = harness();
+    const p = h.press("leave");
+    h.calls[0]!.reject(status(429, 5));
+    await p.done;
+    const serial = (h.snapshot.intentAlert as { serial: number }).serial;
+    const q = h.press("leave", { from: record({}, "q") });
+    h.calls[1]!.reject(status(429, 10));
+    await q.done;
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "wait" });
+    await h.manual.advance(5_000);
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "wait" });
+    await h.manual.advance(5_000);
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "retry" });
+  });
+  it("a longer wait for a higher-ranked intent keeps the alert until it ends", async () => {
+    const h = harness();
+    const leave = h.press("leave");
+    h.calls[0]!.reject(status(429, 5));
+    await leave.done;
+    const first = h.snapshot.intentAlert;
+    const serial = (first as { serial: number }).serial;
+    expect(first).toEqual({ serial, action: "wait" });
+    const stop = h.press("stop");
+    h.calls[1]!.reject(status(429, 10));
+    await stop.done;
+    expect(h.snapshot.intentAlert).toBe(first);
+    expect(h.overlay()?.retryAt).toBe(10_000);
+    await h.manual.advance(5_000);
+    expect(h.snapshot.intentAlert).toBe(first);
+    await h.manual.advance(1_000);
+    await h.machine.status("p");
+    expect(h.reports).toContainEqual({
+      code: "rate-limited",
+      id: "intent",
+      retryAfter: 4,
+    });
+    expect(h.calls).toHaveLength(2);
+    await h.manual.advance(4_000);
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "retry" });
+  });
+  it("withdrawing the waiting intent lets the finished wait offer Retry", async () => {
+    const h = harness();
+    const p = h.press("leave");
+    h.calls[0]!.reject(status(429, 5));
+    await p.done;
+    const serial = (h.snapshot.intentAlert as { serial: number }).serial;
+    const scope = new AbortController();
+    const q = h.press("leave", {
+      from: record({}, "q"),
+      scope: scope.signal,
+    });
+    h.calls[1]!.reject(status(429, 10));
+    await q.done;
+    await h.manual.advance(5_000);
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "wait" });
+    scope.abort();
+    expect(h.overlay("q")).toBeUndefined();
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "retry" });
+  });
+  it("a wait timer that runs before the clock reaches Retry-After offers Retry once it does", async () => {
+    const timers = lateTimerClock();
+    const h = harness({ clock: timers.clock });
+    const pressed = h.press("leave");
+    h.calls[0]!.reject(status(429, 5));
+    await pressed.done;
+    const serial = (h.snapshot.intentAlert as { serial: number }).serial;
+    timers.jump(4_999);
+    timers.fire(1);
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "wait" });
+    await h.machine.status("p");
+    expect(h.reports).toContainEqual({
+      code: "rate-limited",
+      id: "intent",
+      retryAfter: 1,
+    });
+    expect(h.calls).toHaveLength(1);
+    timers.jump(1);
+    timers.fire();
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "retry" });
+  });
+  // The clock already allows Retry while the wait timer has not run yet:
+  // sending it ends the wait, so a 429 then raises its own wait alert, and
+  // the old timer cannot end the second wait.
+  it("a Retry made before the wait timer ran offers Retry while sent, and a second 429 raises its own wait alert", async () => {
+    const timers = lateTimerClock();
+    const h = harness({ clock: timers.clock });
+    const pressed = h.press("leave");
+    h.calls[0]!.reject(status(429, 5));
+    await pressed.done;
+    const serial = (h.snapshot.intentAlert as { serial: number }).serial;
+    timers.jump(5_000);
+    const retry = h.machine.status("p");
+    expect(h.calls).toHaveLength(2);
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "retry" });
+    h.calls[1]!.reject(status(429, 3));
+    await retry;
+    expect(h.snapshot.intentAlert).toEqual({
+      serial: serial + 1,
+      action: "wait",
+    });
+    timers.fire();
+    expect(h.snapshot.intentAlert).toEqual({
+      serial: serial + 1,
+      action: "wait",
+    });
+    timers.jump(3_000);
+    timers.fire();
+    expect(h.snapshot.intentAlert).toEqual({
+      serial: serial + 1,
+      action: "retry",
+    });
+  });
+  it("a success while another plan still waits keeps its wait alert until that wait ends", async () => {
+    let retries = 0;
+    const h = harness({
+      onPublish: (patch) => {
+        if (
+          patch.intentAlert &&
+          "action" in patch.intentAlert &&
+          patch.intentAlert.action === "retry"
+        )
+          retries++;
+      },
+    });
+    const p = h.press("leave");
+    h.calls[0]!.reject(status(429, 1));
+    await p.done;
+    const serial = (h.snapshot.intentAlert as { serial: number }).serial;
+    const q = h.press("leave", { from: record({}, "q") });
+    h.calls[1]!.reject(status(429, 10));
+    await q.done;
+    await h.manual.advance(2_000);
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "wait" });
+    const retry = h.machine.status("p");
+    h.calls[2]!.resolve(h.answer(h.calls[2]!, { kind: "leave" }));
+    await retry;
+    expect(h.overlay("p")).toBeUndefined();
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "wait" });
+    expect(h.overlay("q")?.retryAt).toBe(10_000);
+    expect(retries).toBe(0);
+    await h.manual.advance(8_000);
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "retry" });
+    expect(retries).toBe(1);
+  });
+  it("withdrawing the only waiting intent offers Retry while another plan's Retry is in flight", async () => {
+    const h = harness();
+    const p = h.press("leave");
+    h.calls[0]!.reject(status(429, 1));
+    await p.done;
+    const serial = (h.snapshot.intentAlert as { serial: number }).serial;
+    const scope = new AbortController();
+    const q = h.press("leave", {
+      from: record({}, "q"),
+      scope: scope.signal,
+    });
+    h.calls[1]!.reject(status(429, 10));
+    await q.done;
+    await h.manual.advance(1_000);
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "wait" });
+    void h.machine.status("p");
+    expect(h.calls).toHaveLength(3);
+    scope.abort();
+    expect(h.overlay("q")).toBeUndefined();
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "retry" });
+  });
+  it.each(["sign-in", "offline"] as const)(
+    "a rate-limited plan is offered its wait and Retry again after another plan's %s failure resolves",
+    async (failure) => {
+      const h = harness();
+      const p = h.press("leave");
+      h.calls[0]!.reject(status(429, 5));
+      await p.done;
+      const serial = (h.snapshot.intentAlert as { serial: number }).serial;
+      if (failure === "offline") h.setOnline(false);
+      const q = h.press("leave", { from: record({}, "q") });
+      if (failure === "sign-in") h.calls[1]!.reject(status(401));
+      await q.done;
+      h.setOnline(true);
+      expect(h.overlay("q")?.lastProblem?.cause).toBe(failure);
+      expect(h.snapshot.intentAlert).toMatchObject({ serial: serial + 1 });
+      await h.manual.advance(2_000);
+      const retry = h.machine.status("q");
+      const call = h.calls.at(-1)!;
+      call.resolve(h.answer(call, { kind: "leave" }));
+      await retry;
+      expect(h.overlay("q")).toBeUndefined();
+      expect(h.snapshot.intentAlert).toEqual({
+        serial: serial + 2,
+        action: "wait",
+      });
+      await h.manual.advance(3_000);
+      expect(h.snapshot.intentAlert).toEqual({
+        serial: serial + 2,
+        action: "retry",
+      });
+    },
+  );
+  it("an unconfirmed plan keeps its status check after another plan's lost connection resolves", async () => {
+    const h = harness();
+    h.press("leave");
+    await h.manual.advance(10_000);
+    expect(h.overlay("p")?.lastProblem?.cause).toBe("timeout");
+    const serial = (h.snapshot.intentAlert as { serial: number }).serial;
+    const q = h.press("leave", { from: record({}, "q") });
+    h.calls[1]!.reject(new Error("lost"));
+    await q.done;
+    expect(h.snapshot.intentAlert).toEqual({
+      serial: serial + 1,
+      action: "checkStatus",
+    });
+    const retry = h.machine.status("q");
+    h.calls[2]!.resolve(h.answer(h.calls[2]!, { kind: "leave" }));
+    await retry;
+    expect(h.overlay("q")).toBeUndefined();
+    expect(h.snapshot.intentAlert).toEqual({
+      serial: serial + 2,
+      action: "checkStatus",
+    });
+  });
+  it("a 429 after the only waiting intent was withdrawn raises a new wait alert", async () => {
+    const h = harness();
+    const scope = new AbortController();
+    const first = h.press("leave", { scope: scope.signal });
+    h.calls[0]!.reject(status(429, 5));
+    await first.done;
+    const serial = (h.snapshot.intentAlert as { serial: number }).serial;
+    scope.abort();
+    expect(h.overlay()).toBeUndefined();
+    expect(h.snapshot.intentAlert).toBeNull();
+    const second = h.press("leave");
+    h.calls[1]!.reject(status(429, 5));
+    await second.done;
+    expect(h.snapshot.intentAlert).toEqual({
+      serial: serial + 1,
+      action: "wait",
+    });
+  });
+  it("a Retry in flight after a late wait timer offers Retry, not wait", async () => {
+    const timers = lateTimerClock();
+    const h = harness({ clock: timers.clock });
+    const pressed = h.press("leave");
+    h.calls[0]!.reject(status(429, 5));
+    await pressed.done;
+    const serial = (h.snapshot.intentAlert as { serial: number }).serial;
+    timers.jump(5_000);
+    void h.machine.status("p");
+    expect(h.calls).toHaveLength(2);
+    expect(h.overlay()?.delivery).toBe("sending");
+    expect(h.snapshot.intentAlert).toEqual({ serial, action: "retry" });
+  });
   it.each([NaN, Infinity, -Infinity])(
     "publishes Retry once after a fixed deadline notification observes %s",
     async (reading) => {
@@ -911,6 +1231,8 @@ describe("transitions", () => {
         expect(manual.pending()).toBe(1);
         reading = 5000;
         const retried = h.machine.status("p");
+        // Starting the Retry ends the wait: the alert offers Retry once.
+        expect(retryAlerts).toBe(1);
         expect(h.calls).toHaveLength(2);
         expect(h.overlay()?.delivery).toBe("sending");
         expect(h.overlay()).not.toHaveProperty("retryAt");
@@ -918,9 +1240,12 @@ describe("transitions", () => {
         if (observeDeadline)
           expect(h.machine.retryAt("p", reading)).toBeUndefined();
         const pendingAfterRetry = manual.pending();
+        const shownAfterRetry = h.snapshot.intentAlert;
+        expect(shownAfterRetry).toMatchObject({ action: "retry" });
         await manual.advance(5000);
         await manual.advance(1);
-        expect(retryAlerts).toBe(0);
+        expect(retryAlerts).toBe(1);
+        expect(h.snapshot.intentAlert).toBe(shownAfterRetry);
         expect(pendingAfterRetry).toBe(1);
         expect(manual.pending()).toBe(1);
         h.calls[1]!.resolve(h.answer(h.calls[1]!));

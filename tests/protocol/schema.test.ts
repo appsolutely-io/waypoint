@@ -120,6 +120,24 @@ describe("a message's attachments", () => {
     expect(message(samples.Message), JSON.stringify(message.errors)).toBe(
       true,
     ));
+  it("a message may leave its text empty only when it carries files", () => {
+    expect(
+      reply({
+        ...samples.ReplyMessage,
+        content: "",
+        attachments: [samples.MessageAttachment],
+      }),
+      JSON.stringify(reply.errors),
+    ).toBe(true);
+    expect(reply({ ...samples.ReplyMessage, content: "" })).toBe(false);
+    expect(
+      reply({ ...samples.ReplyMessage, content: "", attachments: [] }),
+    ).toBe(false);
+    expect(
+      reply({ ...samples.ReplyMessage, content: "Hello", attachments: [] }),
+      JSON.stringify(reply.errors),
+    ).toBe(true);
+  });
 });
 describe("recovery views from a newer host", () => {
   const ajv = new Ajv2020({ strict: false });

@@ -581,6 +581,17 @@ export interface WaypointClient {
    * Sends the draft, with the files it carries, and says whether the
    * message was queued. It resolves once the row is queued; the delivery
    * continues on its own and settles the row.
+   *
+   * A draft without text is sent only when the host negotiated
+   * `attachment-only-messages` and it carries 1 to 20 files the host
+   * takes; otherwise it resolves `false`. It reports `refused` with the id
+   * `attachments` only when such a draft carries files, the send is
+   * otherwise allowed and the capability, the upload port or a file check
+   * is missing; a draft without files, a form-fill conversation,
+   * incomplete negotiation, an unavailable conversation or a busy send
+   * gate report nothing, and a file check that cannot load reports
+   * `before-send`. A message with text queues its files, and a file the
+   * host refuses fails the row.
    */
   send(attachments?: readonly AttachmentUpload[]): Promise<boolean>;
   /**
@@ -971,6 +982,19 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const gateWaiters: ((ungated: boolean) => void)[] = [];
   const echoes = () =>
     negotiated && state.capabilities.includes("client-message-ids");
+  // A message without text goes only to a host that takes one, and only
+  // with files that host takes; it is checked again wherever the agreed
+  // capabilities may have changed since. The file check loads with the
+  // upload chunk.
+  const attachmentOnly = () =>
+    negotiated && state.capabilities.includes("attachment-only-messages");
+  const textlessSendable = async (files?: readonly AttachmentUpload[]) =>
+    attachmentOnly() &&
+    !!files?.length &&
+    (await import("./attachment-upload")).filesSendable(
+      files,
+      config.attachments,
+    );
   // A send, or under client-message-ids a request holding the gate, is in
   // flight: a new reply request waits, and send and retry refuse.
   const gateBusy = () => state.sending || (echoes() && gateHeld > 0);
@@ -2829,6 +2853,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         await finish({ code: "unavailable", id });
         return;
       }
+      // A row without text is never sent without files, nor to a host that
+      // no longer takes such a message (after a renegotiation or a reload);
+      // nothing is uploaded for it.
+      if (
+        !row.content.trim() &&
+        (!row.attachments?.length || !attachmentOnly())
+      )
+        throw { code: "refused", id };
       // The files the message carries are stored before it is sent: a store
       // that fails fails the message itself, not the conversation. A
       // conversation that changes while they upload does not get the
@@ -3351,14 +3383,39 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     },
     async send(attachments?: readonly AttachmentUpload[]): Promise<boolean> {
       await ready;
-      if (
+      const refused = () =>
         !negotiated ||
         isDisposed() ||
         state.conversationUnavailable ||
-        gateBusy() ||
-        !state.draft.trim()
-      )
-        return false;
+        gateBusy();
+      if (refused()) return false;
+      // The message belongs to the conversation it was sent from, even when
+      // a check below waits.
+      const scope = conversationScope.signal;
+      if (!state.draft.trim()) {
+        if (formMode() || !attachments?.length) return false;
+        // Every file of a message without text is checked before anything
+        // runs: such a message is never queued to fail later.
+        let sendable: boolean | undefined;
+        try {
+          sendable = await textlessSendable(attachments);
+        } catch {
+          // A chunk that cannot load leaves the message unsent.
+        }
+        // A read meanwhile may have turned the conversation to form-fill,
+        // which takes no files and no message: the draft, with or without
+        // text added meanwhile, stays unsent. A new agreement meanwhile may
+        // have dropped messages without text.
+        if (scope.aborted || refused() || formMode()) return false;
+        if (sendable === undefined) {
+          report({ code: "refused", id: "before-send" });
+          return false;
+        }
+        if (!sendable || !attachmentOnly()) {
+          report({ code: "refused", id: "attachments" });
+          return false;
+        }
+      }
       const missingFiles = () =>
         view.draftAttachmentSources.length > 0 &&
         (!attachments?.length || formMode());
@@ -3371,7 +3428,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         refuseFiles();
         return false;
       }
-      const scope = conversationScope.signal;
       const draft = state.draft;
       if (formMode()) {
         if (!config.formSession) {
@@ -3460,17 +3516,43 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           outgoing.clientMessageId !== id
         )
           throw new Error("Invalid middleware reply");
+        // The contributions and the middleware were awaited: the agreed
+        // capabilities may have changed, and the middleware may have left
+        // the message without text.
+        if (
+          !outgoing.content.trim() &&
+          !(await textlessSendable(attachments))
+        ) {
+          report({ code: "refused", id });
+          return false;
+        }
         // The files the message carries are kept until the host stores them.
         const staged = attachments?.length
           ? await (
               await import("./attachment-upload")
             ).stage(id, attachments, stagedFiles)
           : undefined;
-        // A conversation that changed while the files were being staged
-        // does not get the message: it belongs to the conversation before,
-        // and no row keeps the bytes.
-        if (scope.aborted) {
+        // Every path a message takes crosses here after its last await, and
+        // no row keeps the bytes of a message stopped here. A conversation
+        // that changed meanwhile does not get the message: it belongs to the
+        // conversation before. One that turned to form-fill or became
+        // unavailable, or a disposed client, takes none, and the draft
+        // stays. The send gate is this send's own, so it is not
+        // checked again.
+        if (
+          scope.aborted ||
+          formMode() ||
+          isDisposed() ||
+          state.conversationUnavailable
+        ) {
           release(id);
+          return false;
+        }
+        // An agreement that dropped messages without text refuses this one
+        // as after the middleware: under its own id.
+        if (!outgoing.content.trim() && !attachmentOnly()) {
+          release(id);
+          report({ code: "refused", id });
           return false;
         }
         livePendingIds.add(id);
@@ -4167,14 +4249,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // agreement is an ordinary failure. If the replacement is refused before
   // any bound response succeeds, the episode ends as unavailable until an
   // explicit refresh, so refusals cannot loop.
-  // Plan recovery is offered only when the plan port can deliver intents.
+  // Plan recovery is offered only when the plan port can deliver intents,
+  // and messages without text only when there is a port to store files.
   const offer: NegotiationOffer = {
     capabilities: CAPABILITIES.filter(
       (capability) =>
-        (capability !== "plan-recovery" &&
+        ((capability !== "plan-recovery" &&
           capability !== "plan-leave" &&
           capability !== "plan-keep") ||
-        !!config.plans?.intent,
+          !!config.plans?.intent) &&
+        (capability !== "attachment-only-messages" || !!config.attachments),
     ),
   };
   let agreement: string | undefined;

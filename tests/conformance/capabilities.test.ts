@@ -24,6 +24,8 @@ type Selection = {
   fault?: FixtureFault;
   clientIdDeadlineMs?: number;
   clientIdPollMs?: number;
+  // Leaves out the stored file reference the attachment-only check posts.
+  noAttachmentReference?: boolean;
   // Takes the place of the fixture's stream.
   stream?: ConformanceStream;
   // Stands between the runner and the fixture; `inner` makes the request.
@@ -51,6 +53,14 @@ async function run(options: Selection = {}) {
       }),
       ...(options.clientIdPollMs !== undefined && {
         clientIdPollMs: options.clientIdPollMs,
+      }),
+      ...(!options.noAttachmentReference && {
+        attachmentReference: () => ({
+          id: "fixture-file",
+          name: "report.txt",
+          mediaType: "text/plain",
+          size: 5,
+        }),
       }),
       request: async (path: string, init?: HttpInit) =>
         options.wrap
@@ -362,3 +372,44 @@ it.each([
     expect(requests).toEqual([]);
   },
 );
+const ATTACHMENT_ONLY_SCENARIO = "attachment-only message";
+it("a host with attachment-only-messages passes the attachment-only check", async () => {
+  const h = await run(FAST);
+  expect(h.offers[0]).toContain("attachment-only-messages");
+  expect(h.result.passed, h.result.failures.join(", ")).toBe(true);
+  expect(h.result.scenarios).toContain(ATTACHMENT_ONLY_SCENARIO);
+});
+it("a host that offers attachment-only-messages but refuses empty content fails the check at once", async () => {
+  let posted = false;
+  let readsAfter = 0;
+  const h = await run({
+    ...FAST,
+    fault: "refuses-attachment-only",
+    wrap: async (path, init, inner) => {
+      if (init?.method === "POST")
+        // Reads count only until the next check posts anything.
+        posted =
+          path.endsWith("/messages") &&
+          (JSON.parse(init.body ?? "{}") as { content?: unknown }).content ===
+            "";
+      else if (posted && isRead(path, init)) readsAfter++;
+      return inner();
+    },
+  });
+  expect(h.result.passed).toBe(false);
+  expect(h.result.failures).toContain(ATTACHMENT_ONLY_SCENARIO);
+  // A refused post is the answer: the check reads nothing after it.
+  expect(readsAfter).toBe(0);
+});
+it("a host without attachment-only-messages skips the check and passes", async () => {
+  const h = await run({ ...FAST, fault: "no-attachment-only-messages" });
+  expect(h.result.passed, h.result.failures.join(", ")).toBe(true);
+  expect(h.result.scenarios).not.toContain(ATTACHMENT_ONLY_SCENARIO);
+  expect(h.result.skipped).toContain(ATTACHMENT_ONLY_SCENARIO);
+});
+it("a run without attachmentReference skips the attachment-only check", async () => {
+  const h = await run({ ...FAST, noAttachmentReference: true });
+  expect(h.result.passed, h.result.failures.join(", ")).toBe(true);
+  expect(h.result.scenarios).not.toContain(ATTACHMENT_ONLY_SCENARIO);
+  expect(h.result.skipped).toContain(ATTACHMENT_ONLY_SCENARIO);
+});

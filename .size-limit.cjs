@@ -309,7 +309,12 @@ const budgets = [
   {
     name: "lazy recovery panel",
     path: "dist/recovery-panel-*.js",
-    limit: "8 KB",
+    // A repeated alert, or one that ends without a restore, keeps focus's
+    // way back to where the user was before the first alert.
+    // Node 22 lockfile install when the limit last changed: 8,012 B; add
+    // 5% and round up to 100 B. Lowest peers measure the same: the chunk's
+    // only peer import is react, which this budget ignores.
+    limit: "8.5 KB",
     gzip: true,
     brotli: false,
     ignore: ["react", "react-dom", "./chunk-*"],
@@ -361,11 +366,11 @@ const budgets = [
     name: "testing",
     path: "dist/testing/index.js",
     // The scripted host and React test fixtures include reply recovery, reconciliation and the expanded presentation contracts.
-    // Node 22 lockfile install when the limit last changed: 78,759 B; add
+    // Node 22 lockfile install when the limit last changed: 83,402 B; add
     // 5% and round up to 100 B. Lowest peers measure the same: the entry's
     // peer imports are react and @testing-library/react, which this budget
     // ignores, and it does not import antd.
-    limit: "82.7 KB",
+    limit: "87.6 KB",
     gzip: true,
     brotli: false,
     ignore: [

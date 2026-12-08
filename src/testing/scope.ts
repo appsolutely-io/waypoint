@@ -11,9 +11,12 @@ import { createWaypointClient, type WaypointClient } from "../core/client";
 // When the contract failed, `closeAfter` returns the contract's own error so
 // a skin that also throws on unmount cannot hide the failure. The teardown
 // errors are attached to it: as its `cause` when it has none of its own,
-// otherwise as a non-enumerable `teardownError`, so an existing cause is
-// never overwritten. An error that cannot carry either (a thrown primitive
-// or a frozen object) is replaced by an AggregateError that lists it first.
+// non-enumerable like a native cause, otherwise as an enumerable
+// `teardownError`, so an existing cause is never overwritten and runners
+// still print the teardown failure. An error that cannot carry either (a
+// thrown primitive or null, a frozen or non-extensible object, one that
+// already has a `teardownError`, or one that refuses the property) is
+// replaced by an AggregateError that lists it first.
 //
 // A contract renders into a container of its own and removes only that: a
 // runner that gives up on a slow contract moves on while its body is still
@@ -38,15 +41,19 @@ function attach(error: unknown, teardown: unknown): unknown {
     (typeof error === "object" && error !== null) ||
     typeof error === "function"
   ) {
-    if (Object.isExtensible(error)) {
-      const key = "cause" in error ? "teardownError" : "cause";
-      if (!(key in error)) {
+    const key = "cause" in error ? "teardownError" : "cause";
+    if (Object.isExtensible(error) && !(key in error)) {
+      try {
         Object.defineProperty(error, key, {
           value: teardown,
           writable: true,
           configurable: true,
+          enumerable: key === "teardownError",
         });
         return error;
+      } catch {
+        // An object that refuses the property, such as a Proxy whose trap
+        // returns false, falls back to the AggregateError below.
       }
     }
   }

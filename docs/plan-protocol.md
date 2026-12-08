@@ -53,7 +53,7 @@ Send through `plans.intent(request)` to `/plans/:id/safety-control`. Return `Pla
 
 ## Delivery uncertainty
 
-`IntentOverlay` holds the complete unchanged request, producer, local inhibition fact and delivery state (`sending`, `uncertain`, `not-sent`), with optional retry time and problem. One pending intent per plan prevents new confirmation. Status and Retry redeliver the same semantic request; never create a new correlation to discover whether an old request won.
+`IntentOverlay` holds the complete unchanged request, producer, local inhibition fact and delivery state (`sending`, `uncertain`, `not-sent`), with optional retry time and problem. One pending intent per plan prevents new confirmation. Status and Retry redeliver the same semantic request; never create a new correlation to discover whether an old request won. Starting a new delivery ends its previous rate-limit wait and cancels its notification or clock recheck timer, so that wait cannot offer Retry while the delivery is in flight. The delivery retains its own 10-second budget.
 
 Reject an intent promise with a numeric HTTP `status` for a known host refusal, plus `retryAfter` for 429. An unclassified rejection is an unknown outcome. A 401 can be retried once after a successful authenticated call; 403, 429 and offline states wait for the user's eligible action. `checkIntentStatus`, `checkSavedChoice`, `checkKeepStatus` and `retryIntent` share the pending request. Snapshot notices express the returned facts, not an assumed choice.
 

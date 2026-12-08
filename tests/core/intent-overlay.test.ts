@@ -857,6 +857,52 @@ describe("transitions", () => {
     },
   );
 
+  it.each([false, true])(
+    "clears a pending Retry notification when a retry starts after a forward clock jump (observe deadline: %s)",
+    async (observeDeadline) => {
+      const manual = createManualClock(0);
+      let reading = 0;
+      let retryAlerts = 0;
+      const h = harness({
+        clock: { ...manual.clock, now: () => reading },
+        onPublish: (patch) => {
+          if (
+            patch.intentAlert &&
+            "action" in patch.intentAlert &&
+            patch.intentAlert.action === "retry"
+          )
+            retryAlerts++;
+        },
+      });
+      try {
+        const pressed = h.press("leave");
+        h.calls[0]!.reject(status(429, 5));
+        await pressed.done;
+        expect(manual.pending()).toBe(1);
+        reading = 5000;
+        const retried = h.machine.status("p");
+        expect(h.calls).toHaveLength(2);
+        expect(h.overlay()?.delivery).toBe("sending");
+        if (observeDeadline) expect(h.machine.retryAt("p", reading)).toBe(5000);
+        const pendingAfterRetry = manual.pending();
+        await manual.advance(5000);
+        await manual.advance(1);
+        expect(retryAlerts).toBe(0);
+        expect(pendingAfterRetry).toBe(1);
+        expect(manual.pending()).toBe(1);
+        h.calls[1]!.resolve(h.answer(h.calls[1]!));
+        await retried;
+        expect(h.overlay()).toBeUndefined();
+        expect(h.reads).toHaveLength(1);
+        h.reads[0]!.resolve(true);
+        await flush();
+        expect(manual.pending()).toBe(0);
+      } finally {
+        h.navigate();
+      }
+    },
+  );
+
   it("clears a pending Retry notification when a retry resolves after a forward clock jump", async () => {
     const manual = createManualClock(0);
     let reading = 0;

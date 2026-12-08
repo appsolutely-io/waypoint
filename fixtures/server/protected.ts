@@ -243,9 +243,41 @@ export function createProtectedFixture() {
         raw,
       });
       // Every protected command needs the principal's scoped permission on
-      // the plan the host itself selected.
+      // the plan the host itself selected; a step write needs it again inside
+      // the transactions that admit and commit its effect.
       const permitted = (planId: string) =>
         access.get(planId)?.has(caller.principal) === true;
+      // A request of a replaced record names the record that replaced it to
+      // a principal permitted on that record; to anyone else it is stale.
+      const replacedRecordReply = (executionId: string): Reply => {
+        const replacedBy = [...retired.entries()].find(([, history]) =>
+          history.some((ids) => ids.includes(executionId)),
+        )?.[0];
+        const current = replacedBy ? plans.get(replacedBy) : undefined;
+        if (!replacedBy || !current || !permitted(replacedBy))
+          return refused("staleFence");
+        return {
+          status: 409,
+          body: {
+            code: "refused",
+            id: "recordReplaced",
+            replacement: { planId: replacedBy, generation: current.generation },
+          },
+        };
+      };
+      // Run first inside each transaction of a step write: the record and the
+      // grants may have changed while the request waited, and the transaction
+      // that writes decides with what it sees.
+      const recheck = (
+        planId: string,
+        executionId: string,
+      ): Reply | { current: ProtectedPlan } => {
+        const current = plans.get(planId);
+        if (!current || !Object.hasOwn(current.executions, executionId))
+          return replacedRecordReply(executionId);
+        if (!permitted(planId)) return refused("permission", 403);
+        return { current };
+      };
       if (path === "/__conformance/protected") {
         const planId = String(body.planId ?? "");
         if (body.operation === "create") {
@@ -514,26 +546,7 @@ export function createProtectedFixture() {
         const planId = [...plans.entries()].find(([, plan]) =>
           Object.hasOwn(plan.executions, executionId),
         )?.[0];
-        if (!planId) {
-          // A request of a replaced record names the record that replaced it.
-          const replacedBy = [...retired.entries()].find(([, history]) =>
-            history.some((ids) => ids.includes(executionId)),
-          )?.[0];
-          const current = replacedBy ? plans.get(replacedBy) : undefined;
-          if (!replacedBy || !current || !permitted(replacedBy))
-            return refused("staleFence");
-          return {
-            status: 409,
-            body: {
-              code: "refused",
-              id: "recordReplaced",
-              replacement: {
-                planId: replacedBy,
-                generation: current.generation,
-              },
-            },
-          };
-        }
+        if (!planId) return replacedRecordReply(executionId);
         if (!permitted(planId)) return refused("permission", 403);
         const definition = definitions.get(planId)!;
         const [stepPlan, position, ...rest] = (
@@ -561,9 +574,9 @@ export function createProtectedFixture() {
         const stepId = `step-${row}`;
         await hold(`admission:${planId}`);
         const admitted = await atomic(planId, () => {
-          const current = plans.get(planId);
-          if (!current) return undefined;
-          const result = stepEvent(current, {
+          const checked = recheck(planId, executionId);
+          if ("status" in checked) return checked;
+          const result = stepEvent(checked.current, {
             ...token,
             event: "admission",
             stepId,
@@ -576,7 +589,7 @@ export function createProtectedFixture() {
             return { acknowledged: result.reply.response };
           return result.reply;
         });
-        if (!admitted) return refused("staleFence");
+        if ("status" in admitted) return admitted;
         if ("acknowledged" in admitted)
           return admitted.acknowledged === undefined
             ? refused("notAdmitted")
@@ -586,10 +599,9 @@ export function createProtectedFixture() {
         if (!admission) return refused("notAdmitted");
         await hold(`commit:${planId}`);
         return atomic(planId, () => {
-          // The host may have dropped the record while this request waited.
-          const current = plans.get(planId);
-          if (!current) return refused("staleFence");
-          const result = stepEvent(current, {
+          const checked = recheck(planId, executionId);
+          if ("status" in checked) return checked;
+          const result = stepEvent(checked.current, {
             ...token,
             event: "commit",
             stepId,

@@ -14,6 +14,46 @@ import {
 } from "../../src/core/attachment-shape";
 import { config, flush } from "../support/client";
 
+// Pauses in the upload chunk: a test that sets one holds the send at the
+// moment the files are checked or staged, and counts that it got there.
+const pauses = vi.hoisted(() => ({
+  check: undefined as Promise<void> | undefined,
+  stage: undefined as Promise<void> | undefined,
+  checked: 0,
+  staged: 0,
+}));
+vi.mock("../../src/core/attachment-upload", async (importOriginal) => {
+  const chunk =
+    await importOriginal<typeof import("../../src/core/attachment-upload")>();
+  return {
+    ...chunk,
+    filesSendable: (...args: Parameters<typeof chunk.filesSendable>) => {
+      const result = chunk.filesSendable(...args);
+      if (!pauses.check) return result;
+      pauses.checked++;
+      return pauses.check.then(() => result);
+    },
+    stage: (...args: Parameters<typeof chunk.stage>) => {
+      const result = chunk.stage(...args);
+      if (!pauses.stage) return result;
+      pauses.staged++;
+      return pauses.stage.then(() => result);
+    },
+  };
+});
+const pause = (at: "check" | "stage") => {
+  let resume!: () => void;
+  pauses[at] = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  pauses.checked = 0;
+  pauses.staged = 0;
+  return () => {
+    pauses[at] = undefined;
+    resume();
+  };
+};
+
 const file = (name: string, text: string): AttachmentUpload => ({
   name,
   mediaType: "text/plain",
@@ -1475,27 +1515,24 @@ it("an attachment-only message waits for the send gate", async () => {
 });
 
 it("does not queue an attachment-only message whose conversation changed while its files were being staged", async () => {
-  let switching: Promise<unknown> | undefined;
-  const h = harness({
-    // The switch starts once the files passed their check, and lands
-    // while the message is on its way to its row.
-    beforeSend: (reply) => {
-      switching = h.client.switchConversation("conversation-b");
-      return reply;
-    },
-  });
-  await h.client.ready;
-  await h.client.setDraft("");
-  expect(await h.client.send([file("report.txt", "hello")])).toBe(false);
-  await switching;
+  const { client, sent, stored } = harness();
+  await client.ready;
+  await client.setDraft("");
+  const resume = pause("stage");
+  const sending = client.send([file("report.txt", "hello")]);
+  await vi.waitFor(() => expect(pauses.staged).toBe(1));
+  // The switch lands while the files are being staged.
+  await client.switchConversation("conversation-b");
+  resume();
+  expect(await sending).toBe(false);
   await flush();
-  expect(switching).toBeDefined();
-  expect(h.sent).toHaveLength(0);
-  expect(h.stored).toHaveLength(0);
-  expect(h.client.getSnapshot().conversationId).toBe("conversation-b");
-  expect(h.client.getSnapshot().pending).toHaveLength(0);
-  expect(h.client.getSnapshot().problem).toBeFalsy();
-  h.client.dispose();
+  expect(pauses.staged).toBe(1);
+  expect(sent).toHaveLength(0);
+  expect(stored).toHaveLength(0);
+  expect(client.getSnapshot().conversationId).toBe("conversation-b");
+  expect(client.getSnapshot().pending).toHaveLength(0);
+  expect(client.getSnapshot().problem).toBeFalsy();
+  client.dispose();
 });
 
 it("does not queue an attachment-only message in the conversation it switched to while its files were checked", async () => {
@@ -1505,10 +1542,15 @@ it("does not queue an attachment-only message in the conversation it switched to
   });
   await client.ready;
   await client.setDraft("");
+  const resume = pause("check");
   const sending = client.send([file("report.txt", "hello")]);
+  await vi.waitFor(() => expect(pauses.checked).toBe(1));
+  // The switch lands while the files are being checked.
   await client.switchConversation("conversation-b");
+  resume();
   expect(await sending).toBe(false);
   await flush();
+  expect(pauses.checked).toBe(1);
   expect(watch.evaluate).not.toHaveBeenCalled();
   expect(sent).toHaveLength(0);
   expect(stored).toHaveLength(0);

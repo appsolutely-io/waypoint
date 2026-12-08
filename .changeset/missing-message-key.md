@@ -1,5 +1,5 @@
 ---
-"@appsolutely-io/waypoint": patch
+"@appsolutely-io/waypoint": minor
 ---
 
-A translation key that is really missing no longer leaves an empty label in the web chat: it shows the key itself and, in development, logs one console warning, while a key whose catalogue is still loading stays quiet until it arrives. The standalone formatter (`/messages`) now does the same instead of throwing in development.
+The standalone formatter (`/messages`) no longer throws in development for a key its catalogue lacks: it shows the key itself and logs a one-time console warning instead, so a host test that expected the throw must check for the warning. The web chat now does the same for a key that is really missing, instead of leaving an empty label, while a key whose catalogue is still loading stays quiet until it arrives. Each missing key is reported once per catalogue, however many locale tags choose that catalogue.

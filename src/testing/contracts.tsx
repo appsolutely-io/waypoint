@@ -5,7 +5,6 @@ import {
   render,
   fireEvent,
   act,
-  cleanup,
   waitFor,
   type RenderResult,
 } from "@testing-library/react";
@@ -28,6 +27,15 @@ import { createScriptedTransport, createTestPlatform } from "./transport";
 const realSetTimeout = globalThis.setTimeout.bind(globalThis);
 const realWait = (ms: number) =>
   new Promise<void>((resolve) => realSetTimeout(resolve, ms));
+const realNow = performance.now.bind(performance);
+// Unmounts only the contract's own render. A runner that gives up on a slow
+// contract moves on while its body is still running, so what the body does
+// on the way out must not reach the render of the test that runs next.
+function release(view: RenderResult | undefined): void {
+  if (!view) return;
+  view.unmount();
+  view.container.remove();
+}
 export type Skin = Partial<Omit<WaypointProviderProps, "client" | "children">>;
 export function renderWithWaypoint(
   element: ReactElement,
@@ -59,8 +67,12 @@ export interface ContractSuite {
  *
  * The window runs on the real `setTimeout` captured when this module loads,
  * so a suite that fakes timers or `Date` after importing it still reaches
- * the end of the window.
+ * the end of the window. Enter has 1 s to send, and all waiting together is
+ * capped at 2 s, so the contract fails with its own message well before a
+ * runner's default 5 s timeout. It unmounts only its own render.
  */
+const ENTER_SEND_MS = 1000;
+const WAIT_BUDGET_MS = 2000;
 export function defineSkinContract(
   suite: ContractSuite,
   skin: Skin = {},
@@ -88,15 +100,28 @@ export function defineSkinContract(
     // has to hold for a while, not only once the event loop turns. The
     // window is counted in waits, not read from the clock, so a suite that
     // fakes Date still reaches the end of it.
+    let waited = 0;
+    const wait = async () => {
+      if (waited > WAIT_BUDGET_MS)
+        throw new Error(
+          `keyboard contract: waiting took more than ${WAIT_BUDGET_MS} ms in total`,
+        );
+      const start = realNow();
+      await act(() => realWait(10));
+      waited += realNow() - start;
+    };
     const holds = async (check: () => void) => {
       check();
-      for (let wait = 0; wait < 10; wait++) {
-        await act(() => realWait(10));
+      for (let count = 0; count < 10; count++) {
+        await wait();
         check();
       }
     };
+    let rendered: RenderResult | undefined;
     try {
-      const view = render(createElement(WaypointChat, { client, ...skin }));
+      const view = (rendered = render(
+        createElement(WaypointChat, { client, ...skin }),
+      ));
       const field = view.getByRole("textbox", { name: "Message" });
       await act(async () => {
         fireEvent.change(field, { target: { value: "Keep" } });
@@ -114,15 +139,19 @@ export function defineSkinContract(
       await act(async () => {
         fireEvent.keyDown(field, { key: "Enter" });
       });
-      for (let wait = 0; wait < 100 && !sent.length; wait++)
-        await act(() => realWait(10));
+      const enterDeadline = realNow() + ENTER_SEND_MS;
+      while (!sent.length && realNow() < enterDeadline) await wait();
+      if (!sent.length)
+        throw new Error(
+          `keyboard contract: Enter sent nothing within ${ENTER_SEND_MS / 1000} s`,
+        );
       await holds(() => {
         suite.assert.equal(sent, ["Send"]);
         suite.assert.equal(client.getSnapshot().draft, "");
       });
       suite.assert.ok(view.getByRole("alert"));
     } finally {
-      cleanup();
+      release(rendered);
       client.dispose();
     }
   });
@@ -153,8 +182,11 @@ export function defineOverrideContract(
     await client.ready;
     await client.setDraft("Start");
     await client.send();
+    let rendered: RenderResult | undefined;
     try {
-      const view = render(createElement(WaypointChat, { client, ...skin }));
+      const view = (rendered = render(
+        createElement(WaypointChat, { client, ...skin }),
+      ));
       await waitFor(() => {
         if (
           !view.container.querySelector(
@@ -227,7 +259,7 @@ export function defineOverrideContract(
       suite.assert.ok(view.queryByText("Custom markdown"));
       suite.assert.equal(snapshot(), baseline);
     } finally {
-      cleanup();
+      release(rendered);
       client.dispose();
     }
   });
@@ -268,6 +300,7 @@ export function defineWidgetContract(
         transport: fixture.transport,
       });
       await client.ready;
+      let rendered: RenderResult | undefined;
       try {
         const block = {
           type,
@@ -275,13 +308,13 @@ export function defineWidgetContract(
           fallback: "Readable",
           body,
         } as Block;
-        const view = renderWithWaypoint(
+        const view = (rendered = renderWithWaypoint(
           createElement(Widget, { block, disabled: false, onReply: () => {} }),
           { client, skin },
-        );
+        ));
         suite.assert.ok(view.container.textContent);
       } finally {
-        cleanup();
+        release(rendered);
         client.dispose();
       }
     });
@@ -299,10 +332,11 @@ export function defineAccessibilityContract(
       transport: fixture.transport,
     });
     await client.ready;
+    let rendered: RenderResult | undefined;
     try {
-      const view = render(
+      const view = (rendered = render(
         createElement(WaypointChat, { client, ...skin, dir: "rtl" }),
-      );
+      ));
       await act(async () => {
         client.report({ id: "failure-a", code: "refused" });
       });
@@ -317,7 +351,7 @@ export function defineAccessibilityContract(
       });
       suite.assert.equal(client.getSnapshot().announcement, first + 1);
     } finally {
-      cleanup();
+      release(rendered);
       client.dispose();
     }
   });
@@ -339,11 +373,12 @@ export function defineFormFillContract(
       fields: [{ name: "title", label: "Title", tier: "low", value: "Draft" }],
       ids: () => "form-contract",
     });
+    let rendered: RenderResult | undefined;
     try {
-      const view = renderWithWaypoint(
+      const view = (rendered = renderWithWaypoint(
         createElement(FormFillFields, { session, onRegenerate: () => {} }),
         { client, skin },
-      );
+      ));
       const input = view.getByRole("textbox", { name: "Title" });
       act(() => {
         input.focus();
@@ -372,7 +407,7 @@ export function defineFormFillContract(
       fireEvent.click(await view.findByRole("button", { name: "Replace" }));
       suite.assert.equal((input as HTMLInputElement).value, "Proposal");
     } finally {
-      cleanup();
+      release(rendered);
       session.dispose();
       client.dispose();
     }

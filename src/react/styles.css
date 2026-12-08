@@ -301,7 +301,7 @@
   display: none;
 }
 /* A reply still streaming in says so under its text, with a dot that
-   pulses (still under reduced motion); the reply row says it once. */
+   pulses (held still under reduced motion); the reply row says it once. */
 .waypoint [data-writing] {
   display: block;
   color: var(--wp-muted);
@@ -807,7 +807,9 @@
   white-space: nowrap;
 }
 /* Under reduced motion a reply being written fades in rather than typing
-   out: a change of opacity only, nothing moves. */
+   out: a change of opacity only, nothing moves. It fades once, when it first
+   appears or when the preference turns on while it is written; text added
+   after that appears whole at once. */
 @keyframes wp-fade-in {
   from {
     opacity: 0.4;
@@ -836,8 +838,10 @@
 .waypoint[dir="rtl"] [data-version-walk] > button {
   transform: scaleX(-1);
 }
-/* Reduced motion: nothing inside the chat animates, generated effects such
-   as a skin's click wave included; state still changes, at once. */
+/* Reduced motion: nothing inside the chat moves or animates, generated
+   effects such as a skin's click wave included, except a reply being written,
+   which fades in once by opacity for 240 ms instead of typing out; state
+   still changes, at once. */
 @media (prefers-reduced-motion: reduce) {
   .waypoint *,
   .waypoint *::before,

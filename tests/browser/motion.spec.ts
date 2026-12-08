@@ -1,5 +1,6 @@
 // Reduced motion (Table M) in a real browser: nothing inside the chat
-// animates, antd's click wave included, whether the preference was set
+// animates, antd's click wave included, except a reply being written, which
+// fades in once by opacity, whole and still; whether the preference was set
 // before mount or turned on while mounted; scrolls the chat starts land at
 // once even on a host page that asks for smooth scrolling.
 import { test, expect, type Page } from "@playwright/test";

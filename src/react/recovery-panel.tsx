@@ -175,10 +175,46 @@ export default function RecoveryPanel({
   // this panel; a resolved request returns it only while focus is still
   // where that move put it (chat-focus). A repeated alert that finds focus
   // still where the earlier move put it, or gone with the element that move
-  // focused, keeps the earlier way back.
+  // focused, keeps the earlier way back. An alert that ends with no request
+  // left here (this plan's succeeded while another plan's failure is shown,
+  // or it was withdrawn) returns focus only if it went with the alert's
+  // target, and its way back ends there.
   useEffect(() => {
-    if (!alert) return;
     const document = root.current?.ownerDocument;
+    // Returns focus along the way back the earlier move recorded.
+    const goBack = (
+      was: NonNullable<typeof moved.current>,
+      focus: NonNullable<typeof chatFocus>,
+      gone: HTMLElement | null,
+    ) => {
+      const back =
+        focusable(was.previous) && composedContains(focus.root()!, was.previous)
+          ? was.previous
+          : heading.current;
+      const key = was.origin.owner;
+      focusFor(focus, back, {
+        origin: was.origin,
+        owner: key,
+        stillCurrent: () => focus.owner() === key,
+        removed: gone,
+        fallback: heading.current,
+      });
+    };
+    if (!alert) {
+      const was = moved.current;
+      moved.current = undefined;
+      if (!was) return;
+      const active = document ? deepActiveElement(document) : null;
+      if (
+        document &&
+        chatFocus &&
+        !pendingKind &&
+        !was.target.isConnected &&
+        (!active || active === document.body)
+      )
+        return goBack(was, chatFocus, was.target);
+      return retireOrigin(was.origin);
+    }
     if (!document || !chatFocus) return;
     if (alert.restoreFocus) {
       if (restored.current === alert.serial) return;
@@ -194,19 +230,7 @@ export default function RecoveryPanel({
           : null;
       if (!composedContains(root.current!, active) && !gone)
         return retireOrigin(was.origin);
-      const back =
-        focusable(was.previous) &&
-        composedContains(chatFocus.root()!, was.previous)
-          ? was.previous
-          : heading.current;
-      const key = was.origin.owner;
-      focusFor(chatFocus, back, {
-        origin: was.origin,
-        owner: key,
-        stillCurrent: () => chatFocus.owner() === key,
-        removed: gone,
-        fallback: heading.current,
-      });
+      goBack(was, chatFocus, gone);
       return;
     }
     if (alerted.current === alert.serial) return;

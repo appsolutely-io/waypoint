@@ -415,6 +415,57 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     update({ alert: { serial: 6, restoreFocus: true } });
     expect(document.activeElement).toBe(transcript);
   });
+  it("a success while another plan's failure remains returns focus to where the user was", async () => {
+    const { update } = await pressLeave();
+    const transcript = screen.getByTestId("transcript");
+    transcript.focus();
+    update({
+      overlay: rateLimited(4000),
+      alert: { serial: 5, action: "retry" },
+      now: 4000,
+    });
+    expect(document.activeElement).toBe(button("retry"));
+    fireEvent.click(button("retry"));
+    // This plan's request succeeded; the shared alert now shows another
+    // plan's failure, so this panel has no alert left.
+    update({ alert: { serial: 6, action: "checkStatus" }, now: 4000 });
+    expect(button("retry")).toBeNull();
+    expect(document.activeElement).toBe(transcript);
+  });
+  it("a withdrawn alert's way back is not reused by a later alert", async () => {
+    const { update } = await pressLeave();
+    const transcript = screen.getByTestId("transcript");
+    transcript.focus();
+    update({
+      overlay: rateLimited(4000),
+      alert: { serial: 5, action: "wait" },
+      now: 1000,
+    });
+    expect(document.activeElement).toBe(button("retry"));
+    heading().focus();
+    update({ alert: null });
+    expect(document.activeElement).toBe(heading());
+    update({
+      overlay: overlay({
+        delivery: "not-sent",
+        lastProblem: { key: "leaveNotSent", cause: "offline" },
+      }),
+      alert: { serial: 8, action: "retry" },
+    });
+    expect(document.activeElement).toBe(heading());
+    button("retry").focus();
+    fireEvent.click(button("retry"));
+    // The pressed Retry leaves with the new alert and focus falls to the body.
+    update({
+      overlay: overlay({
+        lastProblem: { key: "leaveUnconfirmed", cause: "connection-lost" },
+      }),
+      alert: { serial: 9, action: "checkStatus" },
+    });
+    expect(document.activeElement).toBe(button("status"));
+    update({ alert: { serial: 9, restoreFocus: true } });
+    expect(document.activeElement).toBe(heading());
+  });
   it("a longer wait under the same alert moves the panel's countdown", async () => {
     const { update } = await pressLeave();
     update({

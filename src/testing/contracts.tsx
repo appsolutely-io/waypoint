@@ -179,8 +179,10 @@ export function defineOverrideContract(
       );
       await waitFor(() => {
         if (
+          // The plain-text fallback of a chunk that cannot load is not
+          // rendered Markdown.
           !view.container.querySelector(
-            '[data-part="widgetFrame"] .wp-markdown',
+            '[data-part="widgetFrame"] .wp-markdown:not([data-markdown-fallback])',
           )
         )
           throw new Error("Markdown is not ready");

@@ -64,7 +64,7 @@ export function ComposerAttachments({
   reasonId: string;
   /** Why the picker cannot be used, in words. */
   reason?: string;
-  /** Whether a message with the picked files needs text of its own. */
+  /** Whether the host does not take a message of files alone. */
   needsText?: boolean;
 
   /** The ids the pick button's description names: the news and, beside it outside the live region, why it waits. */

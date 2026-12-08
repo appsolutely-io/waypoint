@@ -1240,9 +1240,11 @@ describe("transitions", () => {
         if (observeDeadline)
           expect(h.machine.retryAt("p", reading)).toBeUndefined();
         const pendingAfterRetry = manual.pending();
+        const shownAfterRetry = h.snapshot.intentAlert;
         await manual.advance(5000);
         await manual.advance(1);
         expect(retryAlerts).toBe(1);
+        expect(h.snapshot.intentAlert).toBe(shownAfterRetry);
         expect(pendingAfterRetry).toBe(1);
         expect(manual.pending()).toBe(1);
         h.calls[1]!.resolve(h.answer(h.calls[1]!));

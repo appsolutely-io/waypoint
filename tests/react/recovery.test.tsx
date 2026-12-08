@@ -466,7 +466,7 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     update({ alert: { serial: 9, restoreFocus: true } });
     expect(document.activeElement).toBe(heading());
   });
-  it("an alert that ends while a request is still pending here moves no focus and leaves no way back", async () => {
+  it("an alert that ends while a request is still pending here returns focus that went with it, once", async () => {
     const { update } = await pressLeave();
     const transcript = screen.getByTestId("transcript");
     transcript.focus();
@@ -484,9 +484,12 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
       now: 4000,
     });
     expect(button("retry")).toBeNull();
-    expect(document.activeElement).toBe(document.body);
+    // Focus went with Retry, and the pending request may end with no alert
+    // to restore it, so it returns now.
+    expect(document.activeElement).toBe(transcript);
+    heading().focus();
     update({ alert: { serial: 5, restoreFocus: true } });
-    expect(document.activeElement).toBe(document.body);
+    expect(document.activeElement).toBe(heading());
   });
   it("a longer wait under the same alert moves the panel's countdown", async () => {
     const { update } = await pressLeave();

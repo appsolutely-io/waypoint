@@ -175,10 +175,11 @@ export default function RecoveryPanel({
   // this panel; a resolved request returns it only while focus is still
   // where that move put it (chat-focus). A repeated alert that finds focus
   // still where the earlier move put it, or gone with the element that move
-  // focused, keeps the earlier way back. An alert that ends with no request
-  // left here (this plan's succeeded while another plan's failure is shown,
-  // or it was withdrawn) returns focus only if it went with the alert's
-  // target, and its way back ends there.
+  // focused, keeps the earlier way back. An alert that ends without a
+  // restore (another plan's failure is shown, or it was withdrawn, while a
+  // request here may still be pending) returns focus only if it went with
+  // the alert's target, since no later restore may come; its way back ends
+  // there.
   useEffect(() => {
     const document = root.current?.ownerDocument;
     // Returns focus along the way back the earlier move recorded.
@@ -208,7 +209,6 @@ export default function RecoveryPanel({
       if (
         document &&
         chatFocus &&
-        !pendingKind &&
         !was.target.isConnected &&
         (!active || active === document.body)
       )

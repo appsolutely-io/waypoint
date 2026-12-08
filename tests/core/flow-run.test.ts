@@ -194,6 +194,21 @@ describe("older runs", () => {
     await expect(runA).resolves.toBeUndefined();
     h.client.dispose();
   });
+  it("CK-FL15 a superseded run whose document load fails resolves with nothing", async () => {
+    const h = setup();
+    await h.client.ready;
+    const loadA = deferred<Flow>();
+    h.load.mockImplementationOnce(() => loadA.promise);
+    const runA = h.client.runFlow("flow-a", { title: "A" });
+    await tick();
+    const runB = h.client.runFlow("flow-a", { title: "B" });
+    await tick();
+    loadA.reject(new Error("offline"));
+    await expect(runA).resolves.toBeUndefined();
+    await expect(runB).resolves.toBe("conversation-a");
+    expect(h.run).toHaveBeenCalledTimes(1);
+    h.client.dispose();
+  });
 });
 
 describe("the run id", () => {

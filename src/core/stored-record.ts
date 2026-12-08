@@ -1,4 +1,12 @@
-export const STORAGE_CONCURRENCY_PROBLEM_ID = "storage-concurrency";
+interface StorageLocks {
+  request<T>(name: string, task: () => Promise<T>): Promise<T>;
+}
+
+export function storageLocks(): StorageLocks | undefined {
+  const locks = (globalThis as { navigator?: { locks?: StorageLocks } })
+    .navigator?.locks;
+  return typeof locks?.request === "function" ? locks : undefined;
+}
 
 export interface StoredRecord {
   revision?: unknown;

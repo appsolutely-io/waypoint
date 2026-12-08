@@ -1,14 +1,11 @@
 import type { StoragePort } from "./client";
-import { revisionOf, type StoredRecord } from "./stored-record";
+import { revisionOf, storageLocks, type StoredRecord } from "./stored-record";
 // Loaded on first use by the client's storage writes, outside the core
 // bundle.
 // Cross-runtime commits require compareAndSet or a Web Lock shared by all
 // cooperating writers for the key and origin. Without either, read-back is
 // best effort: concurrent writers can both observe success and lose edits.
 // Within one runtime commits through the same port run one at a time.
-interface Locks {
-  request<T>(name: string, task: () => Promise<T>): Promise<T>;
-}
 const queues = new WeakMap<StoragePort, Map<string, Promise<unknown>>>();
 function parse(raw: string | null): StoredRecord | null {
   if (!raw) return null;
@@ -33,7 +30,6 @@ export function commitRecord(
     stored: StoredRecord | null,
     revision: number,
   ) => Record<string, unknown> | null,
-  unsupportedConcurrency?: () => void,
 ): Promise<number | undefined> {
   const attempt = async (verify: boolean) => {
     const raw = await port.get(key);
@@ -55,10 +51,7 @@ export function commitRecord(
     return { done: true, committed: revision + 1 };
   };
   const run = async () => {
-    const locks = port.compareAndSet
-      ? undefined
-      : (globalThis as { navigator?: { locks?: Locks } }).navigator?.locks;
-    if (!port.compareAndSet && !locks) unsupportedConcurrency?.();
+    const locks = port.compareAndSet ? undefined : storageLocks();
     const once = () => attempt(!locks);
     for (let round = 0; round < 5; round++) {
       const result = locks

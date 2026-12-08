@@ -4283,6 +4283,9 @@ function ChatBody({
                 </span>
               ) : null}
             </div>
+            {state.storageConcurrencyUnsupported ? (
+              <p role="status">{t("chat.problem.storageConcurrency")}</p>
+            ) : null}
             {conversationProblem ? (
               <ProblemDetails
                 key={state.announcement}

@@ -450,6 +450,7 @@ export interface ClientSnapshot {
     sending: boolean;
     // (undocumented)
     status: string;
+    storageConcurrencyUnsupported?: boolean;
     streamUnavailable: boolean;
     toolSteps: readonly ToolStep[];
     unreadReplies?: readonly string[];

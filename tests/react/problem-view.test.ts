@@ -3,6 +3,7 @@
 // never strings.
 import { it, expect } from "vitest";
 import { problemView, replyRowView } from "../../src/hooks/index";
+import { pendingProblem } from "../../src/react/problem-view";
 import { createFormatter } from "../../src/messages/index";
 import en from "../../src/messages/en";
 import zhHans from "../../src/messages/zh-Hans";
@@ -35,11 +36,23 @@ it("names a problem's words, its action and its details", () => {
   ).toBe("chat.problem.answered");
 });
 
-it("explains unsupported concurrent storage without offering a misleading retry", () => {
-  const view = problemView({ code: "unavailable", id: "storage-concurrency" });
-  expect(view.action).toBeUndefined();
-  expect(createFormatter("en", en)(view.key)).toContain("Concurrent writers");
-  expect(createFormatter("zh-Hans", zhHans)(view.key)).toContain("并发");
+it("explains unsupported concurrent storage independently of a problem", () => {
+  expect(
+    createFormatter("en", en)("chat.problem.storageConcurrency"),
+  ).toContain("Concurrent writers");
+  expect(
+    createFormatter("zh-Hans", zhHans)("chat.problem.storageConcurrency"),
+  ).toContain("并发");
+});
+
+it("keeps an uncertain delivery visible when retry reports unavailable files", () => {
+  const failure = { code: "in-doubt", id: "uncertain" } as const;
+  expect(
+    pendingProblem(
+      { id: "uncertain", failure },
+      { code: "attachments-lost", id: "uncertain" },
+    ),
+  ).toBe(failure);
 });
 
 it("names the reply row's words and its buttons", () => {

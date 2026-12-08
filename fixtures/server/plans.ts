@@ -11,6 +11,7 @@ import {
   type ConfirmationWording,
   type IssuedConfirmation,
 } from "../../src/host/confirmation";
+import { sameJson } from "../../src/core/same-json";
 /** How long an issued confirmation stays valid. */
 const CONFIRMATION_TTL = 10 * 60_000;
 export function createPlanFixture(conversationId = "conversation-a") {
@@ -22,6 +23,10 @@ export function createPlanFixture(conversationId = "conversation-a") {
   // The host's record revision and the confirmation it issued for it.
   let revision = 0;
   let issued: IssuedConfirmation | undefined;
+  // The confirmation that consumed the token and the response it got, kept
+  // as sent so an exact replay is answered with the same response.
+  let consumed:
+    { body: Record<string, unknown>; response: unknown } | undefined;
   // Issues a new record for the current plan, revoking the earlier token,
   // and stores it whole on the plan record as issued.
   const issue = (wording: ConfirmationWording) => {
@@ -52,6 +57,7 @@ export function createPlanFixture(conversationId = "conversation-a") {
     refuse = failure;
     undo = undefined;
     issued = undefined;
+    consumed = undefined;
     revision++;
     if (timed) {
       // A timed plan the host has finalized: awaiting confirmation with
@@ -117,6 +123,7 @@ export function createPlanFixture(conversationId = "conversation-a") {
       path: string,
       method: string,
       body: Record<string, unknown>,
+      caller: { principal: string },
       headers: Record<string, string | undefined>,
     ): { status: number; body: unknown } | undefined {
       if (path === "/items/a" && method === "GET")
@@ -183,21 +190,46 @@ export function createPlanFixture(conversationId = "conversation-a") {
         // state change are one step.
         const check = checkConfirmation(
           issued,
-          { token: body.confirmationToken },
+          {
+            token: body.confirmationToken,
+            clientReplyId: body.clientReplyId,
+            principal: caller.principal,
+          },
           { planId: String(body.planId), conversationId, revision },
           Date.now(),
         );
+        const used = {
+          status: 409,
+          body: refusalBody(String(body.clientReplyId), "used"),
+        };
+        // The exact confirmation that consumed the token gets its original
+        // response and changes nothing; a changed one is refused as used.
+        if (check.result === "replay")
+          return consumed && sameJson(body, consumed.body)
+            ? { status: 200, body: structuredClone(consumed.response) }
+            : used;
         if (check.result === "refused")
           return {
             status: 409,
             body: refusalBody(String(body.clientReplyId), check.reason),
           };
+        const consume = (response: unknown) => {
+          issued = {
+            ...issued!,
+            consumedBy: String(body.clientReplyId),
+            consumedPrincipal: caller.principal,
+          };
+          consumed = {
+            body: structuredClone(body),
+            response: structuredClone(response),
+          };
+          return { status: 200, body: response };
+        };
         if (record.plan.kind === "timed") {
           // Consuming the token is the enrollment: the plan is scheduled.
-          issued = { ...issued!, consumedBy: String(body.clientReplyId) };
           delete record.confirmation;
           record.state = "submitted";
-          return { status: 200, body: { id: String(body.clientReplyId) } };
+          return consume({ id: String(body.clientReplyId) });
         }
         if (
           record.plan.kind !== "immediate" ||
@@ -205,10 +237,9 @@ export function createPlanFixture(conversationId = "conversation-a") {
           body.digest !== record.plan.digest
         )
           return { status: 409, body: { id: "digest", code: "invalid-plan" } };
-        issued = { ...issued!, consumedBy: String(body.clientReplyId) };
         delete record.confirmation;
         record.state = "running";
-        return { status: 200, body: record };
+        return consume(record);
       }
       if (
         path === "/plans/plan-a/heartbeat" ||

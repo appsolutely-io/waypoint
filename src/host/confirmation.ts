@@ -2,8 +2,9 @@
 // a record of exactly what it will apply, worded by the host, with a
 // single-use opaque token bound to the conversation, the plan, the record
 // revision and an expiry. Applying or scheduling sends only the token; the
-// host applies only the plan bound to it, consumes it once, and refuses an
-// expired, used, stale, mismatched or missing token.
+// host applies only the plan bound to it, consumes it once, and answers the
+// confirmation that consumed it, from the same principal, with its original
+// response. It refuses an expired, used, stale, mismatched or missing token.
 import type {
   ConfirmationItem,
   ConfirmationRecord,
@@ -20,8 +21,10 @@ export interface IssuedConfirmation {
   planId: string;
   conversationId: string;
   revision: number;
-  // The confirmation that consumed the token, once consumed.
+  // The confirmation that consumed the token, and the principal that sent
+  // it, once consumed.
   consumedBy?: string;
+  consumedPrincipal?: string;
   // Tokens issued earlier for this plan; each was revoked by a reissue.
   revoked: string[];
 }
@@ -80,16 +83,21 @@ export function confirmationRecord(
 }
 
 export type ConfirmationCheck =
-  { result: "consume" } | { result: "refused"; reason: ConfirmationRefusal };
+  | { result: "consume" }
+  // The confirmation that consumed the token, sent again by the same
+  // principal: the caller answers it with the original response and grants
+  // nothing new.
+  | { result: "replay" }
+  | { result: "refused"; reason: ConfirmationRefusal };
 
 /**
  * Decides a confirmation against the token issued for the plan. Pure: the
- * caller consumes (sets `consumedBy`) in the same transition that accepts
- * or enrolls the plan.
+ * caller consumes (sets `consumedBy` and `consumedPrincipal`) in the same
+ * transition that accepts or enrolls the plan.
  */
 export function checkConfirmation(
   issued: IssuedConfirmation | undefined,
-  command: { token: unknown },
+  command: { token: unknown; clientReplyId?: unknown; principal?: string },
   current: { planId: string; conversationId: string; revision: number },
   now: number,
 ): ConfirmationCheck {
@@ -104,10 +112,16 @@ export function checkConfirmation(
     issued.conversationId !== current.conversationId
   )
     return { result: "refused", reason: "mismatch" };
-  // A consumed token never accepts again, not even for a retry of the
-  // confirmation that consumed it: the accepted work stays as it is.
+  // A consumed token never accepts again. The confirmation that consumed it,
+  // from the same principal, is a replay whatever has happened since (a new
+  // revision, the expiry): its receipt is answered, and nothing new is
+  // granted. Any other confirmation presenting it is refused as used.
   if (issued.consumedBy !== undefined)
-    return { result: "refused", reason: "used" };
+    return command.clientReplyId === issued.consumedBy &&
+      command.principal !== undefined &&
+      command.principal === issued.consumedPrincipal
+      ? { result: "replay" }
+      : { result: "refused", reason: "used" };
   if (issued.revision !== current.revision)
     return { result: "refused", reason: "stale" };
   if (now >= issued.expiresAt) return { result: "refused", reason: "expired" };

@@ -4,7 +4,9 @@ import {
   REPLACEMENT_HISTORY,
 } from "../../fixtures/server/protected";
 import { pendingAdmissions } from "../../src/host/plan-intents";
-import { protectedHost, until } from "../support/protected";
+import { refusalBody } from "../../src/host/confirmation";
+import type { PlanRecord } from "../../src/protocol/generated";
+import { protectedHost, stopBody, until } from "../support/protected";
 
 const owner = { principal: "owner" };
 function fixture() {
@@ -297,5 +299,180 @@ describe("a token accepts only the work its record described", () => {
     } finally {
       await h.close();
     }
+  });
+});
+
+describe("an exact confirmation replay is answered with its original response", () => {
+  const bob = { principal: "bob" };
+  const confirming = async (f: ReturnType<typeof fixture>) => {
+    await f.create();
+    const record = (await f.host.handle("/plans/p", "GET", {}, owner, {}))!
+      .body as { confirmation: { token: string } };
+    const body = {
+      kind: "confirm",
+      protocol: "1.0",
+      clientReplyId: "confirm-p",
+      planId: "p",
+      digest: "p-digest-1",
+      confirmationToken: record.confirmation.token,
+    };
+    const send = (
+      over: Record<string, unknown> = {},
+      caller: { principal: string } = owner,
+    ) =>
+      f.host.handle(
+        "/conversations/c/replies",
+        "POST",
+        { ...body, ...over },
+        caller,
+        {},
+      );
+    return { body, send };
+  };
+  it("CK-H-replay an exact replay after a committed step returns the original body and bytes, with no new execution and no new fence", async () => {
+    const f = fixture();
+    const { send } = await confirming(f);
+    const first = (await send())!;
+    expect(first.status).toBe(200);
+    const acceptance = (
+      first.body as { acceptance: { executionId: string; fence: number } }
+    ).acceptance;
+    expect((await f.patch(acceptance))!.status).toBe(200);
+    const executions = Object.keys(f.host.state("p")!.executions);
+    const nextFence = f.host.state("p")!.nextFence;
+    const again = (await send())!;
+    expect(again.status).toBe(200);
+    expect(again.raw).toBeDefined();
+    expect(again.raw).toBe(first.raw);
+    expect(again.body).toEqual(first.body);
+    expect(Object.keys(f.host.state("p")!.executions)).toEqual(executions);
+    expect(f.host.state("p")!.nextFence).toBe(nextFence);
+    f.host.dispose();
+  });
+  it("CK-H-replay-changed a changed replay is refused with its own reason and changes nothing", async () => {
+    const f = fixture();
+    const { send } = await confirming(f);
+    expect((await send())!.status).toBe(200);
+    const before = structuredClone(f.host.state("p"));
+    expect(await send({ digest: "p-digest-2" })).toEqual({
+      status: 409,
+      body: { code: "refused", id: "activationHistory" },
+    });
+    expect(await send({ confirmationToken: "p.other" })).toMatchObject({
+      status: 409,
+      body: { confirmation: { reason: "mismatch" } },
+    });
+    expect(await send({ clientReplyId: "confirm-other" })).toMatchObject({
+      status: 409,
+      body: { confirmation: { reason: "used" } },
+    });
+    expect(f.host.state("p")).toEqual(before);
+    f.host.dispose();
+  });
+  it("CK-H-replay-principal the same body from another permitted principal is used and carries no acceptance; the confirming principal still gets the original", async () => {
+    const f = fixture();
+    const { send } = await confirming(f);
+    await f.control({ operation: "grant", principal: "bob" });
+    const first = (await send())!;
+    expect(first.status).toBe(200);
+    const other = (await send({}, bob))!;
+    expect(other).toMatchObject({
+      status: 409,
+      body: { confirmation: { reason: "used" } },
+    });
+    expect(other.body).not.toHaveProperty("acceptance");
+    const again = (await send())!;
+    expect(again.status).toBe(200);
+    expect(again.raw).toBe(first.raw);
+    f.host.dispose();
+  });
+  it("CK-H-replay-hold a replay that arrives while the first answer is held gets the same bytes, and one execution exists", async () => {
+    const f = fixture();
+    const { send } = await confirming(f);
+    await f.control({ operation: "hold", boundary: "confirm-response:p" });
+    const arrived = async () =>
+      (
+        (await f.control({
+          operation: "arrived",
+          boundary: "confirm-response:p",
+        }))!.body as { count: number }
+      ).count;
+    const first = send();
+    await until(async () => (await arrived()) === 1);
+    let settled = false;
+    const second = send().finally(() => (settled = true));
+    await until(async () => settled || (await arrived()) === 2);
+    expect(await arrived()).toBe(2);
+    await f.control({ operation: "release", boundary: "confirm-response:p" });
+    const [a, b] = [(await first)!, (await second)!];
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
+    expect(b.raw).toBe(a.raw);
+    expect(Object.keys(f.host.state("p")!.executions)).toHaveLength(1);
+    f.host.dispose();
+  });
+  it("CK-H-replay-replaced a held first answer keeps its own acceptance when the record is replaced and accepted again meanwhile", async () => {
+    const f = fixture();
+    const { send } = await confirming(f);
+    await f.control({ operation: "hold", boundary: "confirm-response:p" });
+    const arrived = async () =>
+      (
+        (await f.control({
+          operation: "arrived",
+          boundary: "confirm-response:p",
+        }))!.body as { count: number }
+      ).count;
+    const first = send();
+    await until(async () => (await arrived()) === 1);
+    const own = f.host.state("p")!.acceptance!.executionId;
+    await f.create();
+    const replacement = f.accept();
+    await until(async () => (await arrived()) === 2);
+    await f.control({ operation: "release", boundary: "confirm-response:p" });
+    const answer = (await first)!;
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual({
+      id: "confirm-p",
+      acceptance: { planId: "p", executionId: own, fence: expect.any(Number) },
+    });
+    expect((await replacement).executionId).not.toBe(own);
+    f.host.dispose();
+  });
+  it("CK-H-replay-revoked the confirming principal's exact replay after its permission was revoked is refused as a permission failure", async () => {
+    const f = fixture();
+    const { send } = await confirming(f);
+    expect((await send())!.status).toBe(200);
+    await f.control({ operation: "revoke", principal: "owner" });
+    expect(await send()).toEqual({
+      status: 403,
+      body: { code: "refused", id: "permission" },
+    });
+    f.host.dispose();
+  });
+  it("CK-H-closed a confirmation after a Cancel before acceptance is stale and nothing runs", async () => {
+    const f = fixture();
+    const { send } = await confirming(f);
+    const record = (await f.host.handle("/plans/p", "GET", {}, owner, {}))!
+      .body as PlanRecord;
+    const cancelled = await f.host.handle(
+      "/plans/p/safety-control",
+      "POST",
+      {
+        ...stopBody(record),
+        kind: "cancel-initial",
+        target: { type: "generation", id: record.recovery!.generation },
+        expectedSlotVersion: record.recovery!.slots["cancel-initial"],
+        cause: "user",
+      },
+      owner,
+      {},
+    );
+    expect(cancelled!.status).toBe(200);
+    expect(await send()).toEqual({
+      status: 409,
+      body: refusalBody("confirm-p", "stale"),
+    });
+    expect(Object.keys(f.host.state("p")!.executions)).toEqual([]);
+    f.host.dispose();
   });
 });

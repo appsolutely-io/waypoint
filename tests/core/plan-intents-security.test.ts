@@ -296,16 +296,24 @@ const used = (id: string) => ({
   body: { code: "refused", id, confirmation: { reason: "used" } },
 });
 describe("a consumed confirmation is never accepted again", () => {
-  it("a retry of the same confirmation is refused as used without new authority, also after the run ended", async () => {
+  it("an exact retry of the accepting confirmation gets its original response and no new authority, also after the run ended; any other command with the consumed token is refused as used", async () => {
     const h = await protectedHost(["a"]);
     try {
       const first = await accept(h, "plan-p");
       expect((first.body as { acceptance?: unknown }).acceptance).toBeDefined();
-      const accepted = (await h.read()).recovery;
-      expect(await accept(h, "plan-p")).toEqual(used("confirm-plan-p"));
-      expect((await h.read()).recovery).toEqual(accepted);
+      const accepted = await h.read();
+      // The same answer: the same execution and fence, no new token, no new
+      // revision and no new run.
+      expect(await accept(h, "plan-p")).toEqual(first);
+      expect(await h.read()).toEqual(accepted);
+      expect(accepted.confirmation).toBeUndefined();
       await h.post("/plans/plan-p/safety-control", stopBody(await h.read()));
-      expect(await accept(h, "plan-p")).toEqual(used("confirm-plan-p"));
+      const stopped = await h.read();
+      expect(await accept(h, "plan-p")).toEqual(first);
+      expect(await h.read()).toEqual(stopped);
+      expect(stopped.recovery?.executionId).toBe(
+        accepted.recovery?.executionId,
+      );
       // A different command with the consumed token is refused as used.
       const other = await h.post(`/conversations/${h.conversation}/replies`, {
         kind: "confirm",
@@ -684,7 +692,7 @@ describe("security matrix", () => {
           conversationId: h.conversation,
         });
         await accept(h, "plan-q");
-        await accept(h, "plan-p");
+        const accepted = await accept(h, "plan-p");
         const record = await h.read();
         const other = await asPrincipal(h, "other");
         const before = await h.read();
@@ -753,9 +761,14 @@ describe("security matrix", () => {
               await other("/plans/plan-p/safety-control", stopBody(record))
             ).status;
             break;
-          case "replay":
-            status = (await accept(h, "plan-p")).status;
+          case "replay": {
+            // An exact replay is answered with the original response and
+            // grants nothing: no new execution, fence or revision.
+            const replayed = await accept(h, "plan-p");
+            expect(replayed).toEqual(accepted);
+            status = replayed.status;
             break;
+          }
           case "oversize body":
             status = (
               await h.request("/plans/plan-p/safety-control", {
@@ -772,7 +785,8 @@ describe("security matrix", () => {
           expect(applied).toBe(true);
           expect(after.recovery?.winner?.kind).toBe("stop");
         } else {
-          expect(status).toBeGreaterThanOrEqual(400);
+          if (dimension === "replay") expect(status).toBe(200);
+          else expect(status).toBeGreaterThanOrEqual(400);
           expect(after.recovery).toEqual(before.recovery);
           expect((await h.read("plan-q")).recovery?.winner).toBeUndefined();
         }
@@ -914,8 +928,11 @@ describe("only the exact confirmation is accepted", () => {
         expect(result.status, JSON.stringify(malformed)).toBe(400);
         expect((await h.read()).recovery?.phase).toBe("initial-review");
       }
-      expect((await h.post(route, exact)).status).toBe(200);
-      expect(await h.post(route, exact)).toEqual(used("same"));
+      const first = await h.post(route, exact);
+      expect(first.status).toBe(200);
+      const accepted = await h.read();
+      // The identical body is the replay: its original response, nothing new.
+      expect(await h.post(route, exact)).toEqual(first);
       for (const change of [
         { clientReplyId: ["same"] },
         { protocol: "9.9" },
@@ -927,10 +944,14 @@ describe("only the exact confirmation is accepted", () => {
         expect(result.status, JSON.stringify(change)).toBeGreaterThanOrEqual(
           400,
         );
+        expect(await h.read(), JSON.stringify(change)).toEqual(accepted);
       }
-      // The exact retry is still refused after the run ended.
+      // After the run ended the exact retry still gets only its original
+      // response.
       await h.post("/plans/plan-p/safety-control", stopBody(await h.read()));
-      expect(await h.post(route, exact)).toEqual(used("same"));
+      const stopped = await h.read();
+      expect(await h.post(route, exact)).toEqual(first);
+      expect(await h.read()).toEqual(stopped);
     } finally {
       await h.close();
     }

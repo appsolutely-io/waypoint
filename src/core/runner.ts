@@ -10,6 +10,7 @@ import type {
 } from "../protocol/generated";
 import type { PlatformPorts, ReaderRequestContext } from "./client";
 import { createScope, onAbort, type Scope, type ScopeSignal } from "./scope";
+import { sameJson } from "./same-json";
 export interface StepContext {
   planId: string;
   stepId: string;
@@ -250,8 +251,7 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
           latest.kind !== "immediate" ||
           latest.stage !== "final" ||
           latest.digest !== confirmed.digest ||
-          JSON.stringify(latest.steps[position]?.request) !==
-            JSON.stringify(step.request)
+          !sameJson(latest.steps[position]?.request, step.request)
         ) {
           await halt("plan-changed").catch(() => undefined);
           throw new Error("invalid-plan");
@@ -292,8 +292,7 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
             record.plan.kind !== "immediate" ||
             record.plan.stage !== "final" ||
             record.plan.digest !== confirmed.digest ||
-            JSON.stringify(record.plan.steps[position]?.request) !==
-              JSON.stringify(request)
+            !sameJson(record.plan.steps[position]?.request, request)
           ) {
             await halt("plan-changed").catch(() => undefined);
             throw new Error("invalid-plan");

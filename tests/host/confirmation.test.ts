@@ -20,55 +20,93 @@ const issue = (previous?: IssuedConfirmation, token = "t1") =>
 const current = { planId: "p", conversationId: "c", revision: 3 };
 const check = (
   issued: IssuedConfirmation | undefined,
-  token: unknown,
+  command: { token: unknown; clientReplyId?: string; principal?: string },
   at = now,
   over: Partial<typeof current> = {},
-) => checkConfirmation(issued, { token }, { ...current, ...over }, at);
+) => checkConfirmation(issued, command, { ...current, ...over }, at);
 
 describe("host-issued confirmations", () => {
   it("CK-H1 a valid token is consumed", () => {
-    expect(check(issue(), "t1")).toEqual({ result: "consume" });
+    expect(check(issue(), { token: "t1" })).toEqual({ result: "consume" });
   });
-  it("CK-H3 a consumed token is refused as used, whichever confirmation presents it", () => {
-    expect(check({ ...issue(), consumedBy: "r1" }, "t1")).toEqual({
+  it("CK-H3 a consumed token is refused as used for any confirmation other than the one that consumed it", () => {
+    const consumed = {
+      ...issue(),
+      consumedBy: "r1",
+      consumedPrincipal: "owner",
+    };
+    expect(
+      check(consumed, { token: "t1", clientReplyId: "r2", principal: "owner" }),
+    ).toEqual({ result: "refused", reason: "used" });
+    expect(check(consumed, { token: "t1" })).toEqual({
       result: "refused",
       reason: "used",
     });
   });
+  it("CK-H3b the confirmation that consumed the token, from the same principal, is a replay, also after expiry; any other reply id or principal is used", () => {
+    const consumed = {
+      ...issue(),
+      consumedBy: "r1",
+      consumedPrincipal: "owner",
+    };
+    const same = { token: "t1", clientReplyId: "r1", principal: "owner" };
+    expect(check(consumed, same)).toEqual({ result: "replay" });
+    expect(check(consumed, same, now + 700_000)).toEqual({ result: "replay" });
+    expect(check(consumed, same, now, { revision: 4 })).toEqual({
+      result: "replay",
+    });
+    for (const other of [
+      { ...same, clientReplyId: "r2" },
+      { ...same, principal: "bob" },
+      { token: "t1", clientReplyId: "r1" },
+    ])
+      expect(check(consumed, other)).toEqual({
+        result: "refused",
+        reason: "used",
+      });
+    expect(check(consumed, { ...same, token: "t2" })).toEqual({
+      result: "refused",
+      reason: "mismatch",
+    });
+  });
   it("CK-H2 an expired token is refused at and after its expiry", () => {
-    expect(check(issue(), "t1", now + 599_999)).toEqual({ result: "consume" });
-    expect(check(issue(), "t1", now + 600_000)).toEqual({
+    expect(check(issue(), { token: "t1" }, now + 599_999)).toEqual({
+      result: "consume",
+    });
+    expect(check(issue(), { token: "t1" }, now + 600_000)).toEqual({
       result: "refused",
       reason: "expired",
     });
   });
   it("CK-H4 a token for an older revision is refused as stale", () => {
-    expect(check(issue(), "t1", now, { revision: 4 })).toEqual({
+    expect(check(issue(), { token: "t1" }, now, { revision: 4 })).toEqual({
       result: "refused",
       reason: "stale",
     });
   });
   it("CK-H5 a token for another plan or conversation is refused as mismatched", () => {
-    expect(check(issue(), "t1", now, { planId: "q" })).toEqual({
+    expect(check(issue(), { token: "t1" }, now, { planId: "q" })).toEqual({
       result: "refused",
       reason: "mismatch",
     });
-    expect(check(issue(), "t1", now, { conversationId: "d" })).toEqual({
+    expect(
+      check(issue(), { token: "t1" }, now, { conversationId: "d" }),
+    ).toEqual({
       result: "refused",
       reason: "mismatch",
     });
-    expect(check(issue(), "unknown")).toEqual({
+    expect(check(issue(), { token: "unknown" })).toEqual({
       result: "refused",
       reason: "mismatch",
     });
   });
   it("CK-H5b a confirmation without a token, or with nothing issued, is refused as missing", () => {
     for (const token of [undefined, "", 7])
-      expect(check(issue(), token)).toEqual({
+      expect(check(issue(), { token })).toEqual({
         result: "refused",
         reason: "missing",
       });
-    expect(check(undefined, "t1")).toEqual({
+    expect(check(undefined, { token: "t1" })).toEqual({
       result: "refused",
       reason: "missing",
     });
@@ -76,17 +114,24 @@ describe("host-issued confirmations", () => {
   it("CK-H-reissue a reissue revokes the earlier token (stale) and the new one works", () => {
     const first = issue();
     const second = issue(first, "t2");
-    expect(check(second, "t1")).toEqual({ result: "refused", reason: "stale" });
-    expect(check(second, "t2")).toEqual({ result: "consume" });
+    expect(check(second, { token: "t1" })).toEqual({
+      result: "refused",
+      reason: "stale",
+    });
+    expect(check(second, { token: "t2" })).toEqual({ result: "consume" });
     expect(issue(second, "t3").revoked).toEqual(["t1", "t2"]);
   });
   it("CK-H-order expiry wins over a late consumption, and a consumed token stays used after its expiry", () => {
-    expect(check(issue(), "t1", now + 700_000)).toEqual({
+    expect(check(issue(), { token: "t1" }, now + 700_000)).toEqual({
       result: "refused",
       reason: "expired",
     });
     expect(
-      check({ ...issue(), consumedBy: "r1" }, "t1", now + 700_000),
+      check(
+        { ...issue(), consumedBy: "r1", consumedPrincipal: "owner" },
+        { token: "t1", clientReplyId: "r2", principal: "owner" },
+        now + 700_000,
+      ),
     ).toEqual({ result: "refused", reason: "used" });
   });
   it("CK-H-lifetime a new record lifetime with the same ids refuses the old token", () => {
@@ -98,7 +143,7 @@ describe("host-issued confirmations", () => {
       ttl: 600_000,
       token: "fresh",
     });
-    expect(check(replaced, "t1")).toEqual({
+    expect(check(replaced, { token: "t1" })).toEqual({
       result: "refused",
       reason: "mismatch",
     });

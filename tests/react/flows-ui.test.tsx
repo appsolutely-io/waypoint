@@ -1162,6 +1162,9 @@ describe("what a Retry runs", () => {
     expect(screen.queryByText(CHANGED)).toBeNull();
     expect(run).toHaveBeenCalledTimes(2);
     expect(h.load).toHaveBeenCalledTimes(1);
+    // The Retry's host gets the document as reviewed, in its own copy.
+    expect((run.mock.calls[1]![2] as Flow).title).toBe("Rename");
+    expect(run.mock.calls[1]![2]).not.toBe(run.mock.calls[0]![2]);
     h.client.dispose();
   });
 

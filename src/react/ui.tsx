@@ -3152,14 +3152,14 @@ function ChatBody({
     const shownOwner = chatFocus.value.owner();
     const key = ownerKey(pressed, `flow:${flowId}`);
     const origin = chatFocus.value.originFor("run-flow", key);
-    // Taken at the press: the host may change the object it receives.
+    // Taken at the press: the host may change the objects it receives.
     const pressedValues = { ...values };
     const retry = {
       id: flowId,
       owner: shownOwner,
       values: pressedValues,
       runId,
-      reviewed,
+      reviewed: reviewed && structuredClone(reviewed),
     };
     setFailedFlow(undefined);
     void pressed.runFlow(flowId, values, { runId, reviewed }).then(

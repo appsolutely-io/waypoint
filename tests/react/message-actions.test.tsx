@@ -327,6 +327,21 @@ for (const status of ["failed", "unavailable"] as const)
     client.dispose();
   });
 
+it("a stopped reply offers Good response and Bad response", async () => {
+  const sent: FeedbackInput[] = [];
+  const client = await chat({
+    shown: [messages[0]!, { ...messages[1]!, status: "stopped" }],
+    feedback: async (input) => void sent.push(input),
+  });
+  const reply = within(actionsOf("a1"));
+  const good = await reply.findByRole("button", { name: "Good response" });
+  await reply.findByRole("button", { name: "Bad response" });
+  await userEvent.click(good);
+  await waitFor(() => expect(good.getAttribute("aria-pressed")).toBe("true"));
+  expect(sent.map((input) => input.rating)).toEqual(["positive"]);
+  client.dispose();
+});
+
 it("a failed reply with versions keeps the walk between them", async () => {
   const client = await chat({
     shown: [

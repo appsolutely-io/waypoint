@@ -59,7 +59,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.scrollRegion": "可滚动内容",
   "chat.conversationReadFailed": "无法加载此对话。",
   "chat.conversationsFailed": "无法加载你的对话列表。",
-  "chat.messagesUnavailable": "部分消息暂时无法显示。",
+  "chat.messagesUnavailable": "部分消息暂时无法排版显示。",
   unsupportedContent: "此处无法显示部分内容。请联系站点管理员。",
   "chat.failure": "无法完成请求。",
   "chat.update": "此对话需要更新后才能继续使用。",

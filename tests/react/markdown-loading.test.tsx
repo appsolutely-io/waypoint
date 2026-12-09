@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-// While the stock Markdown chunk loads, or after it failed, a message never
-// shows its source: comments and reference definitions it hides stay
-// hidden, and the outline has no excerpt until the safe parser is ready.
+// While the stock Markdown chunk loads, a message never shows its source:
+// comments and reference definitions it hides stay hidden, and the outline
+// has no excerpt until the safe parser is ready. After the chunk failed, a
+// message shows its stored text as written until it renders.
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -15,6 +16,7 @@ import {
 } from "@testing-library/react";
 import { english } from "../../src/react/i18n";
 import type { Conversation, Message } from "../../src/protocol/generated";
+import type { WaypointChatProps } from "../../src/react/index";
 import { config } from "../support/client";
 
 // The chunk's availability, controlled per test.
@@ -56,6 +58,9 @@ const marked = [
   "",
   "[ref]: https://example.com/HIDDEN-DEFINITION",
 ].join("\n");
+// A failed `marked` body as `bodies()` reads it: the text as written,
+// whitespace collapsed.
+const asWritten = marked.replace(/\s+/g, " ").trim();
 const reply = (content: string, id = "m-1"): Message =>
   ({
     id,
@@ -65,7 +70,10 @@ const reply = (content: string, id = "m-1"): Message =>
     createdAt: 1,
     status: "completed",
   }) as Message;
-async function chat(messages: Message[]) {
+async function chat(
+  messages: Message[],
+  props: Partial<WaypointChatProps> = {},
+) {
   const { WaypointChat } = await import("../../src/react/index");
   const { createWaypointClient } = await import("../../src/core/client");
   const base = config();
@@ -79,7 +87,7 @@ async function chat(messages: Message[]) {
     },
   });
   await client.ready;
-  render(<WaypointChat client={client} />);
+  render(<WaypointChat client={client} {...props} />);
   return {
     client,
     set: async (next: Message[]) => {
@@ -137,8 +145,9 @@ describe("the stock renderer while its chunk is not there", () => {
     expect(document.body.textContent).not.toMatch(/HIDDEN/);
     chunk.hold = undefined;
   });
-  // One alert for the transcript with one Retry, and nothing of their own
-  // in failed bodies: not even an empty bubble.
+  // One alert for the transcript with one Retry. Failed bodies show their
+  // stored text; a whitespace-only body with no blocks or files draws no
+  // bubble.
   const unavailable = () =>
     [...document.querySelectorAll('[role="alert"]')].filter((alert) =>
       alert.textContent?.includes(english["chat.messagesUnavailable"]),
@@ -176,7 +185,7 @@ describe("the stock renderer while its chunk is not there", () => {
       english["chat.messageUnavailable"],
     );
   });
-  it("CK-FU14 a message whose only content failed shows no empty bubble; it shows again once it renders", async () => {
+  it("CK-FU14 failed messages keep their bubbles with their stored text; the rendered text replaces it", async () => {
     const style = document.createElement("style");
     style.textContent = readFileSync("src/react/styles.css", "utf8");
     document.head.append(style);
@@ -191,7 +200,12 @@ describe("the stock renderer while its chunk is not there", () => {
       ];
       expect(bubbles()).toHaveLength(2);
       for (const bubble of bubbles())
-        expect(getComputedStyle(bubble).display).toBe("none");
+        expect(getComputedStyle(bubble).display).not.toBe("none");
+      expect(
+        [...document.querySelectorAll("[data-markdown-fallback]")].map(
+          (shown) => shown.textContent,
+        ),
+      ).toEqual([marked, "Also failed"]);
       await set([
         reply(marked),
         reply("Also failed", "m-2"),
@@ -199,9 +213,10 @@ describe("the stock renderer while its chunk is not there", () => {
       ]);
       // Until the chunk has loaded: a load still pending would take the
       // next test's failure.
-      await waitFor(() =>
-        expect(bodies()).toBe("Visible text Also failed New"),
-      );
+      await waitFor(() => {
+        expect(document.querySelector("[data-markdown-fallback]")).toBeNull();
+        expect(bodies()).toBe("Visible text Also failed New");
+      });
       expect(unavailable()).toHaveLength(0);
       for (const bubble of bubbles())
         expect(getComputedStyle(bubble).display).not.toBe("none");
@@ -209,20 +224,22 @@ describe("the stock renderer while its chunk is not there", () => {
       style.remove();
     }
   });
-  it("CK-M2 CK-FU14 a failed chunk: one alert with Retry, nothing in the bodies, never the source; a new body tries again", async () => {
+  it("CK-M2 CK-FU14 a failed chunk: one alert with Retry, the stored text in the bodies; a new body tries again", async () => {
     chunk.fail = 1;
     const { set } = await chat([reply(marked), reply("Also failed", "m-2")]);
     await waitFor(() => expect(unavailable()).toHaveLength(1));
-    expect(bodies()).toBe("");
-    expect(document.body.textContent).not.toMatch(/HIDDEN/);
+    expect(bodies()).toBe(`${asWritten} Also failed`);
+    expect(document.body.textContent).toMatch(/HIDDEN-COMMENT/);
+    expect(document.body.textContent).toMatch(/HIDDEN-DEFINITION/);
     await set([
       reply(marked),
       reply("Also failed", "m-2"),
       reply("Second reply", "m-3"),
     ]);
-    await waitFor(() =>
-      expect(bodies()).toBe("Visible text Also failed Second reply"),
-    );
+    await waitFor(() => {
+      expect(document.querySelector("[data-markdown-fallback]")).toBeNull();
+      expect(bodies()).toBe("Visible text Also failed Second reply");
+    });
     expect(unavailable()).toHaveLength(0);
     expect(document.body.textContent).not.toMatch(/HIDDEN/);
   });
@@ -231,7 +248,10 @@ describe("the stock renderer while its chunk is not there", () => {
     const { set } = await chat([reply(marked)]);
     await waitFor(() => expect(unavailable()).toHaveLength(1));
     await set([reply(marked + "\n\nMore")]);
-    await waitFor(() => expect(bodies()).toBe("Visible text More"));
+    await waitFor(() => {
+      expect(document.querySelector("[data-markdown-fallback]")).toBeNull();
+      expect(bodies()).toBe("Visible text More");
+    });
     expect(unavailable()).toHaveLength(0);
   });
   it("CK-FU14 Retry asks for the chunk again; a repeated failure keeps the alert; the next Retry recovers", async () => {
@@ -243,12 +263,15 @@ describe("the stock renderer while its chunk is not there", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     expect(unavailable()).toHaveLength(1);
-    expect(bodies()).toBe("");
+    expect(bodies()).toBe(`${asWritten} Also failed`);
     await act(async () => {
       fireEvent.click(retry());
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
-    await waitFor(() => expect(bodies()).toBe("Visible text Also failed"));
+    await waitFor(() => {
+      expect(document.querySelector("[data-markdown-fallback]")).toBeNull();
+      expect(bodies()).toBe("Visible text Also failed");
+    });
     expect(unavailable()).toHaveLength(0);
     fireEvent.click(toggle());
     expect(outlineText()).not.toMatch(/HIDDEN/);
@@ -274,14 +297,15 @@ describe("the stock renderer while its chunk is not there", () => {
     expect(bodies()).toBe("");
     expect(document.body.textContent).not.toMatch(/HIDDEN/);
   });
-  it("CK-M2-render CK-FU14 a renderer that throws: the one alert, nothing in the body, never the source", async () => {
+  it("CK-M2-render CK-FU14 a renderer that throws: the one alert, the stored text in the body", async () => {
     chunk.broken = true;
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       await chat([reply(marked)]);
       await waitFor(() => expect(unavailable()).toHaveLength(1));
-      expect(bodies()).toBe("");
-      expect(document.body.textContent).not.toMatch(/HIDDEN/);
+      expect(bodies()).toBe(asWritten);
+      expect(document.body.textContent).toMatch(/HIDDEN-COMMENT/);
+      expect(document.body.textContent).toMatch(/HIDDEN-DEFINITION/);
     } finally {
       chunk.broken = false;
       quiet.mockRestore();
@@ -298,11 +322,278 @@ describe("the stock renderer while its chunk is not there", () => {
         fireEvent.click(retry());
       });
       await waitFor(() => expect(bodies()).toBe("Visible text Also failed"));
+      // The chunk is ready: Retry only renders again, so nothing is pending.
+      expect(document.querySelector("[data-markdown-fallback]")).toBeNull();
       expect(unavailable()).toHaveLength(0);
       expect(document.body.textContent).not.toMatch(/HIDDEN/);
     } finally {
       chunk.broken = false;
       quiet.mockRestore();
     }
+  });
+  describe("the stored text in place of a body that cannot be rendered", () => {
+    const fallbacks = () => [
+      ...document.querySelectorAll<HTMLElement>("[data-markdown-fallback]"),
+    ];
+    const articles = () => [
+      ...document.querySelectorAll<HTMLElement>("article[data-message-id]"),
+    ];
+    const bubbles = () => [
+      ...document.querySelectorAll<HTMLElement>('article [data-part="bubble"]'),
+    ];
+    const loadingShown = () =>
+      document.body.textContent?.includes(english["chat.messageLoading"]);
+    let style: HTMLStyleElement | undefined;
+    const styled = () => {
+      style = document.createElement("style");
+      style.textContent = readFileSync("src/react/styles.css", "utf8");
+      document.head.append(style);
+    };
+    afterEach(() => {
+      style?.remove();
+      style = undefined;
+    });
+    // Holds the next load of the chunk until the returned release is called.
+    const hold = () => {
+      let release!: () => void;
+      chunk.hold = new Promise<void>((resolve) => (release = resolve));
+      return release;
+    };
+    const finish = async (release: () => void) => {
+      await act(async () => {
+        release();
+        await chunk.hold;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      chunk.hold = undefined;
+    };
+    // A test that leaves the chunk failed ends by loading it, so the next
+    // test starts from a fresh load of its own.
+    const recover = async () => {
+      chunk.fail = 0;
+      await act(async () => {
+        fireEvent.click(retry());
+      });
+      // A whitespace-only body shows the loading line until the load ends.
+      await waitFor(() => {
+        expect(unavailable()).toHaveLength(0);
+        expect(fallbacks()).toHaveLength(0);
+        expect(loadingShown()).toBe(false);
+      });
+    };
+    const markdownBlock = {
+      id: "b-1",
+      type: "markdown",
+      body: { text: "Block text" },
+    };
+    it("a failed chunk shows each message's stored text as written, escaped, in a drawn bubble beside the one alert", async () => {
+      styled();
+      chunk.fail = 1;
+      await chat([
+        reply("Plain **bold** <b>tag</b>"),
+        reply("Also failed", "m-2"),
+      ]);
+      await waitFor(() => expect(unavailable()).toHaveLength(1));
+      expect(
+        articles().map((article) =>
+          [...article.querySelectorAll("[data-markdown-fallback]")].map(
+            (shown) => shown.textContent,
+          ),
+        ),
+      ).toEqual([["Plain **bold** <b>tag</b>"], ["Also failed"]]);
+      expect(document.querySelector("article :is(b, strong)")).toBeNull();
+      for (const paragraph of document.querySelectorAll(
+        "[data-markdown-fallback] p",
+      ))
+        expect(getComputedStyle(paragraph).whiteSpace).toBe("pre-wrap");
+      expect(document.querySelector("[data-body-unavailable]")).toBeNull();
+      for (const bubble of bubbles())
+        expect(getComputedStyle(bubble).display).not.toBe("none");
+      expect(
+        within(unavailable()[0] as HTMLElement).getAllByRole("button"),
+      ).toHaveLength(1);
+      for (const article of articles())
+        expect(
+          within(article).queryByRole("button", {
+            name: english["chat.retry"],
+          }),
+        ).toBeNull();
+      await recover();
+    });
+    it("while a Retry loads, the stored text stays; once it loads, the rendered Markdown replaces it, the text once", async () => {
+      chunk.fail = 1;
+      await chat([reply(marked), reply("Also failed", "m-2")]);
+      await waitFor(() => expect(unavailable()).toHaveLength(1));
+      const first = fallbacks()[0];
+      const release = hold();
+      await act(async () => {
+        fireEvent.click(retry());
+      });
+      expect(loadingShown()).toBe(false);
+      // The same node: the text is not replaced while the Retry loads.
+      expect(fallbacks()[0]).toBe(first);
+      expect(fallbacks().map((shown) => shown.textContent)).toEqual([
+        marked,
+        "Also failed",
+      ]);
+      await act(async () => {
+        release();
+        await chunk.hold;
+      });
+      chunk.hold = undefined;
+      // The real module is still being imported right after the release.
+      await waitFor(() => {
+        expect(fallbacks()).toHaveLength(0);
+        expect(bodies()).toBe("Visible text Also failed");
+        expect(document.body.textContent).not.toMatch(/HIDDEN/);
+        expect(unavailable()).toHaveLength(0);
+      });
+    });
+    it("a Retry that fails again keeps the stored text and the one alert", async () => {
+      chunk.fail = 2;
+      await chat([reply(marked), reply("Also failed", "m-2")]);
+      await waitFor(() => expect(unavailable()).toHaveLength(1));
+      await act(async () => {
+        fireEvent.click(retry());
+      });
+      await waitFor(() => {
+        // Both failures used: the Retry did ask for the chunk.
+        expect(chunk.fail).toBe(0);
+        expect(unavailable()).toHaveLength(1);
+        expect(bodies()).toBe(`${asWritten} Also failed`);
+      });
+      expect(
+        within(unavailable()[0] as HTMLElement).getAllByRole("button"),
+      ).toHaveLength(1);
+      await recover();
+    });
+    it("a body whose text changes while the chunk keeps failing shows the new text once", async () => {
+      chunk.fail = 2;
+      const { set } = await chat([reply(marked)]);
+      await waitFor(() => expect(unavailable()).toHaveLength(1));
+      await set([reply(marked + "\n\nMore")]);
+      await waitFor(() => {
+        expect(chunk.fail).toBe(0);
+        expect(unavailable()).toHaveLength(1);
+        expect(fallbacks().map((shown) => shown.textContent)).toEqual([
+          marked + "\n\nMore",
+        ]);
+      });
+      await recover();
+    });
+    it("a stock markdown block whose chunk failed shows its text in its frame", async () => {
+      chunk.fail = 1;
+      await chat([
+        { ...reply(""), blocks: [markdownBlock] } as unknown as Message,
+      ]);
+      await waitFor(() => expect(unavailable()).toHaveLength(1));
+      expect(
+        [
+          ...document.querySelectorAll(
+            '[data-part="widgetFrame"] [data-markdown-fallback]',
+          ),
+        ].map((shown) => shown.textContent),
+      ).toEqual(["Block text"]);
+      await recover();
+    });
+    it("a whitespace-only body still hides its bubble, with the one alert", async () => {
+      styled();
+      chunk.fail = 1;
+      await chat([reply("   \n "), reply("\t", "m-2")]);
+      await waitFor(() => expect(unavailable()).toHaveLength(1));
+      expect(fallbacks()).toHaveLength(0);
+      expect(articles()).toHaveLength(2);
+      for (const article of articles())
+        expect(article.hasAttribute("data-body-unavailable")).toBe(true);
+      for (const bubble of bubbles())
+        expect(getComputedStyle(bubble).display).toBe("none");
+      await recover();
+    });
+    it("a whitespace-only body while a Retry loads shows the loading line, not an empty bubble", async () => {
+      styled();
+      chunk.fail = 1;
+      await chat([reply("   \n ")]);
+      await waitFor(() => expect(unavailable()).toHaveLength(1));
+      const release = hold();
+      await act(async () => {
+        fireEvent.click(retry());
+      });
+      expect(articles()[0]!.textContent).toContain(
+        english["chat.messageLoading"],
+      );
+      expect(fallbacks()).toHaveLength(0);
+      await finish(release);
+      await waitFor(() => {
+        expect(unavailable()).toHaveLength(0);
+        expect(loadingShown()).toBe(false);
+      });
+    });
+    it("a host Markdown renderer is untouched by a failed chunk", async () => {
+      chunk.fail = 1;
+      await chat([reply("x")], {
+        renderers: {
+          markdown: ({ text }: { text: string }) => <span>Host {text}</span>,
+        },
+      });
+      await waitFor(() => expect(chunk.fail).toBe(0));
+      await act(async () => {});
+      expect(screen.getAllByText("Host x")).toHaveLength(1);
+      expect(fallbacks()).toHaveLength(0);
+      expect(unavailable()).toHaveLength(0);
+    });
+    it("a host-registered markdown widget wins over the stored text", async () => {
+      chunk.fail = 1;
+      await chat(
+        [{ ...reply(""), blocks: [markdownBlock] } as unknown as Message],
+        { widgets: [{ type: "markdown", render: () => <p>Host widget</p> }] },
+      );
+      await waitFor(() => expect(chunk.fail).toBe(0));
+      await act(async () => {});
+      expect(screen.getAllByText("Host widget")).toHaveLength(1);
+      expect(fallbacks()).toHaveLength(0);
+      expect(unavailable()).toHaveLength(0);
+    });
+    it("the stored text is not announced, after the failure, while a Retry loads or after it", async () => {
+      chunk.fail = 1;
+      await chat([reply(marked)]);
+      await waitFor(() => expect(unavailable()).toHaveLength(1));
+      const quiet = () => {
+        expect(liveRegions()).not.toContain("Visible text");
+        expect(liveRegions()).not.toMatch(/HIDDEN/);
+      };
+      quiet();
+      const release = hold();
+      await act(async () => {
+        fireEvent.click(retry());
+      });
+      quiet();
+      await finish(release);
+      await waitFor(() => expect(bodies()).toBe("Visible text"));
+      quiet();
+    });
+    it("a failed whitespace-only body with files keeps its bubble", async () => {
+      styled();
+      chunk.fail = 1;
+      await chat([
+        {
+          ...reply("  "),
+          attachments: [
+            {
+              id: "f-1",
+              name: "a.txt",
+              mediaType: "text/plain",
+              size: 3,
+              url: "https://example.com/a.txt",
+            },
+          ],
+        } as Message,
+      ]);
+      await waitFor(() => expect(unavailable()).toHaveLength(1));
+      expect(document.querySelector("[data-body-unavailable]")).toBeNull();
+      for (const bubble of bubbles())
+        expect(getComputedStyle(bubble).display).not.toBe("none");
+      expect(screen.getByText("a.txt")).toBeTruthy();
+      await recover();
+    });
   });
 });

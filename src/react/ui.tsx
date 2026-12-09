@@ -146,7 +146,8 @@ import { conversationTail } from "../core/reply-recovery";
 // Retry is pressed.
 const markdownChunk = lazyChunk(() => import("./markdown"));
 // The message bodies of one chat whose stock rendering failed: the chat
-// says so once, with one Retry, and the bodies show nothing of their own.
+// says so once, with one Retry, and each body shows its stored text as
+// written until it renders.
 const RenderFailures = createContext<{
   report(id: string, failed: boolean): void;
   retry: number;
@@ -1251,12 +1252,25 @@ function StockMarkdown({
   const own = useId();
   const id = useContext(BodyOf) ?? own;
   const cached = useContext(ParseOf);
-  // In a chat the failure is said once for the transcript; elsewhere here.
-  const failed = failures ? (
-    <ReportFailure id={id} />
-  ) : (
-    <p>{t("chat.messageUnavailable")}</p>
-  );
+  // In a chat the failure is said once for the transcript, and the body
+  // keeps its stored text readable, unformatted, unless it is only
+  // whitespace; elsewhere the failure is said here.
+  const plain = text.trim() ? (
+    <div className="wp-markdown" data-markdown-fallback="">
+      <p>{text}</p>
+    </div>
+  ) : null;
+  // One shape while failed and while a Retry loads, so the text is not
+  // replaced in between.
+  const unavailable = (reported: boolean) =>
+    failures ? (
+      <>
+        {reported && <ReportFailure id={id} />}
+        {plain}
+      </>
+    ) : (
+      <p>{t("chat.messageUnavailable")}</p>
+    );
   const load = useChunk(markdownChunk);
   useEffect(() => {
     // A message body that mounts or changes asks again after a failure;
@@ -1266,13 +1280,17 @@ function StockMarkdown({
   // Nothing to render yet (a reply that has not written anything): the
   // wrapper alone, so the bubble does not change shape when text arrives.
   if (text === "") return <div className="wp-markdown" />;
-  if (load.status === "failed") return failed;
+  if (load.status === "failed") return unavailable(true);
+  // After a failure the text stays readable while the chunk is asked for
+  // again; a body with nothing to show says it is loading.
+  if (load.status === "loading" && load.retrying && plain && failures)
+    return unavailable(false);
   if (load.status !== "ready") return <p>{t("chat.messageLoading")}</p>;
   const Rendered = load.module.default;
   return (
     <RenderBoundary
       resetKey={`${text}:${failures?.retry ?? 0}`}
-      fallback={failed}
+      fallback={unavailable(true)}
     >
       <Rendered
         text={text}
@@ -1869,7 +1887,7 @@ const MessageRow = memo(function MessageRow({
   writing: boolean;
   // Being written, and the reply row says it is taking longer than expected.
   overdue: boolean;
-  // Its stock rendering failed.
+  // Its stock rendering failed and it has nothing else to show.
   bodyUnavailable: boolean;
   disabled: boolean;
   // Whether each of its blocks is answered, "1" or "0" in block order.
@@ -3385,7 +3403,13 @@ function ChatBody({
       anchorId={anchor(message.id)}
       writing={message.id === writingId}
       overdue={message.id === writingId && row === "overdue"}
-      bodyUnavailable={failedBodies.has(message.id) && !message.blocks.length}
+      bodyUnavailable={
+        failedBodies.has(message.id) &&
+        !message.blocks.length &&
+        // A failed body shows its stored text unless it is only whitespace.
+        !message.content.trim() &&
+        !attachmentsOf(message.attachments, true).length
+      }
       disabled={state.conversationUnavailable}
       answered={answeredOf(message)}
       actions={message !== actionsAfterPlan}

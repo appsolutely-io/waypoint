@@ -195,3 +195,24 @@ it("a keyboard contract still running after its test has moved on leaves a later
     later.container.remove();
   }
 });
+describe("the override contract while the Markdown chunk cannot load", () => {
+  afterEach(() => {
+    vi.doUnmock("../../src/react/markdown");
+    vi.resetModules();
+  });
+  it("does not take the unformatted fallback for rendered Markdown", async () => {
+    vi.resetModules();
+    vi.doMock("../../src/react/markdown", () => {
+      throw new Error("chunk failed to load");
+    });
+    const testing = await import("../../src/testing/index");
+    let run: (() => Promise<void>) | undefined;
+    testing.defineOverrideContract({
+      test: (_name, body) => {
+        run = body;
+      },
+      assert: suite.assert,
+    });
+    await expect(run!()).rejects.toThrow("Markdown is not ready");
+  });
+});

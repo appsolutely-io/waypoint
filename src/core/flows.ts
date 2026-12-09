@@ -51,8 +51,8 @@ function flowText(value: unknown): string {
 export function reviewedText(value: unknown): string {
   let data: unknown;
   try {
-    const text = JSON.stringify(value);
-    data = text === undefined ? undefined : (JSON.parse(text) as unknown);
+    // A function or symbol writes nothing.
+    data = JSON.parse(JSON.stringify(value) ?? "") as unknown;
   } catch {
     throw new Error("Invalid flow data");
   }
@@ -74,6 +74,9 @@ export function takeFlow(
     // A cycle, a BigInt, or a getter or `toJSON` that throws.
     throw new Error("Invalid flow data");
   }
+  // A function or symbol writes nothing; nothing at all is no document.
+  if (text === undefined && value !== undefined)
+    throw new Error("Invalid flow data");
   try {
     const document = validateFlowDocument(
       text === undefined ? undefined : (JSON.parse(text) as unknown),

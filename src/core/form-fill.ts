@@ -36,6 +36,12 @@ export interface FormDraft {
 }
 export interface FormSnapshot {
   pending: boolean;
+  /**
+   * The pending request's id while `pending` is true. A custom session
+   * should publish it: without it a request that replaced another is not
+   * told apart from it.
+   */
+  request?: string;
   fields: Readonly<Record<string, FormDraft>>;
   /** Applied fills that still own at least one field, oldest first. */
   fills?: readonly { id: string; fields: readonly string[] }[];
@@ -46,8 +52,17 @@ export interface FormSession {
   begin(material: FormMaterial): FormFillRequest;
   receive(body: unknown): boolean;
   edit(field: string, value: unknown): void;
-  replace(field: string, revision: number): boolean;
-  cancelReplacement(field: string): void;
+  /**
+   * Applies the field's suggestion if the field is still at `revision`.
+   * With `fill` (the suggestion's `replacement.fill`), only that suggestion
+   * is applied; another one is refused.
+   */
+  replace(field: string, revision: number, fill?: string): boolean;
+  /**
+   * Withdraws the field's suggestion; with `fill`, only when it is that
+   * suggestion.
+   */
+  cancelReplacement(field: string, fill?: string): void;
   /** Records an entry that does not parse yet: an edit that keeps `value`. */
   markEdited(field: string, text: string): void;
   /**
@@ -56,7 +71,10 @@ export interface FormSession {
    * Refused while a request is pending.
    */
   revert(fill: string): boolean;
-  /** Ends the pending request when its draft cannot be used. */
+  /**
+   * Ends the pending request with this id (no-op otherwise); used when its
+   * draft cannot be used or its send was voided.
+   */
   failRequest(requestId: string): void;
   cancel(): void;
   dispose(): void;

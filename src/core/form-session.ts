@@ -20,8 +20,12 @@ export function createFormSession(config: FormSessionConfig): FormSession {
     string,
     FormDraft
   >;
+  // Names are checked at every tier: a field the form keeps from the
+  // assistant still claims its name.
+  const seen = new Set<string>();
   for (const field of config.fields) {
-    if (Object.hasOwn(initial, field.name)) throw new Error("Duplicate field");
+    if (seen.has(field.name)) throw new Error("Duplicate field");
+    seen.add(field.name);
     if (field.tier === "low")
       initial[field.name] = {
         label: field.label,
@@ -42,7 +46,7 @@ export function createFormSession(config: FormSessionConfig): FormSession {
       (name) => state.fields[name]?.revision === fill.fields[name]!.revision,
     );
   const update = (fields: Record<string, FormDraft>) => {
-    state = { fields, pending: pending !== undefined };
+    state = { fields, pending: pending !== undefined, request: pending?.id };
     state = {
       ...state,
       fills: fills
@@ -63,9 +67,11 @@ export function createFormSession(config: FormSessionConfig): FormSession {
     },
     begin(material) {
       if (disposed) throw new Error("Disposed form");
-      const names = material.field
-        ? [material.field]
-        : Object.keys(state.fields);
+      // An empty name is a target like any other, so it is refused.
+      const names =
+        material.field !== undefined
+          ? [material.field]
+          : Object.keys(state.fields);
       if (
         !names.length ||
         names.some((name) => !Object.hasOwn(state.fields, name))
@@ -84,7 +90,7 @@ export function createFormSession(config: FormSessionConfig): FormSession {
         text: material.text,
         references: material.references ?? [],
         attachments: material.attachments ?? [],
-        ...(material.field ? { field: material.field } : {}),
+        ...(material.field !== undefined ? { field: material.field } : {}),
         fields: names.map((name) => ({
           name,
           label: state.fields[name]!.label,
@@ -129,7 +135,11 @@ export function createFormSession(config: FormSessionConfig): FormSession {
           return false;
       }
       const fields = { ...state.fields };
-      const applied: (typeof fills)[number] = { id: pending.id, fields: {} };
+      // Without a prototype, a field named `__proto__` is recorded too.
+      const applied: (typeof fills)[number] = {
+        id: pending.id,
+        fields: Object.create(null) as (typeof fills)[number]["fields"],
+      };
       for (const name of names) {
         const draft = fields[name]!;
         const entry = copy(body.values[name]!);
@@ -217,14 +227,15 @@ export function createFormSession(config: FormSessionConfig): FormSession {
       pending = undefined;
       update({ ...state.fields });
     },
-    replace(name, revision) {
+    replace(name, revision, fill) {
       if (!Object.hasOwn(state.fields, name)) return false;
       const draft = state.fields[name];
       if (
         disposed ||
         !draft?.replacement ||
         draft.revision !== revision ||
-        draft.replacement.revision !== revision
+        draft.replacement.revision !== revision ||
+        (fill !== undefined && draft.replacement.fill !== fill)
       )
         return false;
       change(name, {
@@ -239,10 +250,14 @@ export function createFormSession(config: FormSessionConfig): FormSession {
       });
       return true;
     },
-    cancelReplacement(name) {
+    cancelReplacement(name, fill) {
       if (!Object.hasOwn(state.fields, name)) return;
       const draft = state.fields[name];
-      if (draft && !disposed)
+      if (
+        draft &&
+        !disposed &&
+        (fill === undefined || draft.replacement?.fill === fill)
+      )
         change(name, { ...draft, replacement: undefined });
     },
     cancel() {

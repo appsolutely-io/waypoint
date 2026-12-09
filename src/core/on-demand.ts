@@ -15,7 +15,13 @@ import {
   type WaypointClient,
   type WaypointEvent,
 } from "./client";
-import { bindFlow, reviewedText, takeFlow } from "./flows";
+import {
+  bindFlow,
+  flowValues,
+  ownValues,
+  reviewedText,
+  takeFlow,
+} from "./flows";
 import type { ExecutionAcceptance, Flow, Problem } from "../protocol/generated";
 import type { Scope, ScopeSignal } from "./scope";
 import {
@@ -514,21 +520,27 @@ export function createOnDemand(context: OnDemandContext) {
           : undefined;
       const document = taken?.document;
       // Checked before the host is called; a refusal keeps the prepared
-      // document. Without a loader the host owns all of this.
+      // document. Without a loader the host owns all of this, the review
+      // included.
       if (document) checkIdentity(id, document);
       if (
+        taken &&
         options.reviewed &&
-        (!taken || reviewedText(options.reviewed) !== taken.text)
+        reviewedText(options.reviewed) !== taken.text
       )
         throw { code: "refused", id: "flow-changed" } satisfies Problem;
       if (document) bindFlow(document, values);
+      // The host gets the values that were checked, in its own copy.
+      const sent = document
+        ? { ...flowValues(document, values) }
+        : ownValues(values);
       let result;
       try {
         // The host gets its own copy, so the kept document and what the user
         // reviewed stay as they were; a document is taken as JSON data when
         // loaded, so the JSON copy is exact.
         const copy = document && (JSON.parse(JSON.stringify(document)) as Flow);
-        result = await config.flowSource?.run(id, values, copy, { runId });
+        result = await config.flowSource?.run(id, sent, copy, { runId });
       } catch (error) {
         // A superseded run's failure is no one's to show.
         if (!live()) return;

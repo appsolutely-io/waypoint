@@ -163,23 +163,47 @@ export function validateFlowDocument(
     throw new Error("Prompt cannot contain steps");
   return flow;
 }
-export function bindFlow(
+// A run's values as checked against its document: each parameter's own
+// given value (a name like `constructor` is no value), its default only
+// when none is given, refused when missing or mistyped (a given null is
+// mistyped, never the default). Binding and the values the host receives
+// both come from here.
+export function flowValues(
   flow: Flow,
   values: Record<string, unknown>,
-): { operation: string; arguments: Record<string, unknown> }[] {
-  const resolved: Record<string, unknown> = Object.create(null);
+): Record<string, unknown> {
+  const checked: Record<string, unknown> = Object.create(null);
   for (const parameter of flow.parameters) {
-    // Only the values given count: a name like `constructor` is no value.
-    const value =
-      (Object.hasOwn(values, parameter.name)
-        ? values[parameter.name]
-        : undefined) ?? parameter.default;
+    const given = Object.hasOwn(values, parameter.name)
+      ? values[parameter.name]
+      : undefined;
+    const value = given === undefined ? parameter.default : given;
     if (value === undefined && parameter.required)
       throw new Error("Missing parameter");
     if (value !== undefined && !isValueOf(parameter.type, value))
       throw new Error("Invalid parameter type");
-    resolved[parameter.name] = value;
+    if (value !== undefined) checked[parameter.name] = value;
   }
+  return checked;
+}
+// A run's values with no document to check them against: their own
+// properties as JSON data, in a copy of the host's own.
+export function ownValues(
+  values: Record<string, unknown>,
+): Record<string, unknown> {
+  try {
+    return JSON.parse(
+      JSON.stringify(Object.fromEntries(Object.entries(values))),
+    ) as Record<string, unknown>;
+  } catch {
+    throw new Error("Invalid parameter type");
+  }
+}
+export function bindFlow(
+  flow: Flow,
+  values: Record<string, unknown>,
+): { operation: string; arguments: Record<string, unknown> }[] {
+  const resolved = flowValues(flow, values);
   const bind = (value: unknown): unknown => {
     if (typeof value === "string") {
       const reference = WHOLE_PLACEHOLDER.exec(value);

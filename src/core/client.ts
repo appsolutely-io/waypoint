@@ -712,8 +712,11 @@ export interface WaypointClient {
    * host-declared alias, else `refused` / `flow-identity`), structurally
    * equal to `options.reviewed` when given (else `refused` /
    * `flow-changed`), and the values must bind to it; otherwise the host is
-   * not called. `options.runId` is the run id the host receives; without
-   * it, each call gets a new one.
+   * not called. The host receives the checked values: each parameter's own
+   * value, or its default when none is given. Without a loader the host
+   * owns these checks, `options.reviewed` is ignored, and the host receives
+   * a copy of the values' own properties. `options.runId` is the run id the
+   * host receives; without it, each call gets a new one.
    */
   runFlow(
     id: string,

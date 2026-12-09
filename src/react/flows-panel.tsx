@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { FlowSummary, WaypointClient } from "../core/client";
 import type { Flow, FlowParameter } from "../protocol/generated";
 import { ModalDrawer, useDrawerFocus, useRetiredOnSwitch } from "./chat-focus";
-import { useHandoff } from "./focus";
+import { moveFocus, useHandoff } from "./focus";
 import { Submit } from "./submit";
 import { blockEnglish, blockSimplifiedChinese } from "./block-messages";
 import { addMessages } from "./i18n";
@@ -76,6 +76,9 @@ export function FlowPanel({
   >(undefined);
   const prepared = useRef(false);
   const reopened = useRef(0);
+  // The drawer control that last had focus, for the handoff when a replaced
+  // client removes the drawer.
+  const inDrawer = useRef<Element | null>(null);
   const favourite = (flowId: string, value: boolean) => {
     if (favouriting.has(flowId)) return;
     setFavouriting((old) => new Set(old).add(flowId));
@@ -115,14 +118,17 @@ export function FlowPanel({
     prepared.current = false;
     void drawer.client.prepareFlow();
     // The chat returns no focus for a press of the client it replaced; the
-    // modal drawer held focus, so focus that is now nowhere was its own and
-    // goes to the drawer's row, else the panel.
-    const active = panel.current?.ownerDocument.activeElement;
-    if (active && active !== active.ownerDocument.body) return;
+    // modal drawer held focus, so focus left nowhere by the drawer's removal
+    // goes to the drawer's row, else the panel, as a removal handoff.
     const row = [...(panel.current?.querySelectorAll("li[data-flow]") ?? [])]
       .find((element) => element.getAttribute("data-flow") === drawer.flow.id)
       ?.querySelector("button");
-    (row ?? panel.current)?.focus();
+    if (panel.current)
+      moveFocus(row ?? panel.current, {
+        root: panel.current,
+        owner: "",
+        removed: inDrawer.current,
+      });
     // Only a change of client closes it.
   }, [client]);
   useEffect(() => {
@@ -176,7 +182,8 @@ export function FlowPanel({
       tabIndex={empty ? 0 : -1}
       onFocus={(event) => {
         // The drawer's own controls are its own: its way back is the row.
-        if ((event.target as Element).closest(DIALOG_SELECTOR)) return;
+        if ((event.target as Element).closest(DIALOG_SELECTOR))
+          return void (inDrawer.current = event.target as Element);
         // The favourite failure's Retry hands focus on by its own rule; the
         // list's Retry is one of the panel's.
         if ((event.target as Element).closest("[data-favourite-failure]"))

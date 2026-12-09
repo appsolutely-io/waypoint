@@ -385,7 +385,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.block.flowsEmpty": "No saved requests here yet.",
   "chat.block.flowsRefreshing": "Refreshing saved requests…",
   "chat.block.flowChanged":
-    "This request changed after it last ran. Check the values, then run it again.",
+    "This request changed since you last ran it. Review it, then run it again.",
   "chat.block.answered": "Answered",
   "chat.block.answeredWith": "Answered: {answer}",
   "chat.problem.signIn": "Sign in again to continue.",

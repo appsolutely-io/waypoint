@@ -66,7 +66,7 @@ export const blockEnglish: BlockCatalogue = {
   "chat.block.flowsEmpty": "No saved requests here yet.",
   "chat.block.flowsRefreshing": "Refreshing saved requests…",
   "chat.block.flowChanged":
-    "This request changed after it last ran. Check the values, then run it again.",
+    "This request changed since you last ran it. Review it, then run it again.",
   "chat.block.answered": "Answered",
   "chat.block.answeredWith": "Answered: {answer}",
 };
@@ -101,8 +101,7 @@ export const blockSimplifiedChinese: BlockCatalogue = {
   "chat.block.flowsLoading": "正在加载已保存的请求……",
   "chat.block.flowsEmpty": "这里还没有已保存的请求。",
   "chat.block.flowsRefreshing": "正在刷新已保存的请求……",
-  "chat.block.flowChanged":
-    "此请求在上次运行后已更改。请检查这些值，然后再次运行。",
+  "chat.block.flowChanged": "此请求自上次运行后已更改。请确认后再次运行。",
   "chat.block.answered": "已回答",
   "chat.block.answeredWith": "已回答：{answer}",
 };

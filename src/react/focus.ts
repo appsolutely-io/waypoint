@@ -308,8 +308,9 @@ function handoff(removed: Element | null | undefined, document: Document) {
 
 export interface MoveFocusOptions {
   root: Element;
-  // Whose move this is, compared with the origin's owner.
-  owner: string;
+  // Whose move this is, compared with the origin's owner; only a move from
+  // an origin needs one.
+  owner?: string;
   origin?: FocusOrigin;
   // The control whose removal this move hands focus on from.
   removed?: Element | null;

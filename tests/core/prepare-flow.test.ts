@@ -15,7 +15,11 @@ const document: Flow = {
   body: "Rename to {{title}}",
 };
 function setup(options: { load?: boolean } = {}) {
-  const load = vi.fn(async () => structuredClone(document));
+  // Each request's own document.
+  const load = vi.fn(async (id: string) => ({
+    ...structuredClone(document),
+    id,
+  }));
   const run = vi.fn(
     async (_id: string, _values: Record<string, unknown>, _doc?: Flow) => ({
       conversationId: "conversation-a",

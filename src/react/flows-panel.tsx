@@ -1,11 +1,11 @@
 import { DIALOG_SELECTOR } from "./dialog-selectors";
 // The saved requests' panel and parameter drawer: a lazy chunk, loaded
 // when the chat shows its flow tabs.
-import { useEffect, useRef, useState } from "react";
-import type { FlowSummary } from "../core/client";
+import { useEffect, useId, useRef, useState } from "react";
+import type { FlowSummary, WaypointClient } from "../core/client";
 import type { Flow, FlowParameter } from "../protocol/generated";
 import { ModalDrawer, useDrawerFocus, useRetiredOnSwitch } from "./chat-focus";
-import { useHandoff } from "./focus";
+import { moveFocus, useHandoff } from "./focus";
 import { Submit } from "./submit";
 import { blockEnglish, blockSimplifiedChinese } from "./block-messages";
 import { addMessages } from "./i18n";
@@ -22,8 +22,30 @@ export interface FlowPanelProps {
   // A list asked for again after a failure is `retrying`.
   list: "loading" | "failed" | "retrying" | "done";
   onRetryList(): void;
-  // Runs a flow under the chat's own focus rules for a run.
-  onRunFlow(id: string, values?: Record<string, unknown>): void;
+  // Runs a flow under the chat's own focus rules for a run; `reviewed` is
+  // the document the user ran, when there is one.
+  onRunFlow(
+    id: string,
+    values?: Record<string, unknown>,
+    reviewed?: Flow,
+  ): void;
+  // A Retry refused because the document changed: the drawer opens again
+  // for that flow with the values kept (a new token each time).
+  reconfirm?: { id: string; values: Record<string, unknown>; token: object };
+  // Called once the drawer opened for `reconfirm`, so a panel that mounts
+  // again never reopens it.
+  onReconfirmed?(): void;
+}
+// The drawer remembers the client that opened it: a replaced client owns
+// none of its document.
+interface Drawer {
+  flow: FlowSummary;
+  client: WaypointClient;
+  initial?: Record<string, unknown>;
+  changed?: boolean;
+  // Each refusal's drawer is a new one, even over an open drawer for the
+  // same flow.
+  opened?: number;
 }
 /**
  * One tab's saved requests, with their state when there are none, their
@@ -37,13 +59,15 @@ export function FlowPanel({
   list,
   onRetryList,
   onRunFlow,
+  reconfirm,
+  onReconfirmed,
 }: FlowPanelProps) {
   const { client, format: t, primitives } = context();
   const B = primitives.button;
   const panel = useRef<HTMLDivElement>(null);
   // The flow whose parameter drawer is open (opened by the press on its
   // row), the favourite writes in flight, and the last write that failed.
-  const [drawer, setDrawer] = useState<FlowSummary | undefined>(undefined);
+  const [drawer, setDrawer] = useState<Drawer | undefined>(undefined);
   const [favouriting, setFavouriting] = useState<ReadonlySet<string>>(
     new Set(),
   );
@@ -51,6 +75,9 @@ export function FlowPanel({
     { id: string; value: boolean } | undefined
   >(undefined);
   const prepared = useRef(false);
+  const reopened = useRef(0);
+  // The drawer's dialog, for the handoff when a replaced client removes it.
+  const drawerRoot = useRef<Element | null>(null);
   const favourite = (flowId: string, value: boolean) => {
     if (favouriting.has(flowId)) return;
     setFavouriting((old) => new Set(old).add(flowId));
@@ -81,6 +108,48 @@ export function FlowPanel({
       void client.prepareFlow();
     }
   }, [all, drawer, client]);
+  // A replaced client closes the drawer as Cancel does; the forgetting goes
+  // to the client that opened it, and no later list reload sends one to the
+  // new client.
+  useEffect(() => {
+    if (!drawer || drawer.client === client) return;
+    setDrawer(undefined);
+    prepared.current = false;
+    void drawer.client.prepareFlow();
+    // The chat returns no focus for a press of the client it replaced; the
+    // modal drawer held focus, so focus left nowhere by the drawer's removal
+    // goes to the drawer's row, else the panel, as a removal handoff.
+    const row = [...(panel.current?.querySelectorAll("li[data-flow]") ?? [])]
+      .find((element) => element.getAttribute("data-flow") === drawer.flow.id)
+      ?.querySelector("button");
+    if (panel.current)
+      moveFocus(row ?? panel.current, {
+        root: panel.current,
+        removed: drawerRoot.current,
+      });
+    // Only a change of client closes it.
+  }, [client]);
+  useEffect(() => {
+    if (!reconfirm) return;
+    const flow = Object.values(
+      (all ?? {}) as Partial<Record<string, readonly FlowSummary[]>>,
+    )
+      .flatMap((rows) => rows ?? [])
+      .find((row) => row.id === reconfirm.id) ?? {
+      id: reconfirm.id,
+      title: reconfirm.id,
+    };
+    prepared.current = true;
+    setDrawer({
+      flow,
+      client,
+      initial: reconfirm.values,
+      changed: true,
+      opened: ++reopened.current,
+    });
+    // Each refusal opens it once.
+    onReconfirmed?.();
+  }, [reconfirm]);
   // The row a removed control was in: focus goes to the row now there,
   // else the one before it, else the panel.
   const row = useRef(0);
@@ -123,6 +192,12 @@ export function FlowPanel({
         handoff(event);
       }}
     >
+      {/* Mounted before its text changes, so the refresh is announced. */}
+      <span role="status">
+        {list === "loading" && flows?.length
+          ? t("chat.block.flowsRefreshing")
+          : ""}
+      </span>
       {failed ? (
         <div data-favourite-failure="">
           <LoadFailure
@@ -136,31 +211,43 @@ export function FlowPanel({
         </div>
       ) : null}
       {flows?.length ? (
-        <ul>
-          {flows.map((flow) => (
-            <li key={flow.id} data-flow={flow.id}>
-              <B
-                onPress={() => {
-                  if (!client.canPrepareFlow()) return onRunFlow(flow.id);
-                  prepared.current = true;
-                  setDrawer(flow);
-                }}
-              >
-                {flow.title}
-              </B>
-              <B
-                label={t("chat.block.favourite", { title: flow.title })}
-                aria-pressed={flow.favourite === true}
-                aria-busy={favouriting.has(flow.id) || undefined}
-                onPress={() => favourite(flow.id, !flow.favourite)}
-              >
-                <span aria-hidden="true">{flow.favourite ? "★" : "☆"}</span>
-              </B>
-            </li>
-          ))}
-        </ul>
+        <>
+          {list === "failed" || list === "retrying" ? (
+            <div>
+              <LoadFailure
+                retrying={list === "retrying"}
+                onRetry={onRetryList}
+              />
+            </div>
+          ) : null}
+          <ul>
+            {flows.map((flow) => (
+              <li key={flow.id} data-flow={flow.id}>
+                <B
+                  onPress={() => {
+                    if (!client.canPrepareFlow()) return onRunFlow(flow.id);
+                    prepared.current = true;
+                    setDrawer({ flow, client });
+                  }}
+                >
+                  {flow.title}
+                </B>
+                <B
+                  label={t("chat.block.favourite", { title: flow.title })}
+                  aria-pressed={flow.favourite === true}
+                  aria-busy={favouriting.has(flow.id) || undefined}
+                  onPress={() => favourite(flow.id, !flow.favourite)}
+                >
+                  <span aria-hidden="true">{flow.favourite ? "★" : "☆"}</span>
+                </B>
+              </li>
+            ))}
+          </ul>
+        </>
       ) : list === "failed" || list === "retrying" ? (
-        <LoadFailure retrying={list === "retrying"} onRetry={onRetryList} />
+        <div>
+          <LoadFailure retrying={list === "retrying"} onRetry={onRetryList} />
+        </div>
       ) : (
         <p>
           {t(
@@ -170,20 +257,23 @@ export function FlowPanel({
           )}
         </p>
       )}
-      {drawer ? (
+      {drawer && drawer.client === client ? (
         <FlowDrawer
-          key={drawer.id}
-          flow={drawer}
-          prepare={() => client.prepareFlow(drawer.id)}
-          onRun={(values) => {
-            onRunFlow(drawer.id, values);
+          key={`${drawer.opened ?? 0}:${drawer.flow.id}`}
+          flow={drawer.flow}
+          initial={drawer.initial}
+          changed={drawer.changed}
+          prepare={() => drawer.client.prepareFlow(drawer.flow.id)}
+          onRun={(values, document) => {
+            onRunFlow(drawer.flow.id, values, document);
             setDrawer(undefined);
           }}
           onCancel={() => {
             setDrawer(undefined);
-            void client.prepareFlow();
+            void drawer.client.prepareFlow();
           }}
           panel={() => panel.current}
+          root={drawerRoot}
         />
       ) : null}
     </div>
@@ -194,10 +284,18 @@ export interface FlowDrawerProps {
   flow: FlowSummary;
   // Resolves with the document; nothing means it could not be read.
   prepare(): Promise<Flow | void>;
-  onRun(values: Record<string, unknown>): void;
+  // Carries the document the values were given for.
+  onRun(values: Record<string, unknown>, document: Flow): void;
   onCancel(): void;
+  // Values to start from, where the document still asks for them.
+  initial?: Record<string, unknown>;
+  // Opened again because the document changed since its last run: it
+  // says so and waits for Run, even with nothing to ask.
+  changed?: boolean;
   // Where closing goes when the row that opened it is gone.
   panel?(): HTMLElement | null;
+  // Set to the dialog it is drawn in, which stays known after it unmounts.
+  root?: { current: Element | null };
 }
 /**
  * A flow's parameters. Opened by the press on its row, it loads the
@@ -210,9 +308,14 @@ export function FlowDrawer({
   onRun,
   onCancel,
   panel,
+  initial,
+  changed,
+  root,
 }: FlowDrawerProps) {
   const { format: t, primitives } = context();
   const drawerFocus = useDrawerFocus("flow-parameters", undefined, panel);
+  const notice = useId();
+  const enter = drawerFocus.focusInto;
   const cancel = useRef(onCancel);
   cancel.current = onCancel;
   // A switch of conversation closes it, as every chat drawer.
@@ -228,6 +331,9 @@ export function FlowDrawer({
   const run = useRef(onRun);
   run.current = onRun;
   const body = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (root) root.current = body.current?.closest(DIALOG_SELECTOR) ?? null;
+  });
   const handoff = useHandoff(() => [
     body.current?.querySelector("input,button"),
     body.current,
@@ -241,8 +347,8 @@ export function FlowDrawer({
         // this one could not be, never that it asks for nothing.
         if (!prepared) return setFailed("failed");
         setFailed(undefined);
-        // A document with nothing to ask runs at once.
-        if (!prepared.parameters.length) run.current({});
+        // A document with nothing to ask runs at once, unless it changed.
+        if (!prepared.parameters.length && !changed) run.current({}, prepared);
         else setDocument(prepared);
       },
       (error: unknown) => {
@@ -267,8 +373,18 @@ export function FlowDrawer({
       onClose={onCancel}
       closeLabel={t("chat.close")}
       {...drawerFocus}
+      // The notice describes the dialog the skin reports, so it is read as
+      // focus enters; a notice mounted with its text is often not announced.
+      focusInto={
+        enter &&
+        ((element: HTMLElement, beforeFocus?: () => void) => {
+          if (changed) element.setAttribute("aria-describedby", notice);
+          enter(element, beforeFocus);
+        })
+      }
     >
       <div ref={body} onFocus={handoff} tabIndex={-1}>
+        {changed ? <p id={notice}>{t("chat.block.flowChanged")}</p> : null}
         {failed ? (
           <LoadFailure
             retrying={failed === "retrying"}
@@ -280,7 +396,8 @@ export function FlowDrawer({
         ) : document ? (
           <FlowForm
             parameters={document.parameters}
-            onRun={(values) => onRun(values)}
+            initial={initial}
+            onRun={(values) => onRun(values, document)}
             onCancel={onCancel}
           />
         ) : (
@@ -293,13 +410,23 @@ export function FlowDrawer({
 
 const present = (parameter: FlowParameter, value: unknown) =>
   parameter.type === "boolean" ? true : value !== undefined && value !== "";
+// A kept value fits a field of the same name and type (a finite number).
+const fits = (parameter: FlowParameter, value: unknown) =>
+  typeof value === parameter.type &&
+  (parameter.type !== "number" || Number.isFinite(value));
+// A parameter's own value in a map of values: a name like `constructor`
+// never reads what every object inherits.
+const own = (values: Record<string, unknown> | undefined, name: string) =>
+  values && Object.hasOwn(values, name) ? values[name] : undefined;
 /** A flow's parameters as typed fields, with one guarded Run. */
 function FlowForm({
   parameters,
+  initial,
   onRun,
   onCancel,
 }: {
   parameters: readonly FlowParameter[];
+  initial?: Record<string, unknown>;
   onRun(values: Record<string, unknown>): void;
   onCancel(): void;
 }) {
@@ -309,14 +436,17 @@ function FlowForm({
     Object.fromEntries(
       parameters.map((parameter) => [
         parameter.name,
-        parameter.default ?? (parameter.type === "boolean" ? false : undefined),
+        fits(parameter, own(initial, parameter.name))
+          ? own(initial, parameter.name)
+          : (parameter.default ??
+            (parameter.type === "boolean" ? false : undefined)),
       ]),
     ),
   );
   // One rule for Run and for Enter.
   const missing = parameters.some(
     (parameter) =>
-      parameter.required && !present(parameter, values[parameter.name]),
+      parameter.required && !present(parameter, own(values, parameter.name)),
   );
   const send = () => {
     if (!missing) onRun(values);
@@ -335,7 +465,7 @@ function FlowForm({
         const label = parameter.required
           ? t("chat.block.required", { label: parameter.label })
           : parameter.label;
-        const value = values[parameter.name];
+        const value = own(values, parameter.name);
         return parameter.type === "boolean" ? (
           <Check
             key={parameter.name}

@@ -2557,6 +2557,7 @@
       "required": ["name", "type", "label", "required"]
     },
     "Flow": {
+      "$comment": "Rules the runtime also checks and a JSON Schema cannot state: parameter names are unique; every whole-value placeholder names a declared parameter; every step operation is one of the host's flowOperations.",
       "type": "object",
       "properties": {
         "format": {
@@ -2625,11 +2626,105 @@
             }
           },
           "then": {
-            "required": ["steps"]
+            "required": ["steps"],
+            "properties": {
+              "parameters": {
+                "items": {
+                  "$ref": "#/$defs/Flow/allOf/0/then/$defs/FlowParameterDefault"
+                }
+              },
+              "steps": {
+                "minItems": 1,
+                "items": {
+                  "properties": {
+                    "arguments": {
+                      "propertyNames": {
+                        "not": { "pattern": "\\{\\{[^}]+\\}\\}" }
+                      },
+                      "additionalProperties": {
+                        "$ref": "#/$defs/Flow/allOf/0/then/$defs/FlowArgument"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "$defs": {
+              "FlowArgument": {
+                "allOf": [
+                  {
+                    "if": { "type": "string" },
+                    "then": {
+                      "anyOf": [
+                        { "not": { "pattern": "\\{\\{[^}]+\\}\\}" } },
+                        { "pattern": "^\\{\\{[^}]+\\}\\}$" }
+                      ]
+                    }
+                  },
+                  {
+                    "if": { "type": "array" },
+                    "then": {
+                      "items": {
+                        "$ref": "#/$defs/Flow/allOf/0/then/$defs/FlowArgument"
+                      }
+                    }
+                  },
+                  {
+                    "if": { "type": "object" },
+                    "then": {
+                      "propertyNames": {
+                        "not": { "pattern": "\\{\\{[^}]+\\}\\}" }
+                      },
+                      "additionalProperties": {
+                        "$ref": "#/$defs/Flow/allOf/0/then/$defs/FlowArgument"
+                      }
+                    }
+                  }
+                ]
+              },
+              "FlowParameterDefault": {
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": { "type": { "const": "string" } },
+                      "required": ["type"]
+                    },
+                    "then": {
+                      "properties": { "default": { "type": "string" } }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": { "type": { "const": "number" } },
+                      "required": ["type"]
+                    },
+                    "then": {
+                      "properties": { "default": { "type": "number" } }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": { "type": { "const": "boolean" } },
+                      "required": ["type"]
+                    },
+                    "then": {
+                      "properties": { "default": { "type": "boolean" } }
+                    }
+                  }
+                ]
+              }
+            }
           },
           "else": {
             "not": {
               "required": ["steps"]
+            },
+            "properties": {
+              "parameters": {
+                "items": {
+                  "$ref": "#/$defs/Flow/allOf/0/then/$defs/FlowParameterDefault"
+                }
+              }
             }
           }
         }

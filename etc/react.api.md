@@ -252,7 +252,7 @@ export interface BlockMarkdown {
 }
 
 // @public (undocumented)
-export type BlockMessageKey = "chat.block.required" | "chat.block.requiredMissing" | "chat.block.answerMissing" | "chat.block.empty" | "chat.block.tierLow" | "chat.block.tierSensitive" | "chat.block.undoCompareAndSet" | "chat.block.undoArchiveCreated" | "chat.block.undoInverse" | "chat.block.status" | "chat.block.outcomeDone" | "chat.block.outcomeFailed" | "chat.block.retryable" | "chat.block.notRetryable" | "chat.block.state.proposed" | "chat.block.state.awaiting-confirmation" | "chat.block.state.running" | "chat.block.state.undoing" | "chat.block.state.completed" | "chat.block.state.submitted" | "chat.block.state.undone" | "chat.block.state.needs-attention" | "chat.block.state.cancelled" | "chat.block.run" | "chat.block.runMissing" | "chat.block.favourite" | "chat.block.flowLoading" | "chat.block.flowsLoading" | "chat.block.flowsEmpty" | "chat.block.answered" | "chat.block.answeredWith";
+export type BlockMessageKey = "chat.block.required" | "chat.block.requiredMissing" | "chat.block.answerMissing" | "chat.block.empty" | "chat.block.tierLow" | "chat.block.tierSensitive" | "chat.block.undoCompareAndSet" | "chat.block.undoArchiveCreated" | "chat.block.undoInverse" | "chat.block.status" | "chat.block.outcomeDone" | "chat.block.outcomeFailed" | "chat.block.retryable" | "chat.block.notRetryable" | "chat.block.state.proposed" | "chat.block.state.awaiting-confirmation" | "chat.block.state.running" | "chat.block.state.undoing" | "chat.block.state.completed" | "chat.block.state.submitted" | "chat.block.state.undone" | "chat.block.state.needs-attention" | "chat.block.state.cancelled" | "chat.block.run" | "chat.block.runMissing" | "chat.block.favourite" | "chat.block.flowLoading" | "chat.block.flowsLoading" | "chat.block.flowsEmpty" | "chat.block.flowsRefreshing" | "chat.block.flowChanged" | "chat.block.answered" | "chat.block.answeredWith";
 
 // @public (undocumented)
 export interface BlockNotice {
@@ -509,6 +509,7 @@ export interface ClientSnapshot {
     draftAttachmentsUnavailable?: boolean;
     // (undocumented)
     flows: Partial<Record<string, FlowSummary[]>>;
+    flowsLoad: "idle" | "loading" | "retrying" | "failed" | "done";
     // (undocumented)
     flowTab: string;
     // (undocumented)
@@ -1070,14 +1071,19 @@ export interface FlowParameter {
     type: 'string' | 'number' | 'boolean';
 }
 
+// @public
+export interface FlowRunContext {
+    runId: string;
+}
+
 // @public (undocumented)
 export interface FlowSource {
+    isAlias?(selectedId: string, documentId: string): boolean;
     // (undocumented)
     list(tab: FlowTab): MaybePromise<FlowSummary[]>;
     // (undocumented)
     load?(id: string): MaybePromise<Flow>;
-    // (undocumented)
-    run(id: string, values: Record<string, unknown>, document?: Flow): MaybePromise<{
+    run(id: string, values: Record<string, unknown>, document: Flow | undefined, run: FlowRunContext): MaybePromise<{
         conversationId: string;
         plan?: PlanRecord;
     }>;
@@ -3127,10 +3133,14 @@ export function useConversation(client?: WaypointClient): {
 export function useFlows(client?: WaypointClient): {
     flows: Partial<Record<string, FlowSummary[]>>;
     tab: string;
+    status: "failed" | "done" | "idle" | "loading" | "retrying";
     load: () => Promise<void>;
     select: (tab: FlowTab) => void;
     setFavourite: (id: string, favourite: boolean) => Promise<void>;
-    run: (id: string, values: Record<string, unknown>) => Promise<string | void>;
+    run: (id: string, values: Record<string, unknown>, options?: {
+        runId?: string;
+        reviewed?: Flow;
+    }) => Promise<string | void>;
 };
 
 // @public (undocumented)
@@ -3241,6 +3251,7 @@ export interface WaypointClient {
     // (undocumented)
     editMessage(messageId: string, content: string): Promise<void>;
     editRestored(id: string): Promise<void>;
+    flowRunId(): string;
     getIntentRetryAt?(id: string): number | undefined;
     // (undocumented)
     getSnapshot(): ClientSnapshot;
@@ -3248,7 +3259,6 @@ export interface WaypointClient {
     keepChangesReview(id?: string): KeepChangesReviewResult;
     keepWaiting(): void;
     leavePlan(id?: string): Promise<void>;
-    // (undocumented)
     loadFlows(): Promise<void>;
     // (undocumented)
     loadMessage(messageId: string): Promise<boolean>;
@@ -3277,7 +3287,10 @@ export interface WaypointClient {
     retryReply(): Promise<void>;
     // (undocumented)
     retryUndo(): Promise<void>;
-    runFlow(id: string, values: Record<string, unknown>): Promise<string | void>;
+    runFlow(id: string, values: Record<string, unknown>, options?: {
+        runId?: string;
+        reviewed?: Flow;
+    }): Promise<string | void>;
     // (undocumented)
     runPlan(id: string, confirmedDigest: string): Promise<void>;
     // (undocumented)
@@ -3288,7 +3301,6 @@ export interface WaypointClient {
     sendFeedback(messageId: string, rating: FeedbackInput["rating"]): Promise<boolean>;
     // (undocumented)
     setDraft(value: string): Promise<void>;
-    // (undocumented)
     setFavourite(id: string, favourite: boolean): Promise<void>;
     // (undocumented)
     setPlan(plan: PlanRecord): void;

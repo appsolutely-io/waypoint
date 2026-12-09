@@ -15,7 +15,7 @@ import {
   type WaypointClient,
   type WaypointEvent,
 } from "./client";
-import { validateFlowDocument } from "./flows";
+import { flowValues, jsonData, reviewedText, takeFlow } from "./flows";
 import type { ExecutionAcceptance, Flow, Problem } from "../protocol/generated";
 import type { Scope, ScopeSignal } from "./scope";
 import {
@@ -136,6 +136,24 @@ export interface OnDemandContext {
 }
 export type OnDemand = ReturnType<typeof createOnDemand>;
 
+// A run's values with no document to check them against: each own property
+// as JSON data, in a copy of the host's own, so an own `toJSON` is one more
+// property rather than the whole copy. A value JSON writes nothing for is
+// dropped, as in an object; one JSON cannot write is a mistyped value, not
+// invalid flow data.
+function ownValues(values: Record<string, unknown>): Record<string, unknown> {
+  try {
+    return Object.fromEntries(
+      Object.entries(values).flatMap(([key, value]) => {
+        // Never an empty string: JSON writes nothing for it or some text.
+        const text = JSON.stringify(value) as string | undefined;
+        return text ? [[key, JSON.parse(text)]] : [];
+      }),
+    ) as Record<string, unknown>;
+  } catch {
+    throw new Error("Invalid parameter type");
+  }
+}
 export function createOnDemand(context: OnDemandContext) {
   const { config, client, report } = context;
   const versionAttempts = new Map<
@@ -144,10 +162,21 @@ export function createOnDemand(context: OnDemandContext) {
   >();
   // One prepared flow document, for the conversation it was prepared in;
   // each preparation supersedes the ones still loading.
-  let prepared: { id: string; document: Flow; scope: ScopeSignal } | undefined;
+  let prepared:
+    | { id: string; document: Flow; text: string; scope: ScopeSignal }
+    | undefined;
   let preparation = 0;
   const feedbackAttempts = new Map<string, Promise<boolean>>();
   const replyReplay = new Map<string, string>();
+  // A document runs as the selected request only when it is that request's
+  // own, or one the host declares an alias of it.
+  const checkIdentity = (id: string, document: Flow) => {
+    if (
+      document.id !== id &&
+      config.flowSource?.isAlias?.(id, document.id) !== true
+    )
+      throw { code: "refused", id: "flow-identity" } satisfies Problem;
+  };
   return {
     dispose() {
       replyReplay.clear();
@@ -481,24 +510,63 @@ export function createOnDemand(context: OnDemandContext) {
       origin: ScopeSignal,
       id: string,
       values: Record<string, unknown>,
+      options: { runId?: string; reviewed?: Flow } = {},
     ): Promise<string | void> {
       const live = () => !run.signal.aborted && !origin.aborted;
       await context.ready;
       if (context.restricted() || !live()) return;
+      const runId = options.runId ?? config.platform.ids();
       const kept = prepared?.id === id && !prepared.scope.aborted;
-      const loaded = kept
-        ? prepared!.document
-        : await config.flowSource?.load?.(id);
+      let loaded;
+      try {
+        // A kept document is not loaded again.
+        if (!kept) loaded = await config.flowSource?.load?.(id);
+      } catch (error) {
+        // A superseded run's failure is no one's to show.
+        if (!live()) return;
+        throw error;
+      }
       if (!live()) return;
-      const document = kept
-        ? prepared!.document
-        : loaded
-          ? validateFlowDocument(loaded, config.flowOperations ?? [])
+      // With a loader every run has a document, even when it loaded nothing.
+      const taken = kept
+        ? prepared!
+        : config.flowSource?.load
+          ? takeFlow(loaded, config.flowOperations ?? [])
           : undefined;
-      const result = await config.flowSource?.run(id, values, document);
-      // A run that went through uses up its prepared document; a failed one
-      // keeps it for its Retry.
-      if (kept && prepared?.document === document) prepared = undefined;
+      const document = taken?.document;
+      // Checked before the host is called; a refusal keeps the prepared
+      // document. Without a loader the host owns all of this, the review
+      // included.
+      if (document) checkIdentity(id, document);
+      if (
+        taken &&
+        options.reviewed &&
+        reviewedText(options.reviewed) !== taken.text
+      )
+        throw { code: "refused", id: "flow-changed" } satisfies Problem;
+      // The caller's values are read once, here; the host gets the checked
+      // ones in its own copy. Checked values bind to the document, so
+      // binding them again would find nothing new.
+      const sent = document
+        ? { ...flowValues(document, values) }
+        : ownValues(values);
+      let result;
+      try {
+        // The host gets its own copy, so the kept document and what the user
+        // reviewed stay as they were; a document is taken as JSON data when
+        // loaded, so the JSON copy is exact.
+        const copy = document && (jsonData(document) as Flow);
+        result = await config.flowSource?.run(id, sent, copy, { runId });
+      } catch (error) {
+        // A superseded run's failure is no one's to show.
+        if (!live()) return;
+        throw error;
+      }
+      // A current run that went through uses up its prepared document; a
+      // failed one keeps it for its Retry, and a superseded one leaves it to
+      // the run that superseded it.
+      if (kept && live() && prepared?.document === document)
+        prepared = undefined;
       if (!result || !live()) return;
       const switched = await context.switchTo(result.conversationId, [
         run.signal,
@@ -529,31 +597,38 @@ export function createOnDemand(context: OnDemandContext) {
       const load = config.flowSource?.load;
       if (!id || !load) return;
       await context.ready;
-      const document = validateFlowDocument(
-        await load(id),
-        config.flowOperations ?? [],
-      );
+      const taken = takeFlow(await load(id), config.flowOperations ?? []);
       // A document for a conversation no longer shown, or one a later
       // preparation (or forgetting) superseded, is kept by no one.
       if (scope.aborted || ticket !== preparation)
         throw { code: "refused", id: "flow-prepare" } satisfies Problem;
-      prepared = { id, document, scope };
-      return document;
+      checkIdentity(id, taken.document);
+      prepared = { id, ...taken, scope };
+      // The caller gets its own copy; the kept document stays the client's.
+      return jsonData(taken.document) as Flow;
     },
     // Lists every flow tab under the load scope its call created; a newer
-    // load supersedes it.
+    // load supersedes it, and only the latest one sets the lists and
+    // their status.
     async loadFlows(load: Scope): Promise<void> {
       const flows: ClientSnapshot["flows"] = {};
       const tabs = config.tabs ?? DEFAULT_FLOW_TABS;
-      for (const tab of tabs) {
+      try {
+        for (const tab of tabs) {
+          if (load.signal.aborted) return;
+          flows[flowTabId(tab)] = await config.flowSource!.list(tab);
+        }
+      } catch (error) {
         if (load.signal.aborted) return;
-        flows[flowTabId(tab)] = await config.flowSource!.list(tab);
+        context.update({ flowsLoad: "failed" });
+        throw error;
       }
       if (load.signal.aborted) return;
       load.end();
       const first = tabs.find((tab) => flows[flowTabId(tab)]?.length);
       context.update({
         flows,
+        flowsLoad: "done",
         ...(!context.tabSelected() && first
           ? { flowTab: flowTabId(first) }
           : {}),
@@ -561,7 +636,9 @@ export function createOnDemand(context: OnDemandContext) {
     },
     async setFavourite(id: string, favourite: boolean): Promise<void> {
       await config.flowSource?.setFavourite(id, favourite);
-      await client.loadFlows();
+      // A failed reload is the lists' own failure, reported by their status
+      // with the lists' Retry; the favourite itself was written.
+      await client.loadFlows().catch(() => {});
     },
     // Reads the plan's record from the host again and shows its facts.
     async readPlan(scope: ScopeSignal, planId?: string): Promise<void> {

@@ -3155,9 +3155,22 @@ function ChatBody({
   >(undefined);
   // A Retry refused because the document changed opens the flow's drawer
   // again with the kept values.
+  // It belongs to the client and conversation it was pressed in: shown
+  // only there, and dropped once either changes, even while the panel is
+  // hidden.
   const [reconfirm, setReconfirm] = useState<
-    { id: string; values: Record<string, unknown>; token: object } | undefined
+    | {
+        id: string;
+        values: Record<string, unknown>;
+        token: object;
+        owner: string;
+      }
+    | undefined
   >(undefined);
+  const currentOwner = chatFocus.value.owner();
+  useEffect(() => {
+    if (reconfirm && reconfirm.owner !== currentOwner) setReconfirm(undefined);
+  }, [reconfirm, currentOwner]);
   const runFlowPress = (
     flowId: string,
     values: Record<string, unknown> = {},
@@ -3204,7 +3217,12 @@ function ChatBody({
           (error as { id?: string } | undefined)?.id === "flow-changed" &&
           chatFocus.value.owner() === shownOwner
         )
-          setReconfirm({ id: flowId, values: pressedValues, token: {} });
+          setReconfirm({
+            id: flowId,
+            values: pressedValues,
+            token: {},
+            owner: shownOwner,
+          });
       },
     );
   };
@@ -4150,7 +4168,11 @@ function ChatBody({
                       list={flowList}
                       onRetryList={loadFlows}
                       onRunFlow={runFlowPress}
-                      reconfirm={reconfirm}
+                      reconfirm={
+                        reconfirm?.owner === currentOwner
+                          ? reconfirm
+                          : undefined
+                      }
                       onReconfirmed={() => setReconfirm(undefined)}
                     />
                   ) : (

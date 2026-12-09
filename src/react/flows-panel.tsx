@@ -76,8 +76,9 @@ export function FlowPanel({
   >(undefined);
   const prepared = useRef(false);
   const reopened = useRef(0);
-  // The refusal whose drawer already opened: an effect run again for it
-  // (StrictMode, a remount) opens nothing more.
+  // The refusal whose drawer already opened: the effect run again for it
+  // under StrictMode opens nothing more. A remount starts a fresh ref; the
+  // record cleared by onReconfirmed keeps that from opening it again.
   const consumed = useRef<object | undefined>(undefined);
   const favourite = (flowId: string, value: boolean) => {
     if (favouriting.has(flowId)) return;

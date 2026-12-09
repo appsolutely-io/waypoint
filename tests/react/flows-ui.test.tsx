@@ -1001,6 +1001,41 @@ describe("Retry after the request changed", () => {
     h.client.dispose();
   });
 
+  it("CK-FL18 a re-confirm Run refused as changed again asks again with the values just submitted", async () => {
+    const h = await failedOnce(withNote);
+    const dialog = await screen.findByRole("dialog", {}, { timeout: 2000 });
+    await within(dialog).findByText(CHANGED);
+    fireEvent.change(
+      await within(dialog).findByRole("textbox", { name: "Title (required)" }),
+      { target: { value: "Second" } },
+    );
+    fireEvent.change(
+      within(dialog).getByRole("textbox", { name: "Note (required)" }),
+      { target: { value: "N" } },
+    );
+    vi.spyOn(h.client, "runFlow").mockRejectedValueOnce({
+      code: "refused",
+      id: "flow-changed",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Run" }));
+    await settle();
+    const again = await screen.findByRole("dialog", {}, { timeout: 2000 });
+    expect(await within(again).findByText(CHANGED)).toBeDefined();
+    const title = await within(again).findByRole("textbox", {
+      name: "Title (required)",
+    });
+    expect((title as HTMLInputElement).value).toBe("Second");
+    expect(
+      (
+        within(again).getByRole("textbox", {
+          name: "Note (required)",
+        }) as HTMLInputElement
+      ).value,
+    ).toBe("N");
+    expect(h.run).toHaveBeenCalledTimes(1);
+    h.client.dispose();
+  });
+
   it("CK-FL18b a changed document with nothing to ask still waits for Run", async () => {
     const h = await failedOnce(flowDocument([]));
     const dialog = await screen.findByRole("dialog", {}, { timeout: 2000 });
@@ -1216,9 +1251,11 @@ describe("Retry after the request changed", () => {
     h.client.dispose();
   });
 
-  // StrictMode runs a drawer's own preparation twice as it mounts; a kept
-  // refusal opens the drawer once, so it prepares as often as a plain open.
-  it("CK-FL18 a panel mounting under StrictMode with a kept refusal opens its drawer once", async () => {
+  // A behaviour baseline: StrictMode runs a drawer's own preparation twice
+  // as it mounts, which hides whether the re-confirm effect itself ran
+  // twice, so this pins one drawer and a plain open's loads rather than
+  // the effect's guard.
+  it("CK-FL18 baseline: a panel mounting under StrictMode with a kept refusal shows one drawer", async () => {
     const base = config();
     const load = vi.fn(async (id: string) => ({
       ...flowDocument(parameters),

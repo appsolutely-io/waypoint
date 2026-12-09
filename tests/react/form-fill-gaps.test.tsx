@@ -12,7 +12,11 @@ import {
   within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { FormFillFields, FormFillPopup } from "../../src/react/form-fill";
+import {
+  FormFillFields,
+  FormFillPopup,
+  type FormFillPopupProps,
+} from "../../src/react/form-fill";
 import { WaypointProvider } from "../../src/react/ui";
 import { createFormatter } from "../../src/react/i18n";
 import "../../src/react/form-extras";
@@ -22,7 +26,11 @@ import {
   type TransportPort,
   type WaypointClient,
 } from "../../src/core/client";
-import type { FormField, FormSession } from "../../src/core/form-fill";
+import type {
+  FormField,
+  FormSession,
+  FormSnapshot,
+} from "../../src/core/form-fill";
 import type { Conversation } from "../../src/protocol/generated";
 import { config } from "../support/client";
 afterEach(cleanup);
@@ -58,6 +66,10 @@ async function host(
     reads?: Record<string, Partial<Conversation>>;
     send?: TransportPort["send"];
     fields?: FormField[];
+    // The client's own form session (a switch then cancels its request).
+    ownSession?: boolean;
+    // Holds a read of an id until the promise settles.
+    hold?: (id: string) => Promise<void> | undefined;
   } = {},
 ) {
   const cfg = config();
@@ -65,19 +77,23 @@ async function host(
     protocol: "1.1",
     capabilities: ["form-fill"],
   });
-  const reads: Record<string, Partial<Conversation>> = {
-    child: { parentConversationId: "conversation-a", field: "title" },
-    ...options.reads,
+  const reads = options.reads ?? {};
+  // A child `child-<field>` names its parent and field, as a real one does.
+  cfg.transport.read = async (id) => {
+    await options.hold?.(id);
+    return {
+      protocol: "1.1",
+      id,
+      title: "Form",
+      messages: [],
+      mode: "form-fill",
+      subject,
+      ...(id.startsWith("child-")
+        ? { parentConversationId: "conversation-a", field: id.slice(6) }
+        : {}),
+      ...reads[id],
+    };
   };
-  cfg.transport.read = async (id) => ({
-    protocol: "1.1",
-    id,
-    title: "Form",
-    messages: [],
-    mode: "form-fill",
-    subject,
-    ...reads[id],
-  });
   const sent: string[] = [];
   cfg.transport.send =
     options.send ??
@@ -85,27 +101,30 @@ async function host(
       if (reply.kind === "form-fill") sent.push(reply.request.requestId);
       return { id: reply.clientReplyId };
     });
-  const client = createWaypointClient(cfg);
-  await client.ready;
-  await vi.waitFor(() =>
-    expect(client.getSnapshot().conversation?.id).toBe("conversation-a"),
-  );
   let serial = 0;
   const session = createFormSession({
     fields: options.fields ?? [low("title")],
     ids: () => `fill-${++serial}`,
   });
+  if (options.ownSession) cfg.formSession = session;
+  const client = createWaypointClient(cfg);
+  await client.ready;
+  await vi.waitFor(() =>
+    expect(client.getSnapshot().conversation?.id).toBe("conversation-a"),
+  );
   // The input is what the tests read back: the creation identity.
-  const create = vi.fn(async (_input: { clientCreationId?: string }) => ({
-    protocol: "1.1",
-    id: "child",
-    title: "Title",
-    messages: [],
-    mode: "form-fill" as const,
-    subject,
-    parentConversationId: "conversation-a",
-    field: "title",
-  }));
+  const create = vi.fn(
+    async (input: { clientCreationId?: string; field?: string }) => ({
+      protocol: "1.1",
+      id: `child-${input.field ?? "title"}`,
+      title: "Title",
+      messages: [],
+      mode: "form-fill" as const,
+      subject,
+      parentConversationId: "conversation-a",
+      field: input.field ?? "title",
+    }),
+  );
   return { client, session, sent, reads, create, cfg };
 }
 const wrap = (client: WaypointClient, children: ReactNode) => (
@@ -319,13 +338,7 @@ it("the popup sends nothing for an empty field name", async () => {
 describe("the selected child is checked for its real parent and field", () => {
   const childPopup = async (read: Partial<Conversation>) => {
     const h = await host({
-      reads: {
-        child: {
-          parentConversationId: "conversation-a",
-          field: "title",
-          ...read,
-        },
-      },
+      reads: { "child-title": read },
     });
     render(
       wrap(
@@ -374,9 +387,7 @@ describe("the selected child is checked for its real parent and field", () => {
   });
   it("already on a wrong child stops", async () => {
     const h = await host({
-      reads: {
-        child: { parentConversationId: "conversation-a", field: "other" },
-      },
+      reads: { "child-title": { field: "other" } },
     });
     const held = deferred<Awaited<ReturnType<typeof h.create>>>();
     const create = vi.fn(() => held.promise);
@@ -396,13 +407,637 @@ describe("the selected child is checked for its real parent and field", () => {
     fireEvent.click(generate());
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     // The user opens the child before its creation answers.
-    await act(() => h.client.switchConversation("child"));
-    await act(async () => held.resolve(await h.create({})));
+    await act(() => h.client.switchConversation("child-title"));
+    await act(async () => held.resolve(await h.create({ field: "title" })));
     await waitFor(() => expect(generate().disabled).toBe(false));
     expect(h.sent).toEqual([]);
     fireEvent.click(generate());
     await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
     expect(create).toHaveBeenCalledTimes(1);
     expect(h.sent).toEqual([]);
+  });
+});
+
+// Visits and request identity: an operation belongs to the conversation
+// visit and client it started in, and to its own request.
+type Step = "ok" | "fail" | "hold";
+// A transport send: each call takes the next step (default "ok").
+function sender(steps: Step[]) {
+  const sent: string[] = [];
+  const held: { resolve(): void; reject(): void }[] = [];
+  const send: TransportPort["send"] = (reply) => {
+    if (reply.kind === "form-fill") sent.push(reply.request.requestId);
+    const step = steps.shift() ?? "ok";
+    if (step === "ok") return Promise.resolve({ id: reply.clientReplyId });
+    if (step === "fail") return Promise.reject(new Error("Response lost"));
+    const answer = deferred<{ id: string }>();
+    held.push({
+      resolve: () => answer.resolve({ id: reply.clientReplyId }),
+      reject: () => answer.reject(new Error("Response lost")),
+    });
+    return answer.promise;
+  };
+  return { send, sent, held };
+}
+// The client as the popup sees it, with a `ready` the test can hold.
+function heldReady(client: WaypointClient) {
+  let gate: Promise<void> | undefined;
+  const bound = new Map<PropertyKey, unknown>();
+  const proxy = new Proxy(client, {
+    get(target, key) {
+      if (key === "ready") return gate ?? target.ready;
+      const value: unknown = Reflect.get(target, key, target);
+      if (typeof value !== "function") return value;
+      if (!bound.has(key)) bound.set(key, value.bind(target));
+      return bound.get(key);
+    },
+  });
+  return {
+    client: proxy,
+    hold() {
+      const next = deferred<void>();
+      gate = next.promise;
+      return next;
+    },
+  };
+}
+// A session written before `request` existed.
+function withoutRequest(session: FormSession) {
+  const plain = new WeakMap<object, FormSnapshot>();
+  const getSnapshot = () => {
+    const at = session.getSnapshot();
+    let seen = plain.get(at);
+    if (!seen) {
+      seen = { ...at };
+      delete (seen as { request?: string }).request;
+      plain.set(at, seen);
+    }
+    return seen;
+  };
+  return {
+    ...session,
+    getSnapshot,
+    failRequest: vi.fn((id: string) => session.failRequest(id)),
+  };
+}
+async function secondClient() {
+  const cfg = config();
+  cfg.transport.negotiate = async () => ({
+    protocol: "1.1",
+    capabilities: ["form-fill"],
+  });
+  cfg.transport.read = async (id) => ({
+    protocol: "1.1",
+    id,
+    title: "Form",
+    messages: [],
+    mode: "form-fill",
+    subject,
+  });
+  const client = createWaypointClient(cfg);
+  await client.ready;
+  await vi.waitFor(() =>
+    expect(client.getSnapshot().conversation?.id).toBe("conversation-a"),
+  );
+  return client;
+}
+async function openPopup(
+  h: Awaited<ReturnType<typeof host>>,
+  props: Partial<FormFillPopupProps> = {},
+  client: WaypointClient = h.client,
+) {
+  const ui = (
+    on: WaypointClient = client,
+    with_: Partial<FormFillPopupProps> = props,
+  ) =>
+    wrap(
+      on,
+      <FormFillPopup session={h.session} open onClose={() => {}} {...with_} />,
+    );
+  const view = render(ui());
+  await toolsReady();
+  return { view, ui };
+}
+const alerts = () => screen.queryAllByRole("alert").length;
+const retryButton = () => screen.queryByRole("button", { name: "Retry" });
+const leaveAndReturn = async (client: WaypointClient) => {
+  await act(() => client.switchConversation("conversation-b"));
+  await act(() => client.switchConversation("conversation-a"));
+};
+const selectAgain = async (client: WaypointClient) => {
+  await act(() => client.switchConversation("conversation-a"));
+};
+async function failedSend() {
+  fireEvent.click(generate());
+  await waitFor(() => expect(retryButton()).not.toBeNull());
+  expect(alerts()).toBe(1);
+}
+// After a voided send: Generate is never stuck behind its own request.
+function notStuck(session: FormSession) {
+  if (session.getSnapshot().pending) expect(retryButton()).not.toBeNull();
+  else expect(generate().disabled).toBe(false);
+}
+
+// Each ends with a visit change over the popup's own request.
+const scenarios = {
+  async failedThenLeft() {
+    const s = sender(["fail"]);
+    const h = await host({ send: s.send });
+    const failRequest = vi.spyOn(h.session, "failRequest");
+    await openPopup(h);
+    await failedSend();
+    await leaveAndReturn(h.client);
+    return { h, s, session: h.session as FormSession, failRequest };
+  },
+  async sendingThenLeft() {
+    const s = sender(["hold"]);
+    const h = await host({ send: s.send });
+    const failRequest = vi.spyOn(h.session, "failRequest");
+    await openPopup(h);
+    fireEvent.click(generate());
+    await waitFor(() => expect(s.held).toHaveLength(1));
+    await leaveAndReturn(h.client);
+    await act(async () => s.held[0]!.reject());
+    return { h, s, session: h.session as FormSession, failRequest };
+  },
+  async withoutRequestThenLeft() {
+    const s = sender(["fail"]);
+    const h = await host({ send: s.send });
+    const custom = withoutRequest(h.session);
+    await openPopup(h, { session: custom });
+    await failedSend();
+    await leaveAndReturn(h.client);
+    return {
+      h,
+      s,
+      session: custom as FormSession,
+      failRequest: custom.failRequest,
+    };
+  },
+  async retryThenLeft() {
+    const s = sender(["fail", "hold"]);
+    const h = await host({ send: s.send });
+    const failRequest = vi.spyOn(h.session, "failRequest");
+    await openPopup(h);
+    await failedSend();
+    fireEvent.click(retryButton()!);
+    await waitFor(() => expect(s.held).toHaveLength(1));
+    await leaveAndReturn(h.client);
+    await act(async () => s.held[0]!.reject());
+    return { h, s, session: h.session as FormSession, failRequest };
+  },
+};
+
+describe("an operation belongs to the visit it started in", () => {
+  it("a child created after leaving and returning is not used", async () => {
+    const h = await host();
+    const held = deferred<void>();
+    const create = vi.fn(async (input: { field?: string }) => {
+      await held.promise;
+      return h.create(input);
+    });
+    const switches = vi.spyOn(h.client, "switchConversation");
+    await openPopup(h, {
+      field: "title",
+      source: { create, list: async () => [] },
+    });
+    fireEvent.click(generate());
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    await leaveAndReturn(h.client);
+    await act(async () => held.resolve());
+    await waitFor(() => expect(generate().disabled).toBe(false));
+    expect(switches.mock.calls.map(([id]) => id)).not.toContain("child-title");
+    expect(h.sent).toEqual([]);
+    fireEvent.click(generate());
+    await waitFor(() => expect(h.sent).toEqual(["fill-1"]));
+  });
+  it("a child created after any leave is not used and says nothing", async () => {
+    const h = await host();
+    const held = deferred<void>();
+    const create = vi.fn(async (input: { field?: string }) => {
+      await held.promise;
+      return h.create(input);
+    });
+    const switches = vi.spyOn(h.client, "switchConversation");
+    await openPopup(h, {
+      field: "title",
+      source: { create, list: async () => [] },
+    });
+    fireEvent.click(generate());
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    await act(() => h.client.switchConversation("conversation-b"));
+    await act(async () => held.resolve());
+    await waitFor(() => expect(generate().disabled).toBe(false));
+    expect(switches.mock.calls.map(([id]) => id)).not.toContain("child-title");
+    expect(h.sent).toEqual([]);
+    expect(alerts()).toBe(0);
+  });
+  it("no Generating for a new request before it is accepted", async () => {
+    const s = sender(["ok", "hold"]);
+    const h = await host({ send: s.send });
+    await openPopup(h);
+    fireEvent.click(generate());
+    await waitFor(() => expect(popupStatus()).toContain("Generating draft"));
+    act(() => {
+      h.session.receive({
+        requestId: "fill-1",
+        values: { title: { value: "A", validation: valid } },
+      });
+    });
+    await waitFor(() => expect(generate().disabled).toBe(false));
+    fireEvent.click(generate());
+    await waitFor(() => expect(s.held).toHaveLength(1));
+    await act(async () => {});
+    expect(popupStatus()).not.toContain("Generating draft");
+    await act(async () => s.held[0]!.resolve());
+    await waitFor(() => expect(popupStatus()).toContain("Generating draft"));
+  });
+  it("a Retry for a replaced request is gone", async () => {
+    const s = sender(["fail"]);
+    const h = await host({ send: s.send });
+    await openPopup(h);
+    await failedSend();
+    act(() => {
+      h.session.begin({ text: "From the host" });
+    });
+    expect(retryButton()).toBeNull();
+    expect(s.sent).toEqual(["fill-1"]);
+  });
+  for (const [name, visit] of [
+    ["leaving and returning", leaveAndReturn],
+    ["selecting it again", selectAgain],
+  ] as const)
+    it(`a Retry after ${name} sends nothing and frees Generate`, async () => {
+      const s = sender(["fail"]);
+      const h = await host({ send: s.send });
+      await openPopup(h);
+      await failedSend();
+      await visit(h.client);
+      await waitFor(() => expect(retryButton()).toBeNull());
+      expect(h.session.getSnapshot().pending).toBe(false);
+      expect(alerts()).toBe(1);
+      expect(generate().disabled).toBe(false);
+      fireEvent.click(generate());
+      await waitFor(() => expect(s.sent).toEqual(["fill-1", "fill-2"]));
+    });
+  it("a cancelled request has no Retry", async () => {
+    const s = sender(["fail"]);
+    const h = await host({ send: s.send });
+    await openPopup(h);
+    await failedSend();
+    act(() => h.session.cancel());
+    expect(retryButton()).toBeNull();
+  });
+  it("a reply in flight across a visit change ends its own request", async () => {
+    await scenarios.sendingThenLeft();
+    await waitFor(() => expect(alerts()).toBe(1));
+    expect(retryButton()).toBeNull();
+    expect(popupStatus()).not.toContain("Generating draft");
+    expect(screen.queryAllByRole("alert")).toHaveLength(1);
+    expect(generate().disabled).toBe(false);
+  });
+  it("without request, the own voided request still ends", async () => {
+    const { h, failRequest } = await scenarios.withoutRequestThenLeft();
+    await waitFor(() => expect(failRequest).toHaveBeenCalledWith("fill-1"));
+    expect(h.session.getSnapshot().pending).toBe(false);
+    expect(retryButton()).toBeNull();
+    expect(alerts()).toBe(1);
+    expect(generate().disabled).toBe(false);
+  });
+  it("the own child switch after a completed send is not a leave", async () => {
+    const gate = deferred<void>();
+    const s = sender(["ok", "ok"]);
+    const h = await host({
+      send: s.send,
+      fields: [low("title"), low("body")],
+      hold: (id) => (id === "child-body" ? gate.promise : undefined),
+    });
+    const failRequest = vi.spyOn(h.session, "failRequest");
+    const source = { create: h.create, list: async () => [] };
+    const { view, ui } = await openPopup(h, { field: "title", source });
+    fireEvent.click(generate());
+    await waitFor(() => expect(popupStatus()).toContain("Generating draft"));
+    view.rerender(ui(h.client, { field: "body", source }));
+    await waitFor(() => expect(generate().disabled).toBe(false));
+    fireEvent.click(generate());
+    await waitFor(() => expect(h.create).toHaveBeenCalledTimes(2));
+    await act(async () => gate.resolve());
+    await waitFor(() => expect(s.sent).toEqual(["fill-1", "fill-2"]));
+    expect(alerts()).toBe(0);
+    expect(failRequest).not.toHaveBeenCalled();
+  });
+  it("the own child switch with no earlier send is not a leave", async () => {
+    const gate = deferred<void>();
+    const s = sender([]);
+    const h = await host({
+      send: s.send,
+      hold: (id) => (id === "child-title" ? gate.promise : undefined),
+    });
+    const failRequest = vi.spyOn(h.session, "failRequest");
+    await openPopup(h, {
+      field: "title",
+      source: { create: h.create, list: async () => [] },
+    });
+    fireEvent.click(generate());
+    await waitFor(() => expect(h.create).toHaveBeenCalledTimes(1));
+    await act(async () => gate.resolve());
+    await waitFor(() => expect(s.sent).toEqual(["fill-1"]));
+    expect(alerts()).toBe(0);
+    expect(failRequest).not.toHaveBeenCalled();
+  });
+  it("a Retry's reply in flight across a visit change ends its own request", async () => {
+    const { h, failRequest } = await scenarios.retryThenLeft();
+    await waitFor(() => expect(failRequest).toHaveBeenCalledWith("fill-1"));
+    expect(h.session.getSnapshot().pending).toBe(false);
+    expect(alerts()).toBe(1);
+    expect(retryButton()).toBeNull();
+    expect(generate().disabled).toBe(false);
+  });
+  it("leaving after a completed send says nothing", async () => {
+    const h = await host();
+    const failRequest = vi.spyOn(h.session, "failRequest");
+    await openPopup(h);
+    fireEvent.click(generate());
+    await waitFor(() => expect(popupStatus()).toContain("Generating draft"));
+    await act(() => h.client.switchConversation("conversation-b"));
+    expect(alerts()).toBe(0);
+    expect(failRequest).not.toHaveBeenCalled();
+  });
+  for (const [name, target] of [
+    ["the parent", "conversation-a"],
+    ["the child itself", "child-title"],
+  ] as const)
+    it(`a selection of ${name} during the own child switch voids it`, async () => {
+      const gate = deferred<void>();
+      const s = sender([]);
+      const h = await host({
+        send: s.send,
+        hold: (id) => (id === "child-title" ? gate.promise : undefined),
+      });
+      const switches = vi.spyOn(h.client, "switchConversation");
+      await openPopup(h, {
+        field: "title",
+        source: { create: h.create, list: async () => [] },
+      });
+      fireEvent.click(generate());
+      await waitFor(() => expect(switches).toHaveBeenCalledWith("child-title"));
+      const user = h.client.switchConversation(target);
+      await act(async () => gate.resolve());
+      await act(() => user);
+      await waitFor(() => expect(generate().disabled).toBe(false));
+      expect(s.sent).toEqual([]);
+      expect(alerts()).toBe(0);
+      expect(h.session.getSnapshot().pending).toBe(false);
+    });
+  it("no new alert after a host cancel and a leave", async () => {
+    const s = sender(["fail"]);
+    const h = await host({ send: s.send });
+    const failRequest = vi.spyOn(h.session, "failRequest");
+    await openPopup(h);
+    await failedSend();
+    act(() => h.session.cancel());
+    await act(() => h.client.switchConversation("conversation-b"));
+    expect(alerts()).toBe(1);
+    expect(failRequest).not.toHaveBeenCalled();
+  });
+  it("a Retry never switches conversation", async () => {
+    const s = sender(["fail", "ok"]);
+    const h = await host({ send: s.send });
+    const switches = vi.spyOn(h.client, "switchConversation");
+    await openPopup(h, {
+      field: "title",
+      source: { create: h.create, list: async () => [] },
+    });
+    await failedSend();
+    const before = switches.mock.calls.length;
+    fireEvent.click(retryButton()!);
+    await waitFor(() => expect(s.sent).toEqual(["fill-1", "fill-1"]));
+    expect(h.create).toHaveBeenCalledTimes(1);
+    expect(switches).toHaveBeenCalledTimes(before);
+  });
+  it("Generate is never stuck after a voided own request", async () => {
+    for (const run of Object.values(scenarios)) {
+      const { session } = await run();
+      await waitFor(() => expect(alerts()).toBe(1));
+      notStuck(session);
+      cleanup();
+    }
+  });
+  it("a Retry voided while it waits for ready does not send", async () => {
+    const s = sender(["fail", "ok"]);
+    const h = await host({ send: s.send });
+    const failRequest = vi.spyOn(h.session, "failRequest");
+    const r = heldReady(h.client);
+    await openPopup(h, {}, r.client);
+    await failedSend();
+    const ready = r.hold();
+    fireEvent.click(retryButton()!);
+    await leaveAndReturn(h.client);
+    await act(async () => ready.resolve());
+    await waitFor(() => expect(failRequest).toHaveBeenCalledWith("fill-1"));
+    expect(s.sent).toEqual(["fill-1"]);
+    expect(alerts()).toBe(1);
+    expect(generate().disabled).toBe(false);
+  });
+  it("with the client's own form session, a leave during a send still alerts", async () => {
+    const s = sender(["hold"]);
+    const h = await host({ send: s.send, ownSession: true });
+    await openPopup(h);
+    fireEvent.click(generate());
+    await waitFor(() => expect(s.held).toHaveLength(1));
+    await act(() => h.client.switchConversation("conversation-b"));
+    await act(async () => s.held[0]!.reject());
+    await waitFor(() => expect(alerts()).toBe(1));
+    expect(retryButton()).toBeNull();
+    expect(h.session.getSnapshot().pending).toBe(false);
+    expect(generate().disabled).toBe(false);
+  });
+});
+
+describe("a Retry's own mark never sticks", () => {
+  it("a Retry refused while an upload is claimed is offered again", async () => {
+    const s = sender(["fail", "ok"]);
+    const h = await host({ send: s.send });
+    const uploaded = deferred<string>();
+    await openPopup(h, {
+      attachments: { upload: () => uploaded.promise, remove: async () => {} },
+    });
+    await failedSend();
+    act(() => {
+      fireEvent.paste(screen.getByRole("textbox", { name: "Message" }), {
+        clipboardData: {
+          files: [new File(["a"], "a.png", { type: "image/png" })],
+        },
+      });
+      fireEvent.click(retryButton()!);
+    });
+    await act(async () => uploaded.resolve("r1"));
+    await waitFor(() => expect(popupStatus()).toContain("1 image attached"));
+    expect(s.sent).toEqual(["fill-1"]);
+    fireEvent.click(retryButton()!);
+    await waitFor(() => expect(s.sent).toEqual(["fill-1", "fill-1"]));
+  });
+  it("a Retry whose ready rejects is offered again", async () => {
+    const s = sender(["fail", "ok"]);
+    const h = await host({ send: s.send });
+    const r = heldReady(h.client);
+    await openPopup(h, {}, r.client);
+    await failedSend();
+    const ready = r.hold();
+    fireEvent.click(retryButton()!);
+    await act(async () => ready.reject(new Error("Not ready")));
+    await waitFor(() => expect(retryButton()).not.toBeNull());
+    expect(alerts()).toBe(1);
+    r.hold().resolve();
+    fireEvent.click(retryButton()!);
+    await waitFor(() => expect(s.sent).toEqual(["fill-1", "fill-1"]));
+  });
+  it("an older Retry's reply leaves a newer Retry's mark alone", async () => {
+    const s = sender(["fail", "hold", "fail", "ok"]);
+    const h = await host({ send: s.send });
+    const r = heldReady(h.client);
+    const next = createFormSession({
+      fields: [low("title")],
+      ids: () => "next-1",
+    });
+    const { view, ui } = await openPopup(h, {}, r.client);
+    await failedSend();
+    fireEvent.click(retryButton()!);
+    await waitFor(() => expect(s.held).toHaveLength(1));
+    view.rerender(ui(r.client, { session: next }));
+    await waitFor(() => expect(generate().disabled).toBe(false));
+    await failedSend();
+    const ready = r.hold();
+    fireEvent.click(retryButton()!);
+    await act(async () => s.held[0]!.resolve());
+    view.rerender(ui(r.client, { session: next }));
+    expect(retryButton()).toBeNull();
+    expect(alerts()).toBe(0);
+    await act(async () => ready.resolve());
+    await waitFor(() =>
+      expect(s.sent).toEqual(["fill-1", "fill-1", "next-1", "next-1"]),
+    );
+  });
+  it("an older Retry's reply after a scope change throws nothing", async () => {
+    const s = sender(["fail", "hold"]);
+    const h = await host({ send: s.send });
+    const next = createFormSession({
+      fields: [low("title")],
+      ids: () => "next-1",
+    });
+    const { view, ui } = await openPopup(h);
+    await failedSend();
+    fireEvent.click(retryButton()!);
+    await waitFor(() => expect(s.held).toHaveLength(1));
+    view.rerender(ui(h.client, { session: next }));
+    await act(async () => s.held[0]!.reject());
+    expect(alerts()).toBe(0);
+  });
+  it("a stale-scope operation leaves the new scope untouched", async () => {
+    const s = sender(["hold", "hold", "ok"]);
+    const h = await host({ send: s.send, fields: [low("title"), low("body")] });
+    const source = { create: h.create, list: async () => [] };
+    const { view, ui } = await openPopup(h, { field: "title", source });
+    fireEvent.click(generate());
+    await waitFor(() => expect(s.held).toHaveLength(1));
+    view.rerender(ui(h.client, { field: "body", source }));
+    await waitFor(() => expect(generate().disabled).toBe(false));
+    fireEvent.click(generate());
+    await waitFor(() => expect(s.held).toHaveLength(2));
+    await act(async () => s.held[0]!.resolve());
+    expect(alerts()).toBe(0);
+    expect(generate().disabled).toBe(true);
+    await act(async () => s.held[1]!.reject());
+    await waitFor(() => expect(retryButton()).not.toBeNull());
+    expect(alerts()).toBe(1);
+    fireEvent.click(retryButton()!);
+    await waitFor(() => expect(s.sent).toEqual(["fill-1", "fill-2", "fill-2"]));
+  });
+});
+
+describe("a swapped client ends the popup's failed send", () => {
+  it("a send in flight at the swap that then fails", async () => {
+    const s = sender(["hold"]);
+    const h = await host({ send: s.send });
+    const other = await secondClient();
+    const failRequest = vi.spyOn(h.session, "failRequest");
+    const { view, ui } = await openPopup(h);
+    fireEvent.click(generate());
+    await waitFor(() => expect(s.held).toHaveLength(1));
+    view.rerender(ui(other));
+    await act(async () => s.held[0]!.reject());
+    await waitFor(() => expect(failRequest).toHaveBeenCalledWith("fill-1"));
+    expect(retryButton()).toBeNull();
+    expect(alerts()).toBe(1);
+    expect(generate().disabled).toBe(false);
+  });
+  it("a failed send idle at the swap", async () => {
+    const s = sender(["fail"]);
+    const h = await host({ send: s.send });
+    const other = await secondClient();
+    const failRequest = vi.spyOn(h.session, "failRequest");
+    const { view, ui } = await openPopup(h);
+    await failedSend();
+    view.rerender(ui(other));
+    await waitFor(() => expect(failRequest).toHaveBeenCalledWith("fill-1"));
+    expect(retryButton()).toBeNull();
+    expect(alerts()).toBe(1);
+    expect(generate().disabled).toBe(false);
+  });
+});
+
+describe("one session, two popups, sessions without request", () => {
+  it("a second popup on the same session neither begins nor speaks for the first", async () => {
+    const h = await host();
+    render(
+      wrap(
+        h.client,
+        <>
+          <FormFillPopup session={h.session} open onClose={() => {}} />
+          <FormFillPopup session={h.session} open onClose={() => {}} />
+        </>,
+      ),
+    );
+    const buttons = () =>
+      screen.getAllByRole("button", { name: "Generate draft" });
+    await waitFor(() =>
+      expect(buttons()[1]!.getAttribute("aria-disabled")).toBeNull(),
+    );
+    fireEvent.click(buttons()[0]!);
+    const statuses = () =>
+      [...document.querySelectorAll(".wp-form-status")].map(
+        (element) => element.textContent,
+      );
+    await waitFor(() => expect(statuses()[0]).toContain("Generating draft"));
+    expect(statuses()[1]).not.toContain("Generating draft");
+    expect((buttons()[1] as HTMLButtonElement).disabled).toBe(true);
+    expect(retryButton()).toBeNull();
+  });
+  it("a session disposed during child creation sends nothing", async () => {
+    const h = await host();
+    const held = deferred<void>();
+    const create = vi.fn(async (input: { field?: string }) => {
+      await held.promise;
+      return h.create(input);
+    });
+    await openPopup(h, {
+      field: "title",
+      source: { create, list: async () => [] },
+    });
+    fireEvent.click(generate());
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    act(() => h.session.dispose());
+    await act(async () => held.resolve());
+    await act(async () => {});
+    expect(h.sent).toEqual([]);
+  });
+  it("a custom session without request keeps Retry and Generating", async () => {
+    const s = sender(["fail", "ok"]);
+    const h = await host({ send: s.send });
+    await openPopup(h, { session: withoutRequest(h.session) });
+    await failedSend();
+    fireEvent.click(retryButton()!);
+    await waitFor(() => expect(s.sent).toEqual(["fill-1", "fill-1"]));
+    await waitFor(() => expect(popupStatus()).toContain("Generating draft"));
   });
 });

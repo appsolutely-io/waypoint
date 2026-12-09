@@ -460,16 +460,28 @@ export function PopupBody({
   const attachmentActive = useRef(false);
   const creation = creationsFor(client);
   const origin = useRef<ChildCreationAttempt | undefined>(undefined);
+  // The popup's last send: the request, the client and conversation visit
+  // it was sent in, and whether it failed or a Retry of it is under way.
   const retry = useRef<
     | {
         request: ReturnType<FormSession["begin"]>;
-        conversationId: string;
+        client: typeof client;
+        visit: string;
         creationKey?: string;
         creationAttempt?: ChildCreationAttempt;
         failed?: boolean;
+        inFlight?: boolean;
       }
     | undefined
   >(undefined);
+  // A conversation visit: leaving and coming back, or selecting the open
+  // conversation again, is another one.
+  const visitOf = (at = client.getSnapshot()) =>
+    `${at.conversationId}\n${at.pendingRestoration?.visit ?? 0}`;
+  // Whether a request is the session's pending one. A session that does not
+  // publish `request` counts any pending request.
+  const isCurrent = (id: string, at = session.getSnapshot()) =>
+    at.request === undefined ? at.pending : at.request === id;
   const serial = useRef(0);
   const prefix = useId();
   const reason = useId();
@@ -484,6 +496,23 @@ export function PopupBody({
       retry.current = undefined;
     };
   }, [open, session, field]);
+  // A failed send waiting for Retry belongs to its visit and client: once
+  // either is gone, its Retry is gone and its request ends (its failure was
+  // already said). A Retry under way is judged by its own send.
+  useEffect(() => {
+    const record = retry.current;
+    if (
+      record?.failed &&
+      !record.inFlight &&
+      (record.client !== client || record.visit !== visitOf())
+    ) {
+      retry.current = undefined;
+      if (isCurrent(record.request.requestId))
+        session.failRequest(record.request.requestId);
+    }
+    // `client` for a swapped client; `sending` for a send under way at the
+    // swap, whose own check reads the client it started on.
+  }, [state.pendingRestoration?.visit, state.conversationId, client, sending]);
   useEffect(() => {
     if (state.conversation?.mode === "form-fill")
       for (const message of state.conversation.messages)
@@ -512,12 +541,18 @@ export function PopupBody({
       (session.getSnapshot().pending && !retryFailed)
     )
       return;
+    const record = retryFailed ? retry.current : undefined;
     if (
       retryFailed &&
-      (!retry.current?.failed ||
-        retry.current.conversationId !== client.getSnapshot().conversationId)
+      (!record?.failed ||
+        record.inFlight ||
+        record.client !== client ||
+        record.visit !== visitOf() ||
+        !isCurrent(record.request.requestId))
     )
       return;
+    // Marked only once the press is taken; cleared on every way out.
+    if (record) record.inFlight = true;
     active.current = true;
     setSending(true);
     setProblem(false);
@@ -525,14 +560,27 @@ export function PopupBody({
     const token = scope.current;
     let creationKey: string | undefined;
     let creationAttempt: ChildCreationAttempt | undefined;
+    // The visit this operation belongs to, and its own request once begun.
+    let expected = record?.visit ?? "";
+    let own = record?.request.requestId;
+    let sendInFlight = !!record;
+    // Whether the operation may go on. An older scope's operation stops and
+    // touches nothing; one whose visit is gone is void: its Retry goes, its
+    // own request ends, and a send it had under way is said to have failed.
+    const owns = (want = expected) => {
+      if (token !== scope.current) return false;
+      if (visitOf() === want) return true;
+      retry.current = undefined;
+      if (own !== undefined && isCurrent(own)) session.failRequest(own);
+      if (sendInFlight) setProblem(true);
+      return false;
+    };
     try {
       await client.ready;
+      if (!record) expected = visitOf();
+      if (!owns()) return;
       const current = client.getSnapshot();
-      if (
-        retryFailed &&
-        retry.current?.conversationId !== current.conversationId
-      )
-        return;
+      const visit = current.pendingRestoration?.visit ?? 0;
       const matches = (attempt: ChildCreationAttempt) =>
         attempt.field === field &&
         attempt.conversationId === current.conversationId;
@@ -554,7 +602,7 @@ export function PopupBody({
         throw new Error("Form unavailable");
       if (token !== scope.current) return;
       if (retryFailed) {
-        creationAttempt = retry.current?.creationAttempt;
+        creationAttempt = record?.creationAttempt;
         if (creationAttempt) {
           creationAttempt.inFlight++;
           pruneCreations(creation);
@@ -599,30 +647,28 @@ export function PopupBody({
             throw new Error("Invalid child");
           attempt.conversationId = child.id;
         }
-        if (
-          token !== scope.current ||
-          client.getSnapshot().conversationId !== current.conversationId
-        )
-          return;
+        if (!owns()) return;
         origin.current = attempt;
         const snapshot = client.getSnapshot();
-        const selected =
+        const already =
           snapshot.conversationId === attempt.conversationId &&
           snapshot.conversation?.id === attempt.conversationId &&
           snapshot.status === "open" &&
           !snapshot.conversationUnavailable &&
-          snapshot.problem?.id !== "conversation-read"
-            ? {
-                kind: "loaded" as const,
-                conversationId: attempt.conversationId,
-                conversation: snapshot.conversation,
-              }
-            : await client.switchConversation(attempt.conversationId);
-        if (
-          token !== scope.current ||
-          client.getSnapshot().conversationId !== attempt.conversationId
-        )
-          return;
+          snapshot.problem?.id !== "conversation-read";
+        const selected = already
+          ? {
+              kind: "loaded" as const,
+              conversationId: attempt.conversationId,
+              conversation: snapshot.conversation!,
+            }
+          : await client.switchConversation(attempt.conversationId);
+        // Its own switch is the next visit, on the child; any other
+        // selection meanwhile voids it.
+        if (!already) {
+          if (!owns(`${attempt.conversationId}\n${visit + 1}`)) return;
+          expected = visitOf();
+        } else if (!owns()) return;
         // A child that is gone, or one whose own record names another
         // parent or field, is never right for this key: forget it.
         const wrong =
@@ -653,15 +699,19 @@ export function PopupBody({
         references: references.split(/\r?\n/).filter(Boolean),
         attachments: files.map((file) => file.reference),
       };
-      if (!retryFailed)
+      if (!record) {
         retry.current = {
           request: session.begin(material),
-          conversationId: client.getSnapshot().conversationId,
+          client,
+          visit: expected,
           creationKey,
           creationAttempt,
         };
-      const attempt = retry.current!;
+      }
+      const attempt = record ?? retry.current!;
       const request = attempt.request;
+      own = request.requestId;
+      sendInFlight = true;
       attempt.failed = false;
       setSent(request.requestId);
       const delivered = await client.reply({
@@ -669,7 +719,8 @@ export function PopupBody({
         clientReplyId: request.requestId,
         request,
       });
-      if (token !== scope.current) return;
+      if (!owns()) return;
+      sendInFlight = false;
       if (!delivered) {
         attempt.failed = true;
         throw new Error("Form send failed");
@@ -683,6 +734,7 @@ export function PopupBody({
     } catch {
       if (token === scope.current) setProblem(true);
     } finally {
+      if (record) record.inFlight = false;
       if (creationAttempt) {
         creationAttempt.inFlight--;
         pruneCreations(creation);
@@ -725,7 +777,7 @@ export function PopupBody({
       setBusy(false);
     },
     scope: () => scope.current,
-    accepted: pending ? accepted : undefined,
+    accepted: accepted && isCurrent(accepted, snapshot) ? accepted : undefined,
     sent,
     generate: () => {
       if (!blocked) void generate();
@@ -744,11 +796,12 @@ export function PopupBody({
       <PopupExtras control={control} />
       {pending && <p>{t("form.closeHint")}</p>}
       {problem && <p role="alert">{t("chat.failure")}</p>}
-      {pending && retry.current?.failed && (
+      {retry.current?.failed &&
+      !retry.current.inFlight &&
+      retry.current.client === client &&
+      retry.current.visit === visitOf(state) &&
+      isCurrent(retry.current.request.requestId, snapshot) ? (
         <Button
-          disabled={
-            sending || retry.current.conversationId !== state.conversationId
-          }
           aria-disabled={blocked ? true : undefined}
           aria-describedby={blocked ? reason : undefined}
           onPress={() => {
@@ -757,7 +810,7 @@ export function PopupBody({
         >
           {t("chat.retry")}
         </Button>
-      )}
+      ) : null}
       <Button
         disabled={
           sending || pending || !state.capabilities.includes("form-fill")

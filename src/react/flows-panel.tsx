@@ -76,6 +76,9 @@ export function FlowPanel({
   >(undefined);
   const prepared = useRef(false);
   const reopened = useRef(0);
+  // The refusal whose drawer already opened: an effect run again for it
+  // (StrictMode, a remount) opens nothing more.
+  const consumed = useRef<object | undefined>(undefined);
   const favourite = (flowId: string, value: boolean) => {
     if (favouriting.has(flowId)) return;
     setFavouriting((old) => new Set(old).add(flowId));
@@ -126,7 +129,8 @@ export function FlowPanel({
     // Only a change of client closes it.
   }, [client]);
   useEffect(() => {
-    if (!reconfirm) return;
+    if (!reconfirm || reconfirm.token === consumed.current) return;
+    consumed.current = reconfirm.token;
     const flow = Object.values(
       (all ?? {}) as Partial<Record<string, readonly FlowSummary[]>>,
     )

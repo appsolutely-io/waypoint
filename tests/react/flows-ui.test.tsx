@@ -9,6 +9,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { StrictMode } from "react";
 import { FlowDrawer, FlowPanel } from "../../src/react/flows-panel";
 import { WaypointProvider, WaypointChat } from "../../src/react/ui";
 import {
@@ -1213,6 +1214,57 @@ describe("Retry after the request changed", () => {
     const dialog = await screen.findByRole("dialog", {}, { timeout: 2000 });
     expect(await within(dialog).findByText(CHANGED)).toBeDefined();
     h.client.dispose();
+  });
+
+  // StrictMode runs a drawer's own preparation twice as it mounts; a kept
+  // refusal opens the drawer once, so it prepares as often as a plain open.
+  it("CK-FL18 a panel mounting under StrictMode with a kept refusal opens its drawer once", async () => {
+    const base = config();
+    const load = vi.fn(async (id: string) => ({
+      ...flowDocument(parameters),
+      id,
+    }));
+    const client = createWaypointClient({
+      ...base,
+      tabs: ["presets"],
+      transport: { ...base.transport, read: async (id) => conversation(id) },
+      flowSource: {
+        list: () => [{ id: "flow-a", title: "Rename" }],
+        setFavourite: () => {},
+        run: vi.fn(async () => ({ conversationId: "conversation-a" })),
+        load,
+      },
+    });
+    await client.ready;
+    let refuse!: (problem: unknown) => void;
+    vi.spyOn(client, "runFlow").mockImplementationOnce(
+      () => new Promise((_resolve, reject) => (refuse = reject)),
+    );
+    const strict = (features?: ["widgets"]) => (
+      <StrictMode>
+        <WaypointChat client={client} features={features} />
+      </StrictMode>
+    );
+    const view = render(strict());
+    fireEvent.click(await screen.findByRole("button", { name: "Rename" }));
+    await within(screen.getByRole("dialog")).findByRole("textbox", {
+      name: "Title (required)",
+    });
+    const plain = load.mock.calls.length;
+    await runFromDrawer("New");
+    await settle();
+    view.rerender(strict(["widgets"]));
+    await act(async () => {
+      refuse({ code: "refused", id: "flow-changed" });
+    });
+    await settle();
+    const before = load.mock.calls.length;
+    view.rerender(strict());
+    await screen.findByText(CHANGED, {}, { timeout: 2000 });
+    await settle();
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(load.mock.calls.length - before).toBe(plain);
+    client.dispose();
   });
 
   it("CK-FL18 a refusal kept while the panel is hidden is dropped by a conversation switch", async () => {

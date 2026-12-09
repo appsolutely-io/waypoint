@@ -597,8 +597,13 @@ export interface WaypointClient {
   /** Whether a `feedback` port takes ratings of replies. */
   canSendFeedback(): boolean;
   /**
-   * Rates a finished reply through the `feedback` port, once per rating
-   * while it is in flight, and resolves with whether the port took it.
+   * Rates a reply the default actions rate (an assistant reply that is
+   * completed, stopped or has no status) through the `feedback` port, once
+   * per rating while it is in flight, and resolves with whether the port
+   * took it. Any other message is reported as `refused` /
+   * `message-feedback` and resolves `false`. Without a `feedback` port, or
+   * once the client is disposed or its conversation left, it resolves
+   * `false` and reports nothing.
    */
   sendFeedback(
     messageId: string,

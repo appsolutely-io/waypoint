@@ -1184,6 +1184,79 @@ describe("Retry after the request changed", () => {
     h.client.dispose();
   });
 
+  // A run refused as changed while the flows panel is hidden; the panel
+  // shows again after `between`.
+  async function refusedWhileHidden(
+    between: (h: Awaited<ReturnType<typeof chat>>) => Promise<unknown>,
+  ) {
+    const h = await chat();
+    let refuse!: (problem: unknown) => void;
+    vi.spyOn(h.client, "runFlow").mockImplementationOnce(
+      () => new Promise((_resolve, reject) => (refuse = reject)),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    await runFromDrawer("New");
+    await settle();
+    h.view.rerender(<WaypointChat client={h.client} features={["widgets"]} />);
+    await act(async () => {
+      refuse({ code: "refused", id: "flow-changed" });
+    });
+    await settle();
+    const shown = (await between(h)) ?? h.client;
+    h.view.rerender(<WaypointChat client={shown as typeof h.client} />);
+    await settle();
+    return h;
+  }
+
+  it("CK-FL18 a refusal while the panel is hidden asks again when it shows", async () => {
+    const h = await refusedWhileHidden(async () => undefined);
+    const dialog = await screen.findByRole("dialog", {}, { timeout: 2000 });
+    expect(await within(dialog).findByText(CHANGED)).toBeDefined();
+    h.client.dispose();
+  });
+
+  it("CK-FL18 a refusal kept while the panel is hidden is dropped by a conversation switch", async () => {
+    const h = await refusedWhileHidden(async (h) => {
+      await act(async () => {
+        await h.client.switchConversation("conversation-b");
+      });
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText(CHANGED)).toBeNull();
+    h.client.dispose();
+  });
+
+  it("CK-FL18 a refusal kept while the panel is hidden is dropped by a replaced client", async () => {
+    let next: ReturnType<typeof createWaypointClient> | undefined;
+    const h = await refusedWhileHidden(async () => {
+      const base = config();
+      next = createWaypointClient({
+        ...base,
+        tabs: ["presets"],
+        transport: {
+          ...base.transport,
+          read: async (id) => conversation(id),
+        },
+        flowSource: {
+          list: () => [{ id: "flow-a", title: "Rename" }],
+          setFavourite: () => {},
+          run: vi.fn(async () => ({ conversationId: "conversation-a" })),
+          load: async () => flowDocument(parameters),
+        },
+      });
+      await next.ready;
+      return next;
+    });
+    await act(async () => {
+      await next!.loadFlows();
+    });
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText(CHANGED)).toBeNull();
+    h.client.dispose();
+    next!.dispose();
+  });
+
   it("CK-FL18d Cancel of the asking drawer keeps the failure and its Retry", async () => {
     const h = await failedOnce(withNote);
     const dialog = await screen.findByRole("dialog", {}, { timeout: 2000 });

@@ -418,6 +418,29 @@ describe("documents taken at load", () => {
     h.client.dispose();
   });
 
+  it("a function where a document belongs is invalid data, loaded or reviewed", async () => {
+    const loads = setup({ load: async () => (() => flowA) as unknown as Flow });
+    await loads.client.ready;
+    await expect(loads.client.prepareFlow("flow-a")).rejects.toThrow(
+      "Invalid flow data",
+    );
+    await expect(
+      loads.client.runFlow("flow-a", { title: "A" }),
+    ).rejects.toThrow("Invalid flow data");
+    loads.client.dispose();
+    const h = setup();
+    await h.client.ready;
+    await expect(
+      h.client.runFlow(
+        "flow-a",
+        { title: "A" },
+        { reviewed: (() => flowA) as unknown as Flow },
+      ),
+    ).rejects.toThrow("Invalid flow data");
+    expect(h.run).not.toHaveBeenCalled();
+    h.client.dispose();
+  });
+
   it("a document JSON cannot carry is refused as invalid data", async () => {
     const cycle: Record<string, unknown> = {};
     cycle.self = cycle;

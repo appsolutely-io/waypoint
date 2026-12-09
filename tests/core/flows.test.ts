@@ -101,3 +101,36 @@ it("a YAML value JSON cannot carry is taken as JSON converts it", async () => {
   );
   expect(flow.steps![0]!.arguments).toEqual({ n: null, list: [null] });
 });
+it("a parameter named like an Object.prototype member reads only the values given", async () => {
+  const document = (parameter: string, step: string) =>
+    `---\nformat: "1.0"\nid: fixture/proto\ntitle: Proto\nkind: structured\nparameters:\n  - ${parameter}\nsteps:\n  - operation: items.update\n    arguments: ${step}\ntags: []\n---\n`;
+  const optional = await parseFlow(
+    document(
+      '{name: constructor, type: string, label: C, required: false, default: "d"}',
+      '{v: "{{constructor}}"}',
+    ),
+    ["items.update"],
+  );
+  expect(bindFlow(optional, {})).toEqual([
+    { operation: "items.update", arguments: { v: "d" } },
+  ]);
+  const required = await parseFlow(
+    document(
+      "{name: constructor, type: string, label: C, required: true}",
+      '{v: "{{constructor}}"}',
+    ),
+    ["items.update"],
+  );
+  expect(() => bindFlow(required, {})).toThrow("Missing parameter");
+  const placeholder = await parseFlow(
+    document(
+      "{name: toString, type: string, label: T, required: true}",
+      '{v: "{{toString}}"}',
+    ),
+    ["items.update"],
+  );
+  expect(bindFlow(placeholder, { toString: "x" })).toEqual([
+    { operation: "items.update", arguments: { v: "x" } },
+  ]);
+  expect(() => bindFlow(placeholder, {})).toThrow("Missing parameter");
+});

@@ -227,7 +227,14 @@ it("notice roles cannot edit regenerate rate stop or select versions", async () 
   const h = harness([notice]);
   await h.client.ready;
   await h.client.editMessage("n", "Edited");
+  const problems: string[] = [];
+  h.client.on((event) => {
+    if (event.type === "problem") problems.push(event.problemId);
+  });
+  const announcement = h.client.getSnapshot().announcement;
   await h.client.regenerate("n");
+  expect(problems).toEqual(["message-version"]);
+  expect(h.client.getSnapshot().announcement).toBe(announcement + 1);
   await h.client.selectVersion("n", 2);
   expect(await h.client.sendFeedback("n", "positive")).toBe(false);
   await h.client.stopReply();

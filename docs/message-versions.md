@@ -23,7 +23,7 @@ const versions: MessageVersionPort = {
 const client = createWaypointClient({ ...config, versions });
 ```
 
-The client calls it through `client.editMessage(id, content)`, `client.regenerate(id)` and `client.selectVersion(id, index)`. Each refuses what does not fit (edit on a user message only, regenerate on an assistant message only, an index within `versionCount`) with the `refused` / `message-version` problem, sends one request with one stable `clientReplyId` for identical calls while one is in flight (the host deduplicates retries by that id), and reads the conversation again after the host answered, so the transcript always shows the host's versions.
+The client calls it through `client.editMessage(id, content)`, `client.regenerate(id)` and `client.selectVersion(id, index)`. Each refuses what does not fit (edit on a user message only; regenerate on an assistant message the client can ask for again, through the `versions` port or a reply failure that allows a regenerate; an index within `versionCount`) with the `refused` / `message-version` problem and calls no port, does nothing once the client is disposed, sends one request with one stable `clientReplyId` for identical calls while one is in flight (the host deduplicates retries by that id), and reads the conversation again after the host answered, so the transcript always shows the host's versions.
 
 ## Feedback
 

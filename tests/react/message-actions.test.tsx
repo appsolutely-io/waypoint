@@ -294,6 +294,25 @@ it("shows no walk for a single version", async () => {
   client.dispose();
 });
 
+it("shows no walk for a version outside its count", async () => {
+  const client = await chat({
+    versions: {
+      regenerate: async () => {},
+      edit: async () => {},
+      select: async () => {},
+    },
+    shown: [
+      messages[0]!,
+      { ...messages[1]!, versionIndex: 4, versionCount: 3 },
+    ],
+  });
+  const reply = within(actionsOf("a1"));
+  await reply.findByRole("button", { name: "Regenerate" });
+  expect(reply.queryByRole("button", { name: "Previous version" })).toBeNull();
+  expect(reply.queryByRole("button", { name: "Next version" })).toBeNull();
+  client.dispose();
+});
+
 for (const status of ["failed", "unavailable"] as const)
   it(`a reply ended as ${status} offers no copy, regenerate or feedback`, async () => {
     const ended: Message = {

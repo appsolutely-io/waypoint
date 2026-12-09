@@ -274,10 +274,12 @@ export function createOnDemand(context: OnDemandContext) {
       });
     },
     // Edits or selects a message version, once per identical
-    // request while it is in flight.
+    // request while it is in flight. A regenerate reaches here only when the
+    // client found no way to ask for it again: it is refused under the same
+    // checks as an edit or a select.
     async version(
       scope: ScopeSignal,
-      operation: "edit" | "select",
+      operation: "edit" | "select" | "regenerate",
       messageId: string,
       content?: string,
       index?: number,
@@ -289,6 +291,7 @@ export function createOnDemand(context: OnDemandContext) {
         (message) => message.id === messageId,
       );
       if (
+        operation === "regenerate" ||
         !config.versions ||
         !message ||
         message.role === "notice" ||

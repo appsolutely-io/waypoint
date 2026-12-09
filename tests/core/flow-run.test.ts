@@ -531,4 +531,40 @@ describe("the values a run sends", () => {
     expect(h.run.mock.calls[0]![2]).toBeUndefined();
     h.client.dispose();
   });
+
+  it("with a document the host gets only declared parameters that have a value", async () => {
+    const h = setup();
+    h.setDocument({
+      ...withDefault,
+      parameters: [
+        ...withDefault.parameters!,
+        { name: "note", type: "string", required: false, label: "Note" },
+      ],
+    });
+    await h.client.ready;
+    await h.client.runFlow("flow-a", { title: "A", extra: "own" });
+    const sent = h.run.mock.calls[0]![1] as Record<string, unknown>;
+    expect(sent).toStrictEqual({ title: "A", count: 2 });
+    expect(Object.hasOwn(sent, "note")).toBe(false);
+    h.client.dispose();
+  });
+
+  it("without a loader the values go through JSON: converted, or refused when JSON cannot write them", async () => {
+    const h = setup({ load: undefined });
+    await h.client.ready;
+    await h.client.runFlow("flow-a", {
+      at: new Date(0),
+      n: Number.NaN,
+      f: () => 1,
+    });
+    expect(h.run.mock.calls[0]![1]).toStrictEqual({
+      at: "1970-01-01T00:00:00.000Z",
+      n: null,
+    });
+    await expect(h.client.runFlow("flow-a", { n: BigInt(1) })).rejects.toThrow(
+      "Invalid parameter type",
+    );
+    expect(h.run).toHaveBeenCalledTimes(1);
+    h.client.dispose();
+  });
 });

@@ -15,13 +15,7 @@ import {
   type WaypointClient,
   type WaypointEvent,
 } from "./client";
-import {
-  bindFlow,
-  flowValues,
-  jsonData,
-  reviewedText,
-  takeFlow,
-} from "./flows";
+import { flowValues, jsonData, reviewedText, takeFlow } from "./flows";
 import type { ExecutionAcceptance, Flow, Problem } from "../protocol/generated";
 import type { Scope, ScopeSignal } from "./scope";
 import {
@@ -547,12 +541,12 @@ export function createOnDemand(context: OnDemandContext) {
         reviewedText(options.reviewed) !== taken.text
       )
         throw { code: "refused", id: "flow-changed" } satisfies Problem;
-      // The caller's values are read once; the host gets the checked ones,
-      // in its own copy, and the document binds to the same.
+      // The caller's values are read once, here; the host gets the checked
+      // ones in its own copy. Checked values bind to the document, so
+      // binding them again would find nothing new.
       const sent = document
         ? { ...flowValues(document, values) }
         : ownValues(values);
-      if (document) bindFlow(document, sent);
       let result;
       try {
         // The host gets its own copy, so the kept document and what the user

@@ -718,7 +718,7 @@ export interface WaypointClient {
    * neither identity nor values, `options.reviewed` is ignored, and the host
    * receives the values' own properties as JSON data: a `Date` becomes its
    * ISO string, a non-finite number `null`, a function or `undefined` is
-   * dropped, and a value JSON cannot write, such as a BigInt, is refused
+   * dropped (inside an array it becomes `null`), and a value JSON cannot write, such as a BigInt, is refused
    * (`Invalid parameter type`) before the host is called. `options.runId` is
    * the run id the host receives; without it, each call gets a new one.
    */

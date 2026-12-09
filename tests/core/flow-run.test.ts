@@ -567,4 +567,36 @@ describe("the values a run sends", () => {
     expect(h.run).toHaveBeenCalledTimes(1);
     h.client.dispose();
   });
+
+  it("without a loader an own toJSON key is one more property, never the whole copy", async () => {
+    const h = setup({ load: undefined });
+    await h.client.ready;
+    await h.client.runFlow("flow-a", {
+      title: "A",
+      toJSON: () => 1,
+      list: [() => 1, undefined],
+    });
+    expect(h.run.mock.calls[0]![1]).toStrictEqual({
+      title: "A",
+      list: [null, null],
+    });
+    h.client.dispose();
+  });
+
+  it("with a document each value is read once, and the host gets the value that was checked", async () => {
+    const h = setup();
+    h.setDocument(withDefault);
+    await h.client.ready;
+    let reads = 0;
+    const values = {
+      get title() {
+        reads += 1;
+        return reads === 1 ? "A" : 1;
+      },
+    };
+    await h.client.runFlow("flow-a", values);
+    expect(reads).toBe(1);
+    expect(h.run.mock.calls[0]![1]).toStrictEqual({ title: "A", count: 2 });
+    h.client.dispose();
+  });
 });

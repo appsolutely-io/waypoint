@@ -141,12 +141,20 @@ export interface OnDemandContext {
 }
 export type OnDemand = ReturnType<typeof createOnDemand>;
 
-// A run's values with no document to check them against: their own
-// properties as JSON data, in a copy of the host's own. Values JSON cannot
-// write are a mistyped value, not invalid flow data.
+// A run's values with no document to check them against: each own property
+// as JSON data, in a copy of the host's own, so an own `toJSON` is one more
+// property rather than the whole copy. A value JSON writes nothing for is
+// dropped, as in an object; one JSON cannot write is a mistyped value, not
+// invalid flow data.
 function ownValues(values: Record<string, unknown>): Record<string, unknown> {
   try {
-    return jsonData({ ...values }) as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.entries(values).flatMap(([key, value]) => {
+        // Never an empty string: JSON writes nothing for it or some text.
+        const text = JSON.stringify(value) as string | undefined;
+        return text ? [[key, JSON.parse(text)]] : [];
+      }),
+    ) as Record<string, unknown>;
   } catch {
     throw new Error("Invalid parameter type");
   }

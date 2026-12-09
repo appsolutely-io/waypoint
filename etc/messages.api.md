@@ -91,7 +91,7 @@ export const english: {
     readonly "chat.scrollRegion": "Scrollable content";
     readonly "chat.conversationReadFailed": "This conversation could not be loaded.";
     readonly "chat.conversationsFailed": "Your conversations could not be loaded.";
-    readonly "chat.messagesUnavailable": "Some messages cannot be shown right now.";
+    readonly "chat.messagesUnavailable": "Some messages can't be formatted right now.";
     readonly unsupportedContent: "Some content cannot be shown here. Contact the site administrator.";
     readonly "chat.failure": "The request could not be completed.";
     readonly "chat.update": "This chat needs an update.";

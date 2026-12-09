@@ -64,7 +64,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.scrollRegion": "Scrollable content",
   "chat.conversationReadFailed": "This conversation could not be loaded.",
   "chat.conversationsFailed": "Your conversations could not be loaded.",
-  "chat.messagesUnavailable": "Some messages cannot be shown right now.",
+  "chat.messagesUnavailable": "Some messages can't be formatted right now.",
   unsupportedContent:
     "Some content cannot be shown here. Contact the site administrator.",
   "chat.failure": "The request could not be completed.",

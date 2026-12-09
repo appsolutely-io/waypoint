@@ -73,7 +73,7 @@ export const english = {
   "chat.scrollRegion": "Scrollable content",
   "chat.conversationReadFailed": "This conversation could not be loaded.",
   "chat.conversationsFailed": "Your conversations could not be loaded.",
-  "chat.messagesUnavailable": "Some messages cannot be shown right now.",
+  "chat.messagesUnavailable": "Some messages can't be formatted right now.",
   unsupportedContent:
     "Some content cannot be shown here. Contact the site administrator.",
   "chat.failure": "The request could not be completed.",
@@ -263,7 +263,7 @@ export const simplifiedChinese: Record<keyof typeof english, string> = {
   "chat.scrollRegion": "可滚动内容",
   "chat.conversationReadFailed": "无法加载此对话。",
   "chat.conversationsFailed": "无法加载你的对话列表。",
-  "chat.messagesUnavailable": "部分消息暂时无法显示。",
+  "chat.messagesUnavailable": "部分消息暂时无法排版显示。",
   unsupportedContent: "此处无法显示部分内容。请联系站点管理员。",
   "chat.failure": "无法完成请求。",
   "chat.update": "此对话需要更新后才能继续使用。",

@@ -1099,14 +1099,12 @@ describe("Retry after the request changed", () => {
       .fn<(...args: unknown[]) => Promise<RunResult>>()
       .mockRejectedValueOnce(new Error("busy"))
       .mockResolvedValue(undefined);
-    const h = await chat({
-      run: run as never,
-      load: vi.fn(async () => {
-        const document = structuredClone(current);
-        if (holding) await hold;
-        return document;
-      }),
+    const load = vi.fn(async () => {
+      const document = structuredClone(current);
+      if (holding) await hold;
+      return document;
     });
+    const h = await chat({ run: run as never, load });
     fireEvent.click(screen.getByRole("button", { name: "Rename" }));
     await runFromDrawer("New");
     const alert = await flowAlert();
@@ -1115,7 +1113,7 @@ describe("Retry after the request changed", () => {
     holding = true;
     fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
     await settle();
-    return { ...h, run, release };
+    return { ...h, run, load, release };
   }
 
   it("CK-FL18 a refusal that lands after the client was replaced opens nothing in the new one", async () => {
@@ -1139,18 +1137,47 @@ describe("Retry after the request changed", () => {
     });
     h.release();
     await settle();
+    // The Retry loaded its document again and ran nothing more.
+    expect(h.load).toHaveBeenCalledTimes(2);
+    expect(h.run).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByText(CHANGED)).toBeNull();
     h.client.dispose();
     next.dispose();
   });
 
-  it("CK-FL18 a refusal that lands after a conversation switch opens nothing there", async () => {
+  // Guards the core: a switch ends the superseded run before its refusal,
+  // so the chat's own check is never reached here (see the next test).
+  it("CK-FL18 a Retry whose load ends after a conversation switch opens nothing there, as the core drops the run", async () => {
     const h = await heldRefusal();
     await act(async () => {
       await h.client.switchConversation("conversation-b");
     });
     h.release();
+    await settle();
+    // The Retry loaded its document again and ran nothing more.
+    expect(h.load).toHaveBeenCalledTimes(2);
+    expect(h.run).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText(CHANGED)).toBeNull();
+    h.client.dispose();
+  });
+
+  it("CK-FL18 a refusal a client reports after a conversation switch opens nothing there", async () => {
+    const h = await chat();
+    let refuse!: (problem: unknown) => void;
+    vi.spyOn(h.client, "runFlow").mockImplementationOnce(
+      () => new Promise((_resolve, reject) => (refuse = reject)),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    await runFromDrawer("New");
+    await settle();
+    await act(async () => {
+      await h.client.switchConversation("conversation-b");
+    });
+    await act(async () => {
+      refuse({ code: "refused", id: "flow-changed" });
+    });
     await settle();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByText(CHANGED)).toBeNull();

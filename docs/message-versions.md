@@ -39,7 +39,7 @@ const client = createWaypointClient({
 });
 ```
 
-`client.sendFeedback(id, rating)` refuses a message the default actions do not rate (a user or notice message, a reply still being written, and a reply the host ended as failed or unavailable) with `refused` / `message-feedback`, rates a stopped reply, sends one request with one `clientReplyId` for identical ratings in flight, reports a failure, and resolves with whether the port took it.
+`client.sendFeedback(id, rating)` refuses a message the default actions do not rate (a user or notice message, a reply still being written, a reply the host ended as failed or unavailable, or an id not in the conversation) with `refused` / `message-feedback`, rates a stopped reply, sends one request with one `clientReplyId` for identical ratings in flight, reports a failure, and resolves with whether the port took it.
 
 ## Your own controls
 

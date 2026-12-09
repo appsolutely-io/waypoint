@@ -15,7 +15,7 @@ import {
   type WaypointClient,
   type WaypointEvent,
 } from "./client";
-import { bindFlow, flowText, takeFlow } from "./flows";
+import { bindFlow, reviewedText, takeFlow } from "./flows";
 import type { ExecutionAcceptance, Flow, Problem } from "../protocol/generated";
 import type { Scope, ScopeSignal } from "./scope";
 import {
@@ -518,7 +518,7 @@ export function createOnDemand(context: OnDemandContext) {
       if (document) checkIdentity(id, document);
       if (
         options.reviewed &&
-        (!taken || flowText(options.reviewed) !== taken.text)
+        (!taken || reviewedText(options.reviewed) !== taken.text)
       )
         throw { code: "refused", id: "flow-changed" } satisfies Problem;
       if (document) bindFlow(document, values);

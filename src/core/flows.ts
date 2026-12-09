@@ -37,13 +37,26 @@ const canonical = (value: unknown): unknown =>
       : value;
 // A document's text for comparing two documents by content; one nested too
 // deeply to write out is invalid data.
-export function flowText(value: unknown): string {
+function flowText(value: unknown): string {
   try {
     return JSON.stringify(canonical(value));
   } catch (error) {
     if (error instanceof RangeError) throw new Error("Invalid flow data");
     throw error;
   }
+}
+// The text of a reviewed document from outside the client, read as JSON
+// data as a loaded document is taken, so the two compare by the same
+// rules; one that cannot be serialised is invalid data.
+export function reviewedText(value: unknown): string {
+  let data: unknown;
+  try {
+    const text = JSON.stringify(value);
+    data = text === undefined ? undefined : (JSON.parse(text) as unknown);
+  } catch {
+    throw new Error("Invalid flow data");
+  }
+  return flowText(data);
 }
 // A document is taken once as JSON data: what JSON converts (non-finite
 // numbers, undefined, functions, `toJSON`) is converted here, and one it

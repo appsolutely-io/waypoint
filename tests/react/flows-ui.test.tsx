@@ -1584,6 +1584,48 @@ describe("a replaced client", () => {
     a.client.dispose();
     b.client.dispose();
   });
+
+  it("CK-FL21 leaves focus that already left the drawer where it is", async () => {
+    const make = () => {
+      const base = config();
+      return createWaypointClient({
+        ...base,
+        tabs: ["presets"],
+        transport: { ...base.transport, read: async (id) => conversation(id) },
+        flowSource: {
+          list: () => [{ id: "flow-a", title: "Rename" }],
+          setFavourite: () => {},
+          run: async () => ({ conversationId: "conversation-a" }),
+          load: async () => flowDocument(parameters),
+        },
+      });
+    };
+    const a = make();
+    const b = make();
+    await a.ready;
+    await b.ready;
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    const view = render(<WaypointChat client={a} />);
+    const row = await screen.findByRole("button", { name: "Rename" });
+    row.focus();
+    fireEvent.click(row);
+    await within(screen.getByRole("dialog")).findByRole("textbox", {
+      name: "Title (required)",
+    });
+    outside.focus();
+    expect(document.activeElement).toBe(outside);
+    view.rerender(<WaypointChat client={b} />);
+    await act(async () => {
+      await b.loadFlows();
+    });
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+    a.dispose();
+    b.dispose();
+  });
 });
 
 describe("a list refresh while rows are shown", () => {

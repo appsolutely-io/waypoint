@@ -76,9 +76,8 @@ export function FlowPanel({
   >(undefined);
   const prepared = useRef(false);
   const reopened = useRef(0);
-  // The drawer control that last had focus, for the handoff when a replaced
-  // client removes the drawer.
-  const inDrawer = useRef<Element | null>(null);
+  // The drawer's dialog, for the handoff when a replaced client removes it.
+  const drawerRoot = useRef<Element | null>(null);
   const favourite = (flowId: string, value: boolean) => {
     if (favouriting.has(flowId)) return;
     setFavouriting((old) => new Set(old).add(flowId));
@@ -126,8 +125,7 @@ export function FlowPanel({
     if (panel.current)
       moveFocus(row ?? panel.current, {
         root: panel.current,
-        owner: "",
-        removed: inDrawer.current,
+        removed: drawerRoot.current,
       });
     // Only a change of client closes it.
   }, [client]);
@@ -182,8 +180,7 @@ export function FlowPanel({
       tabIndex={empty ? 0 : -1}
       onFocus={(event) => {
         // The drawer's own controls are its own: its way back is the row.
-        if ((event.target as Element).closest(DIALOG_SELECTOR))
-          return void (inDrawer.current = event.target as Element);
+        if ((event.target as Element).closest(DIALOG_SELECTOR)) return;
         // The favourite failure's Retry hands focus on by its own rule; the
         // list's Retry is one of the panel's.
         if ((event.target as Element).closest("[data-favourite-failure]"))
@@ -276,6 +273,7 @@ export function FlowPanel({
             void drawer.client.prepareFlow();
           }}
           panel={() => panel.current}
+          root={drawerRoot}
         />
       ) : null}
     </div>
@@ -296,6 +294,8 @@ export interface FlowDrawerProps {
   changed?: boolean;
   // Where closing goes when the row that opened it is gone.
   panel?(): HTMLElement | null;
+  // Set to the dialog it is drawn in, which stays known after it unmounts.
+  root?: { current: Element | null };
 }
 /**
  * A flow's parameters. Opened by the press on its row, it loads the
@@ -310,6 +310,7 @@ export function FlowDrawer({
   panel,
   initial,
   changed,
+  root,
 }: FlowDrawerProps) {
   const { format: t, primitives } = context();
   const drawerFocus = useDrawerFocus("flow-parameters", undefined, panel);
@@ -330,6 +331,9 @@ export function FlowDrawer({
   const run = useRef(onRun);
   run.current = onRun;
   const body = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (root) root.current = body.current?.closest(DIALOG_SELECTOR) ?? null;
+  });
   const handoff = useHandoff(() => [
     body.current?.querySelector("input,button"),
     body.current,

@@ -470,3 +470,65 @@ describe("documents taken at load", () => {
     }
   });
 });
+
+describe("the values a run sends", () => {
+  const withDefault: Flow = {
+    ...flowA,
+    parameters: [
+      { name: "title", type: "string", required: true, label: "Title" },
+      {
+        name: "count",
+        type: "number",
+        required: false,
+        label: "Count",
+        default: 2,
+      },
+    ],
+  };
+
+  it("a given null is a mistyped value, never the default", async () => {
+    const h = setup();
+    h.setDocument(withDefault);
+    await h.client.ready;
+    await expect(
+      h.client.runFlow("flow-a", { title: "A", count: null }),
+    ).rejects.toThrow("Invalid parameter type");
+    expect(h.run).not.toHaveBeenCalled();
+    h.client.dispose();
+  });
+
+  it("the host gets the checked values: own ones, defaults filled, in its own copy", async () => {
+    const h = setup();
+    h.setDocument(withDefault);
+    await h.client.ready;
+    const values = Object.create({ count: 5, extra: 1 }) as Record<
+      string,
+      unknown
+    >;
+    values.title = "A";
+    await h.client.runFlow("flow-a", values);
+    const sent = h.run.mock.calls[0]![1] as Record<string, unknown>;
+    expect(sent).toStrictEqual({ title: "A", count: 2 });
+    values.title = "B";
+    expect(sent.title).toBe("A");
+    expect(sent).not.toBe(values);
+    h.client.dispose();
+  });
+
+  it("without a loader the host gets an own-properties copy and owns the review", async () => {
+    const h = setup({ load: undefined });
+    await h.client.ready;
+    const values = Object.create({ inherited: 1 }) as Record<string, unknown>;
+    values.title = "A";
+    await h.client.runFlow("flow-a", values, {
+      reviewed: { ...flowA, title: "Other" },
+    });
+    expect(h.run).toHaveBeenCalledTimes(1);
+    const sent = h.run.mock.calls[0]![1] as Record<string, unknown>;
+    expect(sent).toStrictEqual({ title: "A" });
+    values.title = "B";
+    expect(sent.title).toBe("A");
+    expect(h.run.mock.calls[0]![2]).toBeUndefined();
+    h.client.dispose();
+  });
+});

@@ -15,7 +15,7 @@ import {
   type WaypointClient,
   type WaypointEvent,
 } from "./client";
-import { bindFlow, takeFlowDocument } from "./flows";
+import { bindFlow, flowText, takeFlow } from "./flows";
 import type { ExecutionAcceptance, Flow, Problem } from "../protocol/generated";
 import type { Scope, ScopeSignal } from "./scope";
 import {
@@ -135,24 +135,6 @@ export interface OnDemandContext {
 }
 export type OnDemand = ReturnType<typeof createOnDemand>;
 
-// Key order carries no meaning in a document, so two documents with the
-// same content compare equal however their keys were written.
-const canonical = (value: unknown): unknown =>
-  Array.isArray(value)
-    ? value.map(canonical)
-    : value && typeof value === "object"
-      ? Object.fromEntries(
-          Object.keys(value)
-            .sort()
-            .map((key) => [
-              key,
-              canonical((value as Record<string, unknown>)[key]),
-            ]),
-        )
-      : value;
-const sameDocument = (a: Flow, b: Flow) =>
-  JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
-
 export function createOnDemand(context: OnDemandContext) {
   const { config, client, report } = context;
   const versionAttempts = new Map<
@@ -161,7 +143,9 @@ export function createOnDemand(context: OnDemandContext) {
   >();
   // One prepared flow document, for the conversation it was prepared in;
   // each preparation supersedes the ones still loading.
-  let prepared: { id: string; document: Flow; scope: ScopeSignal } | undefined;
+  let prepared:
+    | { id: string; document: Flow; text: string; scope: ScopeSignal }
+    | undefined;
   let preparation = 0;
   const feedbackAttempts = new Map<string, Promise<boolean>>();
   const replyReplay = new Map<string, string>();
@@ -522,17 +506,19 @@ export function createOnDemand(context: OnDemandContext) {
         throw error;
       }
       if (!live()) return;
-      const document = kept
-        ? prepared!.document
-        : loaded
-          ? takeFlowDocument(loaded, config.flowOperations ?? [])
+      // With a loader every run has a document, even when it loaded nothing.
+      const taken = kept
+        ? prepared!
+        : config.flowSource?.load
+          ? takeFlow(loaded, config.flowOperations ?? [])
           : undefined;
+      const document = taken?.document;
       // Checked before the host is called; a refusal keeps the prepared
       // document. Without a loader the host owns all of this.
       if (document) checkIdentity(id, document);
       if (
         options.reviewed &&
-        (!document || !sameDocument(options.reviewed, document))
+        (!taken || flowText(options.reviewed) !== taken.text)
       )
         throw { code: "refused", id: "flow-changed" } satisfies Problem;
       if (document) bindFlow(document, values);
@@ -583,17 +569,15 @@ export function createOnDemand(context: OnDemandContext) {
       const load = config.flowSource?.load;
       if (!id || !load) return;
       await context.ready;
-      const document = takeFlowDocument(
-        await load(id),
-        config.flowOperations ?? [],
-      );
+      const taken = takeFlow(await load(id), config.flowOperations ?? []);
       // A document for a conversation no longer shown, or one a later
       // preparation (or forgetting) superseded, is kept by no one.
       if (scope.aborted || ticket !== preparation)
         throw { code: "refused", id: "flow-prepare" } satisfies Problem;
-      checkIdentity(id, document);
-      prepared = { id, document, scope };
-      return document;
+      checkIdentity(id, taken.document);
+      prepared = { id, ...taken, scope };
+      // The caller gets its own copy; the kept document stays the client's.
+      return JSON.parse(JSON.stringify(taken.document)) as Flow;
     },
     // Lists every flow tab under the load scope its call created; a newer
     // load supersedes it, and only the latest one sets the lists and

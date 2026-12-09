@@ -21,15 +21,39 @@ function checkReferences(value: unknown, names: ReadonlySet<string>): void {
       checkReferences(item, names);
     }
 }
+// Key order carries no meaning in a document, so its text sorts keys.
+const canonical = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(canonical)
+    : value && typeof value === "object"
+      ? Object.fromEntries(
+          Object.keys(value)
+            .sort()
+            .map((key) => [
+              key,
+              canonical((value as Record<string, unknown>)[key]),
+            ]),
+        )
+      : value;
+// A document's text for comparing two documents by content; one nested too
+// deeply to write out is invalid data.
+export function flowText(value: unknown): string {
+  try {
+    return JSON.stringify(canonical(value));
+  } catch (error) {
+    if (error instanceof RangeError) throw new Error("Invalid flow data");
+    throw error;
+  }
+}
 // A document is taken once as JSON data: what JSON converts (non-finite
 // numbers, undefined, functions, `toJSON`) is converted here, and one it
-// cannot serialise, or nests too deeply to check, is refused. The client
-// then uses only this copy, so what is reviewed and what runs are the same
-// data.
-export function takeFlowDocument(
+// cannot serialise, or nests too deeply to check or compare, is refused.
+// The client then uses only this copy and its text, so what is reviewed
+// and what runs are the same data.
+export function takeFlow(
   value: unknown,
   operations: readonly string[],
-): Flow {
+): { document: Flow; text: string } {
   let text: string | undefined;
   try {
     text = JSON.stringify(value);
@@ -38,16 +62,21 @@ export function takeFlowDocument(
     throw new Error("Invalid flow data");
   }
   try {
-    return validateFlowDocument(
+    const document = validateFlowDocument(
       text === undefined ? undefined : (JSON.parse(text) as unknown),
       operations,
     );
+    return { document, text: flowText(document) };
   } catch (error) {
     // Nesting too deep for the stack; any other failure keeps its message.
     if (error instanceof RangeError) throw new Error("Invalid flow data");
     throw error;
   }
 }
+export const takeFlowDocument = (
+  value: unknown,
+  operations: readonly string[],
+): Flow => takeFlow(value, operations).document;
 export async function parseFlow(
   source: string,
   operations: readonly string[],

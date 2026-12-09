@@ -3180,7 +3180,12 @@ function ChatBody({
         // for the values again first.
         retireOrigin(origin);
         setFailedFlow(retry);
-        if ((error as { id?: string } | undefined)?.id === "flow-changed")
+        // Asked again only where it was pressed: a replaced client or
+        // another conversation shown since owns none of it.
+        if (
+          (error as { id?: string } | undefined)?.id === "flow-changed" &&
+          chatFocus.value.owner() === shownOwner
+        )
           setReconfirm({ id: flowId, values: pressedValues, token: {} });
       },
     );

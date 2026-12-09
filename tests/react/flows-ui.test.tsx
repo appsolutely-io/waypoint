@@ -1092,8 +1092,9 @@ describe("Retry after the request changed", () => {
   // document changed: the refusal lands when the load ends.
   async function heldRefusal() {
     let current = flowDocument(parameters);
-    let hold: Promise<void> | undefined;
     let release!: () => void;
+    const hold = new Promise<void>((resolve) => (release = resolve));
+    let holding = false;
     const run = vi
       .fn<(...args: unknown[]) => Promise<RunResult>>()
       .mockRejectedValueOnce(new Error("busy"))
@@ -1102,7 +1103,7 @@ describe("Retry after the request changed", () => {
       run: run as never,
       load: vi.fn(async () => {
         const document = structuredClone(current);
-        if (hold) await hold;
+        if (holding) await hold;
         return document;
       }),
     });
@@ -1111,7 +1112,7 @@ describe("Retry after the request changed", () => {
     const alert = await flowAlert();
     await reloadLists(h.client);
     current = withNote;
-    hold = new Promise<void>((resolve) => (release = resolve));
+    holding = true;
     fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
     await settle();
     return { ...h, run, release };

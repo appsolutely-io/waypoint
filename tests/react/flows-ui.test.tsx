@@ -1020,6 +1020,9 @@ describe("Retry after the request changed", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Run" }));
     await settle();
     const again = await screen.findByRole("dialog", {}, { timeout: 2000 });
+    // The drawer opened again for the second refusal, not the first one kept.
+    expect(dialog.isConnected).toBe(false);
+    expect(again).not.toBe(dialog);
     expect(await within(again).findByText(CHANGED)).toBeDefined();
     const title = await within(again).findByRole("textbox", {
       name: "Title (required)",

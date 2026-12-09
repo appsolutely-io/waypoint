@@ -403,6 +403,10 @@ const present = (parameter: FlowParameter, value: unknown) =>
 const fits = (parameter: FlowParameter, value: unknown) =>
   typeof value === parameter.type &&
   (parameter.type !== "number" || Number.isFinite(value));
+// A parameter's own value in a map of values: a name like `constructor`
+// never reads what every object inherits.
+const own = (values: Record<string, unknown> | undefined, name: string) =>
+  values && Object.hasOwn(values, name) ? values[name] : undefined;
 /** A flow's parameters as typed fields, with one guarded Run. */
 function FlowForm({
   parameters,
@@ -421,8 +425,8 @@ function FlowForm({
     Object.fromEntries(
       parameters.map((parameter) => [
         parameter.name,
-        fits(parameter, initial?.[parameter.name])
-          ? initial![parameter.name]
+        fits(parameter, own(initial, parameter.name))
+          ? own(initial, parameter.name)
           : (parameter.default ??
             (parameter.type === "boolean" ? false : undefined)),
       ]),
@@ -431,7 +435,7 @@ function FlowForm({
   // One rule for Run and for Enter.
   const missing = parameters.some(
     (parameter) =>
-      parameter.required && !present(parameter, values[parameter.name]),
+      parameter.required && !present(parameter, own(values, parameter.name)),
   );
   const send = () => {
     if (!missing) onRun(values);
@@ -450,7 +454,7 @@ function FlowForm({
         const label = parameter.required
           ? t("chat.block.required", { label: parameter.label })
           : parameter.label;
-        const value = values[parameter.name];
+        const value = own(values, parameter.name);
         return parameter.type === "boolean" ? (
           <Check
             key={parameter.name}

@@ -166,7 +166,11 @@ export function bindFlow(
 ): { operation: string; arguments: Record<string, unknown> }[] {
   const resolved: Record<string, unknown> = Object.create(null);
   for (const parameter of flow.parameters) {
-    const value = values[parameter.name] ?? parameter.default;
+    // Only the values given count: a name like `constructor` is no value.
+    const value =
+      (Object.hasOwn(values, parameter.name)
+        ? values[parameter.name]
+        : undefined) ?? parameter.default;
     if (value === undefined && parameter.required)
       throw new Error("Missing parameter");
     if (value !== undefined && !isValueOf(parameter.type, value))

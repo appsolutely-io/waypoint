@@ -401,6 +401,23 @@ describe("documents taken at load", () => {
     h.client.dispose();
   });
 
+  it("a reviewed document of the host's own is compared as JSON data, as the loaded one was taken", async () => {
+    const h = setup({
+      load: async () => ({ ...flowA, at: new Date(0) }) as unknown as Flow,
+    });
+    await h.client.ready;
+    const reviewed = { ...flowA, at: new Date(0) } as unknown as Flow;
+    await h.client.runFlow("flow-a", { title: "A" }, { reviewed });
+    expect(h.run).toHaveBeenCalledTimes(1);
+    const cycle = { ...flowA } as Record<string, unknown>;
+    cycle.self = cycle;
+    await expect(
+      h.client.runFlow("flow-a", { title: "A" }, { reviewed: cycle as Flow }),
+    ).rejects.toThrow("Invalid flow data");
+    expect(h.run).toHaveBeenCalledTimes(1);
+    h.client.dispose();
+  });
+
   it("a document JSON cannot carry is refused as invalid data", async () => {
     const cycle: Record<string, unknown> = {};
     cycle.self = cycle;

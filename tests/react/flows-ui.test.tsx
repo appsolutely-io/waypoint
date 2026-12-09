@@ -877,7 +877,7 @@ describe("the saved requests' panel chunk", () => {
 });
 
 const CHANGED =
-  "This request changed after it last ran. Check the values, then run it again.";
+  "This request changed since you last ran it. Review it, then run it again.";
 const REFRESHING = "Refreshing saved requests…";
 type RunResult = { conversationId: string } | undefined;
 const runIdOf = (call: unknown[] | undefined) =>
@@ -970,7 +970,10 @@ describe("Retry after the request changed", () => {
   it("CK-FL18 Retry asks again with the kept values, and Run sends the new document under a new run id", async () => {
     const h = await failedOnce(withNote);
     const dialog = await screen.findByRole("dialog", {}, { timeout: 2000 });
-    expect(await within(dialog).findByText(CHANGED)).toBeDefined();
+    const notice = await within(dialog).findByText(CHANGED);
+    // The notice describes the drawer, so it is read as focus enters.
+    expect(notice.id).not.toBe("");
+    expect(dialog.getAttribute("aria-describedby")).toBe(notice.id);
     const title = await within(dialog).findByRole("textbox", {
       name: "Title (required)",
     });
@@ -1082,6 +1085,74 @@ describe("Retry after the request changed", () => {
       ).toBe("New"),
     );
     expect(run).toHaveBeenCalledTimes(1);
+    h.client.dispose();
+  });
+
+  // A Retry whose document load is held until `release`, after the
+  // document changed: the refusal lands when the load ends.
+  async function heldRefusal() {
+    let current = flowDocument(parameters);
+    let hold: Promise<void> | undefined;
+    let release!: () => void;
+    const run = vi
+      .fn<(...args: unknown[]) => Promise<RunResult>>()
+      .mockRejectedValueOnce(new Error("busy"))
+      .mockResolvedValue(undefined);
+    const h = await chat({
+      run: run as never,
+      load: vi.fn(async () => {
+        const document = structuredClone(current);
+        if (hold) await hold;
+        return document;
+      }),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    await runFromDrawer("New");
+    const alert = await flowAlert();
+    await reloadLists(h.client);
+    current = withNote;
+    hold = new Promise<void>((resolve) => (release = resolve));
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await settle();
+    return { ...h, run, release };
+  }
+
+  it("CK-FL18 a refusal that lands after the client was replaced opens nothing in the new one", async () => {
+    const h = await heldRefusal();
+    const base = config();
+    const next = createWaypointClient({
+      ...base,
+      tabs: ["presets"],
+      transport: { ...base.transport, read: async (id) => conversation(id) },
+      flowSource: {
+        list: () => [{ id: "flow-a", title: "Rename" }],
+        setFavourite: () => {},
+        run: vi.fn(async () => ({ conversationId: "conversation-a" })),
+        load: async () => flowDocument(parameters),
+      },
+    });
+    await next.ready;
+    h.view.rerender(<WaypointChat client={next} />);
+    await act(async () => {
+      await next.loadFlows();
+    });
+    h.release();
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText(CHANGED)).toBeNull();
+    h.client.dispose();
+    next.dispose();
+  });
+
+  it("CK-FL18 a refusal that lands after a conversation switch opens nothing there", async () => {
+    const h = await heldRefusal();
+    await act(async () => {
+      await h.client.switchConversation("conversation-b");
+    });
+    h.release();
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText(CHANGED)).toBeNull();
     h.client.dispose();
   });
 

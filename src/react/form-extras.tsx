@@ -10,9 +10,7 @@ import {
   useSyncExternalStore,
   type MutableRefObject,
   type ComponentType,
-  type Dispatch,
   type ReactNode,
-  type SetStateAction,
 } from "react";
 import type { FormDraft, FormSession, FormSnapshot } from "../core/form-fill";
 import { supportsFormFill } from "../protocol/version";
@@ -89,23 +87,29 @@ export function Suggestion({
       <div>
         <Value value={replacement.value} t={t} />
       </div>
-      {replacement.validation.messages.length ? (
+      {invalid ||
+      replacement.validation.messages.length ||
+      replacement.validation.guidance ? (
         <div className={invalid ? "wp-invalid" : undefined}>
           {invalid ? <strong>{t("form.invalid")}</strong> : null}
           {replacement.validation.messages.map((message, i) => (
             <p key={i}>{message}</p>
           ))}
+          {replacement.validation.guidance ? (
+            <p>{replacement.validation.guidance}</p>
+          ) : null}
         </div>
       ) : null}
       <div className="wp-actions">
         <B
           onPress={() => {
-            if (session.replace(name, replacement.revision)) onReplace();
+            if (session.replace(name, replacement.revision, replacement.fill))
+              onReplace();
           }}
         >
           {t("form.replaceIt")}
         </B>
-        <B onPress={() => session.cancelReplacement(name)}>
+        <B onPress={() => session.cancelReplacement(name, replacement.fill)}>
           {t("form.keepMine")}
         </B>
       </div>
@@ -113,18 +117,19 @@ export function Suggestion({
   );
 }
 
-/** The fields' own polite status: validation after a Replace. */
-export function FieldsStatus({ text }: { text: string }) {
+/**
+ * The fields' own polite status: the result of each Replace. A new `n`
+ * replaces the words, so the same words twice are said twice.
+ */
+export function FieldsStatus({ text, n }: { text: string; n: number }) {
   return (
     <span role="status" className="wp-sr-only">
-      {text}
+      <span key={n}>{text}</span>
     </span>
   );
 }
-export const attentionText = (snapshot: FormSnapshot, t: FormatMessage) => {
-  const count = invalidCount(snapshot);
-  return count ? t("form.attention", { count }) : "";
-};
+export const attentionText = (snapshot: FormSnapshot, t: FormatMessage) =>
+  t("form.attention", { count: invalidCount(snapshot) });
 
 interface Attachment {
   reference: string;
@@ -137,7 +142,9 @@ interface PopupControl {
   primitives: PrimitiveComponents;
   attachments?: PrivateAttachmentPort;
   files: Attachment[];
-  setFiles: Dispatch<SetStateAction<Attachment[]>>;
+  // The rows as they stand now (ahead of a render), and their setter.
+  rows(): Attachment[];
+  setRows(rows: Attachment[]): void;
   removalBlocked(): boolean;
   // One upload or removal at a time; the popup's own guard.
   claim(): boolean;
@@ -222,16 +229,18 @@ async function upload(control: PopupControl, files: readonly File[]) {
     );
     return;
   }
-  control.setFiles((old) => {
-    const next = [...old];
-    for (const file of added)
-      if (!next.some((kept) => kept.reference === file.reference))
-        next.push({ ...file, name: uniqueName(next, file.name) });
-    return next;
-  });
+  // Uploads and removals run one at a time, so the rows now are the ones
+  // this upload adds to; the count is what it actually added.
+  const before = control.rows();
+  const next = [...before];
+  for (const file of added)
+    if (!next.some((kept) => kept.reference === file.reference))
+      next.push({ ...file, name: uniqueName(next, file.name) });
+  control.setRows(next);
   control.release();
+  const count = next.length - before.length;
   say(
-    added.length ? t("form.attached", { count: added.length }) : "",
+    count ? t("form.attached", { count }) : "",
     ...failed.map((name) => t("form.attachFailed", { name })),
   );
 }
@@ -303,8 +312,8 @@ function PopupExtras({ control }: { control: PopupControl }) {
     void attachments.remove(file.reference).then(
       () => {
         if (scope !== control.scope()) return;
-        control.setFiles((old) =>
-          old.filter((kept) => kept.reference !== file.reference),
+        control.setRows(
+          control.rows().filter((kept) => kept.reference !== file.reference),
         );
         control.release();
       },
@@ -436,6 +445,8 @@ export function PopupBody({
   );
   const { pending } = snapshot;
   const [files, setFiles] = useState<Attachment[]>([]);
+  const rowsNow = useRef(files);
+  rowsNow.current = files;
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState(false);
@@ -612,13 +623,21 @@ export function PopupBody({
           client.getSnapshot().conversationId !== attempt.conversationId
         )
           return;
+        // A child that is gone, or one whose own record names another
+        // parent or field, is never right for this key: forget it.
+        const wrong =
+          selected?.kind === "loaded" &&
+          (selected.conversation.parentConversationId !== attempt.parent ||
+            selected.conversation.field !== attempt.field);
         if (
-          selected?.kind === "missing" &&
-          selected.conversationId === attempt.conversationId &&
+          (wrong ||
+            (selected?.kind === "missing" &&
+              selected.conversationId === attempt.conversationId)) &&
           creation.get(key) === attempt
         )
           creation.delete(key);
         if (
+          wrong ||
           selected?.kind !== "loaded" ||
           selected.conversationId !== attempt.conversationId ||
           selected.conversation.id !== attempt.conversationId ||
@@ -689,7 +708,11 @@ export function PopupBody({
     primitives,
     attachments,
     files,
-    setFiles,
+    rows: () => rowsNow.current,
+    setRows: (rows) => {
+      rowsNow.current = rows;
+      setFiles(rows);
+    },
     removalBlocked: () => active.current || session.getSnapshot().pending,
     claim: () => {
       if (attachmentActive.current) return false;

@@ -291,7 +291,7 @@ describe("a suggestion over an edit", () => {
     await waitFor(() =>
       expect(
         screen.getAllByRole("status").map((element) => element.textContent),
-      ).toContain("1 field needs attention"),
+      ).toContain("Replaced. 1 field needs attention"),
     );
     expect(
       document

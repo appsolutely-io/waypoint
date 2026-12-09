@@ -65,7 +65,7 @@ export function FormFillFields({
     Check = primitives.checkbox!;
   // An entry that is not a value yet holds every send back.
   const unfinished = Object.values(fields).some((draft) => draft.localInvalid);
-  const [said, say] = useState("");
+  const [said, say] = useState({ text: "", n: 0 });
   const wrappers = useRef(new Map<string, HTMLElement | null>());
   // A suggestion answered by keyboard hands focus to its field.
   const lastField = useRef("");
@@ -141,7 +141,8 @@ export function FormFillFields({
               />
             ) : (
               <div>
-                {draft.label}: {X ? <X.Value value={value} t={t} /> : null}{" "}
+                {draft.label}:{" "}
+                {X ? <X.Value value={value} t={t} /> : JSON.stringify(value)}{" "}
                 {t("form.editInForm")}
               </div>
             )}
@@ -170,7 +171,10 @@ export function FormFillFields({
                   t={t}
                   primitives={primitives}
                   onReplace={() =>
-                    say(X.attentionText(session.getSnapshot(), t))
+                    say((old) => ({
+                      text: X.attentionText(session.getSnapshot(), t),
+                      n: old.n + 1,
+                    }))
                   }
                 />
               ) : null}
@@ -178,7 +182,7 @@ export function FormFillFields({
           </FieldAdornment>
         );
       })}
-      {X ? <X.FieldsStatus text={said} /> : null}
+      {X ? <X.FieldsStatus {...said} /> : null}
     </>
   );
 }

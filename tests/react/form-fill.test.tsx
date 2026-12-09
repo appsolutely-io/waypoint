@@ -935,6 +935,10 @@ for (const status of [404, 410])
         mode: "form-fill",
         subject,
         messages: [],
+        // A child's own record names its parent and field.
+        ...(id === "conversation-a"
+          ? {}
+          : { parentConversationId: "conversation-a", field: "title" }),
       };
     };
     const send = vi.spyOn(cfg.transport, "send");

@@ -1,7 +1,7 @@
 import { DIALOG_SELECTOR } from "./dialog-selectors";
 // The saved requests' panel and parameter drawer: a lazy chunk, loaded
 // when the chat shows its flow tabs.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { FlowSummary, WaypointClient } from "../core/client";
 import type { Flow, FlowParameter } from "../protocol/generated";
 import { ModalDrawer, useDrawerFocus, useRetiredOnSwitch } from "./chat-focus";
@@ -306,6 +306,8 @@ export function FlowDrawer({
 }: FlowDrawerProps) {
   const { format: t, primitives } = context();
   const drawerFocus = useDrawerFocus("flow-parameters", undefined, panel);
+  const notice = useId();
+  const enter = drawerFocus.focusInto;
   const cancel = useRef(onCancel);
   cancel.current = onCancel;
   // A switch of conversation closes it, as every chat drawer.
@@ -360,9 +362,18 @@ export function FlowDrawer({
       onClose={onCancel}
       closeLabel={t("chat.close")}
       {...drawerFocus}
+      // The notice describes the dialog the skin reports, so it is read as
+      // focus enters; a notice mounted with its text is often not announced.
+      focusInto={
+        enter &&
+        ((element: HTMLElement, beforeFocus?: () => void) => {
+          if (changed) element.setAttribute("aria-describedby", notice);
+          enter(element, beforeFocus);
+        })
+      }
     >
       <div ref={body} onFocus={handoff} tabIndex={-1}>
-        {changed ? <p role="status">{t("chat.block.flowChanged")}</p> : null}
+        {changed ? <p id={notice}>{t("chat.block.flowChanged")}</p> : null}
         {failed ? (
           <LoadFailure
             retrying={failed === "retrying"}

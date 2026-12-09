@@ -142,10 +142,11 @@ export interface OnDemandContext {
 export type OnDemand = ReturnType<typeof createOnDemand>;
 
 // A run's values with no document to check them against: their own
-// properties as JSON data, in a copy of the host's own.
+// properties as JSON data, in a copy of the host's own. Values JSON cannot
+// write are a mistyped value, not invalid flow data.
 function ownValues(values: Record<string, unknown>): Record<string, unknown> {
   try {
-    return JSON.parse(JSON.stringify({ ...values })) as Record<string, unknown>;
+    return jsonData({ ...values }) as Record<string, unknown>;
   } catch {
     throw new Error("Invalid parameter type");
   }
@@ -538,11 +539,12 @@ export function createOnDemand(context: OnDemandContext) {
         reviewedText(options.reviewed) !== taken.text
       )
         throw { code: "refused", id: "flow-changed" } satisfies Problem;
-      if (document) bindFlow(document, values);
-      // The host gets the values that were checked, in its own copy.
+      // The caller's values are read once; the host gets the checked ones,
+      // in its own copy, and the document binds to the same.
       const sent = document
         ? { ...flowValues(document, values) }
         : ownValues(values);
+      if (document) bindFlow(document, sent);
       let result;
       try {
         // The host gets its own copy, so the kept document and what the user

@@ -45,43 +45,32 @@ function flowText(value: unknown): string {
     throw error;
   }
 }
-// The text of a reviewed document from outside the client, read as JSON
-// data as a loaded document is taken, so the two compare by the same
-// rules; one that cannot be serialised is invalid data.
-export function reviewedText(value: unknown): string {
-  let data: unknown;
+// A value as JSON data, in a new copy. One JSON cannot write (a cycle, a
+// BigInt, a throwing getter or `toJSON`), writes nothing for (a function
+// or symbol) or nests too deeply to read back is invalid data.
+export function jsonData(value: unknown): unknown {
   try {
-    // A function or symbol writes nothing.
-    data = JSON.parse(JSON.stringify(value) ?? "") as unknown;
+    return JSON.parse(JSON.stringify(value)) as unknown;
   } catch {
     throw new Error("Invalid flow data");
   }
-  return flowText(data);
 }
+// The text of a reviewed document from outside the client, read as JSON
+// data as a loaded document is taken, so the two compare by the same rules.
+export const reviewedText = (value: unknown): string =>
+  flowText(jsonData(value));
 // A document is taken once as JSON data: what JSON converts (non-finite
 // numbers, undefined, functions, `toJSON`) is converted here, and one it
 // cannot serialise, or nests too deeply to check or compare, is refused.
 // The client then uses only this copy and its text, so what is reviewed
-// and what runs are the same data.
+// and what runs are the same data. Nothing at all is no document.
 export function takeFlow(
   value: unknown,
   operations: readonly string[],
 ): { document: Flow; text: string } {
-  let text: string | undefined;
+  const data = value === undefined ? value : jsonData(value);
   try {
-    text = JSON.stringify(value);
-  } catch {
-    // A cycle, a BigInt, or a getter or `toJSON` that throws.
-    throw new Error("Invalid flow data");
-  }
-  // A function or symbol writes nothing; nothing at all is no document.
-  if (text === undefined && value !== undefined)
-    throw new Error("Invalid flow data");
-  try {
-    const document = validateFlowDocument(
-      text === undefined ? undefined : (JSON.parse(text) as unknown),
-      operations,
-    );
+    const document = validateFlowDocument(data, operations);
     return { document, text: flowText(document) };
   } catch (error) {
     // Nesting too deep for the stack; any other failure keeps its message.
@@ -185,19 +174,6 @@ export function flowValues(
     if (value !== undefined) checked[parameter.name] = value;
   }
   return checked;
-}
-// A run's values with no document to check them against: their own
-// properties as JSON data, in a copy of the host's own.
-export function ownValues(
-  values: Record<string, unknown>,
-): Record<string, unknown> {
-  try {
-    return JSON.parse(
-      JSON.stringify(Object.fromEntries(Object.entries(values))),
-    ) as Record<string, unknown>;
-  } catch {
-    throw new Error("Invalid parameter type");
-  }
 }
 export function bindFlow(
   flow: Flow,

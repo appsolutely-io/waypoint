@@ -18,7 +18,7 @@ import {
 import {
   bindFlow,
   flowValues,
-  ownValues,
+  jsonData,
   reviewedText,
   takeFlow,
 } from "./flows";
@@ -141,6 +141,15 @@ export interface OnDemandContext {
 }
 export type OnDemand = ReturnType<typeof createOnDemand>;
 
+// A run's values with no document to check them against: their own
+// properties as JSON data, in a copy of the host's own.
+function ownValues(values: Record<string, unknown>): Record<string, unknown> {
+  try {
+    return JSON.parse(JSON.stringify({ ...values })) as Record<string, unknown>;
+  } catch {
+    throw new Error("Invalid parameter type");
+  }
+}
 export function createOnDemand(context: OnDemandContext) {
   const { config, client, report } = context;
   const versionAttempts = new Map<
@@ -539,7 +548,7 @@ export function createOnDemand(context: OnDemandContext) {
         // The host gets its own copy, so the kept document and what the user
         // reviewed stay as they were; a document is taken as JSON data when
         // loaded, so the JSON copy is exact.
-        const copy = document && (JSON.parse(JSON.stringify(document)) as Flow);
+        const copy = document && (jsonData(document) as Flow);
         result = await config.flowSource?.run(id, sent, copy, { runId });
       } catch (error) {
         // A superseded run's failure is no one's to show.
@@ -589,7 +598,7 @@ export function createOnDemand(context: OnDemandContext) {
       checkIdentity(id, taken.document);
       prepared = { id, ...taken, scope };
       // The caller gets its own copy; the kept document stays the client's.
-      return JSON.parse(JSON.stringify(taken.document)) as Flow;
+      return jsonData(taken.document) as Flow;
     },
     // Lists every flow tab under the load scope its call created; a newer
     // load supersedes it, and only the latest one sets the lists and

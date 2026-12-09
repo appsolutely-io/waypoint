@@ -29,6 +29,8 @@ export type BlockMessageKey =
   | "chat.block.flowLoading"
   | "chat.block.flowsLoading"
   | "chat.block.flowsEmpty"
+  | "chat.block.flowsRefreshing"
+  | "chat.block.flowChanged"
   | "chat.block.answered"
   | "chat.block.answeredWith";
 export type BlockCatalogue = Readonly<Record<BlockMessageKey, string>>;
@@ -62,6 +64,9 @@ export const blockEnglish: BlockCatalogue = {
   "chat.block.flowLoading": "Loading request…",
   "chat.block.flowsLoading": "Loading saved requests…",
   "chat.block.flowsEmpty": "No saved requests here yet.",
+  "chat.block.flowsRefreshing": "Refreshing saved requests…",
+  "chat.block.flowChanged":
+    "This request changed since you last ran it. Review it, then run it again.",
   "chat.block.answered": "Answered",
   "chat.block.answeredWith": "Answered: {answer}",
 };
@@ -95,6 +100,8 @@ export const blockSimplifiedChinese: BlockCatalogue = {
   "chat.block.flowLoading": "正在加载请求……",
   "chat.block.flowsLoading": "正在加载已保存的请求……",
   "chat.block.flowsEmpty": "这里还没有已保存的请求。",
+  "chat.block.flowsRefreshing": "正在刷新已保存的请求……",
+  "chat.block.flowChanged": "此请求自上次运行后已更改。请确认后再次运行。",
   "chat.block.answered": "已回答",
   "chat.block.answeredWith": "已回答：{answer}",
 };

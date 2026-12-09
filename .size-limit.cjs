@@ -9,9 +9,9 @@ const budgets = [
     // Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard, which also counts the
     // attachments' lazy upload chunk — the upload of a message's files, and the settle it leaves on the conversation it started in
     // when that conversation moves on — and the reply steps a host runs.
-    // Measured with Node 22's zlib: 31,530 B;
+    // Measured with Node 22's zlib: 33,202 B;
     // add 5% and round up to 100 B.
-    limit: "33.2 KB",
+    limit: "34.9 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -77,9 +77,9 @@ const budgets = [
     name: "lazy client actions",
     path: "dist/on-demand.js",
     // Host failure observation joins scoped recovery and other optional client actions behind the on-demand entry.
-    // Node 22 maximum across lockfile/lowest peers: 3,240 B;
+    // Node 22 maximum across lockfile/lowest peers: 3,970 B;
     // add 5% and round up to 100 B.
-    limit: "3.5 KB",
+    limit: "4.2 KB",
     gzip: true,
     brotli: false,
   },
@@ -446,9 +446,10 @@ module.exports = withSharedChunks(budgets, {
     {
       name: "lazy block messages",
       source: "src/react/block-messages.ts",
-      // 1,019 B measured, with an answered card's texts and a failed
-      // step's "It can (not) be tried again"; the limit is 3% above it.
-      limit: "1049 B",
+      // With an answered card's texts and a failed step's "It can (not) be
+      // tried again": 1,139 B measured; the limit is 5% above it, rounded
+      // up to 100 B.
+      limit: "1200 B",
       gzip: true,
       brotli: false,
       ignore: ["react", "react-dom", "./chunk-*"],

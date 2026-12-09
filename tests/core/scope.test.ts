@@ -6,7 +6,11 @@ import {
   type TransportEvent,
   type WaypointClient,
 } from "../../src/core/client";
-import type { Conversation, PlanRecord } from "../../src/protocol/generated";
+import type {
+  Conversation,
+  Flow,
+  PlanRecord,
+} from "../../src/protocol/generated";
 import {
   createScope,
   SCOPE_PARENTS,
@@ -16,6 +20,16 @@ import {
 } from "../../src/core/scope";
 import { config, createManualClock, flush } from "../support/client";
 import samples from "../protocol/samples.json";
+// A loaded flow's own document, with nothing to ask.
+const documentFor = (id: string): Flow => ({
+  format: "1.0",
+  id,
+  title: id,
+  kind: "prompt",
+  parameters: [],
+  tags: [],
+  body: "",
+});
 
 type Trigger = "dispose" | "retire" | "supersede" | "navigate";
 type Effect =
@@ -385,7 +399,7 @@ const scenarios: Record<
                     effect === "flow dispatch"
                       ? async (id) => {
                           if (id === "flow-a") await held.wait;
-                          return undefined as never;
+                          return documentFor(id);
                         }
                       : undefined,
                   run: async (id) => {
@@ -768,7 +782,7 @@ describe("fix-diff 4 cases", () => {
         setFavourite: async () => {},
         load: async (id) => {
           if (id === "flow-c") await loadC.wait;
-          return undefined as never;
+          return documentFor(id);
         },
         run: async (id) => {
           dispatched.push(id);

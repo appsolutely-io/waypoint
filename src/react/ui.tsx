@@ -27,6 +27,7 @@ import {
 } from "react";
 import type {
   Block,
+  Flow,
   Message,
   MessageAttachment,
   OutlineMessage,
@@ -902,13 +903,15 @@ export function useFlows(client?: WaypointClient) {
   const inherited = useContext(Context);
   const store = client ?? inherited?.client;
   const snapshot = useWaypointSelector(
-    ({ flows, flowTab }) => ({ flows, flowTab }),
+    ({ flows, flowTab, flowsLoad }) => ({ flows, flowTab, flowsLoad }),
     shallowEqual,
     client,
   );
   return {
     flows: snapshot.flows,
     tab: snapshot.flowTab,
+    // The client's list load (`flowsLoad`); the hook starts none itself.
+    status: snapshot.flowsLoad,
     load: store!.loadFlows,
     select: store!.selectFlowTab,
     setFavourite: store!.setFavourite,
@@ -2259,18 +2262,13 @@ function ChatBody({
       capability === "widgets") &&
     state.capabilities.includes(capability) &&
     (!features || features.includes(capability));
-  // The saved requests' lists: loading, failed (with a Retry) or done.
-  const [flowList, setFlowList] = useState<
-    "loading" | "failed" | "retrying" | "done"
-  >("loading");
-  const loadFlows = () => {
-    setFlowList((old) => (old === "failed" ? "retrying" : "loading"));
-    client.loadFlows().then(
-      () => setFlowList("done"),
-      () => setFlowList("failed"),
-    );
-  };
-  useEffect(loadFlows, [client]);
+  // The saved requests' lists: the client's own load status, which only
+  // its latest load sets, whoever started it; a failure has a Retry.
+  const flowList = state.flowsLoad === "idle" ? "loading" : state.flowsLoad;
+  const loadFlows = () => void client.loadFlows().catch(() => {});
+  useEffect(() => {
+    client.loadFlows().catch(() => {});
+  }, [client]);
   // The Markdown chunk loads while the conversation is read, once the page
   // is idle, so the first reply's text does not wait for it after the read.
   // A message body that mounts first asks for it at once.
@@ -3128,7 +3126,13 @@ function ChatBody({
   const flowHandoff = useHandoff(() => {
     const panel = root.current?.querySelector(`[id="${flowTabsId}-panel"]`);
     return [
-      panel?.querySelector(`[data-flow="${retriedFlow.current}"] button`),
+      // Compared, never put in a selector: an id may hold any character.
+      [...(panel?.querySelectorAll("li[data-flow]") ?? [])]
+        .find(
+          (element) =>
+            element.getAttribute("data-flow") === retriedFlow.current,
+        )
+        ?.querySelector("button"),
       panel,
     ];
   });
@@ -3137,12 +3141,41 @@ function ChatBody({
   useEffect(() => {
     if (showsFlows) flowsChunk.request();
   }, [showsFlows]);
+  // A failed run's Retry sends the same logical run: its own copy of the
+  // values, its run id, and the document they were reviewed against.
   const [failedFlow, setFailedFlow] = useState<
-    { id: string; owner: string; values: Record<string, unknown> } | undefined
+    | {
+        id: string;
+        owner: string;
+        values: Record<string, unknown>;
+        runId: string;
+        reviewed?: Flow;
+      }
+    | undefined
   >(undefined);
+  // A Retry refused because the document changed opens the flow's drawer
+  // again with the kept values.
+  // It belongs to the client and conversation it was pressed in: shown
+  // only there, and dropped once either changes, even while the panel is
+  // hidden.
+  const [reconfirm, setReconfirm] = useState<
+    | {
+        id: string;
+        values: Record<string, unknown>;
+        token: object;
+        owner: string;
+      }
+    | undefined
+  >(undefined);
+  const currentOwner = chatFocus.value.owner();
+  useEffect(() => {
+    if (reconfirm && reconfirm.owner !== currentOwner) setReconfirm(undefined);
+  }, [reconfirm, currentOwner]);
   const runFlowPress = (
     flowId: string,
     values: Record<string, unknown> = {},
+    reviewed?: Flow,
+    runId = client.flowRunId(),
   ) => {
     // The run belongs to the client it was pressed on; a replacement
     // client owns none of it.
@@ -3150,8 +3183,17 @@ function ChatBody({
     const shownOwner = chatFocus.value.owner();
     const key = ownerKey(pressed, `flow:${flowId}`);
     const origin = chatFocus.value.originFor("run-flow", key);
+    // Taken at the press: the host may change the object it receives.
+    const pressedValues = { ...values };
+    const retry = {
+      id: flowId,
+      owner: shownOwner,
+      values: pressedValues,
+      runId,
+      reviewed,
+    };
     setFailedFlow(undefined);
-    void pressed.runFlow(flowId, values).then(
+    void pressed.runFlow(flowId, values, { runId, reviewed }).then(
       (opened) => {
         const owner = opened && ownerKey(pressed, opened);
         focusFor(chatFocus.value, field.current, {
@@ -3163,10 +3205,24 @@ function ChatBody({
             pressed.getSnapshot().conversation?.id === opened,
         });
       },
-      () => {
-        // A run that failed moved nothing; its Retry runs it again.
+      (error: unknown) => {
+        // A run that failed moved nothing; its Retry runs it again. One
+        // refused because its document changed keeps that Retry and asks
+        // for the values again first.
         retireOrigin(origin);
-        setFailedFlow({ id: flowId, owner: shownOwner, values });
+        setFailedFlow(retry);
+        // Asked again only where it was pressed: a replaced client or
+        // another conversation shown since owns none of it.
+        if (
+          (error as { id?: string } | undefined)?.id === "flow-changed" &&
+          chatFocus.value.owner() === shownOwner
+        )
+          setReconfirm({
+            id: flowId,
+            values: pressedValues,
+            token: {},
+            owner: shownOwner,
+          });
       },
     );
   };
@@ -4094,7 +4150,12 @@ function ChatBody({
                         flowHandoff(event);
                       }}
                       onRetry={() =>
-                        runFlowPress(failedFlow.id, failedFlow.values)
+                        runFlowPress(
+                          failedFlow.id,
+                          failedFlow.values,
+                          failedFlow.reviewed,
+                          failedFlow.runId,
+                        )
                       }
                     />
                   ) : null}
@@ -4107,6 +4168,12 @@ function ChatBody({
                       list={flowList}
                       onRetryList={loadFlows}
                       onRunFlow={runFlowPress}
+                      reconfirm={
+                        reconfirm?.owner === currentOwner
+                          ? reconfirm
+                          : undefined
+                      }
+                      onReconfirmed={() => setReconfirm(undefined)}
                     />
                   ) : (
                     // The panel's code is loading, or failed with a Retry.

@@ -342,6 +342,8 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.block.flowLoading": "正在加载请求……",
   "chat.block.flowsLoading": "正在加载已保存的请求……",
   "chat.block.flowsEmpty": "这里还没有已保存的请求。",
+  "chat.block.flowsRefreshing": "正在刷新已保存的请求……",
+  "chat.block.flowChanged": "此请求自上次运行后已更改。请确认后再次运行。",
   "chat.block.answered": "已回答",
   "chat.block.answeredWith": "已回答：{answer}",
   "chat.problem.signIn": "请重新登录后继续。",

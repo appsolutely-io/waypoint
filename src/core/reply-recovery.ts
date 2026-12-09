@@ -99,6 +99,18 @@ export function replyFailures(
     ? previous
     : next;
 }
+// The replies a user can rate. The default actions and the headless
+// sendFeedback both ask this, so the two cannot disagree. A status the
+// protocol adds later is not rateable until it is listed here.
+export function rateable(
+  message: Pick<Message, "role" | "status"> | undefined,
+): boolean {
+  const status = message?.status;
+  return (
+    message?.role === "assistant" &&
+    (status === undefined || status === "completed" || status === "stopped")
+  );
+}
 export function recoveryRequest(
   snapshot: ClientSnapshot,
   config: Pick<ClientConfig, "replies" | "versions">,

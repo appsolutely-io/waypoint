@@ -102,6 +102,7 @@ function harness(
     client,
     versions,
     replies,
+    events,
     problems,
     set(value: Partial<Conversation>) {
       current = { ...current, ...value };
@@ -148,6 +149,7 @@ it("regenerate refuses a reply whose failure allows no recovery", async () => {
   expect(snapshot(h.client).replyFailures).toMatchObject([{ active: true }]);
   await h.client.regenerate("a");
   expect(snapshot(h.client).problem).toEqual(refused);
+  expect(h.problems()).toBe(1);
   expect(h.versions.regenerate).not.toHaveBeenCalled();
 });
 
@@ -287,6 +289,10 @@ it("edit, select and regenerate show only what the next read says", async () => 
   await h.client.editMessage("u", "Edited");
   await h.client.selectVersion("a", 2);
   await h.client.regenerate("a");
+  expect(h.versions.edit).toHaveBeenCalledOnce();
+  expect(h.versions.select).toHaveBeenCalledOnce();
+  expect(h.versions.regenerate).toHaveBeenCalledOnce();
+  expect(h.problems()).toBe(0);
   expect(snapshot(h.client).conversation?.messages).toHaveLength(2);
   expect(message(h.client, "u")).toMatchObject({ content: "Question" });
   expect(message(h.client, "a")).toMatchObject({
@@ -313,10 +319,32 @@ it("identical edits and selects in flight share one request", async () => {
     h.client.selectVersion("a", 2),
     h.client.selectVersion("a", 2),
   ];
+  const settled: string[] = [];
+  edits.forEach((call, at) => void call.then(() => settled.push(`edit ${at}`)));
+  selects.forEach(
+    (call, at) => void call.then(() => settled.push(`select ${at}`)),
+  );
+  await vi.waitFor(() => {
+    expect(h.versions.edit).toHaveBeenCalledOnce();
+    expect(h.versions.select).toHaveBeenCalledOnce();
+  });
+  // Held at the host: neither call has resolved yet.
+  await Promise.resolve();
+  expect(settled).toEqual([]);
   release();
   await Promise.all([...edits, ...selects]);
+  expect(settled).toHaveLength(4);
   expect(h.versions.edit).toHaveBeenCalledOnce();
   expect(h.versions.select).toHaveBeenCalledOnce();
+  // Both calls of each pair are the one request: one reply id each, the
+  // one the host received.
+  const replies = h.events
+    .filter((event) => event.type === "reply")
+    .map((event) => (event as { replyId: string }).replyId);
+  expect(replies).toEqual([
+    h.versions.edit.mock.calls[0]![0].clientReplyId,
+    h.versions.select.mock.calls[0]![0].clientReplyId,
+  ]);
 });
 
 it("a failed edit keeps its id and a succeeded one gives the next request a new id", async () => {

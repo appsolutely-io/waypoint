@@ -3331,6 +3331,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     string,
     { done: Promise<void>; owner: Scope }
   >();
+  // Regenerate is an operation on a reply: the request recovery would make
+  // for the message, only when that request regenerates it. The action, its
+  // availability and Retry all ask this, so they cannot disagree.
+  const regeneration = (id: string) => {
+    const request = recoveryRequest(state, config, id);
+    return request?.kind === "regenerate" ? request : undefined;
+  };
   const recoverReply = (
     request: RecoveryRequest,
     hooks?: RecoverHooks,
@@ -3427,12 +3434,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         return ready.then(() =>
           negotiated ? client.regenerate(id) : undefined,
         );
-      const request = recoveryRequest(state, config, id);
-      if (!request || isDisposed()) return Promise.resolve();
-      return recoverReply(request);
+      if (isDisposed()) return Promise.resolve();
+      const request = regeneration(id);
+      if (request) return recoverReply(request);
+      // Refused where edit and select are refused, under the same checks.
+      const scope = conversationScope.signal;
+      return later((actions) => actions.version(scope, "regenerate", id));
     },
-    canRegenerate: (id) =>
-      negotiated && !isDisposed() && !!recoveryRequest(state, config, id),
+    canRegenerate: (id) => negotiated && !isDisposed() && !!regeneration(id),
     selectVersion: (id, index) => {
       const scope = conversationScope.signal;
       return later((actions) =>
@@ -4091,8 +4100,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         ((state.replyState === "failed" || state.replyState === "overdue") &&
           last?.role === "assistant")
       )
-        if (config.versions) return client.regenerate((ended ?? last)!.id);
-        else if (ended) return Promise.resolve();
+        if (config.versions) {
+          // Retry asks again only where a regenerate exists; unlike a direct
+          // regenerate it never reports a refusal of its own.
+          const request = regeneration((ended ?? last)!.id);
+          return request ? recoverReply(request) : Promise.resolve();
+        } else if (ended) return Promise.resolve();
       client.keepWaiting();
       return client.refresh().then(() => {});
     },

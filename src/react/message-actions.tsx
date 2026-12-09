@@ -6,6 +6,7 @@ import type { FocusOrigin } from "./focus";
 import { ChatFocusContext, focusFor } from "./chat-focus";
 import type { Message } from "../protocol/generated";
 import { versionWalk, type WaypointClient } from "../core/client";
+import { rateable } from "../core/reply-recovery";
 import { addMessages } from "./i18n";
 import { replyEnglish, replySimplifiedChinese } from "./reply-messages";
 import { context } from "./ui";
@@ -183,7 +184,7 @@ export function MessageActions({
           </B>
         )
       ) : null}
-      {reply && !ended && client.canSendFeedback() ? (
+      {rateable(message) && client.canSendFeedback() ? (
         <>
           {rate("positive", "good")}
           {rate("negative", "bad")}

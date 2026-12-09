@@ -20,6 +20,7 @@ import type { ExecutionAcceptance, Flow, Problem } from "../protocol/generated";
 import type { Scope, ScopeSignal } from "./scope";
 import {
   conversationTail,
+  rateable,
   related,
   type RecoverHooks,
   type RecoverOutcome,
@@ -229,7 +230,7 @@ export function createOnDemand(context: OnDemandContext) {
       const message = state.conversation?.messages.find(
         (message) => message.id === messageId,
       );
-      if (message?.role !== "assistant" || message.status === "writing") {
+      if (!rateable(message)) {
         report({ code: "refused", id: "message-feedback" });
         return false;
       }

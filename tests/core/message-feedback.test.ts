@@ -20,7 +20,10 @@ const messages: Message[] = [
   },
 ];
 
-async function setup(send?: (input: FeedbackInput) => Promise<void>) {
+async function setup(
+  send?: (input: FeedbackInput) => Promise<void>,
+  shown: Message[] = messages,
+) {
   const base = config();
   const client = createWaypointClient({
     ...base,
@@ -31,7 +34,7 @@ async function setup(send?: (input: FeedbackInput) => Promise<void>) {
         protocol: "1.0",
         id: "conversation-a",
         title: "Chat",
-        messages,
+        messages: shown,
       }),
     },
   });
@@ -93,5 +96,135 @@ it("offers no feedback without a port, and says whether versions can change", as
   expect(client.canSendFeedback()).toBe(false);
   expect(await client.sendFeedback("a", "positive")).toBe(false);
   expect(client.canChangeVersions()).toBe(false);
+  client.dispose();
+});
+
+const reply = (status?: Message["status"]): Message => ({
+  id: "r",
+  role: "assistant",
+  content: "Partly",
+  blocks: [],
+  createdAt: 2,
+  ...(status && { status }),
+});
+
+it.each(["failed", "unavailable"] as const)(
+  "refuses feedback on a reply the host ended as %s",
+  async (status) => {
+    const calls: FeedbackInput[] = [];
+    const client = await setup(
+      async (input) => void calls.push(input),
+      [...messages, reply(status)],
+    );
+    expect(await client.sendFeedback("r", "negative")).toBe(false);
+    expect(calls).toEqual([]);
+    expect(client.getSnapshot().problem).toEqual({
+      code: "refused",
+      id: "message-feedback",
+    });
+    client.dispose();
+  },
+);
+
+it.each([
+  ["a reply the user stopped", "stopped"],
+  ["a reply without a status", undefined],
+] as const)("rates %s", async (_name, status) => {
+  const calls: FeedbackInput[] = [];
+  const client = await setup(
+    async (input) => void calls.push(input),
+    [...messages, reply(status)],
+  );
+  expect(await client.sendFeedback("r", "positive")).toBe(true);
+  expect(calls.map((input) => input.messageId)).toEqual(["r"]);
+  expect(client.getSnapshot().problem).toBeNull();
+  client.dispose();
+});
+
+it("refuses feedback on a reply still being written", async () => {
+  const calls: FeedbackInput[] = [];
+  const client = await setup(
+    async (input) => void calls.push(input),
+    [...messages, reply("writing")],
+  );
+  expect(await client.sendFeedback("r", "positive")).toBe(false);
+  expect(calls).toEqual([]);
+  expect(client.getSnapshot().problem).toEqual({
+    code: "refused",
+    id: "message-feedback",
+  });
+  client.dispose();
+});
+
+it.each(["n", "missing"])(
+  "refuses feedback on a notice or an unknown message (%s)",
+  async (id) => {
+    const calls: FeedbackInput[] = [];
+    const client = await setup(
+      async (input) => void calls.push(input),
+      [
+        ...messages,
+        {
+          id: "n",
+          role: "notice",
+          content: "Reviewing",
+          blocks: [],
+          createdAt: 2,
+          status: "completed",
+        },
+      ],
+    );
+    expect(await client.sendFeedback(id, "positive")).toBe(false);
+    expect(calls).toEqual([]);
+    expect(client.getSnapshot().problem).toEqual({
+      code: "refused",
+      id: "message-feedback",
+    });
+    client.dispose();
+  },
+);
+
+it("reports a failed send under the reply id it was sent with", async () => {
+  const calls: FeedbackInput[] = [];
+  const client = await setup(async (input) => {
+    calls.push(input);
+    throw { code: "unavailable", id: "feedback" };
+  });
+  expect(await client.sendFeedback("a", "negative")).toBe(false);
+  expect(client.getSnapshot().problem).toEqual({
+    code: "unavailable",
+    id: calls[0]!.clientReplyId,
+  });
+  client.dispose();
+});
+
+it("sends a settled rating again as a new request, and another rating as its own", async () => {
+  const calls: FeedbackInput[] = [];
+  const pending: Array<() => void> = [];
+  const client = await setup(
+    (input) =>
+      new Promise<void>((resolve) => {
+        calls.push(input);
+        pending.push(resolve);
+      }),
+  );
+  const first = client.sendFeedback("a", "positive");
+  await vi.waitFor(() => expect(calls).toHaveLength(1));
+  pending[0]!();
+  expect(await first).toBe(true);
+  const again = client.sendFeedback("a", "positive");
+  await vi.waitFor(() => expect(calls).toHaveLength(2));
+  const other = client.sendFeedback("a", "negative");
+  await vi.waitFor(() => expect(calls).toHaveLength(3));
+  pending[1]!();
+  pending[2]!();
+  expect(await again).toBe(true);
+  expect(await other).toBe(true);
+  expect(calls.map((input) => input.rating)).toEqual([
+    "positive",
+    "positive",
+    "negative",
+  ]);
+  expect(new Set(calls.map((input) => input.clientReplyId)).size).toBe(3);
   client.dispose();
 });

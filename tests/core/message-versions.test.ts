@@ -167,6 +167,7 @@ it("regenerate refuses a user message the failure asks to resend, and canRegener
   await h.client.regenerate("u");
   expect(snapshot(h.client).problem).toEqual(refused);
   expect(h.replies.recover).not.toHaveBeenCalled();
+  expect(h.problems()).toBe(1);
   expect(h.versions.regenerate).not.toHaveBeenCalled();
 });
 

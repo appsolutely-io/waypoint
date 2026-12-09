@@ -78,10 +78,6 @@ export function takeFlow(
     throw error;
   }
 }
-export const takeFlowDocument = (
-  value: unknown,
-  operations: readonly string[],
-): Flow => takeFlow(value, operations).document;
 export async function parseFlow(
   source: string,
   operations: readonly string[],
@@ -90,12 +86,12 @@ export async function parseFlow(
   if (!match) throw new Error("Invalid flow frontmatter");
   const { loadFrontmatter } = await import("./flow-parser");
   const value = loadFrontmatter(match[1]!);
-  return takeFlowDocument(
+  return takeFlow(
     typeof value === "object" && value !== null
       ? { ...value, body: match[2] ?? "" }
       : value,
     operations,
-  );
+  ).document;
 }
 export function validateFlowDocument(
   value: unknown,

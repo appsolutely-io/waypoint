@@ -516,9 +516,8 @@ export function createOnDemand(context: OnDemandContext) {
       const kept = prepared?.id === id && !prepared.scope.aborted;
       let loaded;
       try {
-        loaded = kept
-          ? prepared!.document
-          : await config.flowSource?.load?.(id);
+        // A kept document is not loaded again.
+        if (!kept) loaded = await config.flowSource?.load?.(id);
       } catch (error) {
         // A superseded run's failure is no one's to show.
         if (!live()) return;

@@ -272,6 +272,8 @@ it("reports the wrong runtime and gives a runnable command from another director
   expect(result.status, result.stderr).toBe(3);
   expect(result.stderr).toContain("found 24.0.0");
   expect(result.stderr).toContain(`require Node.js ${runtime.sizeNodeMajor}`);
+  expect(result.stderr).toContain("rerun npm run size:remeasure.");
+  expect(result.stderr).not.toContain("rerun npm run size.");
   const hint = result.stderr
     .split("\n")
     .find((line) => line.startsWith("Run: "));
@@ -378,7 +380,7 @@ it("writes increases, prints the diff and flags equivalent copied numbers withou
   expect(output).toContain("exit status uses the original limits");
 });
 
-it("a core increase flags only the whole core budget name in a table", () => {
+function fixtureCoreMeasurement(): string {
   const root = fixtureMeasurement(2001, 1, [
     measurement("core", 2001, 2000),
     measurement("core with lazy recovery", 2100, 3000),
@@ -387,6 +389,11 @@ it("a core increase flags only the whole core budget name in a table", () => {
     join(root, ".size-limit.cjs"),
     'module.exports = [{name: "core", limit: "2 KB"}, {name: "core with lazy recovery", limit: "3 KB"}];\n',
   );
+  return root;
+}
+
+it("a core increase flags only the whole core budget name in a table", () => {
+  const root = fixtureCoreMeasurement();
   mkdirSync(join(root, "docs"));
   writeFileSync(
     join(root, "docs/budgets.md"),
@@ -398,6 +405,26 @@ it("a core increase flags only the whole core budget name in a table", () => {
   expect(output).toContain("Review docs/budgets.md:2 (core)");
   expect(output).not.toContain("Review docs/budgets.md:3");
   expect(output).not.toContain("Review docs/budgets.md:4");
+});
+
+it.each([
+  { text: "core with lazy recovery guard is 34.9 KB.", flagsCore: false },
+  { text: "CORE WITH LAZY RECOVERY guard is 3 KB.", flagsCore: false },
+  { text: "core with lazy recovery guard is 2 KB.", flagsCore: false },
+  {
+    text: "core with lazy recovery guard is 3 KB; core stays below 2 KB.",
+    flagsCore: true,
+  },
+  { text: "The core guard is 2 KB.", flagsCore: true },
+  { text: "The cap is 2 KB.", flagsCore: true },
+])("prose '$text' flags core: $flagsCore", ({ text, flagsCore }) => {
+  const root = fixtureCoreMeasurement();
+  writeFileSync(join(root, "README.md"), `${text}\n`);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  expect(runRemeasure(root, true)).toBe(1);
+  const output = log.mock.calls.flat().join("\n");
+  if (flagsCore) expect(output).toContain("Review README.md:1 (core)");
+  else expect(output).not.toContain("Review README.md:1 (core)");
 });
 
 it("a concurrent config edit is retained when write mode refuses to overwrite it", () => {

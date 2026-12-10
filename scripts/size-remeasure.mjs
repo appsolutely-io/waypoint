@@ -26,7 +26,8 @@ function documentationFiles(root) {
   return files.sort();
 }
 
-function reportDocumentation(root, changes) {
+function reportDocumentation(root, changes, budgetNames) {
+  const longestNames = [...budgetNames].sort((a, b) => b.length - a.length);
   console.log(
     "Review measurement/headroom comments beside the changed config limits.",
   );
@@ -34,17 +35,27 @@ function reportDocumentation(root, changes) {
     readFileSync(file, "utf8")
       .split(/\r?\n/)
       .forEach((line, index) => {
+        const tableName = line.trimStart().startsWith("|")
+          ? line.split("|")[1]?.trim().toLowerCase()
+          : undefined;
+        const mentionedNames = new Set();
+        if (tableName !== undefined) mentionedNames.add(tableName);
+        else {
+          let remaining = line;
+          for (const name of longestNames) {
+            const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const stripped = remaining.replace(
+              new RegExp(`\\b${escaped}\\b`, "gi"),
+              " ",
+            );
+            if (stripped !== remaining) mentionedNames.add(name.toLowerCase());
+            remaining = stripped;
+          }
+        }
         const matching = changes.filter((change) => {
-          const tableName = line.trimStart().startsWith("|")
-            ? line.split("|")[1]?.trim().toLowerCase()
-            : undefined;
-          const name = change.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-          const mentionsName =
-            tableName === undefined
-              ? new RegExp(`\\b${name}\\b`, "i").test(line)
-              : tableName === change.name.toLowerCase();
+          const mentionsName = mentionedNames.has(change.name.toLowerCase());
           const mentionsLimit =
-            tableName === undefined &&
+            mentionedNames.size === 0 &&
             [...line.matchAll(/\b\d+(?:\.\d+)?\s*k?b\b/gi)].some(
               ([value]) =>
                 parseLimit(value).bytes === parseLimit(change.previous).bytes,
@@ -124,7 +135,11 @@ export function runRemeasure(root, write = false) {
       console.log(
         `@@ -${change.line} +${change.line} @@\n-${change.before}\n+${change.after}`,
       );
-    reportDocumentation(root, rewritten.changes);
+    reportDocumentation(
+      root,
+      rewritten.changes,
+      proposals.map((row) => row.name),
+    );
   }
   console.log(
     write
@@ -148,7 +163,7 @@ function main(args) {
   }
   try {
     try {
-      checkSizeRuntime(process.versions.node);
+      checkSizeRuntime(process.versions.node, "npm run size:remeasure");
     } catch (error) {
       const argumentsToRepeat = [fileURLToPath(import.meta.url), ...args]
         .map((argument) => `'${argument.replaceAll("'", "'\\''")}'`)

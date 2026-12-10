@@ -15,7 +15,7 @@ import { runInNewContext } from "node:vm";
 
 const { checkSizeRuntime } = createRequire(import.meta.url)(
   "../../scripts/size-runtime.cjs",
-) as { checkSizeRuntime(nodeVersion: string): void };
+) as { checkSizeRuntime(nodeVersion: string, command?: string): void };
 
 function loadSizeConfig(nodeVersion: string): void {
   const file = resolve(".size-limit.cjs");
@@ -38,6 +38,12 @@ it.each(["20.19.5", "24.0.0", "26.13.1"])(
     );
   },
 );
+
+it("runtime errors name the command the caller needs to rerun", () => {
+  expect(() => checkSizeRuntime("24.0.0", "npm run size:remeasure")).toThrow(
+    "Size measurements require Node.js 22 to match CI; found 24.0.0. Switch to Node.js 22 and rerun npm run size:remeasure.",
+  );
+});
 
 it.each(["22.0.0", "22.12.0"])(
   "size measurements accept Node %s",

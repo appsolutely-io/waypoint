@@ -127,7 +127,6 @@ export function rewriteLimits(source, proposals) {
     const end = literal.getEnd() - 1;
     const line = file.getLineAndCharacterOfPosition(start).line + 1;
     const limit = formatLimit(previous, row.proposedLimit);
-    if (limit === previous) continue;
     const before = source.split(/\r?\n/)[line - 1];
     const lineStart = source.lastIndexOf("\n", start - 1) + 1;
     const column = start - lineStart;

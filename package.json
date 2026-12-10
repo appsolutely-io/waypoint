@@ -92,6 +92,7 @@
     "api:update": "node scripts/api.mjs --local",
     "api:check": "node scripts/api.mjs",
     "size": "node scripts/size-runtime.cjs && size-limit",
+    "size:remeasure": "node scripts/size-remeasure.mjs",
     "changeset": "changeset",
     "test:browser": "playwright test --workers=1 && npm run test:playground",
     "test:consumer": "node scripts/consumer.mjs",

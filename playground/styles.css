@@ -111,7 +111,7 @@ body {
   }
 }
 
-.preview-form .wp-field-parent > label {
+.preview-form .wp-field-parent > .wp-field-control > label {
   display: grid;
   gap: var(--wp-space2);
 }

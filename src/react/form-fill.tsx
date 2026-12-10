@@ -154,6 +154,7 @@ export function FormFillFields({
             wrapper={(element) => wrappers.current.set(name, element)}
           >
             <div
+              className="wp-field-control"
               ref={(element) => void areas.current.set(name, element)}
               onFocus={record(name)}
             >

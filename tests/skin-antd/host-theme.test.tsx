@@ -79,7 +79,7 @@ describe("an explicit waypoint theme wins", () => {
     ["an empty theme", {}],
     ["a complete theme equal to the defaults", { ...lightTheme }],
     ["a custom theme", { accent: "#0b6e4f" }],
-  ])("%s", async (_, given) => {
+  ])("%s still wins over the host's theme", async (_, given) => {
     const client = createWaypointClient(config());
     let token: Record<string, unknown> = {};
     render(

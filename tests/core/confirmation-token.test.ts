@@ -740,7 +740,7 @@ describe("bindings that hold until the answer", () => {
     ["a conversation read", "conversation-read"],
     ["a plan read", "plan-read"],
   ])(
-    "%s a refused read keeps the host's wait on the problem it reports",
+    "a refused read of %s keeps the host's wait on the problem it reports",
     async (_, id) => {
       const refusal = {
         code: "rate-limited",

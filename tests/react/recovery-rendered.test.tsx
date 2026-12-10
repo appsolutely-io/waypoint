@@ -133,12 +133,15 @@ describe.each(skins)("rendered recovery tables (%s)", (_, wrap) => {
       "left-known",
       "keptKnown",
     ],
-  ] as const)("%s", async (_, plan, status, label) => {
-    await show({ plan });
-    expect(panel()!.dataset.status).toBe(status);
-    expect(panel()!.dataset.wireState).toBe(plan.state);
-    expect(document.querySelector("h3")!.textContent).toBe(text(label));
-  });
+  ] as const)(
+    "the panel shows the status %s with its heading text",
+    async (_, plan, status, label) => {
+      await show({ plan });
+      expect(panel()!.dataset.status).toBe(status);
+      expect(panel()!.dataset.wireState).toBe(plan.state);
+      expect(document.querySelector("h3")!.textContent).toBe(text(label));
+    },
+  );
 
   it("step rows carry data-status and the late-report marker", async () => {
     const plan = recordOf(stoppedReadback());

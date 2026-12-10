@@ -126,10 +126,13 @@ describe("schema.json and the runtime agree on a saved request's document", () =
       true,
     ],
   ];
-  it.each(corpus)("%s", (_, value, valid) => {
-    expect(runtimeAccepts(value), "runtime").toBe(valid);
-    expect(schemaAccepts(value), "schema").toBe(valid);
-  });
+  it.each(corpus)(
+    "the runtime and the schema give %s the same verdict",
+    (_, value, valid) => {
+      expect(runtimeAccepts(value), "runtime").toBe(valid);
+      expect(schemaAccepts(value), "schema").toBe(valid);
+    },
+  );
 });
 
 describe("rules only the runtime checks are named in the schema", () => {

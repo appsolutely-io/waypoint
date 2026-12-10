@@ -210,14 +210,17 @@ describe("panel status", () => {
       false,
     ],
   ];
-  it.each(cases)("%s", (_, plan, status, label, tone, attention) => {
-    const result = view({ plan }).status!;
-    expect(result.dataStatus).toBe(status);
-    expect(result.label.key).toBe(label);
-    expect(result.tone).toBe(tone);
-    expect(result.attention).toBe(attention);
-    expect(result.wireState).toBe(plan.state);
-  });
+  it.each(cases)(
+    "the status %s has its own label, tone and attention",
+    (_, plan, status, label, tone, attention) => {
+      const result = view({ plan }).status!;
+      expect(result.dataStatus).toBe(status);
+      expect(result.label.key).toBe(label);
+      expect(result.tone).toBe(tone);
+      expect(result.attention).toBe(attention);
+      expect(result.wireState).toBe(plan.state);
+    },
+  );
   it("forward-active with a pending Stop says stopping", () => {
     expect(
       view({ plan: recordOf(running()), overlay: overlay("stop", "sending") })
@@ -340,7 +343,7 @@ describe("step rows and the winner line", () => {
     ["done", "done"],
     ["not-done", "not-done"],
     ["unknown", "unknown"],
-  ] as const)("%s", (_, truth) => {
+  ] as const)("the %s step row shows its truth", (_, truth) => {
     const result = view({ plan: record({ steps: [{ stepId: "s1", truth }] }) });
     expect(result.steps).toEqual([
       {
@@ -597,11 +600,14 @@ describe("actions", () => {
       { available: false, reasonKey: "chat.recovery.keepReasonUnavailable" },
     ],
   ] as const;
-  it.each(reasons)("%s", (_, keepReview, expected) => {
-    expect(action({ keepReview: keepReview as never }, "keep")).toMatchObject(
-      expected,
-    );
-  });
+  it.each(reasons)(
+    "Keep is available or described by its reason for %s",
+    (_, keepReview, expected) => {
+      expect(action({ keepReview: keepReview as never }, "keep")).toMatchObject(
+        expected,
+      );
+    },
+  );
   it.each([
     ["capabilityMissing", "capabilityMissing"],
     ["keepNoDecision", "keepNoDecision"],
@@ -1118,20 +1124,23 @@ describe("overlay keys", () => {
     ["cancelReviewRefused", "requestRefused"],
     ["leaveRefused", "requestRefused"],
     ["keepRefused", "requestRefused"],
-  ])("%s", (client, catalogue) => {
-    expect(OVERLAY_KEYS[client]).toBe(`chat.recovery.${catalogue}`);
-    const result = view({
-      overlay: overlay("leave", "not-sent", {
-        lastProblem: { key: client, cause: "offline" },
-      }),
-      alert: { serial: 4, action: "retry" },
-    });
-    expect(result.alert).toMatchObject({
-      serial: 4,
-      action: "retry",
-      message: { key: `chat.recovery.${catalogue}` },
-    });
-  });
+  ])(
+    "the overlay problem key %s maps to its recovery message",
+    (client, catalogue) => {
+      expect(OVERLAY_KEYS[client]).toBe(`chat.recovery.${catalogue}`);
+      const result = view({
+        overlay: overlay("leave", "not-sent", {
+          lastProblem: { key: client, cause: "offline" },
+        }),
+        alert: { serial: 4, action: "retry" },
+      });
+      expect(result.alert).toMatchObject({
+        serial: 4,
+        action: "retry",
+        message: { key: `chat.recovery.${catalogue}` },
+      });
+    },
+  );
   it("an unmapped overlay key shows no message", () => {
     const result = view({
       overlay: overlay("leave", "not-sent", {

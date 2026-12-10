@@ -238,14 +238,17 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
     ],
     ["sealed", recordOf(sealedPlan()), "left-known", "keptKnown"],
   ];
-  it.each(statusRows)("%s", async (_, plan, status, label, values) => {
-    await show({ plan });
-    expect(panel()!.dataset.status).toBe(status);
-    expect(panel()!.dataset.wireState).toBe(plan.state);
-    expect(document.querySelector("h3")!.textContent).toBe(
-      text(`chat.recovery.${label}`, values),
-    );
-  });
+  it.each(statusRows)(
+    "the panel shows the status %s with its heading text",
+    async (_, plan, status, label, values) => {
+      await show({ plan });
+      expect(panel()!.dataset.status).toBe(status);
+      expect(panel()!.dataset.wireState).toBe(plan.state);
+      expect(document.querySelector("h3")!.textContent).toBe(
+        text(`chat.recovery.${label}`, values),
+      );
+    },
+  );
 
   const actionCells: [
     string,

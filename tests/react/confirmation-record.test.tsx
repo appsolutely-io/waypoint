@@ -398,7 +398,7 @@ describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
     ["mismatch", "chat.confirmation.mismatch"],
     ["missing", "chat.problem.refused"],
   ] as const)(
-    "%s a %s refusal is shown with its next step",
+    "the %s refusal is shown with its next step",
     async (reason, key) => {
       await chat(awaiting(), skin, () => ({
         code: "refused",

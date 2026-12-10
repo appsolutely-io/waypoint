@@ -38,7 +38,12 @@ describe("field names are unique across tiers", () => {
 });
 
 describe("the target field", () => {
-  it("an empty field name is refused", () => {
+  it("a declared field with an empty name is refused", () => {
+    expect(() => sessionOf([low("title"), low("")])).toThrow(
+      "Empty field name",
+    );
+  });
+  it("an undeclared empty field name is refused", () => {
     const session = sessionOf([low("title"), low("body")]);
     expect(() => session.begin({ text: "", field: "" })).toThrow(
       "Unknown field",

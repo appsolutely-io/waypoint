@@ -24,6 +24,7 @@ export function createFormSession(config: FormSessionConfig): FormSession {
   // assistant still claims its name.
   const seen = new Set<string>();
   for (const field of config.fields) {
+    if (field.name === "") throw new Error("Empty field name");
     if (seen.has(field.name)) throw new Error("Duplicate field");
     seen.add(field.name);
     if (field.tier === "low")

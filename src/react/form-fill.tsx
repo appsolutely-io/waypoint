@@ -101,9 +101,15 @@ export function FormFillFields({
         };
         for (const [key, value] of Object.entries(fallback))
           wrapper.setAttribute(key, value);
-        wrapper.setAttribute("aria-label", fields[name]?.label ?? name);
+        wrapper.setAttribute("aria-label", fields[name]!.label || name);
+        // The window losing focus fires focusout while focus stays here.
+        const leave = () => {
+          if (wrapper.ownerDocument.activeElement === wrapper)
+            wrapper.addEventListener("focusout", leave, { once: true });
+          else restore();
+        };
         if (moveFocus(wrapper, { root: wrapper, owner: "", removed })) {
-          wrapper.addEventListener("focusout", restore, { once: true });
+          wrapper.addEventListener("focusout", leave, { once: true });
           return true;
         }
         restore();

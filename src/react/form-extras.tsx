@@ -498,7 +498,7 @@ export function PopupBody({
     record: RetryRecord | undefined,
     at = client.getSnapshot(),
     sessionAt = session.getSnapshot(),
-  ): record is RetryRecord =>
+  ): boolean =>
     !!record?.failed &&
     !record.inFlight &&
     belongsHere(record, at) &&

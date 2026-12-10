@@ -1281,6 +1281,61 @@ describe("focus stays in the form when a field's control goes", () => {
     h.client.dispose();
   });
 
+  // A form whose first field loses its only control while it holds focus,
+  // leaving no control anywhere in the form.
+  async function noControlLeft(first: FormField = low("a", "press")) {
+    const h = await fields([first, low("b", { x: 1 })], (field) =>
+      typeof field.value === "string" ? (
+        <button type="button">{field.value}</button>
+      ) : (
+        <span>{JSON.stringify(field.value)}</span>
+      ),
+    );
+    act(() => screen.getByRole("button", { name: "press" }).focus());
+    return h;
+  }
+  const marked = (wrapper: HTMLElement) =>
+    ["tabindex", "role", "aria-label"].filter((key) =>
+      wrapper.hasAttribute(key),
+    );
+
+  it("the wrapper keeps its role and name while focus stays on it", async () => {
+    const h = await noControlLeft();
+    fill(h.session, { a: { y: 2 } });
+    const [a] = wrappers();
+    await waitFor(() => expect(document.activeElement).toBe(a));
+    // The window losing focus fires focusout, but focus is still the wrapper.
+    act(() => {
+      a!.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    expect(document.activeElement).toBe(a);
+    expect(marked(a!)).toEqual(["tabindex", "role", "aria-label"]);
+    // Focus really leaving takes all three away.
+    act(() => a!.blur());
+    expect(marked(a!)).toEqual([]);
+    h.client.dispose();
+  });
+
+  it("a field with an empty label names its wrapper by the field name", async () => {
+    const h = await noControlLeft({ ...low("a", "press"), label: "" });
+    fill(h.session, { a: { y: 2 } });
+    const [a] = wrappers();
+    await waitFor(() => expect(document.activeElement).toBe(a));
+    expect(a!.getAttribute("aria-label")).toBe("a");
+    h.client.dispose();
+  });
+
+  it("a wrapper focus did not land on is left unmarked", async () => {
+    const h = await noControlLeft();
+    const missed = wrappers().map((wrapper) =>
+      vi.spyOn(wrapper, "focus").mockImplementation(() => {}),
+    );
+    fill(h.session, { a: { y: 2 } });
+    await waitFor(() => expect(missed[0]).toHaveBeenCalled());
+    for (const wrapper of wrappers()) expect(marked(wrapper)).toEqual([]);
+    h.client.dispose();
+  });
+
   it("a disabled control is skipped", async () => {
     const h = await fields(
       [low("title"), low("body"), low("extra")],

@@ -585,10 +585,11 @@ async function failedSend() {
   await waitFor(() => expect(retryButton()).not.toBeNull());
   expect(alerts()).toBe(1);
 }
-// After a voided send: Generate is never stuck behind its own request.
-function notStuck(session: FormSession) {
-  if (session.getSnapshot().pending) expect(retryButton()).not.toBeNull();
-  else expect(generate().disabled).toBe(false);
+// After a voided send its own request has ended: no Retry, Generate usable.
+function ended(session: FormSession) {
+  expect(session.getSnapshot().pending).toBe(false);
+  expect(retryButton()).toBeNull();
+  expect(generate().disabled).toBe(false);
 }
 
 // Each ends with a visit change over the popup's own request.
@@ -904,7 +905,7 @@ describe("an operation belongs to the visit it started in", () => {
     for (const run of Object.values(scenarios)) {
       const { session } = await run();
       await waitFor(() => expect(alerts()).toBe(1));
-      notStuck(session);
+      ended(session);
       cleanup();
     }
   });
@@ -1144,7 +1145,6 @@ describe("focus on a failed send's Retry", () => {
     const s = sender(["fail", "ok"]);
     const h = await host({ send: s.send });
     await openPopup(h);
-    await toolsReady();
     await failedSend();
     const retry = retryButton()!;
     act(() => retry.focus());
@@ -1326,7 +1326,6 @@ describe("focus stays in the form when a field's control goes", () => {
     fill(h.session, { title: { a: 1 } });
     const [title] = wrappers();
     await waitFor(() => expect(document.activeElement).toBe(title));
-    expect(document.activeElement).not.toBe(document.body);
     h.client.dispose();
   });
 });

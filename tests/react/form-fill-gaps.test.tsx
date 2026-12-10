@@ -1620,6 +1620,66 @@ describe("a rejected reply and the sending status", () => {
     await waitFor(() => expect(alerts()).toBe(1));
     expect(popupStatus()).toContain("1 image attached");
   });
+  it("no Sending before the reply goes out, when the send is voided first", async () => {
+    const h = await host();
+    const r = heldReply(h.client);
+    const held = deferred<void>();
+    const create = vi.fn(async (input: { field?: string }) => {
+      await held.promise;
+      return h.create(input);
+    });
+    await openPopup(
+      h,
+      { field: "title", source: { create, list: async () => [] } },
+      r.client,
+    );
+    fireEvent.click(generate());
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(popupStatus()).not.toBe("Sending");
+    await leaveAndReturn(h.client);
+    await act(async () => held.resolve());
+    await waitFor(() => expect(generate().disabled).toBe(false));
+    expect(r.replies).toHaveLength(0);
+    expect(alerts()).toBe(0);
+    expect(popupStatus()).toBe("");
+  });
+  it("Sending goes when the visit changes while the reply never settles", async () => {
+    const { h, r } = await heldPopup();
+    await press(r, 1);
+    expect(popupStatus()).toBe("Sending");
+    await leaveAndReturn(h.client);
+    await waitFor(() => expect(popupStatus()).toBe(""));
+    expect(r.replies).toHaveLength(1);
+  });
+  it("Sending goes when the client is swapped while the reply never settles", async () => {
+    const { r, view, ui } = await heldPopup();
+    const other = await secondClient();
+    await press(r, 1);
+    expect(popupStatus()).toBe("Sending");
+    view.rerender(ui(other));
+    await waitFor(() => expect(popupStatus()).toBe(""));
+    expect(r.replies).toHaveLength(1);
+  });
+  it("a rejected reply on a field's child is retried without a new child", async () => {
+    const h = await host();
+    const r = heldReply(h.client);
+    await openPopup(
+      h,
+      { field: "title", source: { create: h.create, list: async () => [] } },
+      r.client,
+    );
+    await press(r, 1);
+    expect(h.create).toHaveBeenCalledTimes(1);
+    await act(async () => r.replies[0]!.reject(new Error("Reply lost")));
+    await waitFor(() => expect(retryButton()).not.toBeNull());
+    expect(alerts()).toBe(1);
+    await press(r, 2);
+    expect(r.inputs[1]!.clientReplyId).toBe(r.inputs[0]!.clientReplyId);
+    expect(h.create).toHaveBeenCalledTimes(1);
+    expect(h.client.getSnapshot().conversationId).toBe("child-title");
+    await act(async () => r.replies[1]!.resolve(true));
+    await waitFor(() => expect(retryButton()).toBeNull());
+  });
   it("the sending status uses the catalogue", async () => {
     const h = await host();
     const r = heldReply(h.client);

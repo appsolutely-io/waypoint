@@ -1316,6 +1316,45 @@ describe("focus stays in the form when a field's control goes", () => {
     h.client.dispose();
   });
 
+  it("a wrapper inside a shadow root keeps its role and name while focused", async () => {
+    const outer = document.body.appendChild(document.createElement("div"));
+    const shadow = outer.attachShadow({ mode: "open" });
+    const container = shadow.appendChild(document.createElement("div"));
+    const h = await host({ fields: [low("a", "press"), low("b", { x: 1 })] });
+    render(
+      wrap(
+        h.client,
+        <FormFillFields
+          session={h.session}
+          onRegenerate={() => {}}
+          renderField={(field) =>
+            typeof field.value === "string" ? (
+              <button type="button">{field.value}</button>
+            ) : (
+              <span>{JSON.stringify(field.value)}</span>
+            )
+          }
+        />,
+      ),
+      { container },
+    );
+    act(() => shadow.querySelector("button")!.focus());
+    fill(h.session, { a: { y: 2 } });
+    const a = shadow.querySelector<HTMLElement>(".wp-field-parent")!;
+    await waitFor(() => expect(shadow.activeElement).toBe(a));
+    // Seen from the document, focus is on the shadow host.
+    expect(document.activeElement).toBe(outer);
+    act(() => {
+      a.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    expect(shadow.activeElement).toBe(a);
+    expect(marked(a)).toEqual(["tabindex", "role", "aria-label"]);
+    act(() => a.blur());
+    expect(marked(a)).toEqual([]);
+    h.client.dispose();
+    outer.remove();
+  });
+
   it("a field with an empty label names its wrapper by the field name", async () => {
     const h = await noControlLeft({ ...low("a", "press"), label: "" });
     fill(h.session, { a: { y: 2 } });

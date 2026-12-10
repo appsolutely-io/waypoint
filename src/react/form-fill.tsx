@@ -11,7 +11,7 @@ import type { ConversationSource, FormSession } from "../core/form-fill";
 import { context, LoadFailure, useColorScheme, type Slots } from "./ui";
 import { lazyChunk, useChunk } from "./chunks";
 import { FieldAdornment } from "./field-adornment";
-import { FOCUSABLE, moveFocus, useHandoff } from "./focus";
+import { deepActiveElement, FOCUSABLE, moveFocus, useHandoff } from "./focus";
 // Suggestions, fill reverts, the popup's status and attachments: loaded
 // with the first form, tried again by a Retry after a failure. The fields
 // and the popup work without them.
@@ -104,7 +104,7 @@ export function FormFillFields({
         wrapper.setAttribute("aria-label", fields[name]!.label || name);
         // The window losing focus fires focusout while focus stays here.
         const leave = () => {
-          if (wrapper.ownerDocument.activeElement === wrapper)
+          if (deepActiveElement(wrapper.ownerDocument) === wrapper)
             wrapper.addEventListener("focusout", leave, { once: true });
           else restore();
         };

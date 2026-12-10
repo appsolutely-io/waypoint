@@ -445,6 +445,8 @@ export function PopupBody({
   );
   const { pending } = snapshot;
   const [files, setFiles] = useState<Attachment[]>([]);
+  // A failed send's Retry, once gone, hands focus to the Message field.
+  const recordMessage = useHandoff(() => [messageField()]);
   const rowsNow = useRef(files);
   rowsNow.current = files;
   const [busy, setBusy] = useState(false);
@@ -801,15 +803,17 @@ export function PopupBody({
       retry.current.client === client &&
       retry.current.visit === visitOf(state) &&
       isCurrent(retry.current.request.requestId, snapshot) ? (
-        <Button
-          aria-disabled={blocked ? true : undefined}
-          aria-describedby={blocked ? reason : undefined}
-          onPress={() => {
-            if (!blocked) void generate(true);
-          }}
-        >
-          {t("chat.retry")}
-        </Button>
+        <span onFocus={recordMessage}>
+          <Button
+            aria-disabled={blocked ? true : undefined}
+            aria-describedby={blocked ? reason : undefined}
+            onPress={() => {
+              if (!blocked) void generate(true);
+            }}
+          >
+            {t("chat.retry")}
+          </Button>
+        </span>
       ) : null}
       <Button
         disabled={

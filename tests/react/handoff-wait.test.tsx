@@ -95,3 +95,53 @@ it("waits and then hands focus on under StrictMode's double effects", () => {
   view.unmount();
   expect(pendingHandoffs(document)).toBe(0);
 });
+
+function Choice({ removable }: { removable: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  const handoff = useHandoff(() => [
+    box.current?.querySelector<HTMLElement>("[data-off]"),
+    box.current?.querySelector<HTMLElement>("[data-on]"),
+  ]);
+  return (
+    <div ref={box} onFocus={handoff}>
+      {removable ? <button>Remove me</button> : null}
+      <button data-off="" disabled>
+        Unavailable
+      </button>
+      <button data-on="">Available</button>
+    </div>
+  );
+}
+
+it("skips a candidate that cannot take focus and tries the next", () => {
+  const view = render(<Choice removable />);
+  act(() => view.getByText("Remove me").focus());
+  view.rerender(<Choice removable={false} />);
+  expect(document.activeElement).toBe(view.getByText("Available"));
+  expect(pendingHandoffs(document)).toBe(0);
+});
+
+function Hidden({ removable }: { removable: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  const handoff = useHandoff(() => [
+    box.current?.querySelector<HTMLElement>("[data-off]"),
+    box.current?.querySelector<HTMLElement>("[data-on]"),
+  ]);
+  return (
+    <div ref={box} onFocus={handoff}>
+      {removable ? <button>Remove me</button> : null}
+      <div hidden>
+        <button data-off="">Hidden</button>
+      </div>
+      <button data-on="">Shown</button>
+    </div>
+  );
+}
+
+it("skips a candidate inside a hidden region and tries the next", () => {
+  const view = render(<Hidden removable />);
+  act(() => view.getByText("Remove me").focus());
+  view.rerender(<Hidden removable={false} />);
+  expect(document.activeElement).toBe(view.getByText("Shown"));
+  expect(pendingHandoffs(document)).toBe(0);
+});

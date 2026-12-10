@@ -1110,3 +1110,238 @@ describe("one session, two popups, sessions without request", () => {
     await waitFor(() => expect(popupStatus()).toContain("Generating draft"));
   });
 });
+
+describe("focus on a failed send's Retry", () => {
+  it("a failed send's Retry hands focus to the Message field when it goes", async () => {
+    const s = sender(["fail", "ok"]);
+    const h = await host({ send: s.send });
+    await openPopup(h);
+    await toolsReady();
+    await failedSend();
+    const retry = retryButton()!;
+    act(() => retry.focus());
+    fireEvent.click(retry);
+    await waitFor(() => expect(retryButton()).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("textbox", { name: "Message" }),
+      ),
+    );
+    h.client.dispose();
+  });
+});
+
+describe("focus stays in the form when a field's control goes", () => {
+  // A fill the user did not edit over: the value is applied as it comes.
+  // A whole-form request takes one value per field, so the fields not named
+  // keep their value.
+  const fill = (session: FormSession, values: Record<string, unknown>) =>
+    act(() => {
+      const { requestId } = session.begin({ text: "" });
+      const all = {
+        ...Object.fromEntries(
+          Object.entries(session.getSnapshot().fields).map(([name, draft]) => [
+            name,
+            draft.value,
+          ]),
+        ),
+        ...values,
+      };
+      expect(
+        session.receive({
+          requestId,
+          values: Object.fromEntries(
+            Object.entries(all).map(([name, value]) => [
+              name,
+              { value, validation: valid },
+            ]),
+          ),
+        }),
+      ).toBe(true);
+    });
+  const wrappers = () =>
+    [...document.querySelectorAll(".wp-field-parent")] as HTMLElement[];
+  const shown = (wrapper: HTMLElement) =>
+    !wrapper.querySelector<HTMLElement>(".wp-field-adornment")!.hidden;
+  async function fields(
+    list: FormField[],
+    renderField?: Parameters<typeof FormFillFields>[0]["renderField"],
+  ) {
+    const h = await host({ fields: list });
+    render(
+      wrap(
+        h.client,
+        <FormFillFields
+          session={h.session}
+          onRegenerate={() => {}}
+          renderField={renderField}
+        />,
+      ),
+    );
+    return h;
+  }
+
+  it("a field whose control disappears hands focus to another field's input", async () => {
+    const h = await fields([low("title"), low("body")]);
+    // The other field's regenerate button is shown, so it could be chosen.
+    fireEvent.pointerEnter(wrappers()[1]!);
+    expect(shown(wrappers()[1]!)).toBe(true);
+    act(() => screen.getByRole("textbox", { name: "Title" }).focus());
+    fill(h.session, { title: { a: 1 } });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("textbox", { name: "Body" }),
+      ),
+    );
+    h.client.dispose();
+  });
+
+  it("a field whose control kind changes focuses the new control", async () => {
+    const h = await fields([low("flag", false)]);
+    act(() => screen.getByRole("checkbox", { name: "Flag" }).focus());
+    fill(h.session, { flag: "yes" });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("textbox", { name: "Flag" }),
+      ),
+    );
+    h.client.dispose();
+  });
+
+  it("a field whose only control is a button keeps focus in that field", async () => {
+    const h = await fields([low("title", "one"), low("body")], (field) =>
+      field.name === "title" ? (
+        <button key={String(field.value)} type="button">
+          {String(field.value)}
+        </button>
+      ) : (
+        <span>{String(field.value)}</span>
+      ),
+    );
+    act(() => screen.getByRole("button", { name: "one" }).focus());
+    fill(h.session, { title: "two" });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "two" }),
+      ),
+    );
+    h.client.dispose();
+  });
+
+  it("a form with no control left focuses the field's wrapper", async () => {
+    const h = await fields([low("a", "press"), low("b", { x: 1 })], (field) =>
+      typeof field.value === "string" ? (
+        <button type="button">{field.value}</button>
+      ) : (
+        <span>{JSON.stringify(field.value)}</span>
+      ),
+    );
+    act(() => screen.getByRole("button", { name: "press" }).focus());
+    fill(h.session, { a: { y: 2 } });
+    const [a] = wrappers();
+    await waitFor(() => expect(document.activeElement).toBe(a));
+    expect(shown(a!)).toBe(true);
+    expect(a!.getAttribute("tabindex")).toBe("-1");
+    // Leaving the wrapper takes its temporary tab stop away.
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(a!.hasAttribute("tabindex")).toBe(false);
+    h.client.dispose();
+  });
+
+  it("a disabled control is skipped", async () => {
+    const h = await fields(
+      [low("title"), low("body"), low("extra")],
+      (field) =>
+        typeof field.value !== "string" ? (
+          <span>{JSON.stringify(field.value)}</span>
+        ) : (
+          <input
+            aria-label={field.label}
+            disabled={field.name === "body"}
+            value={field.value}
+            onChange={(event) => field.onChange(event.target.value)}
+          />
+        ),
+    );
+    act(() => screen.getByRole("textbox", { name: "Title" }).focus());
+    fill(h.session, { title: { a: 1 } });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("textbox", { name: "Extra" }),
+      ),
+    );
+    h.client.dispose();
+  });
+
+  it("a text-only form keeps focus after a suggestion closes", async () => {
+    const h = await fields([low("title")], (field) => (
+      <span>{JSON.stringify(field.value)}</span>
+    ));
+    suggest(h.session, { title: { value: "Theirs", validation: valid } });
+    const keep = await screen.findByRole("button", { name: "Keep mine" });
+    act(() => keep.focus());
+    fireEvent.click(keep);
+    const [title] = wrappers();
+    await waitFor(() => expect(document.activeElement).toBe(title));
+    expect(shown(title!)).toBe(true);
+    h.client.dispose();
+  });
+
+  it("focus never ends on the page body while the form has a field", async () => {
+    const h = await fields([low("title")]);
+    act(() => screen.getByRole("textbox", { name: "Title" }).focus());
+    fill(h.session, { title: { a: 1 } });
+    const [title] = wrappers();
+    await waitFor(() => expect(document.activeElement).toBe(title));
+    expect(document.activeElement).not.toBe(document.body);
+    h.client.dispose();
+  });
+});
+
+describe("focus goes where the user can type first", () => {
+  it("another field's input is chosen over a button before it", async () => {
+    const h = await host({ fields: [low("title"), low("body")] });
+    render(
+      wrap(
+        h.client,
+        <FormFillFields
+          session={h.session}
+          onRegenerate={() => {}}
+          renderField={(field) =>
+            typeof field.value !== "string" ? (
+              <span>{JSON.stringify(field.value)}</span>
+            ) : (
+              <>
+                <button type="button">{`${field.label} help`}</button>
+                <input
+                  aria-label={field.label}
+                  value={field.value}
+                  onChange={(event) => field.onChange(event.target.value)}
+                />
+              </>
+            )
+          }
+        />,
+      ),
+    );
+    act(() => screen.getByRole("textbox", { name: "Title" }).focus());
+    act(() => {
+      const { requestId } = h.session.begin({ text: "" });
+      expect(
+        h.session.receive({
+          requestId,
+          values: {
+            title: { value: { a: 1 }, validation: valid },
+            body: { value: "", validation: valid },
+          },
+        }),
+      ).toBe(true);
+    });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("textbox", { name: "Body" }),
+      ),
+    );
+    h.client.dispose();
+  });
+});

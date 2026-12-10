@@ -191,3 +191,22 @@ describe("structured values while the extras are unavailable", () => {
     expect(shown()).toContain("[1,2]");
   });
 });
+
+describe("focus on the loading Generate", () => {
+  it("the loading Generate hands focus to the Message field when the extras arrive", async () => {
+    let release!: () => void;
+    chunk.gate = new Promise<void>((resolve) => (release = resolve));
+    chunk.fail = false;
+    const h = await load();
+    const placeholder = generate();
+    expect(placeholder.getAttribute("aria-disabled")).toBe("true");
+    act(() => placeholder.focus());
+    await act(async () => release());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("textbox", { name: "Message" }),
+      ),
+    );
+    h.client.dispose();
+  });
+});

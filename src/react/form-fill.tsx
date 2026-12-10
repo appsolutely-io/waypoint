@@ -11,7 +11,7 @@ import type { ConversationSource, FormSession } from "../core/form-fill";
 import { context, LoadFailure, useColorScheme, type Slots } from "./ui";
 import { lazyChunk, useChunk } from "./chunks";
 import { FieldAdornment } from "./field-adornment";
-import { useHandoff } from "./focus";
+import { FOCUSABLE, moveFocus, useHandoff } from "./focus";
 // Suggestions, fill reverts, the popup's status and attachments: loaded
 // with the first form, tried again by a Retry after a failure. The fields
 // and the popup work without them.
@@ -49,6 +49,8 @@ export interface FormFillFieldsProps {
     describedBy: string;
   }) => ReactNode;
 }
+const EDITABLE =
+  'input:not([type="hidden"]), textarea, select, [contenteditable]:not([contenteditable="false"])';
 export function FormFillFields({
   session,
   onRegenerate,
@@ -67,13 +69,47 @@ export function FormFillFields({
   const unfinished = Object.values(fields).some((draft) => draft.localInvalid);
   const [said, say] = useState({ text: "", n: 0 });
   const wrappers = useRef(new Map<string, HTMLElement | null>());
-  // A suggestion answered by keyboard hands focus to its field.
+  const areas = useRef(new Map<string, HTMLElement | null>());
+  // Focus that leaves with a field's control or suggestion goes where
+  // the user can type, then to a field's own control, the same field
+  // first; a form with no such control focuses a field's wrapper.
   const lastField = useRef("");
-  const handoff = useHandoff(() => [
-    wrappers.current
-      .get(lastField.current)
-      ?.querySelector("input,textarea,select,button,[tabindex]"),
-  ]);
+  const order = () => [
+    lastField.current,
+    ...Object.keys(fields).filter((name) => name !== lastField.current),
+  ];
+  const handoff = useHandoff(
+    () =>
+      order().flatMap((name) => {
+        const area = areas.current.get(name);
+        return area
+          ? [
+              ...area.querySelectorAll(EDITABLE),
+              ...area.querySelectorAll(FOCUSABLE),
+            ]
+          : [];
+      }),
+    (removed) =>
+      order().some((name) => {
+        const wrapper = wrappers.current.get(name);
+        if (!wrapper) return false;
+        wrapper.tabIndex = -1;
+        if (moveFocus(wrapper, { root: wrapper, owner: "", removed })) {
+          wrapper.addEventListener(
+            "focusout",
+            () => wrapper.removeAttribute("tabindex"),
+            { once: true },
+          );
+          return true;
+        }
+        wrapper.removeAttribute("tabindex");
+        return false;
+      }),
+  );
+  const record = (name: string) => (event: { target: EventTarget }) => {
+    lastField.current = name;
+    handoff(event);
+  };
   return (
     <>
       {Object.entries(fields).map(([name, draft], index) => {
@@ -107,45 +143,50 @@ export function FormFillFields({
             onRegenerate={() => onRegenerate(name)}
             wrapper={(element) => wrappers.current.set(name, element)}
           >
-            {renderField ? (
-              renderField({
-                name,
-                label: draft.label,
-                value,
-                onChange: (next) => session.edit(name, next),
-                invalid,
-                describedBy: description,
-              })
-            ) : typeof value === "string" ? (
-              <Input
-                {...common}
-                value={value}
-                onChange={(next) => session.edit(name, next)}
-              />
-            ) : typeof value === "number" ? (
-              <Input
-                {...common}
-                type="number"
-                value={draft.localText ?? String(value)}
-                onChange={(text) => {
-                  const next = asNumber(text);
-                  if (next === undefined) session.markEdited(name, text);
-                  else session.edit(name, next);
-                }}
-              />
-            ) : typeof value === "boolean" ? (
-              <Check
-                {...common}
-                checked={value}
-                onChange={(next) => session.edit(name, next)}
-              />
-            ) : (
-              <div>
-                {draft.label}:{" "}
-                {X ? <X.Value value={value} t={t} /> : JSON.stringify(value)}{" "}
-                {t("form.editInForm")}
-              </div>
-            )}
+            <div
+              ref={(element) => void areas.current.set(name, element)}
+              onFocus={record(name)}
+            >
+              {renderField ? (
+                renderField({
+                  name,
+                  label: draft.label,
+                  value,
+                  onChange: (next) => session.edit(name, next),
+                  invalid,
+                  describedBy: description,
+                })
+              ) : typeof value === "string" ? (
+                <Input
+                  {...common}
+                  value={value}
+                  onChange={(next) => session.edit(name, next)}
+                />
+              ) : typeof value === "number" ? (
+                <Input
+                  {...common}
+                  type="number"
+                  value={draft.localText ?? String(value)}
+                  onChange={(text) => {
+                    const next = asNumber(text);
+                    if (next === undefined) session.markEdited(name, text);
+                    else session.edit(name, next);
+                  }}
+                />
+              ) : typeof value === "boolean" ? (
+                <Check
+                  {...common}
+                  checked={value}
+                  onChange={(next) => session.edit(name, next)}
+                />
+              ) : (
+                <div>
+                  {draft.label}:{" "}
+                  {X ? <X.Value value={value} t={t} /> : JSON.stringify(value)}{" "}
+                  {t("form.editInForm")}
+                </div>
+              )}
+            </div>
             <div
               id={description}
               className={invalid ? "wp-invalid" : undefined}
@@ -157,12 +198,7 @@ export function FormFillFields({
               ))}
               {draft.validation?.guidance && <p>{draft.validation.guidance}</p>}
             </div>
-            <div
-              onFocus={(event) => {
-                lastField.current = name;
-                handoff(event);
-              }}
-            >
+            <div onFocus={record(name)}>
               {draft.replacement && X ? (
                 <X.Suggestion
                   name={name}
@@ -307,9 +343,11 @@ export function FormFillPopup({
               onFocus={handoff}
             />
           ) : null}
-          <Button aria-disabled aria-describedby={reason}>
-            {t("form.generate")}
-          </Button>
+          <span onFocus={handoff}>
+            <Button aria-disabled aria-describedby={reason}>
+              {t("form.generate")}
+            </Button>
+          </span>
           <span id={reason}>
             {t(
               extras.status === "failed"

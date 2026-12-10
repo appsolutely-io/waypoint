@@ -26,10 +26,10 @@ const check = (
 ) => checkConfirmation(issued, command, { ...current, ...over }, at);
 
 describe("host-issued confirmations", () => {
-  it("CK-H1 a valid token is consumed", () => {
+  it("a valid token is consumed", () => {
     expect(check(issue(), { token: "t1" })).toEqual({ result: "consume" });
   });
-  it("CK-H3 a consumed token is refused as used for any confirmation other than the one that consumed it", () => {
+  it("a consumed token is refused as used for any confirmation other than the one that consumed it", () => {
     const consumed = {
       ...issue(),
       consumedBy: "r1",
@@ -43,7 +43,7 @@ describe("host-issued confirmations", () => {
       reason: "used",
     });
   });
-  it("CK-H3b the confirmation that consumed the token, from the same principal, is a replay, also after expiry; any other reply id or principal is used", () => {
+  it("the confirmation that consumed the token, from the same principal, is a replay, also after expiry; any other reply id or principal is used", () => {
     const consumed = {
       ...issue(),
       consumedBy: "r1",
@@ -69,7 +69,7 @@ describe("host-issued confirmations", () => {
       reason: "mismatch",
     });
   });
-  it("CK-H2 an expired token is refused at and after its expiry", () => {
+  it("an expired token is refused at and after its expiry", () => {
     expect(check(issue(), { token: "t1" }, now + 599_999)).toEqual({
       result: "consume",
     });
@@ -78,13 +78,13 @@ describe("host-issued confirmations", () => {
       reason: "expired",
     });
   });
-  it("CK-H4 a token for an older revision is refused as stale", () => {
+  it("a token for an older revision is refused as stale", () => {
     expect(check(issue(), { token: "t1" }, now, { revision: 4 })).toEqual({
       result: "refused",
       reason: "stale",
     });
   });
-  it("CK-H5 a token for another plan or conversation is refused as mismatched", () => {
+  it("a token for another plan or conversation is refused as mismatched", () => {
     expect(check(issue(), { token: "t1" }, now, { planId: "q" })).toEqual({
       result: "refused",
       reason: "mismatch",
@@ -100,7 +100,7 @@ describe("host-issued confirmations", () => {
       reason: "mismatch",
     });
   });
-  it("CK-H5b a confirmation without a token, or with nothing issued, is refused as missing", () => {
+  it("a confirmation without a token, or with nothing issued, is refused as missing", () => {
     for (const token of [undefined, "", 7])
       expect(check(issue(), { token })).toEqual({
         result: "refused",
@@ -111,7 +111,7 @@ describe("host-issued confirmations", () => {
       reason: "missing",
     });
   });
-  it("CK-H-reissue a reissue revokes the earlier token (stale) and the new one works", () => {
+  it("a reissue revokes the earlier token (stale) and the new one works", () => {
     const first = issue();
     const second = issue(first, "t2");
     expect(check(second, { token: "t1" })).toEqual({
@@ -121,7 +121,7 @@ describe("host-issued confirmations", () => {
     expect(check(second, { token: "t2" })).toEqual({ result: "consume" });
     expect(issue(second, "t3").revoked).toEqual(["t1", "t2"]);
   });
-  it("CK-H-order expiry wins over a late consumption, and a consumed token stays used after its expiry", () => {
+  it("expiry wins over a late consumption, and a consumed token stays used after its expiry", () => {
     expect(check(issue(), { token: "t1" }, now + 700_000)).toEqual({
       result: "refused",
       reason: "expired",
@@ -134,7 +134,7 @@ describe("host-issued confirmations", () => {
       ),
     ).toEqual({ result: "refused", reason: "used" });
   });
-  it("CK-H-lifetime a new record lifetime with the same ids refuses the old token", () => {
+  it("a new record lifetime with the same ids refuses the old token", () => {
     const replaced = issueConfirmation(undefined, {
       planId: "p",
       conversationId: "c",
@@ -148,7 +148,7 @@ describe("host-issued confirmations", () => {
       reason: "mismatch",
     });
   });
-  it("CK-I-record the record carries the token, its bindings and the host's wording, as copies", () => {
+  it("the record carries the token, its bindings and the host's wording, as copies", () => {
     const wording = {
       heading: "Update 1 record",
       items: [{ label: "a · title", before: '"Before"', after: '"After"' }],
@@ -168,7 +168,7 @@ describe("host-issued confirmations", () => {
     wording.items[0]!.label = "changed";
     expect(record.items[0]!.label).toBe("a · title");
   });
-  it("CK-H-body a refusal uses the existing problem shape with its typed reason", () => {
+  it("a refusal uses the existing problem shape with its typed reason", () => {
     expect(refusalBody("reply-1", "used")).toEqual({
       code: "refused",
       id: "reply-1",

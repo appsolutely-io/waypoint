@@ -31,7 +31,7 @@ function client(
   });
 }
 
-describe("CK-F2-outcome runFlow's result", () => {
+describe("runFlow's result", () => {
   it("the loaded destination", async () => {
     const c = client(async (id) => conversation(id));
     await c.ready;
@@ -81,7 +81,7 @@ describe("CK-F2-outcome runFlow's result", () => {
   });
 });
 
-describe("CK-FL25 a run's plan", () => {
+describe("a run's plan", () => {
   const plan = () => {
     const record = structuredClone(samples.PlanRecord) as PlanRecord;
     record.state = "awaiting-confirmation";

@@ -76,7 +76,7 @@ const widths: [string, number, number][] = [
 for (const skin of ["neutral", "antd"])
   for (const layout of ["panel", "page", "floating", "sheet"])
     for (const [name, width, height] of widths)
-      test(`CK-B1 CK-B2 CK-B4 nothing scrolls sideways, scrollers reach their end: ${skin} ${layout} ${name}`, async ({
+      test(`nothing scrolls sideways, scrollers reach their end: ${skin} ${layout} ${name}`, async ({
         page,
       }) => {
         await page.setViewportSize({ width, height });
@@ -87,7 +87,7 @@ for (const skin of ["neutral", "antd"])
 // The chat renders again on its own when the reply it waits for turns
 // overdue (15 s after the user's message). A code block being scrolled by
 // keyboard keeps its focus and position through that render.
-test("CK-B2 a code block keeps keyboard focus and scroll when the chat renders again", async ({
+test("a code block keeps keyboard focus and scroll when the chat renders again", async ({
   page,
 }) => {
   await page.clock.install();
@@ -112,7 +112,7 @@ test("CK-B2 a code block keeps keyboard focus and scroll when the chat renders a
     .toBeGreaterThan(before);
 });
 for (const skin of ["neutral", "antd"])
-  test(`CK-B4 at 200% text in 375 nothing scrolls sideways: ${skin}`, async ({
+  test(`at 200% text in 375 nothing scrolls sideways: ${skin}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 375, height: 740 });
@@ -120,7 +120,7 @@ for (const skin of ["neutral", "antd"])
     expect(await sideways(page)).toEqual([]);
   });
 
-test("CK-B checker: a clipped message is rejected", async ({ page }) => {
+test("checker: a clipped message is rejected", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 256 });
   await open(page, "skin=neutral");
   await page.addStyleTag({
@@ -129,7 +129,7 @@ test("CK-B checker: a clipped message is rejected", async ({ page }) => {
   });
   expect(await sideways(page)).not.toEqual([]);
 });
-test("CK-B checker: a transcript-wide sideways scroller is rejected", async ({
+test("checker: a transcript-wide sideways scroller is rejected", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 256 });
@@ -184,16 +184,14 @@ const smallTargets = (page: Page, minimum: 24 | 44) =>
   }, minimum);
 
 for (const skin of ["neutral", "antd"])
-  test(`CK-S1 CK-S5 every target is 24 by 24 or spaced: ${skin}`, async ({
-    page,
-  }) => {
+  test(`every target is 24 by 24 or spaced: ${skin}`, async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 740 });
     await open(page, `skin=${skin}`);
     expect(await smallTargets(page, 24)).toEqual([]);
   });
 for (const size of ["small", "middle", "large"])
   for (const compact of ["", "1"])
-    test(`CK-S2 antd targets are 24 by 24 under a host ${size}${compact ? " compact" : ""} theme`, async ({
+    test(`antd targets are 24 by 24 under a host ${size}${compact ? " compact" : ""} theme`, async ({
       page,
     }) => {
       await page.setViewportSize({ width: 1280, height: 900 });
@@ -217,7 +215,7 @@ for (const size of ["small", "middle", "large"])
 
 for (const size of ["small", "middle", "large"])
   for (const compact of ["", "1"])
-    test(`CK-S3 antd buttons keep the host's ${size}${compact ? " compact" : ""} control height`, async ({
+    test(`antd buttons keep the host's ${size}${compact ? " compact" : ""} control height`, async ({
       page,
     }) => {
       await page.setViewportSize({ width: 1280, height: 900 });
@@ -249,14 +247,14 @@ test.describe("a coarse pointer", () => {
     viewport: { width: 390, height: 844 },
   });
   for (const skin of ["neutral", "antd"])
-    test(`CK-S4 every chat control is 44 by 44: ${skin}`, async ({ page }) => {
+    test(`every chat control is 44 by 44: ${skin}`, async ({ page }) => {
       await open(page, `skin=${skin}`);
       expect(
         await page.evaluate(() => matchMedia("(pointer: coarse)").matches),
       ).toBe(true);
       expect(await smallTargets(page, 44)).toEqual([]);
     });
-  test("CK-S checker: a 24 by 44 icon button is rejected", async ({ page }) => {
+  test("checker: a 24 by 44 icon button is rejected", async ({ page }) => {
     await open(page, "skin=neutral");
     // One real button shrunk to an icon's width.
     await page.addStyleTag({
@@ -265,7 +263,7 @@ test.describe("a coarse pointer", () => {
     });
     expect(await smallTargets(page, 44)).not.toEqual([]);
   });
-  test("CK-S checker: without the coarse rule, targets are rejected", async ({
+  test("checker: without the coarse rule, targets are rejected", async ({
     page,
   }) => {
     await open(page, "skin=neutral");
@@ -276,7 +274,7 @@ test.describe("a coarse pointer", () => {
     expect(await smallTargets(page, 44)).not.toEqual([]);
   });
 });
-test("CK-S checker: a fine pointer passes at 24", async ({ page }) => {
+test("checker: a fine pointer passes at 24", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, "skin=neutral");
   expect(
@@ -285,7 +283,7 @@ test("CK-S checker: a fine pointer passes at 24", async ({ page }) => {
 });
 
 for (const skin of ["neutral", "antd"])
-  test(`CK-N1 CK-N2 a container-only resize moves the rail behind its toggle and back: ${skin}`, async ({
+  test(`a container-only resize moves the rail behind its toggle and back: ${skin}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -319,7 +317,7 @@ const drawerScroller = (page: Page) =>
     '[role="dialog"] .wp-drawer-body, [role="dialog"] .ant-drawer-body',
   );
 for (const skin of ["neutral", "antd"])
-  test(`CK-N5 CK-B4 a long list scrolls inside the drawer, which fits the viewport, at 320 by 256: ${skin}`, async ({
+  test(`a long list scrolls inside the drawer, which fits the viewport, at 320 by 256: ${skin}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 320, height: 256 });
@@ -354,7 +352,7 @@ for (const skin of ["neutral", "antd"])
     expect(await page.evaluate(() => scrollY)).toBe(before);
   });
 for (const skin of ["neutral", "antd"])
-  test(`A11Y focus never leaves the open drawer, and the composer shortcut waits: ${skin}`, async ({
+  test(`focus never leaves the open drawer, and the composer shortcut waits: ${skin}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 320, height: 600 });
@@ -376,7 +374,7 @@ for (const skin of ["neutral", "antd"])
     await expect(toggle).toBeFocused();
   });
 for (const skin of ["neutral", "antd"])
-  test(`R4 the drawer is a sheet over the chat, headed, with Close before the list: ${skin}`, async ({
+  test(`the drawer is a sheet over the chat, headed, with Close before the list: ${skin}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -412,7 +410,7 @@ for (const skin of ["neutral", "antd"])
     expect(surface).not.toBe("rgba(0, 0, 0, 0)");
   });
 for (const skin of ["neutral", "antd"])
-  test(`R4 in the open narrow drawer the rail wrapper has the default order: ${skin}`, async ({
+  test(`in the open narrow drawer the rail wrapper has the default order: ${skin}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -426,7 +424,7 @@ for (const skin of ["neutral", "antd"])
       await wrapper.evaluate((element) => getComputedStyle(element).order),
     ).toBe("0");
   });
-test("R4 the neutral toggle looks pressed while the drawer is open", async ({
+test("the neutral toggle looks pressed while the drawer is open", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -443,7 +441,7 @@ test("R4 the neutral toggle looks pressed while the drawer is open", async ({
   expect(await look()).not.toBe(closed);
 });
 for (const skin of ["neutral", "antd"])
-  test(`R4 the toggle and the title share the top row: ${skin}`, async ({
+  test(`the toggle and the title share the top row: ${skin}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -457,7 +455,7 @@ for (const skin of ["neutral", "antd"])
     expect(titleBox.x).toBeGreaterThanOrEqual(toggleBox.x + toggleBox.width);
   });
 for (const skin of ["neutral", "antd"])
-  test(`R4 table columns stay apart: ${skin}`, async ({ page }) => {
+  test(`table columns stay apart: ${skin}`, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await open(page, `skin=${skin}`);
     const paddings = await page
@@ -478,7 +476,7 @@ for (const skin of ["neutral", "antd"])
     }
   });
 for (const skin of ["neutral", "antd"])
-  test(`R4 an alert's Retry stands apart from its sentence: ${skin}`, async ({
+  test(`an alert's Retry stands apart from its sentence: ${skin}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -507,7 +505,7 @@ for (const skin of ["neutral", "antd"])
   });
 
 for (const skin of ["neutral", "antd"])
-  test(`A11Y a threaded list: focus reaches the collapsed threads' summary, then the opened thread, never outside: ${skin}`, async ({
+  test(`a threaded list: focus reaches the collapsed threads' summary, then the opened thread, never outside: ${skin}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 320, height: 600 });
@@ -535,7 +533,7 @@ for (const skin of ["neutral", "antd"])
     [390, 844],
     [1280, 900],
   ] as const)
-    test(`R4 the top row keeps space above the outline toggle: ${skin} ${width}`, async ({
+    test(`the top row keeps space above the outline toggle: ${skin} ${width}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height });
@@ -547,7 +545,7 @@ for (const skin of ["neutral", "antd"])
       expect(gapBelow(bar, toggle)).toBeGreaterThanOrEqual(4);
     });
 for (const skin of ["neutral", "antd"])
-  test(`R4 a Retry that wraps lines up with its sentence: ${skin}`, async ({
+  test(`a Retry that wraps lines up with its sentence: ${skin}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -579,7 +577,7 @@ for (const skin of ["neutral", "antd"])
     expect(Math.abs(edges.control - edges.text)).toBeLessThanOrEqual(1);
   });
 for (const skin of ["neutral", "antd"])
-  test(`R4 the focused drawer's ring stays on screen at phone width: ${skin}`, async ({
+  test(`the focused drawer's ring stays on screen at phone width: ${skin}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });

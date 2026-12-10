@@ -113,7 +113,7 @@ function harness() {
 }
 
 describe("stream status of a message", () => {
-  it("CK-SC1 an assistant start marks a new message writing; a user start adds no status", async () => {
+  it("an assistant start marks a new message writing; a user start adds no status", async () => {
     const h = harness();
     await h.ready();
     h.start("a");
@@ -123,7 +123,7 @@ describe("stream status of a message", () => {
     h.client.dispose();
   });
 
-  it("CK-SC1b a start for a shown id clears its text, whatever its status", async () => {
+  it("a start for a shown id clears its text, whatever its status", async () => {
     const h = harness();
     h.host.messages = [h.shown("m", "Hello", "writing")];
     await h.ready();
@@ -136,7 +136,7 @@ describe("stream status of a message", () => {
     h.client.dispose();
   });
 
-  it("CK-SC1b a status-less read of the previous version never joins the new one", async () => {
+  it("a status-less read of the previous version never joins the new one", async () => {
     const h = harness();
     h.host.messages = [h.shown("m", "Paris is the capital.")];
     await h.ready();
@@ -151,7 +151,7 @@ describe("stream status of a message", () => {
     h.client.dispose();
   });
 
-  it("CK-SC1b a regenerate on the same binding shows writing again", async () => {
+  it("a regenerate on the same binding shows writing again", async () => {
     const h = harness();
     await h.ready();
     h.start("m");
@@ -171,7 +171,7 @@ describe("stream status of a message", () => {
   });
 
   for (const status of ["completed", "failed", "unavailable"] as const)
-    it(`CK-SC2 an end frame's own status is adopted: ${status}`, async () => {
+    it(`an end frame's own status is adopted: ${status}`, async () => {
       const h = harness();
       await h.ready();
       h.host.fail = true;
@@ -182,7 +182,7 @@ describe("stream status of a message", () => {
       h.client.dispose();
     });
 
-  it("CK-SC2 an end for an id not shown is ignored and nothing is synthesized", async () => {
+  it("an end for an id not shown is ignored and nothing is synthesized", async () => {
     const h = harness();
     h.host.messages = [h.shown("old", "Earlier")];
     await h.ready();
@@ -194,7 +194,7 @@ describe("stream status of a message", () => {
     h.client.dispose();
   });
 
-  it("CK-SC2 an end for a stream joined midway is the host's word", async () => {
+  it("an end for a stream joined midway is the host's word", async () => {
     const h = harness();
     h.host.messages = [h.shown("m", "Partial", "writing")];
     await h.ready();
@@ -205,7 +205,7 @@ describe("stream status of a message", () => {
     h.client.dispose();
   });
 
-  it("CK-SC3 a later status-less or writing read keeps the adopted status; a terminal read replaces it", async () => {
+  it("a later status-less or writing read keeps the adopted status; a terminal read replaces it", async () => {
     const h = harness();
     await h.ready();
     h.start("m");
@@ -222,7 +222,7 @@ describe("stream status of a message", () => {
     h.client.dispose();
   });
 
-  it("CK-SC3 a newer terminal read ends a writing mark", async () => {
+  it("a newer terminal read ends a writing mark", async () => {
     const h = harness();
     await h.ready();
     h.start("m");
@@ -232,7 +232,7 @@ describe("stream status of a message", () => {
     h.client.dispose();
   });
 
-  it("CK-SC3b an older read never ends a newer mark nor replaces its text", async () => {
+  it("an older read never ends a newer mark nor replaces its text", async () => {
     const h = harness();
     await h.ready();
     h.start("m");
@@ -252,7 +252,7 @@ describe("stream status of a message", () => {
     h.client.dispose();
   });
 
-  it("CK-SC4b after a reopen, a status-less first read drops the mark, and a later delta brings it back", async () => {
+  it("after a reopen, a status-less first read drops the mark, and a later delta brings it back", async () => {
     const h = harness();
     await h.ready();
     h.start("m");
@@ -274,7 +274,7 @@ describe("stream status of a message", () => {
     h.client.dispose();
   });
 
-  it("CK-SC4b after a reopen, a first read with a status makes it final", async () => {
+  it("after a reopen, a first read with a status makes it final", async () => {
     const h = harness();
     await h.ready();
     h.start("m");
@@ -290,7 +290,7 @@ describe("stream status of a message", () => {
     h.client.dispose();
   });
 
-  it("CK-SC5 a mark survives a read that omits its message while the binding is open", async () => {
+  it("a mark survives a read that omits its message while the binding is open", async () => {
     const h = harness();
     await h.ready();
     h.start("m");
@@ -303,7 +303,7 @@ describe("stream status of a message", () => {
     h.client.dispose();
   });
 
-  it("CK-SC4 a mark is dropped when its binding ends, leaving the read's status", async () => {
+  it("a mark is dropped when its binding ends, leaving the read's status", async () => {
     const h = harness();
     await h.ready();
     h.start("m");
@@ -326,7 +326,7 @@ describe("stream status of a message", () => {
 });
 
 describe("stream status after a gap and a failed refresh", () => {
-  it("CK-SC4b a reply that already ended keeps its status across a reopen", async () => {
+  it("a reply that already ended keeps its status across a reopen", async () => {
     const h = harness();
     await h.ready();
     h.start("m");
@@ -344,7 +344,7 @@ describe("stream status after a gap and a failed refresh", () => {
     h.client.dispose();
   });
 
-  it("CK-SC3 a failed refresh after the end keeps the end frame's status", async () => {
+  it("a failed refresh after the end keeps the end frame's status", async () => {
     const h = harness();
     await h.ready();
     h.start("m");
@@ -357,7 +357,7 @@ describe("stream status after a gap and a failed refresh", () => {
     h.client.dispose();
   });
 
-  it("CK-SC3 a delayed refresh overtaken by a newer read leaves the newer status", async () => {
+  it("a delayed refresh overtaken by a newer read leaves the newer status", async () => {
     const h = harness();
     await h.ready();
     h.start("m");
@@ -373,7 +373,7 @@ describe("stream status after a gap and a failed refresh", () => {
     h.client.dispose();
   });
 
-  it("CK-SC2 a frame from a connection that closed is ignored", async () => {
+  it("a frame from a connection that closed is ignored", async () => {
     const h = harness();
     await h.ready();
     h.start("m");
@@ -395,7 +395,7 @@ describe("stream status after a gap and a failed refresh", () => {
     h.client.dispose();
   });
 
-  it("CK-SC1b an assistant start never blanks a user message", async () => {
+  it("an assistant start never blanks a user message", async () => {
     const h = harness();
     h.host.messages = [{ ...h.shown("u", "Question"), role: "user" }];
     await h.ready();

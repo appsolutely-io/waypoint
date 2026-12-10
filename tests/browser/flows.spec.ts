@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 for (const skin of ["neutral", "antd"]) {
-  test(`CK-DR1 the parameter drawer is named, and Run sends typed values: ${skin}`, async ({
+  test(`the parameter drawer is named, and Run sends typed values: ${skin}`, async ({
     page,
   }) => {
     await page.goto(`/tests/browser/flows.html?skin=${skin}`);
@@ -21,7 +21,7 @@ for (const skin of ["neutral", "antd"]) {
       ]);
   });
 }
-test("CK-FL1d CK-FUD2 an antd double-click opens the drawer once; a later mask click closes it", async ({
+test("an antd double-click opens the drawer once; a later mask click closes it", async ({
   page,
 }) => {
   await page.goto(`/tests/browser/flows.html?skin=antd`);
@@ -40,7 +40,7 @@ test("CK-FL1d CK-FUD2 an antd double-click opens the drawer once; a later mask c
   await page.locator(".ant-drawer-mask").click({ position: { x: 5, y: 5 } });
   await expect(dialog).toBeHidden();
 });
-test("CK-FL5 arrow keys follow a direction set only by the host's stylesheet", async ({
+test("arrow keys follow a direction set only by the host's stylesheet", async ({
   page,
 }) => {
   await page.goto(`/tests/browser/flows.html?rtl=css`);

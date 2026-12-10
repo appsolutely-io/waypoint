@@ -131,7 +131,7 @@ function chooseConversation(
 }
 
 describe.each(skins)("the narrow conversation list (%s)", (_, skin) => {
-  it("CK-N1 narrow: a toggle and no rail in the page; wide: the rail and no toggle", async () => {
+  it("narrow: a toggle and no rail in the page; wide: the rail and no toggle", async () => {
     await chat(skin);
     await measure(300);
     expect(toggle()).not.toBeNull();
@@ -142,7 +142,7 @@ describe.each(skins)("the narrow conversation list (%s)", (_, skin) => {
     expect(toggle()).toBeNull();
     expect(pageRail()).not.toBeNull();
   });
-  it("CK-N3 the toggle opens the drawer with focus inside it", async () => {
+  it("the toggle opens the drawer with focus inside it", async () => {
     await chat(skin);
     await measure(300);
     toggle()!.focus();
@@ -152,7 +152,7 @@ describe.each(skins)("the narrow conversation list (%s)", (_, skin) => {
     expect(toggle()!.getAttribute("aria-expanded")).toBe("true");
     expect(dialog()!.contains(document.activeElement)).toBe(true);
   });
-  it("CK-N4 a choice returns focus to the toggle at once, then the loaded switch moves it to the composer", async () => {
+  it("a choice returns focus to the toggle at once, then the loaded switch moves it to the composer", async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     let entered!: () => void;
@@ -186,7 +186,7 @@ describe.each(skins)("the narrow conversation list (%s)", (_, skin) => {
     expect(client.getSnapshot().conversation?.id).toBe("conversation-b");
     expect(document.activeElement).toBe(composer());
   });
-  it("CK-N4 a choice whose read fails leaves focus on the toggle", async () => {
+  it("a choice whose read fails leaves focus on the toggle", async () => {
     const client = await chat(skin, async (id) => {
       if (id === "conversation-b") throw new Error("offline");
       return conversation(id);
@@ -204,7 +204,7 @@ describe.each(skins)("the narrow conversation list (%s)", (_, skin) => {
     });
     expect(document.activeElement).toBe(toggle());
   });
-  it("CK-N6 a host switch while the drawer is open closes it and moves no focus into the new conversation", async () => {
+  it("a host switch while the drawer is open closes it and moves no focus into the new conversation", async () => {
     const client = await chat(skin);
     await measure(300);
     toggle()!.focus();
@@ -218,7 +218,7 @@ describe.each(skins)("the narrow conversation list (%s)", (_, skin) => {
     expect(dialog()).toBeNull();
     expect(document.activeElement).not.toBe(composer());
   });
-  it("CK-N7 the current conversation is marked in the drawer and the page rail", async () => {
+  it("the current conversation is marked in the drawer and the page rail", async () => {
     await chat(skin);
     await measure(300);
     fireEvent.click(toggle()!);
@@ -230,7 +230,7 @@ describe.each(skins)("the narrow conversation list (%s)", (_, skin) => {
         .getAttribute("aria-current"),
     ).toBe("page");
   });
-  it("CK-N2 crossing to wide with focus in the drawer moves it to the same conversation in the page rail", async () => {
+  it("crossing to wide with focus in the drawer moves it to the same conversation in the page rail", async () => {
     await chat(skin);
     await measure(300);
     toggle()!.focus();
@@ -252,7 +252,7 @@ describe.each(skins)("the narrow conversation list (%s)", (_, skin) => {
         within(dialog()!).getByRole("button", { name: english["chat.close"] }),
     ],
   ])(
-    "CK-N2 crossing to wide with focus on %s moves it to the page rail's navigation",
+    "crossing to wide with focus on %s moves it to the page rail's navigation",
     async (_, target) => {
       await chat(skin);
       await measure(300);
@@ -267,7 +267,7 @@ describe.each(skins)("the narrow conversation list (%s)", (_, skin) => {
       expect(document.activeElement).toBe(pageRail());
     },
   );
-  it("CK-N4 choices from the drawer keep no focus origin behind", async () => {
+  it("choices from the drawer keep no focus origin behind", async () => {
     const client = await chat(skin);
     await measure(300);
     const before = keptOrigins(document);
@@ -287,7 +287,7 @@ describe.each(skins)("the narrow conversation list (%s)", (_, skin) => {
     }
     expect(keptOrigins(document)).toBe(before);
   });
-  it("A11Y the composer shortcut does nothing while the drawer is open", async () => {
+  it("the composer shortcut does nothing while the drawer is open", async () => {
     await chat(skin);
     await measure(300);
     toggle()!.focus();
@@ -319,7 +319,7 @@ const reachableOutside = () => {
 describe.each(skins)(
   "the chat's drawer keeps the page behind it out of reach (%s)",
   (_, skin) => {
-    it("A11Y while open nothing outside is reachable; on close all of it is, and focus is back on the toggle", async () => {
+    it("while open nothing outside is reachable; on close all of it is, and focus is back on the toggle", async () => {
       await chat(skin);
       await measure(300);
       toggle()!.focus();
@@ -336,7 +336,7 @@ describe.each(skins)(
       expect(document.querySelector("[inert]")).toBeNull();
       expect(document.activeElement).toBe(toggle());
     });
-    it("A11Y Tab out to the browser's own controls and back leaves the way back to the toggle intact", async () => {
+    it("Tab out to the browser's own controls and back leaves the way back to the toggle intact", async () => {
       await chat(skin);
       await measure(300);
       toggle()!.focus();

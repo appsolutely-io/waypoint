@@ -111,7 +111,7 @@ const status = () =>
   [...document.querySelectorAll(".wp-form-status")].map((e) => e.textContent);
 
 describe("the popup's fields go through the skin", () => {
-  it("CK-FF1 Message and Reference links are the textarea primitive, and image paste still reaches the port", async () => {
+  it("Message and Reference links are the textarea primitive, and image paste still reaches the port", async () => {
     const h = await formHost();
     const textarea = vi.fn((props: PartProps) => (
       <textarea
@@ -151,7 +151,7 @@ describe("the popup's fields go through the skin", () => {
 });
 
 describe("generation feedback", () => {
-  it("CK-FF2 CK-FF3 says Generating once accepted, then one combined Draft ready", async () => {
+  it("says Generating once accepted, then one combined Draft ready", async () => {
     const h = await formHost({
       fields: [
         { name: "title", label: "Title", value: "" },
@@ -184,7 +184,7 @@ describe("generation feedback", () => {
     h.client.dispose();
   });
 
-  it("CK-FF2 says nothing before the host accepts the request", async () => {
+  it("says nothing before the host accepts the request", async () => {
     let accept!: () => void;
     const h = await formHost({
       send: async (reply) => {
@@ -206,7 +206,7 @@ describe("generation feedback", () => {
     h.client.dispose();
   });
 
-  it("CK-FF13 a draft for the pending request that cannot be used ends it, with a Retry that sends a new request", async () => {
+  it("a draft for the pending request that cannot be used ends it, with a Retry that sends a new request", async () => {
     let answer: "malformed" | Values = "malformed";
     const h = await formHost({ answer: () => answer });
     render(
@@ -231,7 +231,7 @@ describe("generation feedback", () => {
 });
 
 describe("a suggestion over an edit", () => {
-  it("CK-FF4 is named, formatted, keeps its validation, and offers Replace or Keep mine", async () => {
+  it("is named, formatted, keeps its validation, and offers Replace or Keep mine", async () => {
     const h = await formHost();
     render(
       <WaypointProvider client={h.client}>
@@ -263,7 +263,7 @@ describe("a suggestion over an edit", () => {
     h.client.dispose();
   });
 
-  it("CK-FF4 CK-FF5 Replace applies value and validation and says how many need attention", async () => {
+  it("Replace applies value and validation and says how many need attention", async () => {
     const h = await formHost();
     render(
       <WaypointProvider client={h.client}>
@@ -303,7 +303,7 @@ describe("a suggestion over an edit", () => {
 });
 
 describe("fields that are not text", () => {
-  it("CK-FF6 a number edits as a number, a boolean as a checkbox, an object is shown read-only", async () => {
+  it("a number edits as a number, a boolean as a checkbox, an object is shown read-only", async () => {
     const h = await formHost({
       fields: [
         { name: "count", label: "Count", value: 42 },
@@ -328,7 +328,7 @@ describe("fields that are not text", () => {
     h.client.dispose();
   });
 
-  it("CK-FF6 CK-FF4 a structured value and its suggestion are never put inside a paragraph", async () => {
+  it("a structured value and its suggestion are never put inside a paragraph", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const h = await formHost({
       fields: [{ name: "meta", label: "Meta", value: { colour: "blue" } }],
@@ -358,7 +358,7 @@ describe("fields that are not text", () => {
     h.client.dispose();
   });
 
-  it("CK-FF6b an entry that is not a number counts as an edit and holds Generate back", async () => {
+  it("an entry that is not a number counts as an edit and holds Generate back", async () => {
     const h = await formHost({
       fields: [{ name: "count", label: "Count", value: 42 }],
       answer: () => ({ count: { value: 1, validation: valid } }),
@@ -397,7 +397,7 @@ describe("an entry that is not a number holds back every send", () => {
       target: { value: "" },
     });
   it.each(["default", "antd"])(
-    "CK-FF6b a field's Regenerate stays focusable with its reason and asks for nothing: %s",
+    "a field's Regenerate stays focusable with its reason and asks for nothing: %s",
     async (skin) => {
       const h = await formHost({ fields });
       const regenerate = vi.fn();
@@ -425,7 +425,7 @@ describe("an entry that is not a number holds back every send", () => {
     },
   );
 
-  it("CK-FF6b the Retry of a failed send is unavailable with the reason and sends nothing", async () => {
+  it("the Retry of a failed send is unavailable with the reason and sends nothing", async () => {
     let attempts = 0;
     const h = await formHost({
       fields,
@@ -453,7 +453,7 @@ describe("an entry that is not a number holds back every send", () => {
     h.client.dispose();
   });
 
-  it("CK-FF6b the Retry of a draft that could not be used is unavailable with the reason and sends nothing", async () => {
+  it("the Retry of a draft that could not be used is unavailable with the reason and sends nothing", async () => {
     const h = await formHost({ fields, answer: () => "malformed" });
     render(
       <WaypointProvider client={h.client}>
@@ -474,7 +474,7 @@ describe("an entry that is not a number holds back every send", () => {
     h.client.dispose();
   });
 
-  it("CK-FF6b a remount shows the entry again, and an earlier request's fill becomes a suggestion whose Replace clears the error", async () => {
+  it("a remount shows the entry again, and an earlier request's fill becomes a suggestion whose Replace clears the error", async () => {
     const h = await formHost({ fields });
     const view = () => (
       <WaypointProvider client={h.client}>
@@ -865,7 +865,7 @@ describe("attachments", () => {
     h.client.dispose();
   });
 
-  it("CK-FF7 every file is tried, rows are named uniquely, and the status names a failure", async () => {
+  it("every file is tried, rows are named uniquely, and the status names a failure", async () => {
     const h = await formHost();
     let n = 0;
     const upload = vi.fn(async (file: File) => {
@@ -900,7 +900,7 @@ describe("attachments", () => {
     h.client.dispose();
   });
 
-  it("CK-FF7 a picker and a drop upload images; other files are refused", async () => {
+  it("a picker and a drop upload images; other files are refused", async () => {
     const h = await formHost();
     const upload = vi.fn(async (file: File) => `ref-${file.name}`);
     popup(h, { upload, remove: async () => {} });
@@ -931,7 +931,7 @@ describe("attachments", () => {
     h.client.dispose();
   });
 
-  it("CK-FF7 a failed removal keeps the row and says so", async () => {
+  it("a failed removal keeps the row and says so", async () => {
     const h = await formHost();
     popup(h, {
       upload: async () => "ref-a",
@@ -955,7 +955,7 @@ describe("attachments", () => {
     h.client.dispose();
   });
 
-  it("CK-FF8 without a port, a pasted or dropped image says so and nothing is inserted by a drop", async () => {
+  it("without a port, a pasted or dropped image says so and nothing is inserted by a drop", async () => {
     const h = await formHost();
     popup(h);
     await toolsReady();
@@ -983,7 +983,7 @@ describe("attachments", () => {
 });
 
 describe("reverting a fill from the popup", () => {
-  it("CK-FF9 offers one revert per fill, unavailable while a request is pending", async () => {
+  it("offers one revert per fill, unavailable while a request is pending", async () => {
     const h = await formHost({
       answer: () => ({ title: { value: "Drafted", validation: valid } }),
     });
@@ -1011,7 +1011,7 @@ describe("reverting a fill from the popup", () => {
 });
 
 describe("focus after a removed control", () => {
-  it("CK-FF12 Keep mine by keyboard hands focus to the field", async () => {
+  it("Keep mine by keyboard hands focus to the field", async () => {
     const h = await formHost();
     render(
       <WaypointProvider client={h.client}>
@@ -1045,7 +1045,7 @@ describe("focus after a removed suggestion, revert or Retry", () => {
         values: { title: { value: "Theirs", validation: valid } },
       });
     });
-  it("CK-FF12 Replace by keyboard hands focus to the field", async () => {
+  it("Replace by keyboard hands focus to the field", async () => {
     const h = await formHost();
     render(
       <WaypointProvider client={h.client}>
@@ -1064,7 +1064,7 @@ describe("focus after a removed suggestion, revert or Retry", () => {
     h.client.dispose();
   });
 
-  it("CK-FF12 under renderField, Keep mine hands focus to what the host drew", async () => {
+  it("under renderField, Keep mine hands focus to what the host drew", async () => {
     const h = await formHost();
     render(
       <WaypointProvider client={h.client}>
@@ -1097,7 +1097,7 @@ describe("focus after a removed suggestion, revert or Retry", () => {
     h.client.dispose();
   });
 
-  it("CK-FF12 a handoff after focus moved elsewhere does nothing", async () => {
+  it("a handoff after focus moved elsewhere does nothing", async () => {
     const h = await formHost({
       fields: [
         { name: "title", label: "Title", value: "" },
@@ -1125,7 +1125,7 @@ describe("focus after a removed suggestion, revert or Retry", () => {
     h.client.dispose();
   });
 
-  it("CK-FF12 a revert that leaves another revert action focuses that one", async () => {
+  it("a revert that leaves another revert action focuses that one", async () => {
     const h = await formHost({
       fields: [
         { name: "title", label: "Title", value: "" },
@@ -1168,7 +1168,7 @@ describe("focus after a removed suggestion, revert or Retry", () => {
     h.client.dispose();
   });
 
-  it("CK-FF12 CK-FF13 the unusable draft's Retry by keyboard hands focus to the Message field once the new request is sent", async () => {
+  it("the unusable draft's Retry by keyboard hands focus to the Message field once the new request is sent", async () => {
     let answer: "malformed" | undefined = "malformed";
     const h = await formHost({ answer: () => answer });
     render(
@@ -1216,7 +1216,7 @@ describe("focus after removed attachments and reverts, and a busy picker", () =>
       },
     });
 
-  it("CK-FF12 removing a middle attachment by keyboard focuses the next row's Remove", async () => {
+  it("removing a middle attachment by keyboard focuses the next row's Remove", async () => {
     const h = await formHost();
     let n = 0;
     open(h, { upload: async () => `ref-${++n}`, remove: async () => {} });
@@ -1233,7 +1233,7 @@ describe("focus after removed attachments and reverts, and a busy picker", () =>
     h.client.dispose();
   });
 
-  it("CK-FF12 removing the last attachment focuses the previous one, then the picker", async () => {
+  it("removing the last attachment focuses the previous one, then the picker", async () => {
     const h = await formHost();
     let n = 0;
     open(h, { upload: async () => `ref-${++n}`, remove: async () => {} });
@@ -1255,7 +1255,7 @@ describe("focus after removed attachments and reverts, and a busy picker", () =>
     h.client.dispose();
   });
 
-  it("CK-FF7 a mixed selection attaches its images and still says the other files were skipped", async () => {
+  it("a mixed selection attaches its images and still says the other files were skipped", async () => {
     const h = await formHost();
     open(h, { upload: async () => "ref-a", remove: async () => {} });
     await toolsReady();
@@ -1276,7 +1276,7 @@ describe("focus after removed attachments and reverts, and a busy picker", () =>
     h.client.dispose();
   });
 
-  it("CK-FF7 a second upload while one runs is refused and says why, and uploading is said", async () => {
+  it("a second upload while one runs is refused and says why, and uploading is said", async () => {
     const h = await formHost();
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
@@ -1299,7 +1299,7 @@ describe("focus after removed attachments and reverts, and a busy picker", () =>
     h.client.dispose();
   });
 
-  it("CK-FF12 a revert that leaves no revert action focuses the Message field", async () => {
+  it("a revert that leaves no revert action focuses the Message field", async () => {
     const h = await formHost({
       answer: () => ({ title: { value: "Drafted", validation: valid } }),
     });

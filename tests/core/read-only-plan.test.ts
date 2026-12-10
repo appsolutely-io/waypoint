@@ -13,7 +13,7 @@ const sent = (h: Awaited<ReturnType<typeof protectedHost>>) =>
   ).length;
 
 describe("a protected plan this client cannot control", () => {
-  it("CK-W5-adopt a client without the intent port shows it read-only", async () => {
+  it("a client without the intent port shows it read-only", async () => {
     const h = await protectedHost();
     try {
       const client = await h.open({ intent: undefined });
@@ -25,7 +25,7 @@ describe("a protected plan this client cannot control", () => {
     }
   });
 
-  it("CK-W5-adopt an unknown profile or phase is shown read-only, under the monotone rules", async () => {
+  it("an unknown profile or phase is shown read-only, under the monotone rules", async () => {
     const h = await protectedHost();
     try {
       const client = await h.open();
@@ -106,7 +106,7 @@ describe("a protected plan this client cannot control", () => {
     },
   );
 
-  it("CK-W5-guard every control refuses locally and sends nothing", async () => {
+  it("every control refuses locally and sends nothing", async () => {
     const h = await protectedHost();
     try {
       const client = await h.open();
@@ -140,7 +140,7 @@ describe("a protected plan this client cannot control", () => {
     }
   });
 
-  it("CK-W5-guard resume and retry undo refuse locally and call nothing on the host", async () => {
+  it("resume and retry undo refuse locally and call nothing on the host", async () => {
     const h = await protectedHost();
     try {
       const resume = vi.fn(async () => h.read());
@@ -168,7 +168,7 @@ describe("a protected plan this client cannot control", () => {
     }
   });
 
-  it("CK-W5-guard a confirm pressed while controllable is dropped when the plan turns read-only before it is sent", async () => {
+  it("a confirm pressed while controllable is dropped when the plan turns read-only before it is sent", async () => {
     const h = await protectedHost();
     try {
       const client = await h.open();
@@ -224,7 +224,7 @@ describe("a protected plan this client cannot control", () => {
     }
   });
 
-  it("CK-W5-guard a client without plan recovery never confirms a protected plan", async () => {
+  it("a client without plan recovery never confirms a protected plan", async () => {
     const h = await protectedHost();
     try {
       const client = await h.open({ intent: undefined });
@@ -241,7 +241,7 @@ describe("a protected plan this client cannot control", () => {
     }
   });
 
-  it("CK-W5-transition a run stops sending once its plan turns read-only", async () => {
+  it("a run stops sending once its plan turns read-only", async () => {
     const h = await protectedHost();
     try {
       const client = await h.open();
@@ -273,7 +273,7 @@ describe("a protected plan this client cannot control", () => {
     }
   });
 
-  it("CK-W5-4d an acceptance that lands while read-only starts nothing, and controls return only from a fresh read", async () => {
+  it("an acceptance that lands while read-only starts nothing, and controls return only from a fresh read", async () => {
     const h = await protectedHost();
     try {
       const client = await h.open();
@@ -331,7 +331,7 @@ describe("a protected plan this client cannot control", () => {
     }
   });
 
-  it("CK-W5-4d an acceptance held across read-only and back never starts a run", async () => {
+  it("an acceptance held across read-only and back never starts a run", async () => {
     const h = await protectedHost();
     try {
       const client = await h.open();

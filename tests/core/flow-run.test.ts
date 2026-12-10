@@ -66,7 +66,7 @@ function setup(
 }
 
 describe("values are checked against a loaded document before the host runs it", () => {
-  it("CK-FL12 missing or mistyped values are refused and the host is not called", async () => {
+  it("missing or mistyped values are refused and the host is not called", async () => {
     const h = setup();
     await h.client.ready;
     for (const [values, message] of [
@@ -82,7 +82,7 @@ describe("values are checked against a loaded document before the host runs it",
     h.client.dispose();
   });
 
-  it("CK-FL12b valid values reach the host with the document", async () => {
+  it("valid values reach the host with the document", async () => {
     const h = setup();
     await h.client.ready;
     await h.client.runFlow("flow-a", { title: "New" });
@@ -95,7 +95,7 @@ describe("values are checked against a loaded document before the host runs it",
     h.client.dispose();
   });
 
-  it("CK-FL12c a source without a loader leaves the values to the host", async () => {
+  it("a source without a loader leaves the values to the host", async () => {
     const h = setup({ load: undefined });
     await h.client.ready;
     await h.client.runFlow("flow-a", { anything: 1 });
@@ -104,7 +104,7 @@ describe("values are checked against a loaded document before the host runs it",
     h.client.dispose();
   });
 
-  it("CK-FL26 a step the host does not allow is refused before the host runs it", async () => {
+  it("a step the host does not allow is refused before the host runs it", async () => {
     const h = setup({}, { flowOperations: ["items.update"] });
     h.setDocument({
       ...flowA,
@@ -121,7 +121,7 @@ describe("values are checked against a loaded document before the host runs it",
 });
 
 describe("the document must be the selected request's own", () => {
-  it("CK-FL13 another request's document is refused by run and prepare, and nothing is kept", async () => {
+  it("another request's document is refused by run and prepare, and nothing is kept", async () => {
     const h = setup();
     h.setDocument({ ...flowA, id: "flow-b" });
     await h.client.ready;
@@ -140,7 +140,7 @@ describe("the document must be the selected request's own", () => {
     h.client.dispose();
   });
 
-  it("CK-FL13b an alias runs only when the host declares it", async () => {
+  it("an alias runs only when the host declares it", async () => {
     const alias = setup({
       isAlias: (selected, documentId) =>
         selected === "flow-a" && documentId === "flow-b",
@@ -164,7 +164,7 @@ describe("the document must be the selected request's own", () => {
 });
 
 describe("older runs", () => {
-  it("CK-FL14 a superseded run's success keeps the document a newer run kept for its Retry", async () => {
+  it("a superseded run's success keeps the document a newer run kept for its Retry", async () => {
     const h = setup();
     await h.client.ready;
     await h.client.prepareFlow("flow-a");
@@ -189,7 +189,7 @@ describe("older runs", () => {
     h.client.dispose();
   });
 
-  it("CK-FL15 a superseded run's failure resolves with nothing", async () => {
+  it("a superseded run's failure resolves with nothing", async () => {
     const h = setup();
     await h.client.ready;
     const a = deferred<Run>();
@@ -201,7 +201,7 @@ describe("older runs", () => {
     await expect(runA).resolves.toBeUndefined();
     h.client.dispose();
   });
-  it("CK-FL15 a superseded run whose document load fails resolves with nothing", async () => {
+  it("a superseded run whose document load fails resolves with nothing", async () => {
     const h = setup();
     await h.client.ready;
     const loadA = deferred<Flow>();
@@ -219,7 +219,7 @@ describe("older runs", () => {
 });
 
 describe("the run id", () => {
-  it("CK-FL16 each logical run has its own id from the platform, unless one is given", async () => {
+  it("each logical run has its own id from the platform, unless one is given", async () => {
     let next = 0;
     const ids = vi.fn(() => `run-${++next}`);
     const h = setup({}, { platform: { ...platform, ids } });
@@ -251,7 +251,7 @@ describe("the document the user reviewed", () => {
       { name: "note", type: "string", required: false, label: "Note" },
     ],
   };
-  it("CK-FL17 a run against a document that changed since its review is refused", async () => {
+  it("a run against a document that changed since its review is refused", async () => {
     const h = setup();
     await h.client.ready;
     const v1 = (await h.client.prepareFlow("flow-a")) as Flow;
@@ -264,7 +264,7 @@ describe("the document the user reviewed", () => {
     h.client.dispose();
   });
 
-  it("CK-FL17b the same document with its keys in another order runs", async () => {
+  it("the same document with its keys in another order runs", async () => {
     const h = setup();
     await h.client.ready;
     const v1 = (await h.client.prepareFlow("flow-a")) as Flow;

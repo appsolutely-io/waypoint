@@ -62,14 +62,14 @@ const ALLOWED: FocusAllowance[] = [
   },
 ];
 
-describe("CK-G1 focus in runtime source", () => {
+describe("focus in runtime source", () => {
   it("only moveFocus and the named exceptions use an element's focus method", () => {
     expect(checkFocusUses(runtimeFiles(), ALLOWED, SENTINELS)).toEqual([]);
   });
 });
 
 // The checker itself must reject each way around it.
-describe("CK-G1 fixtures", () => {
+describe("fixtures", () => {
   const clean: SourceFile[] = [
     ...SENTINELS.map((path) => ({ path, text: "export const x = 1;\n" })),
   ];

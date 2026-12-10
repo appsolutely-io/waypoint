@@ -114,10 +114,10 @@ const overlay = (
     ...extra,
   }) as IntentOverlay;
 
-describe("Table S: panel status", () => {
+describe("panel status", () => {
   const cases: [string, PlanRecord, string, string, string, boolean][] = [
     [
-      "CK-S1 proposal",
+      "proposal",
       record(
         { phase: "proposal", executionId: undefined, steps: undefined },
         { state: "proposed" },
@@ -128,7 +128,7 @@ describe("Table S: panel status", () => {
       false,
     ],
     [
-      "CK-S2 initial-review",
+      "initial-review",
       recordOf(fresh()),
       "initial-review",
       "chat.recovery.heading",
@@ -136,7 +136,7 @@ describe("Table S: panel status", () => {
       false,
     ],
     [
-      "CK-S3 forward-active",
+      "forward-active",
       recordOf(running()),
       "forward-active",
       "chat.recovery.currentRunning",
@@ -144,7 +144,7 @@ describe("Table S: panel status", () => {
       false,
     ],
     [
-      "CK-S4 readback",
+      "readback",
       recordOf(stoppedReadback()),
       "readback",
       "chat.recovery.heading",
@@ -152,7 +152,7 @@ describe("Table S: panel status", () => {
       true,
     ],
     [
-      "CK-S5 completed",
+      "completed",
       recordOf(completed()),
       "completed",
       "chat.recovery.statusCompleted",
@@ -160,7 +160,7 @@ describe("Table S: panel status", () => {
       false,
     ],
     [
-      "CK-S6 cancelled before any step",
+      "cancelled before any step",
       recordOf(resolve(fresh(), intent(fresh(), "cancel-initial")).plan),
       "cancelled",
       "chat.recovery.cancelledNoChanges",
@@ -168,7 +168,7 @@ describe("Table S: panel status", () => {
       false,
     ],
     [
-      "CK-S7 left-known",
+      "left-known",
       record({ phase: "left-known", steps: [{ stepId: "s1", truth: "done" }] }),
       "left-known",
       "chat.recovery.leftKnown",
@@ -176,7 +176,7 @@ describe("Table S: panel status", () => {
       false,
     ],
     [
-      "CK-S8 left-unconfirmed",
+      "left-unconfirmed",
       record({
         phase: "left-unconfirmed",
         steps: [{ stepId: "s1", truth: "unknown" }],
@@ -187,7 +187,7 @@ describe("Table S: panel status", () => {
       true,
     ],
     [
-      "CK-S9 left-reopened",
+      "left-reopened",
       record({ phase: "left-reopened" }),
       "left-reopened",
       "chat.recovery.heading",
@@ -195,7 +195,7 @@ describe("Table S: panel status", () => {
       true,
     ],
     [
-      "CK-S10 sealed",
+      "sealed",
       record(
         {
           phase: "completed",
@@ -218,13 +218,13 @@ describe("Table S: panel status", () => {
     expect(result.attention).toBe(attention);
     expect(result.wireState).toBe(plan.state);
   });
-  it("CK-S3b forward-active with a pending Stop says stopping", () => {
+  it("forward-active with a pending Stop says stopping", () => {
     expect(
       view({ plan: recordOf(running()), overlay: overlay("stop", "sending") })
         .status!.label.key,
     ).toBe("chat.recovery.stopping");
   });
-  it("CK-S6b cancelled after a step was done says stopped, not no changes", () => {
+  it("cancelled after a step was done says stopped, not no changes", () => {
     expect(
       view({
         plan: record(
@@ -234,7 +234,7 @@ describe("Table S: panel status", () => {
       }).status!.label.key,
     ).toBe("chat.recovery.currentStopped");
   });
-  it("CK-S8b left-unconfirmed counts its unknown steps", () => {
+  it("left-unconfirmed counts its unknown steps", () => {
     expect(
       view({
         plan: record({
@@ -247,7 +247,7 @@ describe("Table S: panel status", () => {
       }).status!.label.values,
     ).toEqual({ count: 2 });
   });
-  it("CK-S11 intent attributes come from the overlay only and leave data-status alone", () => {
+  it("intent attributes come from the overlay only and leave data-status alone", () => {
     const plan = recordOf(running());
     expect(view({ plan }).intent).toBeNull();
     const pending = view({ plan, overlay: overlay("stop", "uncertain") });
@@ -258,12 +258,12 @@ describe("Table S: panel status", () => {
         .result,
     ).toBe("kept");
   });
-  it("CK-S12 a legacy plan has no recovery status", () => {
+  it("a legacy plan has no recovery status", () => {
     expect(
       view({ plan: record({}, { recovery: undefined }) }).status,
     ).toBeNull();
   });
-  it("CK-W5-view a protected plan this client cannot control is read-only", () => {
+  it("a protected plan this client cannot control is read-only", () => {
     for (const result of [
       view({ capabilities: [] }),
       view({ plan: record({ profile: "plan-recovery-v2" }) }),
@@ -277,8 +277,8 @@ describe("Table S: panel status", () => {
   });
 });
 
-describe("Table E: evidence reasons", () => {
-  it("CK-E1 an unknown step adds its count and attention, the label stays", () => {
+describe("evidence reasons", () => {
+  it("an unknown step adds its count and attention, the label stays", () => {
     const result = view({
       plan: record(
         { phase: "completed", steps: [{ stepId: "s1", truth: "unknown" }] },
@@ -292,7 +292,7 @@ describe("Table E: evidence reasons", () => {
       values: { count: 1 },
     });
   });
-  it("CK-E2 a completed plan with a not-done step needs attention", () => {
+  it("a completed plan with a not-done step needs attention", () => {
     const result = view({
       plan: record(
         {
@@ -311,7 +311,7 @@ describe("Table E: evidence reasons", () => {
       values: { count: 2 },
     });
   });
-  it("CK-E3 a sealed plan reports a later contradiction without rewriting history", () => {
+  it("a sealed plan reports a later contradiction without rewriting history", () => {
     const sealed = sealedPlan();
     const plan = recordOf(contradict(sealed, "s1"));
     const result = view({ plan });
@@ -329,17 +329,17 @@ describe("Table E: evidence reasons", () => {
       lateReport: "contradicted",
     });
   });
-  it("CK-E4 a sealed plan without contradictions has no attention", () => {
+  it("a sealed plan without contradictions has no attention", () => {
     const plan = recordOf(sealedPlan());
     expect(view({ plan }).status!.attention).toBe(false);
   });
 });
 
-describe("Table R: step rows and the winner line", () => {
+describe("step rows and the winner line", () => {
   it.each([
-    ["CK-R1 done", "done"],
-    ["CK-R2 not-done", "not-done"],
-    ["CK-R3 unknown", "unknown"],
+    ["done", "done"],
+    ["not-done", "not-done"],
+    ["unknown", "unknown"],
   ] as const)("%s", (_, truth) => {
     const result = view({ plan: record({ steps: [{ stepId: "s1", truth }] }) });
     expect(result.steps).toEqual([
@@ -351,7 +351,7 @@ describe("Table R: step rows and the winner line", () => {
       },
     ]);
   });
-  it("CK-R3b while the plan runs an unknown step is not known yet and needs no attention", () => {
+  it("while the plan runs an unknown step is not known yet and needs no attention", () => {
     const result = view({ plan: recordOf(running()) });
     expect(result.steps.length).toBeGreaterThan(0);
     for (const step of result.steps)
@@ -364,12 +364,12 @@ describe("Table R: step rows and the winner line", () => {
   });
   it.each([
     [
-      "CK-R4a proposal",
+      "proposal",
       record({ phase: "proposal", executionId: undefined, steps: undefined }),
     ],
-    ["CK-R4b initial-review", recordOf(fresh())],
+    ["initial-review", recordOf(fresh())],
     [
-      "CK-R4c cancelled",
+      "cancelled",
       recordOf(resolve(fresh(), intent(fresh(), "cancel-initial")).plan),
     ],
   ])(
@@ -382,7 +382,7 @@ describe("Table R: step rows and the winner line", () => {
       expect(keys).not.toContain("chat.recovery.stopped");
     },
   );
-  it("CK-R5 an accepted record without steps says not known yet", () => {
+  it("an accepted record without steps says not known yet", () => {
     const result = view({ plan: record({ steps: undefined }) });
     expect(result.lines).toContainEqual({
       key: "chat.recovery.stepsNotKnownYet",
@@ -403,7 +403,7 @@ describe("Table R: step rows and the winner line", () => {
     ["adapter-configuration", "winnerStopAdapter"],
   ] as const;
   it.each(causes)(
-    "CK-R6 a Stop winner with cause %s has its origin-free line",
+    "a Stop winner with cause %s has its origin-free line",
     (cause, key) => {
       const result = view({
         plan: record({ winner: { kind: "stop", cause } }),
@@ -412,7 +412,7 @@ describe("Table R: step rows and the winner line", () => {
       expect(result.lines).toContainEqual({ key: "chat.recovery.stopped" });
     },
   );
-  it("CK-R6b a Stop winner on a closed phase does not say stopped", () => {
+  it("a Stop winner on a closed phase does not say stopped", () => {
     const result = view({
       plan: record({
         phase: "left-known",
@@ -427,12 +427,12 @@ describe("Table R: step rows and the winner line", () => {
     ["cancel-initial", "winnerCancel"],
     ["leave", "winnerLeave"],
     ["keep", "winnerKeep"],
-  ] as const)("CK-R7 a %s winner has its origin-free line", (kind, key) => {
+  ] as const)("a %s winner has its origin-free line", (kind, key) => {
     expect(
       view({ plan: record({ winner: { kind, cause: "user" } }) }).lines,
     ).toContainEqual({ key: `chat.recovery.${key}` });
   });
-  it("CK-R8 no line claims a window or device", () => {
+  it("no line claims a window or device", () => {
     const result = view({
       plan: record({ winner: { kind: "stop", cause: "connection-lost" } }),
     });
@@ -441,7 +441,7 @@ describe("Table R: step rows and the winner line", () => {
   });
 });
 
-describe("Table A: actions", () => {
+describe("actions", () => {
   const initial = recordOf(fresh());
   const proposal = record(
     { phase: "proposal", executionId: undefined, steps: undefined },
@@ -449,36 +449,36 @@ describe("Table A: actions", () => {
   );
   const cases: [string, Partial<PlanViewInput>, string[]][] = [
     [
-      "CK-A1 proposal",
+      "proposal",
       { plan: proposal, keepReview: { disabled: "keepNoDecision" } },
       ["stop", "decline"],
     ],
     [
-      "CK-A2 initial review",
+      "initial review",
       { plan: initial, keepReview: { disabled: "keepNoDecision" } },
       ["confirm", "stop", "decline"],
     ],
     [
-      "CK-A4 forward-active",
+      "forward-active",
       {
         plan: recordOf(running()),
         keepReview: { disabled: "keepBlockedActive" },
       },
       ["stop", "leave", "keep"],
     ],
-    ["CK-A5 readback", { plan: record() }, ["leave", "keep"]],
+    ["readback", { plan: record() }, ["leave", "keep"]],
     [
-      "CK-A6 left-reopened",
+      "left-reopened",
       {
         plan: record({ phase: "left-reopened" }),
         keepReview: { disabled: "keepBlockedUnknown" },
       },
       ["leave", "keep"],
     ],
-    ["CK-A7 completed", { plan: recordOf(completed()) }, ["keep"]],
-    ["CK-A8 left-known", { plan: record({ phase: "left-known" }) }, ["keep"]],
+    ["completed", { plan: recordOf(completed()) }, ["keep"]],
+    ["left-known", { plan: record({ phase: "left-known" }) }, ["keep"]],
     [
-      "CK-A9 left-unconfirmed",
+      "left-unconfirmed",
       {
         plan: record({ phase: "left-unconfirmed" }),
         keepReview: { disabled: "keepBlockedUnknown" },
@@ -486,7 +486,7 @@ describe("Table A: actions", () => {
       ["keep"],
     ],
     [
-      "CK-A10a cancelled before execution",
+      "cancelled before execution",
       {
         plan: recordOf(
           resolve(fresh(), intent(fresh(), "cancel-initial")).plan,
@@ -496,7 +496,7 @@ describe("Table A: actions", () => {
       [],
     ],
     [
-      "CK-A10b cancelled after start (client has a decision)",
+      "cancelled after start (client has a decision)",
       {
         plan: record({ phase: "cancelled" }, { state: "cancelled" }),
         keepReview: { disabled: "keepBlockedUnknown" },
@@ -507,11 +507,11 @@ describe("Table A: actions", () => {
   it.each(cases)("%s renders exactly its cells", (_, over, expected) => {
     expect(ids(over)).toEqual(expected);
   });
-  it("CK-A2b Confirm, Stop and Decline are available on an initial review", () => {
+  it("Confirm, Stop and Decline are available on an initial review", () => {
     for (const id of ["confirm", "stop", "decline"])
       expect(action({ plan: initial }, id)).toMatchObject({ available: true });
   });
-  it("CK-R-revision a record for another revision or conversation offers no Confirm; its own does", () => {
+  it("a record for another revision or conversation offers no Confirm; its own does", () => {
     const plan = recordOf(fresh());
     expect(view({ plan }).actions.map((entry) => entry.id)).toContain(
       "confirm",
@@ -525,7 +525,7 @@ describe("Table A: actions", () => {
       view({ plan, conversationId: "d" }).actions.map((entry) => entry.id),
     ).not.toContain("confirm");
   });
-  it("CK-A3 a scheduled record names the action Schedule; without a record there is no Confirm", () => {
+  it("a scheduled record names the action Schedule; without a record there is no Confirm", () => {
     const scheduled = {
       ...initial,
       confirmation: {
@@ -556,7 +556,7 @@ describe("Table A: actions", () => {
     delete bare.confirmation;
     expect(action({ plan: bare }, "confirm")).toBeUndefined();
   });
-  it("CK-A4b Leave without plan-leave is explained", () => {
+  it("Leave without plan-leave is explained", () => {
     expect(
       action({ capabilities: ["plan-recovery", "plan-keep"] }, "leave"),
     ).toMatchObject({
@@ -564,7 +564,7 @@ describe("Table A: actions", () => {
       reasonKey: "chat.recovery.capabilityMissing",
     });
   });
-  it("CK-A5b no phase offers continue-remaining or undo-selected", () => {
+  it("no phase offers continue-remaining or undo-selected", () => {
     for (const [, over] of cases)
       for (const conversationUnavailable of [false, true])
         for (const entry of view({ ...over, conversationUnavailable })
@@ -575,24 +575,24 @@ describe("Table A: actions", () => {
         }
   });
   const reasons = [
-    ["CK-AK1 a review", review, { available: true }],
+    ["a review", review, { available: true }],
     [
-      "CK-AK5 active",
+      "active",
       { disabled: "keepBlockedActive" },
       { available: false, reasonKey: "chat.recovery.keepReasonActive" },
     ],
     [
-      "CK-AK6 unknown",
+      "unknown",
       { disabled: "keepBlockedUnknown" },
       { available: false, reasonKey: "chat.recovery.keepReasonUnknown" },
     ],
     [
-      "CK-AK7 loading",
+      "loading",
       { disabled: "loading" },
       { available: false, reasonKey: "chat.recovery.actionLoading" },
     ],
     [
-      "CK-AK8 unavailable",
+      "unavailable",
       { disabled: "intentUnavailable" },
       { available: false, reasonKey: "chat.recovery.keepReasonUnavailable" },
     ],
@@ -603,9 +603,9 @@ describe("Table A: actions", () => {
     );
   });
   it.each([
-    ["CK-AK2 capabilityMissing", "capabilityMissing"],
-    ["CK-AK3 keepNoDecision", "keepNoDecision"],
-    ["CK-AK4 sealed", "sealed"],
+    ["capabilityMissing", "capabilityMissing"],
+    ["keepNoDecision", "keepNoDecision"],
+    ["sealed", "sealed"],
   ])("%s renders no Keep", (_, disabled) => {
     expect(
       action({ keepReview: { disabled } as never }, "keep"),
@@ -626,7 +626,7 @@ describe("Table A: actions", () => {
     };
     const legacy = (over: Partial<PlanRecord>) =>
       record({}, { recovery: undefined, ...over });
-    it("CK-AL1 a plan awaiting confirmation with the host's record can be confirmed; no Cancel", () => {
+    it("a plan awaiting confirmation with the host's record can be confirmed; no Cancel", () => {
       expect(
         ids({
           plan: legacy({
@@ -645,7 +645,7 @@ describe("Table A: actions", () => {
         ),
       ).toBeUndefined();
     });
-    it("CK-AL2a an expired record makes Confirm unavailable with its reason", () => {
+    it("an expired record makes Confirm unavailable with its reason", () => {
       const plan = legacy({
         state: "awaiting-confirmation",
         confirmation: issued,
@@ -696,22 +696,22 @@ describe("Table A: actions", () => {
         ),
       );
     });
-    it("CK-AL2b a record issued for another plan is ignored", () => {
+    it("a record issued for another plan is ignored", () => {
       const plan = legacy({
         state: "awaiting-confirmation",
         confirmation: { ...issued, planId: "other" },
       });
       expect(action({ plan }, "confirm")).toBeUndefined();
     });
-    it("CK-AL3 Stop only while running; no Decline, Leave or Keep", () => {
+    it("Stop only while running; no Decline, Leave or Keep", () => {
       expect(ids({ plan: legacy({ state: "running" }) })).toEqual(["stop"]);
       expect(ids({ plan: legacy({ state: "completed" }) })).toEqual([]);
     });
   });
 });
 
-describe("Table A modifiers", () => {
-  it("CK-AM1 an unavailable conversation explains every entry, also over an overlay", () => {
+describe("modifiers", () => {
+  it("an unavailable conversation explains every entry, also over an overlay", () => {
     const result = view({
       conversationUnavailable: true,
       overlay: overlay("leave", "uncertain"),
@@ -752,7 +752,7 @@ describe("Table A modifiers", () => {
   ];
   for (const [kind, over, label, blocked, open] of kinds)
     for (const delivery of ["sending", "not-sent", "uncertain"] as const)
-      it(`CK-AM2 ${kind} ${delivery}: status entry, lower ranks blocked, higher ranks open`, () => {
+      it(`${kind} ${delivery}: status entry, lower ranks blocked, higher ranks open`, () => {
         const result = view({ ...over, overlay: overlay(kind, delivery) });
         expect(
           result.actions.find((entry) => entry.id === "status"),
@@ -773,7 +773,7 @@ describe("Table A modifiers", () => {
             { available: true },
           );
       });
-  it("CK-AM2c Confirm is blocked by a pending Stop and by a pending Decline", () => {
+  it("Confirm is blocked by a pending Stop and by a pending Decline", () => {
     for (const kind of ["stop", "cancel-initial"] as const)
       expect(
         action(
@@ -785,7 +785,7 @@ describe("Table A modifiers", () => {
         reasonKey: "chat.recovery.intentPendingReason",
       });
   });
-  it("CK-AM2w the wait guard covers the status entry and the alert's Retry until retryAt", () => {
+  it("the wait guard covers the status entry and the alert's Retry until retryAt", () => {
     const limited = overlay("leave", "not-sent", {
       retryAt: 5000,
       lastProblem: { key: "leaveNotSent", cause: "rate-limited" },
@@ -836,7 +836,7 @@ describe("Table A modifiers", () => {
       expect(result.alert?.retryValues).toBeUndefined();
     },
   );
-  it("CK-AM3 a press by this view with no overlay yet blocks its own and lower ranks", () => {
+  it("a press by this view with no overlay yet blocks its own and lower ranks", () => {
     const result = view({
       plan: recordOf(fresh()),
       pending: ["cancel-initial"],
@@ -857,7 +857,7 @@ describe("Table A modifiers", () => {
     });
     expect(result.actions.map((entry) => entry.id)).not.toContain("status");
   });
-  it("CK-AM3s a pending Stop press blocks everything below it", () => {
+  it("a pending Stop press blocks everything below it", () => {
     const result = view({
       plan: recordOf(fresh()),
       pending: ["stop"],
@@ -868,7 +868,7 @@ describe("Table A modifiers", () => {
         available: false,
       });
   });
-  it("CK-AM4 another plan's overlay changes nothing", () => {
+  it("another plan's overlay changes nothing", () => {
     expect(
       view({ overlay: { ...overlay("stop", "uncertain"), planId: "other" } })
         .actions,
@@ -876,21 +876,21 @@ describe("Table A modifiers", () => {
   });
   it.each([
     [
-      "CK-AM5a Stop uncertain after the record became cancelled",
+      "Stop uncertain after the record became cancelled",
       "stop",
       record({ phase: "cancelled" }, { state: "cancelled" }),
       { disabled: "keepNoDecision" },
       "checkIntentStatus",
     ],
     [
-      "CK-AM5b Keep uncertain after the plan was sealed",
+      "Keep uncertain after the plan was sealed",
       "keep",
       record({ phase: "completed", sealed: true }),
       { disabled: "sealed" },
       "checkKeepStatus",
     ],
     [
-      "CK-AM5c Leave uncertain after left-known",
+      "Leave uncertain after left-known",
       "leave",
       record({ phase: "left-known" }),
       review,
@@ -909,7 +909,7 @@ describe("Table A modifiers", () => {
       ).toMatchObject({ labelKey: `chat.recovery.${label}`, available: true });
     },
   );
-  it("CK-AM5d a pending Leave after losing plan-leave still offers its status check", () => {
+  it("a pending Leave after losing plan-leave still offers its status check", () => {
     const result = view({
       capabilities: ["plan-recovery", "plan-keep"],
       overlay: overlay("leave", "uncertain"),
@@ -920,10 +920,10 @@ describe("Table A modifiers", () => {
   });
 });
 
-describe("Table H: notice messages from the host's facts", () => {
+describe("notice messages from the host's facts", () => {
   const keysOf = (notice: IntentNotice) =>
     noticeMessages(notice).map((m) => m.key);
-  it("CK-H-first-leave renders the host's key with its top-level count", () => {
+  it("renders the host's key with its top-level count", () => {
     const plan = stoppedReadback();
     const reply = noticeOf(resolve(plan, intent(plan, "leave")).reply);
     expect(reply.savedDisposition).toBeUndefined();
@@ -933,7 +933,7 @@ describe("Table H: notice messages from the host's facts", () => {
       : { key: "chat.recovery.leftKnown" };
     expect(messages).toContainEqual(expected);
   });
-  it("CK-H-first-leave-unknown counts the unknown steps from the reply itself", () => {
+  it("counts the unknown steps from the reply itself", () => {
     const plan = admit(running(), "s1");
     const halted = resolve(
       plan,
@@ -947,7 +947,7 @@ describe("Table H: notice messages from the host's facts", () => {
       values: { count: 1 },
     });
   });
-  it("CK-H-keep-refusal names the Keep reason and never a Leave choice", () => {
+  it("names the Keep reason and never a Leave choice", () => {
     const plan = completed();
     const request = intent(plan, "keep");
     const reply = noticeOf(resolve(contradict(plan, "s1"), request).reply);
@@ -955,7 +955,7 @@ describe("Table H: notice messages from the host's facts", () => {
     expect(keys.length).toBeGreaterThan(0);
     for (const key of keys) expect(key).not.toMatch(/leave|Leave|left/);
   });
-  it("CK-H-first-keep says the plan was closed and remaining steps will not run", () => {
+  it("says the plan was closed and remaining steps will not run", () => {
     const plan = stoppedReadback();
     const reply = noticeOf(resolve(plan, intent(plan, "keep")).reply);
     expect(keysOf(reply)).toEqual(
@@ -965,13 +965,13 @@ describe("Table H: notice messages from the host's facts", () => {
       ]),
     );
   });
-  it("CK-H-stop-on-sealed renders the host's key and the final history", () => {
+  it("renders the host's key and the final history", () => {
     const sealed = sealedPlan();
     const reply = noticeOf(resolve(sealed, intent(sealed, "stop")).reply);
     expect(reply.finalHistory).toBeDefined();
     expect(keysOf(reply)).toContain("chat.recovery.alreadyKept");
   });
-  it("CK-H-cancel-after-complete says the original action had finished", () => {
+  it("says the original action had finished", () => {
     const plan = completed();
     const reply = noticeOf(
       resolve(
@@ -987,13 +987,13 @@ describe("Table H: notice messages from the host's facts", () => {
       keys.slice(0, reply.keys.length),
     );
   });
-  it("CK-H-stop-after-safety-leave keeps the decision open", () => {
+  it("keeps the decision open", () => {
     const plan = commit(running(), "s1");
     const left = resolve(plan, intent(plan, "leave")).plan;
     const reply = noticeOf(resolve(left, intent(left, "stop")).reply);
     expect(keysOf(reply)).not.toContain("chat.recovery.alreadyClosedByWinner");
   });
-  it("CK-H-superseded adds whether the earlier request was applied", () => {
+  it("adds whether the earlier request was applied", () => {
     const notice = {
       keys: ["intentSuperseded"],
       requestedTargetApplied: false,
@@ -1003,7 +1003,7 @@ describe("Table H: notice messages from the host's facts", () => {
       "chat.recovery.requestedIntentNotApplied",
     ]);
   });
-  it("CK-H-alias an automatic Stop then a human alias claims no window", () => {
+  it("an automatic Stop then a human alias claims no window", () => {
     const plan = commit(running(), "s1");
     const first = resolve(
       plan,
@@ -1012,7 +1012,7 @@ describe("Table H: notice messages from the host's facts", () => {
     const again = noticeOf(resolve(first.plan, intent(plan, "stop")).reply);
     for (const key of keysOf(again)) expect(key).not.toMatch(/Here|Elsewhere/);
   });
-  it("CK-H1 host keys in the host's order, each once", () => {
+  it("host keys in the host's order, each once", () => {
     const notice = {
       keys: ["planClosedKept", "keptForwardClosed", "planClosedKept"],
     } as unknown as IntentNotice;
@@ -1021,7 +1021,7 @@ describe("Table H: notice messages from the host's facts", () => {
       "chat.recovery.keptForwardClosed",
     ]);
   });
-  it("CK-H2 the request key follows", () => {
+  it("the request key follows", () => {
     expect(
       keysOf({
         keys: [],
@@ -1029,7 +1029,7 @@ describe("Table H: notice messages from the host's facts", () => {
       } as unknown as IntentNotice),
     ).toEqual(["chat.recovery.requestTargetStopped"]);
   });
-  it("CK-H3 historical application", () => {
+  it("historical application", () => {
     expect(
       keysOf({
         keys: [],
@@ -1037,7 +1037,7 @@ describe("Table H: notice messages from the host's facts", () => {
       } as unknown as IntentNotice),
     ).toEqual(["chat.recovery.requestedIntentApplied"]);
   });
-  it("CK-H4 a saved disposition adds its line once", () => {
+  it("a saved disposition adds its line once", () => {
     expect(
       noticeMessages({
         keys: ["alreadyClosedByWinner"],
@@ -1058,7 +1058,7 @@ describe("Table H: notice messages from the host's facts", () => {
     ["leaveCompletedByKeep", "leaveCompletedByKeep"],
     ["leaveCoveredByKeep", "leaveCoveredByKeep"],
     ["keptElsewhere", "keptAlready"],
-  ])("CK-H5 final history relation %s", (relation, key) => {
+  ])("final history relation %s", (relation, key) => {
     const notice = {
       keys: [],
       finalHistory: {
@@ -1069,7 +1069,7 @@ describe("Table H: notice messages from the host's facts", () => {
     } as unknown as IntentNotice;
     expect(keysOf(notice)).toEqual([`chat.recovery.${key}`]);
   });
-  it("CK-H5b final history forward closure, applied flag and late report", () => {
+  it("final history forward closure, applied flag and late report", () => {
     const notice = {
       keys: ["planSealed"],
       finalHistory: {
@@ -1086,12 +1086,12 @@ describe("Table H: notice messages from the host's facts", () => {
       "chat.recovery.laterReportAfterKeep",
     ]);
   });
-  it("CK-H6 an unmapped host key shows nothing", () => {
+  it("an unmapped host key shows nothing", () => {
     expect(
       keysOf({ keys: ["somethingNew"] } as unknown as IntentNotice),
     ).toEqual([]);
   });
-  it("CK-H7 a notice for another plan is not shown", () => {
+  it("a notice for another plan is not shown", () => {
     const notice = {
       planId: "other",
       keys: ["planClosedKept"],
@@ -1100,7 +1100,7 @@ describe("Table H: notice messages from the host's facts", () => {
   });
 });
 
-describe("Table O: overlay keys", () => {
+describe("overlay keys", () => {
   it.each([
     ["stopNotSent", "stopNotSent"],
     ["stopNotSentElsewhere", "stopNotSentElsewhere"],
@@ -1118,7 +1118,7 @@ describe("Table O: overlay keys", () => {
     ["cancelReviewRefused", "requestRefused"],
     ["leaveRefused", "requestRefused"],
     ["keepRefused", "requestRefused"],
-  ])("CK-O %s", (client, catalogue) => {
+  ])("%s", (client, catalogue) => {
     expect(OVERLAY_KEYS[client]).toBe(`chat.recovery.${catalogue}`);
     const result = view({
       overlay: overlay("leave", "not-sent", {
@@ -1132,7 +1132,7 @@ describe("Table O: overlay keys", () => {
       message: { key: `chat.recovery.${catalogue}` },
     });
   });
-  it("CK-O2 an unmapped overlay key shows no message", () => {
+  it("an unmapped overlay key shows no message", () => {
     const result = view({
       overlay: overlay("leave", "not-sent", {
         lastProblem: { key: "unknownKey", cause: "offline" },
@@ -1143,8 +1143,8 @@ describe("Table O: overlay keys", () => {
   });
 });
 
-describe("Table P: part data", () => {
-  it("CK-P8 action entries carry no functions or private fields", () => {
+describe("part data", () => {
+  it("action entries carry no functions or private fields", () => {
     for (const entry of view().actions)
       for (const value of Object.values(entry))
         expect(typeof value).not.toBe("function");
@@ -1154,8 +1154,8 @@ describe("Table P: part data", () => {
   });
 });
 
-describe("Table K: Keep confirmation", () => {
-  it("CK-K1 forward-only says remaining planned steps will not run, with the count", () => {
+describe("Keep confirmation", () => {
+  it("forward-only says remaining planned steps will not run, with the count", () => {
     expect(
       keepSheet({ review: "forward-only", remaining: 2 }, view()).messages,
     ).toEqual([
@@ -1163,12 +1163,12 @@ describe("Table K: Keep confirmation", () => {
       { key: "chat.recovery.keepRemainingSteps", values: { count: 2 } },
     ]);
   });
-  it("CK-K2 end-retention says no planned steps remain", () => {
+  it("end-retention says no planned steps remain", () => {
     expect(keepSheet(review, view()).messages).toEqual([
       { key: "chat.recovery.confirmEndRetention" },
     ]);
   });
-  it("CK-K4a sealed while open: Proceed is unavailable", () => {
+  it("sealed while open: Proceed is unavailable", () => {
     expect(
       keepSheet(
         review,
@@ -1176,7 +1176,7 @@ describe("Table K: Keep confirmation", () => {
       ).proceed,
     ).toEqual({ available: false, reasonKey: "chat.recovery.alreadyKept" });
   });
-  it("CK-K4b another intent pending while open: Proceed is unavailable", () => {
+  it("another intent pending while open: Proceed is unavailable", () => {
     expect(
       keepSheet(review, view({ overlay: overlay("stop", "uncertain") }))
         .proceed,
@@ -1189,7 +1189,7 @@ describe("Table K: Keep confirmation", () => {
       reasonKey: "chat.recovery.intentPendingReason",
     });
   });
-  it("CK-K4c an unavailable conversation: Proceed is unavailable", () => {
+  it("an unavailable conversation: Proceed is unavailable", () => {
     expect(
       keepSheet(review, view({ conversationUnavailable: true })).proceed,
     ).toEqual({
@@ -1197,7 +1197,7 @@ describe("Table K: Keep confirmation", () => {
       reasonKey: "chat.recovery.refreshConversation",
     });
   });
-  it("CK-K5 otherwise Proceed is available", () => {
+  it("otherwise Proceed is available", () => {
     expect(keepSheet(review, view()).proceed).toEqual({ available: true });
   });
 });

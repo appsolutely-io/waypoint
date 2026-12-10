@@ -55,7 +55,7 @@ const longestMotion = (page: Page) =>
   });
 for (const skin of ["neutral", "antd"])
   for (const when of ["before mount", "while mounted"])
-    test(`CK-M1 CK-M2 reduced motion ${when}: nothing in the chat animates after a press: ${skin}`, async ({
+    test(`reduced motion ${when}: nothing in the chat animates after a press: ${skin}`, async ({
       page,
     }) => {
       if (when === "before mount")
@@ -70,7 +70,7 @@ for (const skin of ["neutral", "antd"])
         await page.emulateMedia({ reducedMotion: "reduce" });
       expect(await longestMotion(page)).toBe(0);
     });
-test("CK-M checker: without the preference, antd's wave does animate", async ({
+test("checker: without the preference, antd's wave does animate", async ({
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -298,7 +298,7 @@ for (const skin of ["neutral", "antd"]) {
     expect((await seen(page)).texts.length).toBeGreaterThan(1);
   });
 }
-test("CK-M3 a host asking for smooth scrolling: the chat's scrolls land at once", async ({
+test("a host asking for smooth scrolling: the chat's scrolls land at once", async ({
   page,
 }) => {
   await page.goto("/tests/browser/transcript.html?skin=neutral", {

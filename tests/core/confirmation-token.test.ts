@@ -191,7 +191,7 @@ async function legacyPlan(call: Call) {
 }
 
 describe("confirming with the host's token", () => {
-  it("CK-E1 a plan without a confirmation record sends nothing", async () => {
+  it("a plan without a confirmation record sends nothing", async () => {
     const { client, sent } = capture();
     await client.ready;
     client.setPlan(awaiting(false));
@@ -202,7 +202,7 @@ describe("confirming with the host's token", () => {
   it.each([
     ["another conversation", { conversationId: "conversation-b" }],
     ["another plan", { planId: "plan-b" }],
-  ])("CK-R3-wire a record issued for %s sends nothing", async (_, over) => {
+  ])("a record issued for %s sends nothing", async (_, over) => {
     const { client, sent } = capture();
     await client.ready;
     const record = awaiting();
@@ -212,7 +212,7 @@ describe("confirming with the host's token", () => {
     expect(sent).toEqual([]);
     client.dispose();
   });
-  it("CK-R-revision a protected plan's record for another revision is not its confirmation; its own revision is", () => {
+  it("a protected plan's record for another revision is not its confirmation; its own revision is", () => {
     const record = awaiting();
     record.recovery = {
       ...(structuredClone(samples.RecoveryView) as NonNullable<
@@ -227,7 +227,7 @@ describe("confirming with the host's token", () => {
     expect(confirmationOf(record, "conversation-a")).toBe(record.confirmation);
     expect(confirmationOf(record, "conversation-b")).toBeUndefined();
   });
-  it("CK-A1-wire an immediate plan sends its token and its digest", async () => {
+  it("an immediate plan sends its token and its digest", async () => {
     const { client, sent } = capture();
     await client.ready;
     client.setPlan(awaiting());
@@ -242,7 +242,7 @@ describe("confirming with the host's token", () => {
     ]);
     client.dispose();
   });
-  it("CK-sched-timed a timed plan sends only its token, through the same confirmation", async () => {
+  it("a timed plan sends only its token, through the same confirmation", async () => {
     const { client, sent } = capture();
     await client.ready;
     const record = awaiting();
@@ -258,7 +258,7 @@ describe("confirming with the host's token", () => {
     client.dispose();
   });
   it.each(["expired", "used", "stale", "mismatch", "missing"] as const)(
-    "CK-H-reason a %s refusal keeps its reason through problem normalization",
+    "a %s refusal keeps its reason through problem normalization",
     async (reason) => {
       const { client } = capture(() => ({
         code: "refused",
@@ -275,7 +275,7 @@ describe("confirming with the host's token", () => {
       client.dispose();
     },
   );
-  it("CK-P-rate-wire a refused reply keeps the host's wait", async () => {
+  it("a refused reply keeps the host's wait", async () => {
     const { client } = capture(() => ({
       code: "rate-limited",
       id: "host",
@@ -291,14 +291,14 @@ describe("confirming with the host's token", () => {
     client.dispose();
   });
   it.each([-1, 1.5, "60", Number.NaN, null])(
-    "CK-P-rate-malformed a wait of %s is dropped",
+    "a wait of %s is dropped",
     (retryAfter) => {
       expect(
         asProblem({ code: "rate-limited", id: "h", retryAfter }, "r"),
       ).toEqual({ code: "rate-limited", id: "r" });
     },
   );
-  it("CK-P-rate-read a refused read keeps the host's wait too", () => {
+  it("a refused read keeps the host's wait too", () => {
     expect(
       new ConversationReadError("conversation-a", 429, {
         code: "rate-limited",
@@ -307,7 +307,7 @@ describe("confirming with the host's token", () => {
       }).problem,
     ).toEqual({ code: "rate-limited", id: "read", retryAfter: 5 });
   });
-  it("CK-P-rate-zero a wait of zero is kept", () => {
+  it("a wait of zero is kept", () => {
     expect(
       asProblem({ code: "rate-limited", id: "h", retryAfter: 0 }, "r"),
     ).toEqual({ code: "rate-limited", id: "r", retryAfter: 0 });
@@ -322,7 +322,7 @@ describe("confirming with the host's token", () => {
       { code: "unavailable", id: "h", confirmation: { reason: "used" } },
     ],
     ["a malformed reason", { code: "refused", id: "h", confirmation: "used" }],
-  ])("CK-H-unknown %s is an ordinary problem", async (_, body) => {
+  ])("%s is an ordinary problem", async (_, body) => {
     const { client } = capture(() => body);
     await client.ready;
     client.setPlan(awaiting());
@@ -333,7 +333,7 @@ describe("confirming with the host's token", () => {
 });
 
 describe("the reference host through the HTTP transport", () => {
-  it("CK-H-e2e a token another caller consumed is refused as used, and the reason reaches the client", async () => {
+  it("a token another caller consumed is refused as used, and the reason reaches the client", async () => {
     const h = await protectedHost();
     try {
       // This window adopts the record before another caller confirms it.
@@ -358,7 +358,7 @@ describe("the reference host through the HTTP transport", () => {
       await h.close();
     }
   });
-  it("CK-M1 a lost acceptance response: the retry gets the original acceptance and the accepted run completes once", async () => {
+  it("a lost acceptance response: the retry gets the original acceptance and the accepted run completes once", async () => {
     const h = await protectedHost();
     try {
       const run = await lostAcceptance(h);
@@ -383,7 +383,7 @@ describe("the reference host through the HTTP transport", () => {
       await h.close();
     }
   });
-  it("CK-M1b a step committed while the acceptance response was lost: the retry writes only the remaining step", async () => {
+  it("a step committed while the acceptance response was lost: the retry writes only the remaining step", async () => {
     const h = await protectedHost();
     try {
       const run = await lostAcceptance(h);
@@ -399,7 +399,7 @@ describe("the reference host through the HTTP transport", () => {
       await h.close();
     }
   });
-  it("CK-M1c a replay after the accepted run completed sends nothing", async () => {
+  it("a replay after the accepted run completed sends nothing", async () => {
     const h = await protectedHost();
     try {
       const run = await lostAcceptance(h);
@@ -422,7 +422,7 @@ describe("the reference host through the HTTP transport", () => {
     }
   });
   it.each(["stop", "cancel-initial", "cancel-review"] as const)(
-    "CK-M1d a replay after a %s that fenced the accepted execution sends nothing",
+    "a replay after a %s that fenced the accepted execution sends nothing",
     async (kind) => {
       const h = await protectedHost();
       try {
@@ -459,7 +459,7 @@ describe("the reference host through the HTTP transport", () => {
       }
     },
   );
-  it("CK-M1-reread after a refusal, reading the plan again shows its factual state and runs nothing", async () => {
+  it("after a refusal, reading the plan again shows its factual state and runs nothing", async () => {
     const h = await protectedHost();
     try {
       const steps: string[] = [];
@@ -488,7 +488,7 @@ describe("the reference host through the HTTP transport", () => {
       await h.close();
     }
   });
-  it("CK-M3 a lost schedule response: the exact retry is answered with the original reply, never enrolled twice, and clears the lost attempt's in-doubt problem", async () => {
+  it("a lost schedule response: the exact retry is answered with the original reply, never enrolled twice, and clears the lost attempt's in-doubt problem", async () => {
     let enrolled = 0;
     const consumed = new Map<string, string>();
     const { client, sent } = capture((reply) => {
@@ -521,7 +521,7 @@ describe("the reference host through the HTTP transport", () => {
     { code: "refused", id: "unrelated" },
     { code: "in-doubt", id: "other" },
   ] as const)(
-    "CK-M3-other an answered retry leaves the problem $code $id, which is not its own in-doubt one",
+    "an answered retry leaves the problem $code $id, which is not its own in-doubt one",
     async (other) => {
       let lost = true;
       const { client, sent } = capture((reply) => {
@@ -551,7 +551,7 @@ describe("the reference host through the HTTP transport", () => {
 });
 
 describe("the reference host's timed plan", () => {
-  it("CK-I-issue-timed CK-M3-host a timed plan's record carries every field; its token enrolls it once, the readback shows it scheduled, an exact retry gets the original reply and another reply is refused as used", async () => {
+  it("a timed plan's record carries every field; its token enrolls it once, the readback shows it scheduled, an exact retry gets the original reply and another reply is refused as used", async () => {
     const host = await createFixtureServer({ testMode: true });
     try {
       const { call } = await httpCalls(host);
@@ -623,7 +623,7 @@ describe("the reference host's timed plan", () => {
 });
 
 describe("the reference host's legacy immediate plan", () => {
-  it("CK-M4-host an exact confirmation replay gets the first response; the same body from another principal is refused as used", async () => {
+  it("an exact confirmation replay gets the first response; the same body from another principal is refused as used", async () => {
     const host = await createFixtureServer({ testMode: true });
     try {
       const { call, sessionFor } = await httpCalls(host);
@@ -645,7 +645,7 @@ describe("the reference host's legacy immediate plan", () => {
       await host.close();
     }
   });
-  it("CK-M4b-host a replay after the accepted step was committed writes nothing more", async () => {
+  it("a replay after the accepted step was committed writes nothing more", async () => {
     const host = await createFixtureServer({ testMode: true });
     try {
       const { call } = await httpCalls(host);
@@ -720,7 +720,7 @@ describe("the reference host's legacy immediate plan", () => {
 });
 
 describe("bindings that hold until the answer", () => {
-  it("CK-R-revision-missing a record without a revision is no plan's confirmation and sends nothing; a legacy record with one is", async () => {
+  it("a record without a revision is no plan's confirmation and sends nothing; a legacy record with one is", async () => {
     const valid = awaiting();
     expect(confirmationOf(valid, "conversation-a")).toBe(valid.confirmation);
     const missing = awaiting();
@@ -740,7 +740,7 @@ describe("bindings that hold until the answer", () => {
     ["a conversation read", "conversation-read"],
     ["a plan read", "plan-read"],
   ])(
-    "CK-P-rate-%s a refused read keeps the host's wait on the problem it reports",
+    "%s a refused read keeps the host's wait on the problem it reports",
     async (_, id) => {
       const refusal = {
         code: "rate-limited",
@@ -780,7 +780,7 @@ describe("bindings that hold until the answer", () => {
       client.dispose();
     },
   );
-  it("CK-P-rate-read-plain a refused read without a valid wait stays an ordinary unavailable read", async () => {
+  it("a refused read without a valid wait stays an ordinary unavailable read", async () => {
     const base = config();
     let failRead = false;
     const client = createWaypointClient({
@@ -807,7 +807,7 @@ describe("bindings that hold until the answer", () => {
     });
     client.dispose();
   });
-  it("CK-H-own the client records a refusal only for the confirmation attempt that received it", async () => {
+  it("the client records a refusal only for the confirmation attempt that received it", async () => {
     let release!: () => void;
     const { client } = capture((reply) =>
       reply.clientReplyId === "unrelated"
@@ -833,7 +833,7 @@ describe("bindings that hold until the answer", () => {
     expect(client.getSnapshot().confirmationRefusal).toBeUndefined();
     client.dispose();
   });
-  it("CK-H-own-positive a refusal of the attempt itself is recorded with its token", async () => {
+  it("a refusal of the attempt itself is recorded with its token", async () => {
     const { client } = capture(() => ({
       code: "refused",
       id: "host",
@@ -870,13 +870,13 @@ describe("an undo retry is bound at its press", () => {
     client.setPlan(structuredClone(record));
     return { client, calls, record };
   };
-  it("CK-U-bound the press dispatches for the plan it was made on", async () => {
+  it("the press dispatches for the plan it was made on", async () => {
     const { client, calls } = await harness();
     await client.retryUndo();
     expect(calls).toEqual(["plan-a"]);
     client.dispose();
   });
-  it("CK-U-switch a conversation change while its code loads refuses it", async () => {
+  it("a conversation change while its code loads refuses it", async () => {
     const { client, calls } = await harness();
     const retrying = client.retryUndo();
     const switching = client.switchConversation("conversation-b");
@@ -885,7 +885,7 @@ describe("an undo retry is bound at its press", () => {
     expect(calls).toEqual([]);
     client.dispose();
   });
-  it("CK-U-republished a newer record of the same plan published while its code loads refuses it", async () => {
+  it("a newer record of the same plan published while its code loads refuses it", async () => {
     const { client, calls, record } = await harness();
     const retrying = client.retryUndo();
     client.setPlan({ ...structuredClone(record), state: "completed" });
@@ -893,7 +893,7 @@ describe("an undo retry is bound at its press", () => {
     expect(calls).toEqual([]);
     client.dispose();
   });
-  it("CK-U-replaced another plan shown while its code loads refuses it", async () => {
+  it("another plan shown while its code loads refuses it", async () => {
     const { client, calls, record } = await harness();
     const retrying = client.retryUndo();
     client.setPlan({ ...structuredClone(record), id: "plan-b" });

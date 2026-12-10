@@ -63,7 +63,7 @@ async function fresh(withPlan: boolean) {
 const warning = (id: string) =>
   new RegExp(`^waypoint: usePlanView\\(\\)\\.press\\("${id}"\\) is deprecated`);
 
-it("CK-AD1 a deprecated press warns once in development and does nothing", async () => {
+it("a deprecated press warns once in development and does nothing", async () => {
   vi.stubEnv("NODE_ENV", "development");
   const { act, result, calls, warn } = await fresh(true);
   const pending = result.current.view?.pending;
@@ -81,7 +81,7 @@ it("CK-AD1 a deprecated press warns once in development and does nothing", async
   expect(result.current.sheet).toBeNull();
 });
 
-it("CK-AD1b a deprecated press warns even with no plan", async () => {
+it("a deprecated press warns even with no plan", async () => {
   vi.stubEnv("NODE_ENV", "development");
   const { act, result, calls, warn } = await fresh(false);
   act(() => result.current.press("continue"));
@@ -90,7 +90,7 @@ it("CK-AD1b a deprecated press warns even with no plan", async () => {
   for (const call of calls) expect(call).not.toHaveBeenCalled();
 });
 
-it("CK-AD2 a deprecated press is silent in production", async () => {
+it("a deprecated press is silent in production", async () => {
   vi.stubEnv("NODE_ENV", "production");
   const { act, result, calls, warn } = await fresh(true);
   act(() => result.current.press("continue"));

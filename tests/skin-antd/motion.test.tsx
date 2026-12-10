@@ -37,7 +37,7 @@ function Probe({ seen }: { seen: (durations: string[]) => void }) {
   ]);
   return null;
 }
-describe("CK-M2 antd motion tokens", () => {
+describe("antd motion tokens", () => {
   it("are 0s under reduced motion, and follow a change while mounted", () => {
     const change = preference(false);
     let durations: string[] = [];

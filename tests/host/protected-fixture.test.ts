@@ -186,7 +186,7 @@ describe("replacement history is bounded and freed", () => {
 });
 
 describe("an issued confirmation record never changes", () => {
-  it("CK-H-immutable every read returns the record as issued; a change to what it describes revokes it and issues a new one", async () => {
+  it("every read returns the record as issued; a change to what it describes revokes it and issues a new one", async () => {
     const h = await protectedHost(["a"]);
     try {
       await h.control({
@@ -253,7 +253,7 @@ describe("an issued confirmation record never changes", () => {
 });
 
 describe("a token accepts only the work its record described", () => {
-  it("CK-H-apply-stale values changed since issue refuse the token at acceptance, with no read in between; the new record's token accepts exactly the work it words", async () => {
+  it("values changed since issue refuse the token at acceptance, with no read in between; the new record's token accepts exactly the work it words", async () => {
     const h = await protectedHost(["a"]);
     try {
       await h.control({
@@ -329,7 +329,7 @@ describe("an exact confirmation replay is answered with its original response", 
       );
     return { body, send };
   };
-  it("CK-H-replay an exact replay after a committed step returns the original body and bytes, with no new execution and no new fence", async () => {
+  it("an exact replay after a committed step returns the original body and bytes, with no new execution and no new fence", async () => {
     const f = fixture();
     const { send } = await confirming(f);
     const first = (await send())!;
@@ -349,7 +349,7 @@ describe("an exact confirmation replay is answered with its original response", 
     expect(f.host.state("p")!.nextFence).toBe(nextFence);
     f.host.dispose();
   });
-  it("CK-H-replay-changed a changed replay is refused with its own reason and changes nothing", async () => {
+  it("a changed replay is refused with its own reason and changes nothing", async () => {
     const f = fixture();
     const { send } = await confirming(f);
     expect((await send())!.status).toBe(200);
@@ -369,7 +369,7 @@ describe("an exact confirmation replay is answered with its original response", 
     expect(f.host.state("p")).toEqual(before);
     f.host.dispose();
   });
-  it("CK-H-replay-principal the same body from another permitted principal is used and carries no acceptance; the confirming principal still gets the original", async () => {
+  it("the same body from another permitted principal is used and carries no acceptance; the confirming principal still gets the original", async () => {
     const f = fixture();
     const { send } = await confirming(f);
     await f.control({ operation: "grant", principal: "bob" });
@@ -386,7 +386,7 @@ describe("an exact confirmation replay is answered with its original response", 
     expect(again.raw).toBe(first.raw);
     f.host.dispose();
   });
-  it("CK-H-replay-hold a replay that arrives while the first answer is held gets the same bytes, and one execution exists", async () => {
+  it("a replay that arrives while the first answer is held gets the same bytes, and one execution exists", async () => {
     const f = fixture();
     const { send } = await confirming(f);
     await f.control({ operation: "hold", boundary: "confirm-response:p" });
@@ -411,7 +411,7 @@ describe("an exact confirmation replay is answered with its original response", 
     expect(Object.keys(f.host.state("p")!.executions)).toHaveLength(1);
     f.host.dispose();
   });
-  it("CK-H-replay-replaced a held first answer keeps its own acceptance when the record is replaced and accepted again meanwhile", async () => {
+  it("a held first answer keeps its own acceptance when the record is replaced and accepted again meanwhile", async () => {
     const f = fixture();
     const { send } = await confirming(f);
     await f.control({ operation: "hold", boundary: "confirm-response:p" });
@@ -438,7 +438,7 @@ describe("an exact confirmation replay is answered with its original response", 
     expect((await replacement).executionId).not.toBe(own);
     f.host.dispose();
   });
-  it("CK-H-replay-revoked the confirming principal's exact replay after its permission was revoked is refused as a permission failure", async () => {
+  it("the confirming principal's exact replay after its permission was revoked is refused as a permission failure", async () => {
     const f = fixture();
     const { send } = await confirming(f);
     expect((await send())!.status).toBe(200);
@@ -449,7 +449,7 @@ describe("an exact confirmation replay is answered with its original response", 
     });
     f.host.dispose();
   });
-  it("CK-H-closed a confirmation after a Cancel before acceptance is stale and nothing runs", async () => {
+  it("a confirmation after a Cancel before acceptance is stale and nothing runs", async () => {
     const f = fixture();
     const { send } = await confirming(f);
     const record = (await f.host.handle("/plans/p", "GET", {}, owner, {}))!

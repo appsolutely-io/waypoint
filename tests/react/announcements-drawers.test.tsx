@@ -146,7 +146,7 @@ async function setup(withFlows = false) {
 }
 
 describe("announcements held behind a modal drawer", () => {
-  it("CK-DR2 a reply that completes while the form-fill popup is open is said once it closes", async () => {
+  it("a reply that completes while the form-fill popup is open is said once it closes", async () => {
     const h = await setup();
     await h.show([user]);
     await h.quiet();
@@ -161,7 +161,7 @@ describe("announcements held behind a modal drawer", () => {
     h.client.dispose();
   });
 
-  it("CK-DR2 a reply removed while the popup is open is never said", async () => {
+  it("a reply removed while the popup is open is never said", async () => {
     const h = await setup();
     await h.show([user]);
     await h.quiet();
@@ -175,7 +175,7 @@ describe("announcements held behind a modal drawer", () => {
     h.client.dispose();
   });
 
-  it("CK-DR2 the reply row keeps what it said while held, then shows the latest state", async () => {
+  it("the reply row keeps what it said while held, then shows the latest state", async () => {
     const h = await setup();
     await h.show([]);
     const held = h.row().textContent;
@@ -189,7 +189,7 @@ describe("announcements held behind a modal drawer", () => {
     h.client.dispose();
   });
 
-  it("CK-DR2 a reply that completes while the flow drawer is open is said once it closes", async () => {
+  it("a reply that completes while the flow drawer is open is said once it closes", async () => {
     const h = await setup(true);
     await h.show([user]);
     await h.quiet();
@@ -205,7 +205,7 @@ describe("announcements held behind a modal drawer", () => {
     h.client.dispose();
   });
 
-  it("CK-DR2 a reply that completes while a record drawer in the chat is open is said once it closes", async () => {
+  it("a reply that completes while a record drawer in the chat is open is said once it closes", async () => {
     const h = await setup();
     await h.show([user]);
     await h.quiet();
@@ -221,7 +221,7 @@ describe("announcements held behind a modal drawer", () => {
     h.client.dispose();
   });
 
-  it("CK-DR2 two reply-state changes while a drawer is open: only the latest is shown", async () => {
+  it("two reply-state changes while a drawer is open: only the latest is shown", async () => {
     const h = await setup();
     await h.show([]);
     const states: string[] = [];

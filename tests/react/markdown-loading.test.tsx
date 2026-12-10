@@ -123,7 +123,7 @@ const liveRegions = () =>
     .join(" ");
 
 describe("the stock renderer while its chunk is not there", () => {
-  it("CK-M1 CK-E8 while loading: a loading label, never the source; plain outline labels; then the message and excerpts", async () => {
+  it("while loading: a loading label, never the source; plain outline labels; then the message and excerpts", async () => {
     let release!: () => void;
     chunk.hold = new Promise<void>((resolve) => (release = resolve));
     await chat([reply(marked)]);
@@ -185,7 +185,7 @@ describe("the stock renderer while its chunk is not there", () => {
       english["chat.messageUnavailable"],
     );
   });
-  it("CK-FU14 failed messages keep their bubbles with their stored text; the rendered text replaces it", async () => {
+  it("failed messages keep their bubbles with their stored text; the rendered text replaces it", async () => {
     const style = document.createElement("style");
     style.textContent = readFileSync("src/react/styles.css", "utf8");
     document.head.append(style);
@@ -224,7 +224,7 @@ describe("the stock renderer while its chunk is not there", () => {
       style.remove();
     }
   });
-  it("CK-M2 CK-FU14 a failed chunk: one alert with Retry, the stored text in the bodies; a new body tries again", async () => {
+  it("a failed chunk: one alert with Retry, the stored text in the bodies; a new body tries again", async () => {
     chunk.fail = 1;
     const { set } = await chat([reply(marked), reply("Also failed", "m-2")]);
     await waitFor(() => expect(unavailable()).toHaveLength(1));
@@ -243,7 +243,7 @@ describe("the stock renderer while its chunk is not there", () => {
     expect(unavailable()).toHaveLength(0);
     expect(document.body.textContent).not.toMatch(/HIDDEN/);
   });
-  it("CK-M3 a failed message body whose text changes asks for the chunk again", async () => {
+  it("a failed message body whose text changes asks for the chunk again", async () => {
     chunk.fail = 1;
     const { set } = await chat([reply(marked)]);
     await waitFor(() => expect(unavailable()).toHaveLength(1));
@@ -254,7 +254,7 @@ describe("the stock renderer while its chunk is not there", () => {
     });
     expect(unavailable()).toHaveLength(0);
   });
-  it("CK-FU14 Retry asks for the chunk again; a repeated failure keeps the alert; the next Retry recovers", async () => {
+  it("Retry asks for the chunk again; a repeated failure keeps the alert; the next Retry recovers", async () => {
     chunk.fail = 2;
     await chat([reply(marked), reply("Also failed", "m-2")]);
     await waitFor(() => expect(unavailable()).toHaveLength(1));
@@ -277,7 +277,7 @@ describe("the stock renderer while its chunk is not there", () => {
     expect(outlineText()).not.toMatch(/HIDDEN/);
     expect(liveRegions()).not.toMatch(/HIDDEN/);
   });
-  it("CK-FU14 the messages removed while a Retry is held: no alert and no stale body", async () => {
+  it("the messages removed while a Retry is held: no alert and no stale body", async () => {
     chunk.fail = 1;
     const { set } = await chat([reply(marked)]);
     await waitFor(() => expect(unavailable()).toHaveLength(1));
@@ -297,7 +297,7 @@ describe("the stock renderer while its chunk is not there", () => {
     expect(bodies()).toBe("");
     expect(document.body.textContent).not.toMatch(/HIDDEN/);
   });
-  it("CK-M2-render CK-FU14 a renderer that throws: the one alert, the stored text in the body", async () => {
+  it("a renderer that throws: the one alert, the stored text in the body", async () => {
     chunk.broken = true;
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
@@ -311,7 +311,7 @@ describe("the stock renderer while its chunk is not there", () => {
       quiet.mockRestore();
     }
   });
-  it("CK-FU14 after a renderer threw, Retry renders the bodies again", async () => {
+  it("after a renderer threw, Retry renders the bodies again", async () => {
     chunk.broken = true;
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
     try {

@@ -164,7 +164,7 @@ const loaded = async (h: Awaited<ReturnType<typeof chat>>, id = "a") =>
   waitFor(() => expect(h.client.getSnapshot().conversation?.id).toBe(id));
 
 describe.each(skins)("announcements (%s)", (_, skin) => {
-  it("CK-A1 the reply row is its own polite status and says each new state", async () => {
+  it("the reply row is its own polite status and says each new state", async () => {
     const h = await chat([user("u1")], { skin });
     await loaded(h);
     const row = () =>
@@ -183,7 +183,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
     expect(element.textContent).toBe("");
   });
 
-  it("CK-A2 history is silent: a held first read, a held switch read, and A to B to A; a refresh that adds a reply is announced", async () => {
+  it("history is silent: a held first read, a held switch read, and A to B to A; a refresh that adds a reply is announced", async () => {
     const h = await chat([reply("old1"), reply("old2")], { skin, hold: true });
     await h.release();
     await loaded(h);
@@ -203,7 +203,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
     expect(h.sameRegion()).toBe(true);
   });
 
-  it("CK-A2 after a remount the baseline is set again", async () => {
+  it("after a remount the baseline is set again", async () => {
     const h = await chat([reply("old1")], { skin });
     await loaded(h);
     await h.set("a", [reply("old1"), reply("new1")]);
@@ -215,38 +215,35 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
   it.each([
     ["a host that sets status", true],
     ["a host that does not", false],
-  ])(
-    "CK-A3 CK-A5 a streamed reply from %s is announced once",
-    async (_, sets) => {
-      const h = await chat([user("u1")], { skin });
-      await loaded(h);
-      await h.frame({
-        type: "message.start",
-        messageId: "s1",
-        role: "assistant",
-      });
-      await h.frame({ type: "text.delta", messageId: "s1", text: "Streamed" });
-      // The server's version after the end.
-      await act(async () => {
-        await h.set("a", [
-          user("u1"),
-          reply("s1", "Streamed answer", sets ? "completed" : null),
-        ]);
-      });
-      await h.frame({
-        type: "message.end",
-        messageId: "s1",
-        status: "completed",
-      });
-      await waitFor(() => expect(h.emissions.length).toBeGreaterThan(0));
-      await quiet();
-      // The end frame's own status completes it, whatever the read says;
-      // said once.
-      expect(h.emissions).toEqual(["New reply: ⁨Streamed answer⁩"]);
-    },
-  );
+  ])("a streamed reply from %s is announced once", async (_, sets) => {
+    const h = await chat([user("u1")], { skin });
+    await loaded(h);
+    await h.frame({
+      type: "message.start",
+      messageId: "s1",
+      role: "assistant",
+    });
+    await h.frame({ type: "text.delta", messageId: "s1", text: "Streamed" });
+    // The server's version after the end.
+    await act(async () => {
+      await h.set("a", [
+        user("u1"),
+        reply("s1", "Streamed answer", sets ? "completed" : null),
+      ]);
+    });
+    await h.frame({
+      type: "message.end",
+      messageId: "s1",
+      status: "completed",
+    });
+    await waitFor(() => expect(h.emissions.length).toBeGreaterThan(0));
+    await quiet();
+    // The end frame's own status completes it, whatever the read says;
+    // said once.
+    expect(h.emissions).toEqual(["New reply: ⁨Streamed answer⁩"]);
+  });
 
-  it("CK-A3 a reply that arrived in one batch and completes later is announced again as completed", async () => {
+  it("a reply that arrived in one batch and completes later is announced again as completed", async () => {
     const h = await chat([], { skin });
     await loaded(h);
     await h.set("a", [reply("p1", "", null)]);
@@ -257,7 +254,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
     );
   });
 
-  it("CK-A5 a failed reply", async () => {
+  it("a failed reply", async () => {
     const h = await chat([], { skin });
     await loaded(h);
     await h.set("a", [reply("f1", "", "failed")]);
@@ -292,7 +289,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
       expect(article.textContent).toContain(english[`reply.${status}`]);
     });
 
-  it("CK-A6 one read adding 100 completed replies is one emission", async () => {
+  it("one read adding 100 completed replies is one emission", async () => {
     const h = await chat([], { skin });
     await loaded(h);
     const many = Array.from({ length: 100 }, (_, i) =>
@@ -306,7 +303,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
     expect(h.emissions).toHaveLength(1);
   });
 
-  it("CK-A7 mixed outcomes, all failed, plain placeholders and a burst", async () => {
+  it("mixed outcomes, all failed, plain placeholders and a burst", async () => {
     const h = await chat([], { skin });
     await loaded(h);
     await h.set("a", [reply("x1"), reply("x2", "", "failed")]);
@@ -371,7 +368,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
     expect(h.emissions.at(-1)).toMatch(/^10 new replies\. Latest: /);
   });
 
-  it("CK-A8 a held batch dropped by a switch", async () => {
+  it("a held batch dropped by a switch", async () => {
     const h = await chat([], { skin });
     await loaded(h);
     await h.set("a", [reply("d1")]);
@@ -381,7 +378,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
     expect(h.emissions).toEqual([]);
   });
 
-  it("CK-A8 the latest entry removed before emission leaves the count and excerpt right", async () => {
+  it("the latest entry removed before emission leaves the count and excerpt right", async () => {
     const h = await chat([], { skin });
     await loaded(h);
     await h.set("a", [
@@ -395,7 +392,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
     );
   });
 
-  it("CK-A6 latest means newest in the transcript, not first to complete", async () => {
+  it("latest means newest in the transcript, not first to complete", async () => {
     const h = await chat([], { skin });
     await loaded(h);
     await h.set("a", [
@@ -409,7 +406,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
       ]),
     );
   });
-  it("CK-A8 a replaced message speaks its current text", async () => {
+  it("a replaced message speaks its current text", async () => {
     const h = await chat([], { skin });
     await loaded(h);
     await h.set("a", [reply("c1", "Old text")]);
@@ -419,7 +416,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
     );
   });
 
-  it("CK-A8 an arrival announced, completed, then back to no status before emission says nothing; a later completion once", async () => {
+  it("an arrival announced, completed, then back to no status before emission says nothing; a later completion once", async () => {
     const h = await chat([], { skin });
     await loaded(h);
     await h.set("a", [reply("v1", "", null)]);
@@ -436,7 +433,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
     expect(h.emissions).toHaveLength(2);
   });
 
-  it("CK-A8 a pending completed id that turns writing before emission is dropped", async () => {
+  it("a pending completed id that turns writing before emission is dropped", async () => {
     const h = await chat([], { skin });
     await loaded(h);
     await h.set("a", [reply("w1", "Done")]);
@@ -445,7 +442,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
     expect(h.emissions).toEqual([]);
   });
 
-  it("CK-A8 removing an ineligible entry from a mixed batch recomputes count and wording", async () => {
+  it("removing an ineligible entry from a mixed batch recomputes count and wording", async () => {
     const h = await chat([], { skin });
     await loaded(h);
     await h.set("a", [
@@ -482,7 +479,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
           }),
       };
     };
-    it("CK-A8-frame a switch to another conversation says nothing", async () => {
+    it("a switch to another conversation says nothing", async () => {
       const h = await chat([], { skin });
       await loaded(h);
       const frames = holdFrames();
@@ -494,7 +491,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
       await quiet();
       expect(h.emissions).toEqual([]);
     });
-    it("CK-A8-frame A to B to A says nothing", async () => {
+    it("A to B to A says nothing", async () => {
       const h = await chat([], { skin });
       await loaded(h);
       const frames = holdFrames();
@@ -508,7 +505,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
       await quiet();
       expect(h.emissions).toEqual([]);
     });
-    it("CK-A8-frame the message removed says nothing", async () => {
+    it("the message removed says nothing", async () => {
       const h = await chat([], { skin });
       await loaded(h);
       const frames = holdFrames();
@@ -519,7 +516,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
       await quiet();
       expect(h.emissions).toEqual([]);
     });
-    it("CK-A8-frame text replaced says the current text", async () => {
+    it("text replaced says the current text", async () => {
       const h = await chat([], { skin });
       await loaded(h);
       const frames = holdFrames();
@@ -531,7 +528,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
         expect(h.emissions).toEqual(["New reply: \u2068Redacted\u2069"]),
       );
     });
-    it("CK-A8-frame a stage not delivered is not marked announced", async () => {
+    it("a stage not delivered is not marked announced", async () => {
       const h = await chat([], { skin });
       await loaded(h);
       const frames = holdFrames();
@@ -547,7 +544,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
     });
   });
 
-  it("CK-E1-normalized a shown image written with a space is announced without its alt text", async () => {
+  it("a shown image written with a space is announced without its alt text", async () => {
     const shown = await chat([], {
       skin,
       extra: { markdownImages: { origin: window.location.origin } },
@@ -558,7 +555,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
       expect(shown.emissions).toEqual(["New reply: \u2068Look\u2069"]),
     );
   });
-  it("CK-E1-reference a displayed referenced image's alt text is not announced; a link's is", async () => {
+  it("a displayed referenced image's alt text is not announced; a link's is", async () => {
     const source = "Look ![Secret alt][image]\n\n[image]: /same-origin.png";
     const shown = await chat([], {
       skin,
@@ -579,7 +576,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
       ]),
     );
   });
-  it("CK-A9 two identical texts in a row are two emissions", async () => {
+  it("two identical texts in a row are two emissions", async () => {
     const h = await chat([], { skin });
     await loaded(h);
     await h.set("a", [reply("i1", "", "failed")]);
@@ -594,7 +591,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
     expect(h.sameRegion()).toBe(true);
   });
 
-  it("CK-A10 the user's own messages are never announced", async () => {
+  it("the user's own messages are never announced", async () => {
     const h = await chat([], { skin });
     await loaded(h);
     await h.set("a", [user("u1"), user("u2")]);
@@ -639,7 +636,7 @@ const opaque: [string, object][] = [
   ],
 ];
 describe.each(skins)(
-  "CK-E2 the live region under opaque replacements (%s)",
+  "the live region under opaque replacements (%s)",
   (_, skin) => {
     it.each(opaque)("%s: plain, never the hidden text", async (_, extra) => {
       const h = await chat([], { skin, extra });
@@ -665,7 +662,7 @@ describe.each(skins)(
   },
 );
 
-describe("CK-A2-client the baseline belongs to the client as well as the conversation", () => {
+describe("the baseline belongs to the client as well as the conversation", () => {
   const ready = async (messages: () => Message[]) => {
     const base = config();
     const client = createWaypointClient({
@@ -737,7 +734,7 @@ describe("CK-A2-client the baseline belongs to the client as well as the convers
   });
 });
 
-describe("the excerpt in an announcement while the parser loads (CK-E8)", () => {
+describe("the excerpt in an announcement while the parser loads", () => {
   afterEach(() => vi.doUnmock("../../src/react/markdown"));
   it("resolved before emission: the pending announcement has its excerpt; resolved after: no new mutation", async () => {
     vi.resetModules();
@@ -835,7 +832,7 @@ describe("the excerpt in an announcement while the parser loads (CK-E8)", () => 
 });
 
 describe("streamed replies and modal drawers", () => {
-  it("CK-SC6 a streamed reply is said once, when its end frame completes it", async () => {
+  it("a streamed reply is said once, when its end frame completes it", async () => {
     const h = await chat([user("u1")]);
     await loaded(h);
     await quiet();
@@ -860,7 +857,7 @@ describe("streamed replies and modal drawers", () => {
     h.client.dispose();
   });
 
-  it("CK-SC4 a mark dropped after a gap says nothing new", async () => {
+  it("a mark dropped after a gap says nothing new", async () => {
     const h = await chat([user("u1")]);
     await loaded(h);
     await quiet();
@@ -886,7 +883,7 @@ describe("streamed replies and modal drawers", () => {
     h.client.dispose();
   });
 
-  it("CK-DR2 what arrives while a modal drawer makes the region inert is said once it closes", async () => {
+  it("what arrives while a modal drawer makes the region inert is said once it closes", async () => {
     const h = await chat([user("u1")]);
     await loaded(h);
     await quiet();

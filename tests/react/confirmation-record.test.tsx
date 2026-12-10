@@ -112,7 +112,7 @@ const apply = () =>
     null) as HTMLElement | null;
 
 describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
-  it("CK-V1 shows every field of the record in order, with the expiry", async () => {
+  it("shows every field of the record in order, with the expiry", async () => {
     const record = confirmation({
       heading: "Update 2 records in Products",
       items: [
@@ -175,14 +175,14 @@ describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
       ).toBeTruthy();
     },
   );
-  it("CK-V1b a record without verifications says nothing about them", async () => {
+  it("a record without verifications says nothing about them", async () => {
     await chat(awaiting({ verificationCount: 0 }), skin);
     await waitFor(() => expect(region()).not.toBeNull());
     expect(region()!.textContent).not.toContain(
       t("chat.confirmation.verifications", { count: 0 }),
     );
   });
-  it("CK-V2 hostile host text stays text", async () => {
+  it("hostile host text stays text", async () => {
     await chat(
       awaiting({
         heading: "<img src=x onerror=alert(1)>",
@@ -194,7 +194,7 @@ describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
     expect(region()!.querySelector("img, script, b")).toBeNull();
     expect(region()!.textContent).toContain("<img src=x onerror=alert(1)>");
   });
-  it("CK-V3 a long list is expandable, never cut", async () => {
+  it("a long list is expandable, never cut", async () => {
     const items = Array.from({ length: 14 }, (_, index) => ({
       label: `Row ${index + 1}`,
       after: String(index),
@@ -212,7 +212,7 @@ describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
       document.getElementById(more.getAttribute("aria-controls")!)?.textContent,
     ).toContain("Row 14");
   });
-  it("CK-V4 custom parts get the record as part data, unchanged", async () => {
+  it("custom parts get the record as part data, unchanged", async () => {
     const seen: unknown[] = [];
     const record = awaiting();
     await chat(record, skin, undefined, {
@@ -228,7 +228,7 @@ describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
       record.confirmation,
     );
   });
-  it("CK-V5 the host's wording is shown unchanged", async () => {
+  it("the host's wording is shown unchanged", async () => {
     await chat(
       awaiting({
         items: [{ label: "odd  spacing", before: "1,0000", after: "TRUE" }],
@@ -241,7 +241,7 @@ describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
     );
     expect(values).toEqual(["1,0000", "TRUE"]);
   });
-  it("CK-V-absent CK-A3 a plan without a record has no Apply or Schedule and says what to do", async () => {
+  it("a plan without a record has no Apply or Schedule and says what to do", async () => {
     const { client, sent } = await chat(awaiting(null), skin);
     await waitFor(() =>
       expect(
@@ -252,7 +252,7 @@ describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
     await client.confirmPlan();
     expect(sent).toEqual([]);
   });
-  it("CK-A1 Apply sends the record's token, named by the host", async () => {
+  it("Apply sends the record's token, named by the host", async () => {
     const { sent } = await chat(awaiting(), skin);
     await waitFor(() => expect(apply()).not.toBeNull());
     expect(apply()!.textContent).toBe("Apply 1 change");
@@ -263,12 +263,12 @@ describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
       confirmationToken: "confirmation-token",
     });
   });
-  it("CK-A1b without a host label the action has the client's name", async () => {
+  it("without a host label the action has the client's name", async () => {
     await chat(awaiting({ actionLabel: undefined }), skin);
     await waitFor(() => expect(apply()).not.toBeNull());
     expect(apply()!.textContent).toBe("Apply 1 change");
   });
-  it("CK-A1c the client's name counts the record's changes", async () => {
+  it("the client's name counts the record's changes", async () => {
     const items = [
       { label: "Item a: title", after: '"A"' },
       { label: "Item b: title", after: '"B"' },
@@ -283,7 +283,7 @@ describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
     await waitFor(() => expect(apply()).not.toBeNull());
     expect(apply()!.textContent).toBe("应用 2 项修改");
   });
-  it("CK-A2 CK-sched-same a scheduled record uses the same token path", async () => {
+  it("a scheduled record uses the same token path", async () => {
     const record = awaiting({
       actionLabel: undefined,
       schedule: {
@@ -307,7 +307,7 @@ describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
       document.querySelector('input[type="datetime-local"], .ant-picker'),
     ).toBeNull();
   });
-  it("CK-A4 CK-expiry the action becomes unavailable at its expiry without a press", async () => {
+  it("the action becomes unavailable at its expiry without a press", async () => {
     const { client, sent, manual } = await chat(awaiting(), skin);
     await waitFor(() => expect(apply()).not.toBeNull());
     act(() =>
@@ -329,7 +329,7 @@ describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
     fireEvent.click(apply()!);
     expect(sent).toEqual([]);
   });
-  it("CK-A5 a double press sends one confirmation", async () => {
+  it("a double press sends one confirmation", async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     const { sent } = await chat(awaiting(), skin, async () => {
@@ -347,12 +347,12 @@ describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(sent).toHaveLength(1);
   });
-  it("CK-A6 a legacy plan has no Cancel (the protocol has no decline reply for it)", async () => {
+  it("a legacy plan has no Cancel (the protocol has no decline reply for it)", async () => {
     await chat(awaiting(), skin);
     await waitFor(() => expect(apply()).not.toBeNull());
     expect(document.querySelector('[data-action="decline"]')).toBeNull();
   });
-  it("CK-R2 a plan replaced after it was shown sends nothing and asks for a new review", async () => {
+  it("a plan replaced after it was shown sends nothing and asks for a new review", async () => {
     const { client, sent } = await chat(awaiting(), skin);
     await waitFor(() => expect(apply()).not.toBeNull());
     const button = apply()!;
@@ -367,7 +367,7 @@ describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
       expect(region()!.textContent).toContain(t("chat.confirmation.changed")),
     );
   });
-  it("CK-R1 the press sends the rendered record's token at once", async () => {
+  it("the press sends the rendered record's token at once", async () => {
     const { client, sent } = await chat(awaiting(), skin);
     await waitFor(() => expect(apply()).not.toBeNull());
     act(() => {
@@ -378,7 +378,7 @@ describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ confirmationToken: "confirmation-token" });
   });
-  it("CK-R3 another plan shown at the press sends nothing", async () => {
+  it("another plan shown at the press sends nothing", async () => {
     const { client, sent } = await chat(awaiting(), skin);
     await waitFor(() => expect(apply()).not.toBeNull());
     const button = apply()!;
@@ -398,7 +398,7 @@ describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
     ["mismatch", "chat.confirmation.mismatch"],
     ["missing", "chat.problem.refused"],
   ] as const)(
-    "CK-H-%s a %s refusal is shown with its next step",
+    "%s a %s refusal is shown with its next step",
     async (reason, key) => {
       await chat(awaiting(), skin, () => ({
         code: "refused",
@@ -424,7 +424,7 @@ describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
       expect(document.querySelector("main [role=alert]")!.textContent).toBe("");
     },
   );
-  it("CK-H-late a refusal for a confirmation that is no longer shown is not shown", async () => {
+  it("a refusal for a confirmation that is no longer shown is not shown", async () => {
     let refuse!: () => void;
     const answer = new Promise<void>((resolve) => (refuse = resolve));
     const { client } = await chat(awaiting(), skin, async () => {
@@ -438,7 +438,7 @@ describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(region()!.textContent).not.toContain(t("chat.confirmation.used"));
   });
-  it("CK-X1 CK-X2 the confirmation is a named region; each item has visible Before and After labels", async () => {
+  it("the confirmation is a named region; each item has visible Before and After labels", async () => {
     await chat(awaiting(), skin);
     await waitFor(() => expect(region()).not.toBeNull());
     const heading = region()!.querySelector("h3")!;
@@ -456,7 +456,7 @@ describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
       ),
     ).toEqual([t("chat.confirmation.before"), t("chat.confirmation.after")]);
   });
-  it("CK-X5 the confirmation does not take focus when it appears", async () => {
+  it("the confirmation does not take focus when it appears", async () => {
     await chat(awaiting(), skin);
     await waitFor(() => expect(region()).not.toBeNull());
     expect(region()!.contains(document.activeElement)).toBe(false);
@@ -490,7 +490,7 @@ describe.each(skins)("problem text and startup (%s)", (_, skin) => {
     ["needs-attention", "chat.problem.needsAttention", null],
     ["stopped", "chat.stopped", null],
   ] as const)(
-    "CK-P %s shows its text and its one action",
+    "%s shows its text and its one action",
     async (code, key, action) => {
       await problem({ code, id: "x" });
       const alert = screen.getByRole("alert");
@@ -501,14 +501,14 @@ describe.each(skins)("problem text and startup (%s)", (_, skin) => {
       );
     },
   );
-  it("CK-P-loading until the problem messages load, a problem reads as the generic failure", () => {
+  it("until the problem messages load, a problem reads as the generic failure", () => {
     const loading = ((key: string) =>
       key === "chat.failure" ? t("chat.failure") : "") as never;
     expect(defaultProblemText({ code: "closed", id: "x" }, loading).text).toBe(
       t("chat.failure"),
     );
   });
-  it("CK-P-rate a rate-limited problem waits before Retry", async () => {
+  it("a rate-limited problem waits before Retry", async () => {
     await problem({ code: "rate-limited", id: "x", retryAfter: 3 });
     const alert = screen.getByRole("alert");
     await waitFor(() =>
@@ -517,7 +517,7 @@ describe.each(skins)("problem text and startup (%s)", (_, skin) => {
     const retry = within(alert).getByRole("button", { name: t("chat.retry") });
     expect(retry.getAttribute("aria-disabled")).toBe("true");
   });
-  it("CK-P1 a host override wins for any code", async () => {
+  it("a host override wins for any code", async () => {
     await problem(
       { code: "refused", id: "x" },
       {
@@ -536,7 +536,7 @@ describe.each(skins)("problem text and startup (%s)", (_, skin) => {
     ).toBeTruthy();
     expect(alert.textContent).not.toContain(t("chat.problem.refused"));
   });
-  it("CK-S1 a conversation still loading says so", async () => {
+  it("a conversation still loading says so", async () => {
     const base = config();
     let finish!: () => void;
     const reading = new Promise<void>((resolve) => (finish = resolve));
@@ -560,7 +560,7 @@ describe.each(skins)("problem text and startup (%s)", (_, skin) => {
     );
   });
   it.each([404, 410])(
-    "CK-P0b a %s read shows only the missing-conversation message and Reload",
+    "a %s read shows only the missing-conversation message and Reload",
     async (status) => {
       const base = config();
       const client = createWaypointClient({
@@ -605,7 +605,7 @@ describe.each(skins)(
       ["another conversation", { conversationId: "conversation-b" }],
       ["another plan", { planId: "plan-b" }],
     ])(
-      "CK-R3-identity a record issued for %s is not shown and sends nothing",
+      "a record issued for %s is not shown and sends nothing",
       async (_, over) => {
         const { sent } = await chat(awaiting(over), skin);
         await waitFor(() =>
@@ -618,7 +618,7 @@ describe.each(skins)(
         expect(sent).toEqual([]);
       },
     );
-    it("CK-R1-identity the press sends only while the shown record is bound to the current conversation", async () => {
+    it("the press sends only while the shown record is bound to the current conversation", async () => {
       const { client, sent } = await chat(awaiting(), skin);
       await waitFor(() => expect(apply()).not.toBeNull());
       const button = apply()!;
@@ -632,7 +632,7 @@ describe.each(skins)(
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(sent).toEqual([]);
     });
-    it("CK-H-attempt an earlier refusal is never shown for a newly pressed confirmation", async () => {
+    it("an earlier refusal is never shown for a newly pressed confirmation", async () => {
       let release!: () => void;
       const { client, sent } = await chat(awaiting(), skin, async () => {
         if (sent.length === 1) return refusal("used");
@@ -655,7 +655,7 @@ describe.each(skins)(
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(region()!.textContent).not.toContain(t("chat.confirmation.used"));
     });
-    it("CK-H-attempt-own a newly pressed confirmation shows its own refusal", async () => {
+    it("a newly pressed confirmation shows its own refusal", async () => {
       const { client, sent } = await chat(awaiting(), skin, async () =>
         sent.length === 1 ? refusal("used") : refusal("stale"),
       );
@@ -675,7 +675,7 @@ describe.each(skins)(
       expect(status()).not.toContain(t("chat.confirmation.used"));
     });
     it.each(["used", "stale", "expired"])(
-      "CK-P1-typed a host override wins for a %s refusal, shown once with its action",
+      "a host override wins for a %s refusal, shown once with its action",
       async (reason) => {
         await chat(awaiting(), skin, () => refusal(reason), {
           problemText: () => ({
@@ -705,7 +705,7 @@ describe.each(skins)(
         ).toBe(2);
       },
     );
-    it("CK-P-rate-reply a refused reply's wait holds Retry until it ends", async () => {
+    it("a refused reply's wait holds Retry until it ends", async () => {
       const { manual, sent } = await chat(awaiting(), skin, () => ({
         code: "rate-limited",
         id: "r",
@@ -726,7 +726,7 @@ describe.each(skins)(
       expect(retry.getAttribute("aria-disabled")).toBeNull();
       expect(sent).toHaveLength(1);
     });
-    it("CK-P-rate-clock a wait whose timer fires before the injected clock reaches its end still ends", async () => {
+    it("a wait whose timer fires before the injected clock reaches its end still ends", async () => {
       const { client, manual } = await chat(null, skin);
       let early!: () => void;
       const schedule = vi.spyOn(manual.clock, "setTimeout");
@@ -826,7 +826,7 @@ describe.each(skins)(
         }
       },
     );
-    it("CK-P-rate-new each received problem sets its own wait", async () => {
+    it("each received problem sets its own wait", async () => {
       const { client } = await chat(null, skin);
       act(() => client.report({ code: "rate-limited", id: "a" }));
       const alert = screen.getByRole("alert");
@@ -843,7 +843,7 @@ describe.each(skins)(
       );
     });
     it.each(["resolves", "rejects"] as const)(
-      "CK-S3 a startup Retry is busy and inert while its refresh runs, and free again when it %s",
+      "a startup Retry is busy and inert while its refresh runs, and free again when it %s",
       async (outcome) => {
         const base = config();
         const client = createWaypointClient({
@@ -889,7 +889,7 @@ describe.each(skins)(
         client.dispose();
       },
     );
-    it("CK-S3-reload Reload is busy and inert while its refresh runs", async () => {
+    it("Reload is busy and inert while its refresh runs", async () => {
       const base = config();
       const client = createWaypointClient({
         ...base,
@@ -927,7 +927,7 @@ describe.each(skins)(
       expect(reload()).toBe(pressed);
       client.dispose();
     });
-    it("CK-H-refresh a refusal's Refresh is busy and inert while its refresh runs", async () => {
+    it("a refusal's Refresh is busy and inert while its refresh runs", async () => {
       const { client } = await chat(awaiting(), skin, () => refusal("used"));
       await waitFor(() => expect(apply()).not.toBeNull());
       fireEvent.click(apply()!);
@@ -952,7 +952,7 @@ describe.each(skins)(
         expect(button().getAttribute("aria-busy")).toBeNull(),
       );
     });
-    it("CK-H-overlap another confirmation's refusal is never shown for the attempt pressed here", async () => {
+    it("another confirmation's refusal is never shown for the attempt pressed here", async () => {
       let release!: () => void;
       const { client } = await chat(awaiting(), skin, async (reply) => {
         if (reply.clientReplyId === "unrelated") return refusal("used");
@@ -975,7 +975,7 @@ describe.each(skins)(
       expect(client.getSnapshot().problem?.id).toBe("unrelated");
       expect(status()).not.toContain(t("chat.confirmation.used"));
     });
-    it("CK-H-overlap-after a later reply's refusal does not replace this attempt's own", async () => {
+    it("a later reply's refusal does not replace this attempt's own", async () => {
       const { client } = await chat(awaiting(), skin, (reply) =>
         reply.clientReplyId === "unrelated"
           ? refusal("stale")
@@ -997,7 +997,7 @@ describe.each(skins)(
       expect(client.getSnapshot().problem?.id).toBe("unrelated");
       expect(status()).not.toContain(t("chat.confirmation.changed"));
     });
-    it("CK-S3-remount a new problem during a Retry keeps it busy and reserved", async () => {
+    it("a new problem during a Retry keeps it busy and reserved", async () => {
       const { client } = await chat(null, skin);
       act(() => client.report({ code: "unavailable", id: "a" }));
       const alert = screen.getByRole("alert");
@@ -1023,7 +1023,7 @@ describe.each(skins)(
       await act(async () => settle());
       await waitFor(() => expect(retry().getAttribute("aria-busy")).toBeNull());
     });
-    it("CK-X6-replace a record replaced or removed without a press is announced once", async () => {
+    it("a record replaced or removed without a press is announced once", async () => {
       const { client } = await chat(awaiting(), skin);
       await waitFor(() => expect(apply()).not.toBeNull());
       expect(status()).toBe("");
@@ -1043,7 +1043,7 @@ describe.each(skins)(
         expect(status()).toContain(t("chat.confirmation.changed")),
       );
     });
-    it("CK-P-rate-read-render a refused read holds Retry until the host's wait ends", async () => {
+    it("a refused read holds Retry until the host's wait ends", async () => {
       const base = config();
       const manual = createManualClock(platform.clock.now());
       let failRead = false;
@@ -1080,7 +1080,7 @@ describe.each(skins)(
       expect(retry.getAttribute("aria-disabled")).toBeNull();
       client.dispose();
     });
-    it("CK-V4-exact the confirmation part gets exactly the record; the confirm bar gets no record", async () => {
+    it("the confirmation part gets exactly the record; the confirm bar gets no record", async () => {
       const seen: Record<string, unknown> = {};
       const capture = (name: string) => (props: PartProps) => {
         seen[name] = props.data;
@@ -1100,7 +1100,7 @@ describe.each(skins)(
         "view",
       ]);
     });
-    it("CK-X5-replace a replaced record keeps focus on Apply; a removed one moves it to the heading", async () => {
+    it("a replaced record keeps focus on Apply; a removed one moves it to the heading", async () => {
       const { client } = await chat(awaiting(), skin);
       await waitFor(() => expect(apply()).not.toBeNull());
       apply()!.focus();
@@ -1115,7 +1115,7 @@ describe.each(skins)(
       );
     });
     it.each(outsideTargets)(
-      "CK-C3 a record removed after focus moved from Apply to a %s moves no focus",
+      "a record removed after focus moved from Apply to a %s moves no focus",
       async (_, focusOutside) => {
         const { client } = await chat(awaiting(), skin);
         await waitFor(() => expect(apply()).not.toBeNull());
@@ -1126,7 +1126,7 @@ describe.each(skins)(
         expect(deepActiveElement(document)).toBe(focused);
       },
     );
-    it("CK-C3-host-body (probe) a record removed after focus moved from Apply to a focused host body moves no focus", async () => {
+    it("a record removed after focus moved from Apply to a focused host body moves no focus", async () => {
       const { client } = await chat(awaiting(), skin);
       await waitFor(() => expect(apply()).not.toBeNull());
       apply()!.focus();
@@ -1138,7 +1138,7 @@ describe.each(skins)(
       expect(region()!.contains(document.activeElement)).toBe(false);
       document.body.removeAttribute("tabindex");
     });
-    it("CK-C3-chat a record removed after focus moved to another chat control moves no focus", async () => {
+    it("a record removed after focus moved to another chat control moves no focus", async () => {
       const { client } = await chat(awaiting(), skin);
       await waitFor(() => expect(apply()).not.toBeNull());
       apply()!.focus();
@@ -1147,7 +1147,7 @@ describe.each(skins)(
       act(() => client.setPlan(awaiting(null)));
       expect(document.activeElement).toBe(composer);
     });
-    it("CK-C3-plan Apply removed because another plan is shown moves no focus into the confirmation", async () => {
+    it("Apply removed because another plan is shown moves no focus into the confirmation", async () => {
       const { client } = await chat(awaiting(), skin);
       await waitFor(() => expect(apply()).not.toBeNull());
       apply()!.focus();
@@ -1157,7 +1157,7 @@ describe.each(skins)(
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(region()?.contains(document.activeElement) ?? false).toBe(false);
     });
-    it("CK-X6-expiry an expiry by the clock is announced in the confirmation's status", async () => {
+    it("an expiry by the clock is announced in the confirmation's status", async () => {
       const { client, manual } = await chat(awaiting(), skin);
       await waitFor(() => expect(apply()).not.toBeNull());
       act(() =>
@@ -1171,7 +1171,7 @@ describe.each(skins)(
       await act(() => manual.advance(200));
       expect(status()).toContain(t("chat.confirmation.expired"));
     });
-    it("CK-X3-keys the list disclosure opens with Enter and closes with Space", async () => {
+    it("the list disclosure opens with Enter and closes with Space", async () => {
       const items = Array.from({ length: 12 }, (_, index) => ({
         label: `Item ${index}: title`,
         after: `"${index}"`,
@@ -1195,7 +1195,7 @@ describe.each(skins)(
 );
 
 describe("client messages in both languages", () => {
-  it("CK-L every confirmation and problem key reads in English and natural Chinese", () => {
+  it("every confirmation and problem key reads in English and natural Chinese", () => {
     for (const key of [
       "heading",
       "apply",
@@ -1225,7 +1225,7 @@ describe("client messages in both languages", () => {
 });
 // The reference host's own records, rendered.
 describe("the reference host's record in the chat", () => {
-  it("CK-M1-render after a lost acceptance the retry resumes the accepted run, shows no used or in-doubt problem, and applies each step once", async () => {
+  it("after a lost acceptance the retry resumes the accepted run, shows no used or in-doubt problem, and applies each step once", async () => {
     const h = await protectedHost(["a"]);
     try {
       let drop = true;
@@ -1292,7 +1292,7 @@ describe("the reference host's record in the chat", () => {
       await h.close();
     }
   });
-  it("CK-I-render the protected host's record renders and confirms through its token", async () => {
+  it("the protected host's record renders and confirms through its token", async () => {
     const h = await protectedHost();
     try {
       const client = await h.open();
@@ -1311,7 +1311,7 @@ describe("the reference host's record in the chat", () => {
 });
 
 describe("the confirmation inside a shadow root", () => {
-  it("CK-C2-shadow removing the focused Apply hands focus to the heading inside the shadow tree", async () => {
+  it("removing the focused Apply hands focus to the heading inside the shadow tree", async () => {
     const host = document.createElement("div");
     document.body.append(host);
     const shadow = host.attachShadow({ mode: "open" });

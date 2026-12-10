@@ -25,7 +25,7 @@ it("refuses duplicate keys, aliases and executable tags", async () => {
 });
 const header = (parameters: string) =>
   `---\nformat: "1.0"\nid: fixture/rename\ntitle: Rename\nkind: structured\nparameters:\n${parameters}\nsteps:\n  - operation: items.update\n    arguments: {n: 1}\ntags: []\n---\nDescription`;
-it("CK-FL9 a number default that is not finite is refused", async () => {
+it("a number default that is not finite is refused", async () => {
   for (const value of [".inf", "-.inf", ".nan"])
     await expect(
       parseFlow(
@@ -37,7 +37,7 @@ it("CK-FL9 a number default that is not finite is refused", async () => {
       value,
     ).rejects.toThrow("Invalid flow parameter");
 });
-it("CK-FL10 a placeholder inside a longer string or in a key is refused", async () => {
+it("a placeholder inside a longer string or in a key is refused", async () => {
   for (const args of [
     '{title: "Prefix {{title}}"}',
     '{"{{title}}": 1}',
@@ -52,7 +52,7 @@ it("CK-FL10 a placeholder inside a longer string or in a key is refused", async 
       args,
     ).rejects.toThrow("Unsupported placeholder");
 });
-it("CK-FL10b a whole-value placeholder takes its parameter's own type; a prompt body is never expanded", async () => {
+it("a whole-value placeholder takes its parameter's own type; a prompt body is never expanded", async () => {
   const flow = await parseFlow(
     '---\nformat: "1.0"\nid: fixture/count\ntitle: Count\nkind: structured\nparameters:\n  - {name: count, type: number, label: Count, required: true}\nsteps:\n  - operation: items.update\n    arguments: {n: "{{count}}", nested: ["{{count}}"]}\ntags: []\n---\n',
     ["items.update"],
@@ -66,7 +66,7 @@ it("CK-FL10b a whole-value placeholder takes its parameter's own type; a prompt 
   );
   expect(prompt.body).toBe("Hi {{count}}");
 });
-it("CK-FL11 a number value that is not finite is refused at binding", async () => {
+it("a number value that is not finite is refused at binding", async () => {
   const flow = await parseFlow(
     header("  - {name: count, type: number, label: Count, required: true}"),
     ["items.update"],
@@ -76,7 +76,7 @@ it("CK-FL11 a number value that is not finite is refused at binding", async () =
       "Invalid parameter type",
     );
 });
-it("CK-FL11b another format and a non-boolean required are refused", async () => {
+it("another format and a non-boolean required are refused", async () => {
   await expect(
     parseFlow(
       header(

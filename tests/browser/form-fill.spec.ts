@@ -42,7 +42,7 @@ for (const skin of ["neutral", "antd"])
   });
 
 for (const skin of ["neutral", "antd"])
-  test(`CK-FU9 a shown adornment never covers its field: ${skin}`, async ({
+  test(`a shown adornment never covers its field: ${skin}`, async ({
     page,
   }) => {
     await page.goto(`/tests/browser/form-fill.html?skin=${skin}`, {
@@ -69,7 +69,7 @@ for (const skin of ["neutral", "antd"])
   });
 
 for (const skin of ["neutral", "antd"])
-  test(`A11Y focus never leaves the open popup, and the page is reachable after it closes: ${skin}`, async ({
+  test(`focus never leaves the open popup, and the page is reachable after it closes: ${skin}`, async ({
     page,
   }) => {
     await page.goto(`/tests/browser/form-fill.html?skin=${skin}`, {
@@ -95,7 +95,7 @@ for (const skin of ["neutral", "antd"])
   });
 
 for (const skin of ["neutral", "antd"])
-  test(`CK-FF11 at 390 px the popup fits and labels sit above their fields: ${skin}`, async ({
+  test(`at 390 px the popup fits and labels sit above their fields: ${skin}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -133,7 +133,7 @@ for (const skin of ["neutral", "antd"])
 
 for (const skin of ["neutral", "antd"])
   for (const scheme of ["light", "dark"])
-    test(`CK-FF5 CK-FF7 validation in the danger tone, and a picked image is listed by name: ${skin} ${scheme}`, async ({
+    test(`validation in the danger tone, and a picked image is listed by name: ${skin} ${scheme}`, async ({
       page,
     }) => {
       await page.goto(
@@ -197,7 +197,7 @@ for (const skin of ["neutral", "antd"])
 
 for (const skin of ["neutral", "antd"])
   for (const scheme of ["light", "dark"])
-    test(`CK-FF6 the boolean field's target is at least 24 by 24 px and follows the scheme: ${skin} ${scheme}`, async ({
+    test(`the boolean field's target is at least 24 by 24 px and follows the scheme: ${skin} ${scheme}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width: 390, height: 844 });

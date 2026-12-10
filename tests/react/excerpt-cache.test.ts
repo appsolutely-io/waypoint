@@ -7,7 +7,7 @@ import { ExcerptCache } from "../../src/react/excerpt-cache";
 
 // A shown message and the source its excerpt is made from.
 const message = (id: string, content: string) => ({ id, source: content });
-describe("CK-FU4 the excerpt cache's membership", () => {
+describe("the excerpt cache's membership", () => {
   const project = (calls: string[]) => (source: string) => {
     calls.push(source);
     return source.toUpperCase();

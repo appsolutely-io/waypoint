@@ -62,7 +62,7 @@ it("clears the scheduled hide timer specifically on unmount", () => {
   schedule.mockRestore();
   clear.mockRestore();
 });
-it("CK-FF10 a hover reveals the adornment but says nothing; focus says it", () => {
+it("a hover reveals the adornment but says nothing; focus says it", () => {
   const view = render(
     <FieldAdornment label="Regenerate title" onRegenerate={() => {}}>
       <input aria-label="Title" />

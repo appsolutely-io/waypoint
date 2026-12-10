@@ -455,6 +455,13 @@ export function PopupBody({
   // What the popup says (one polite status), the request it sent, the one
   // the host accepted, and one whose draft could not be used.
   const [status, setStatus] = useState("");
+  // The scope of a send whose "Sending" the status still shows; any later
+  // message takes the status over.
+  const saying = useRef<number | undefined>(undefined);
+  const say = (text: string) => {
+    saying.current = undefined;
+    setStatus(text);
+  };
   const [sent, setSent] = useState<string | undefined>(undefined);
   const [accepted, setAccepted] = useState<string | undefined>(undefined);
   const [unusable, setUnusable] = useState<string | undefined>(undefined);
@@ -513,6 +520,12 @@ export function PopupBody({
     attachmentActive.current = false;
     setBusy(false);
     setSending(false);
+    // A new scope enables Generate at once; an old send's "Sending" goes
+    // with it even if its reply never settles.
+    if (saying.current !== undefined) {
+      saying.current = undefined;
+      setStatus("");
+    }
     return () => {
       retry.current = undefined;
     };
@@ -569,6 +582,8 @@ export function PopupBody({
     setProblem(false);
     setUnusable(undefined);
     const token = scope.current;
+    say(t("chat.sending"));
+    saying.current = token;
     let creationKey: string | undefined;
     let creationAttempt: ChildCreationAttempt | undefined;
     // The visit this operation belongs to, and its own request once begun.
@@ -734,11 +749,18 @@ export function PopupBody({
       sendInFlight = true;
       attempt.failed = false;
       setSent(request.requestId);
-      const delivered = await client.reply({
-        kind: "form-fill",
-        clientReplyId: request.requestId,
-        request,
-      });
+      // A rejected reply is a reply not accepted: the host may hold it, so
+      // it is retried with the same identity, or voided with its visit.
+      let delivered: boolean;
+      try {
+        delivered = await client.reply({
+          kind: "form-fill",
+          clientReplyId: request.requestId,
+          request,
+        });
+      } catch {
+        delivered = false;
+      }
       if (stopUnlessOwned()) return;
       sendInFlight = false;
       if (!delivered) {
@@ -755,6 +777,10 @@ export function PopupBody({
       if (token === scope.current) setProblem(true);
     } finally {
       if (record) record.inFlight = false;
+      if (saying.current === token) {
+        saying.current = undefined;
+        setStatus("");
+      }
       if (creationAttempt) {
         creationAttempt.inFlight--;
         pruneCreations(creation);
@@ -802,7 +828,7 @@ export function PopupBody({
     generate: () => {
       if (!blocked) void generate();
     },
-    say: setStatus,
+    say,
     status,
     unusable,
     blocked,

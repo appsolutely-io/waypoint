@@ -469,11 +469,13 @@ function heldReady(client: WaypointClient) {
 // as a client that reports an acceptance after the user left would.
 function heldReply(client: WaypointClient) {
   const replies: ReturnType<typeof deferred<boolean>>[] = [];
+  const inputs: Parameters<WaypointClient["reply"]>[0][] = [];
   const bound = new Map<PropertyKey, unknown>();
   const proxy = new Proxy(client, {
     get(target, key) {
       if (key === "reply")
-        return () => {
+        return (input: Parameters<WaypointClient["reply"]>[0]) => {
+          inputs.push(input);
           const answer = deferred<boolean>();
           replies.push(answer);
           return answer.promise;
@@ -484,7 +486,7 @@ function heldReply(client: WaypointClient) {
       return bound.get(key);
     },
   });
-  return { client: proxy, replies };
+  return { client: proxy, replies, inputs };
 }
 // The client as the popup sees it, without the optional
 // `pendingRestoration` (no visit count), as a custom client may publish.
@@ -1484,5 +1486,155 @@ describe("a client without visit counts", () => {
     await waitFor(() => expect(h.sent).toEqual(["fill-1"]));
     expect(alerts()).toBe(0);
     h.client.dispose();
+  });
+});
+
+describe("a rejected reply and the sending status", () => {
+  // A client may reject `reply` rather than resolve false, for example when
+  // its transport throws past its own handling.
+  async function heldPopup(props: Partial<FormFillPopupProps> = {}) {
+    const h = await host();
+    const r = heldReply(h.client);
+    const failRequest = vi.spyOn(h.session, "failRequest");
+    const popup = await openPopup(h, props, r.client);
+    return { h, r, failRequest, ...popup };
+  }
+  async function press(r: ReturnType<typeof heldReply>, count: number) {
+    fireEvent.click(count === 1 ? generate() : retryButton()!);
+    await waitFor(() => expect(r.replies).toHaveLength(count));
+  }
+  it("a first send whose reply rejects offers Retry", async () => {
+    const { h, r } = await heldPopup();
+    await press(r, 1);
+    await act(async () => r.replies[0]!.reject(new Error("Reply lost")));
+    await waitFor(() => expect(alerts()).toBe(1));
+    expect(retryButton()).not.toBeNull();
+    expect(h.session.getSnapshot().pending).toBe(true);
+    expect(generate().disabled).toBe(true);
+    await press(r, 2);
+    expect(r.inputs[1]!.clientReplyId).toBe(r.inputs[0]!.clientReplyId);
+    await act(async () => r.replies[1]!.resolve(true));
+    await waitFor(() => expect(retryButton()).toBeNull());
+    expect(alerts()).toBe(0);
+  });
+  it("a Retry whose reply rejects is offered again", async () => {
+    const { r } = await heldPopup();
+    await press(r, 1);
+    await act(async () => r.replies[0]!.resolve(false));
+    await waitFor(() => expect(retryButton()).not.toBeNull());
+    await press(r, 2);
+    await act(async () => r.replies[1]!.reject(new Error("Reply lost")));
+    await waitFor(() => expect(alerts()).toBe(1));
+    expect(retryButton()).not.toBeNull();
+  });
+  it("a reply that rejects after the visit changed ends its request", async () => {
+    const { h, r, failRequest } = await heldPopup();
+    await press(r, 1);
+    await leaveAndReturn(h.client);
+    await act(async () => r.replies[0]!.reject(new Error("Reply lost")));
+    await waitFor(() => expect(alerts()).toBe(1));
+    expect(failRequest).toHaveBeenCalledWith("fill-1");
+    ended(h.session);
+  });
+  it("a reply that rejects after the field changed touches nothing", async () => {
+    const { r, failRequest, view, ui } = await heldPopup();
+    await press(r, 1);
+    view.rerender(ui(r.client, { field: "title" }));
+    await waitFor(() => expect(generate().disabled).toBe(false));
+    await act(async () => r.replies[0]!.reject(new Error("Reply lost")));
+    expect(alerts()).toBe(0);
+    expect(retryButton()).toBeNull();
+    expect(failRequest).not.toHaveBeenCalled();
+  });
+  it("a reply that rejects after the client was swapped ends its request", async () => {
+    const { h, r, failRequest, view, ui } = await heldPopup();
+    const other = await secondClient();
+    await press(r, 1);
+    view.rerender(ui(other));
+    await act(async () => r.replies[0]!.reject(new Error("Reply lost")));
+    await waitFor(() => expect(failRequest).toHaveBeenCalledWith("fill-1"));
+    expect(alerts()).toBe(1);
+    ended(h.session);
+  });
+  it("the popup says Sending until the host accepts", async () => {
+    const { r } = await heldPopup();
+    await press(r, 1);
+    expect(popupStatus()).toBe("Sending");
+    await act(async () => r.replies[0]!.resolve(true));
+    await waitFor(() => expect(popupStatus()).toBe("Generating draft…"));
+  });
+  it("a Retry says Sending", async () => {
+    const { r } = await heldPopup();
+    await press(r, 1);
+    await act(async () => r.replies[0]!.resolve(false));
+    await waitFor(() => expect(retryButton()).not.toBeNull());
+    await press(r, 2);
+    expect(popupStatus()).toBe("Sending");
+  });
+  for (const [name, fail] of [
+    [
+      "not accepted",
+      (d: ReturnType<typeof deferred<boolean>>) => d.resolve(false),
+    ],
+    [
+      "rejected",
+      (d: ReturnType<typeof deferred<boolean>>) =>
+        d.reject(new Error("Reply lost")),
+    ],
+  ] as const)
+    it(`a failed send leaves no Sending status (${name})`, async () => {
+      const { r } = await heldPopup();
+      await press(r, 1);
+      await act(async () => fail(r.replies[0]!));
+      await waitFor(() => expect(alerts()).toBe(1));
+      expect(popupStatus()).toBe("");
+    });
+  it("a voided send leaves no Sending status", async () => {
+    const { h, r } = await heldPopup();
+    await press(r, 1);
+    await leaveAndReturn(h.client);
+    await act(async () => r.replies[0]!.resolve(true));
+    await waitFor(() => expect(generate().disabled).toBe(false));
+    expect(popupStatus()).toBe("");
+  });
+  it("a field change during a send drops the Sending status", async () => {
+    const { r, view, ui } = await heldPopup();
+    await press(r, 1);
+    view.rerender(ui(r.client, { field: "title" }));
+    await waitFor(() => expect(generate().disabled).toBe(false));
+    expect(popupStatus()).toBe("");
+    expect(r.replies).toHaveLength(1);
+  });
+  it("a send's end does not clear a later status", async () => {
+    const { r } = await heldPopup({
+      attachments: { upload: async () => "r1", remove: async () => {} },
+    });
+    await press(r, 1);
+    fireEvent.paste(screen.getByRole("textbox", { name: "Message" }), {
+      clipboardData: {
+        files: [new File(["a"], "a.png", { type: "image/png" })],
+      },
+    });
+    await waitFor(() => expect(popupStatus()).toContain("1 image attached"));
+    await act(async () => r.replies[0]!.resolve(false));
+    await waitFor(() => expect(alerts()).toBe(1));
+    expect(popupStatus()).toContain("1 image attached");
+  });
+  it("the sending status uses the catalogue", async () => {
+    const h = await host();
+    const r = heldReply(h.client);
+    render(
+      <WaypointProvider client={r.client} format={createFormatter("zh-Hans")}>
+        <FormFillPopup session={h.session} open onClose={() => {}} />
+      </WaypointProvider>,
+    );
+    const button = () =>
+      screen.getByRole("button", { name: "生成草稿" }) as HTMLButtonElement;
+    await waitFor(() =>
+      expect(button().getAttribute("aria-disabled")).toBeNull(),
+    );
+    fireEvent.click(button());
+    await waitFor(() => expect(r.replies).toHaveLength(1));
+    expect(popupStatus()).toBe("正在发送");
   });
 });

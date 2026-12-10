@@ -184,7 +184,7 @@ describe("generation feedback", () => {
     h.client.dispose();
   });
 
-  it("says nothing before the host accepts the request", async () => {
+  it("says Sending, not Generating, before the host accepts the request", async () => {
     let accept!: () => void;
     const h = await formHost({
       send: async (reply) => {
@@ -200,7 +200,7 @@ describe("generation feedback", () => {
     await toolsReady();
     fireEvent.click(generate());
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(status()).toEqual([""]);
+    expect(status()).toEqual(["Sending"]);
     await act(async () => accept());
     await waitFor(() => expect(status()).toEqual(["Generating draft…"]));
     h.client.dispose();

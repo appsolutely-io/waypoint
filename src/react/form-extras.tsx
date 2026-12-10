@@ -455,12 +455,25 @@ export function PopupBody({
   // What the popup says (one polite status), the request it sent, the one
   // the host accepted, and one whose draft could not be used.
   const [status, setStatus] = useState("");
+  // The send whose "Sending" the status still shows: its scope, client and
+  // visit. Any later message takes the status over.
+  const saying = useRef<
+    { token: number; client: typeof client; visit: string } | undefined
+  >(undefined);
+  const say = (text: string) => {
+    saying.current = undefined;
+    setStatus(text);
+  };
   const [sent, setSent] = useState<string | undefined>(undefined);
   const [accepted, setAccepted] = useState<string | undefined>(undefined);
   const [unusable, setUnusable] = useState<string | undefined>(undefined);
   const active = useRef(false);
   const attachmentActive = useRef(false);
   const creation = creationsFor(client);
+  // The client the popup renders with now: an operation started on another
+  // one no longer owns the popup.
+  const clientNow = useRef(client);
+  clientNow.current = client;
   const origin = useRef<ChildCreationAttempt | undefined>(undefined);
   // The popup's last send: the request, the client and conversation visit
   // it was sent in, and whether it failed or a Retry of it is under way.
@@ -513,6 +526,12 @@ export function PopupBody({
     attachmentActive.current = false;
     setBusy(false);
     setSending(false);
+    // A new scope enables Generate at once; an old send's "Sending" goes
+    // with it even if its reply never settles.
+    if (saying.current !== undefined) {
+      saying.current = undefined;
+      setStatus("");
+    }
     return () => {
       retry.current = undefined;
     };
@@ -523,6 +542,13 @@ export function PopupBody({
   // Only the client and visit decide here: a record whose request another
   // `begin` replaced is not this effect's to end.
   useEffect(() => {
+    // A send whose visit or client is gone is no longer said to be under
+    // way, even if its reply never settles.
+    const said = saying.current;
+    if (said && (said.client !== client || said.visit !== visitOf())) {
+      saying.current = undefined;
+      setStatus("");
+    }
     const record = retry.current;
     if (record?.failed && !record.inFlight && !belongsHere(record)) {
       retry.current = undefined;
@@ -581,7 +607,7 @@ export function PopupBody({
     // way is said to have failed. True when the caller must return.
     const stopUnlessOwned = (want = expected) => {
       if (token !== scope.current) return true;
-      if (visitOf() === want) return false;
+      if (clientNow.current === client && visitOf() === want) return false;
       retry.current = undefined;
       if (own !== undefined && isCurrent(own)) session.failRequest(own);
       if (sendInFlight) setProblem(true);
@@ -734,11 +760,23 @@ export function PopupBody({
       sendInFlight = true;
       attempt.failed = false;
       setSent(request.requestId);
-      const delivered = await client.reply({
-        kind: "form-fill",
-        clientReplyId: request.requestId,
-        request,
-      });
+      // Said only once the reply goes out. It ends with "Generating", the
+      // failure alert, or an empty status when the scope, visit or client
+      // changes before the reply settles.
+      say(t("chat.sending"));
+      saying.current = { token, client, visit: expected };
+      // A rejected reply is a reply not accepted: the host may hold it, so
+      // it is retried with the same identity, or voided with its visit.
+      let delivered: boolean;
+      try {
+        delivered = await client.reply({
+          kind: "form-fill",
+          clientReplyId: request.requestId,
+          request,
+        });
+      } catch {
+        delivered = false;
+      }
       if (stopUnlessOwned()) return;
       sendInFlight = false;
       if (!delivered) {
@@ -755,6 +793,10 @@ export function PopupBody({
       if (token === scope.current) setProblem(true);
     } finally {
       if (record) record.inFlight = false;
+      if (saying.current?.token === token) {
+        saying.current = undefined;
+        setStatus("");
+      }
       if (creationAttempt) {
         creationAttempt.inFlight--;
         pruneCreations(creation);
@@ -802,7 +844,7 @@ export function PopupBody({
     generate: () => {
       if (!blocked) void generate();
     },
-    say: setStatus,
+    say,
     status,
     unusable,
     blocked,

@@ -470,6 +470,10 @@ export function PopupBody({
   const active = useRef(false);
   const attachmentActive = useRef(false);
   const creation = creationsFor(client);
+  // The client the popup renders with now: an operation started on another
+  // one no longer owns the popup.
+  const clientNow = useRef(client);
+  clientNow.current = client;
   const origin = useRef<ChildCreationAttempt | undefined>(undefined);
   // The popup's last send: the request, the client and conversation visit
   // it was sent in, and whether it failed or a Retry of it is under way.
@@ -603,7 +607,7 @@ export function PopupBody({
     // way is said to have failed. True when the caller must return.
     const stopUnlessOwned = (want = expected) => {
       if (token !== scope.current) return true;
-      if (visitOf() === want) return false;
+      if (clientNow.current === client && visitOf() === want) return false;
       retry.current = undefined;
       if (own !== undefined && isCurrent(own)) session.failRequest(own);
       if (sendInFlight) setProblem(true);
@@ -756,8 +760,9 @@ export function PopupBody({
       sendInFlight = true;
       attempt.failed = false;
       setSent(request.requestId);
-      // Said only once the reply goes out, so every "Sending" ends in an
-      // outcome: "Generating", the failure alert, or a new scope.
+      // Said only once the reply goes out. It ends with "Generating", the
+      // failure alert, or an empty status when the scope, visit or client
+      // changes before the reply settles.
       say(t("chat.sending"));
       saying.current = { token, client, visit: expected };
       // A rejected reply is a reply not accepted: the host may hold it, so

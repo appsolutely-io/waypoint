@@ -1660,6 +1660,43 @@ describe("a rejected reply and the sending status", () => {
     await waitFor(() => expect(popupStatus()).toBe(""));
     expect(r.replies).toHaveLength(1);
   });
+  it("a client swapped while the child is created stops the send without Sending", async () => {
+    const held = deferred<void>();
+    const h = await host();
+    const r = heldReply(h.client);
+    const create = vi.fn(async (input: { field?: string }) => {
+      await held.promise;
+      return h.create(input);
+    });
+    const { view, ui } = await openPopup(
+      h,
+      { field: "title", source: { create, list: async () => [] } },
+      r.client,
+    );
+    const other = await secondClient();
+    fireEvent.click(generate());
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    view.rerender(ui(other));
+    await act(async () => held.resolve());
+    // Either the old operation sent its reply or it stopped.
+    await waitFor(() =>
+      expect(r.replies.length > 0 || !generate().disabled).toBe(true),
+    );
+    expect(popupStatus()).toBe("");
+    expect(r.replies).toHaveLength(0);
+    expect(alerts()).toBe(0);
+  });
+  it("a reply accepted after the client was swapped is not said and ends its request", async () => {
+    const { h, r, failRequest, view, ui } = await heldPopup();
+    const other = await secondClient();
+    await press(r, 1);
+    view.rerender(ui(other));
+    await act(async () => r.replies[0]!.resolve(true));
+    await waitFor(() => expect(failRequest).toHaveBeenCalledWith("fill-1"));
+    expect(popupStatus()).not.toContain("Generating draft");
+    expect(alerts()).toBe(1);
+    ended(h.session);
+  });
   it("a rejected reply on a field's child is retried without a new child", async () => {
     const h = await host();
     const r = heldReply(h.client);

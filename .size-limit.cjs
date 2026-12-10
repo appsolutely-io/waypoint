@@ -268,10 +268,11 @@ const budgets = [
   {
     name: "lazy form extras",
     path: "dist/form-extras-*.js",
-    // Suggestions, fill reverts, the popup's status, generation and
-    // attachments. Measured with Node 22's zlib: 4.69 kB. The limit is 10%
-    // above an earlier 4.38 kB.
-    limit: "4.8 KB",
+    // Suggestions, fill reverts, the popup's status, generation,
+    // attachments, and binding popup operations to the visit and request
+    // they started in. Measured with Node 22's zlib: 5.21 kB; add 5% and
+    // round up to 100 B.
+    limit: "5.5 KB",
     gzip: true,
     brotli: false,
     ignore: ["react", "react-dom", "./chunk-*"],

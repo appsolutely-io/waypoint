@@ -24,7 +24,7 @@ export const formEnglish: FormCatalogue = {
   "form.ready":
     "Draft ready{choice, plural, =0 {} one {, # field needs your choice} other {, # fields need your choice}}{invalid, plural, =0 {} one {, # field needs attention} other {, # fields need attention}}",
   "form.attention":
-    "{count, plural, one {# field needs attention} other {# fields need attention}}",
+    "Replaced. {count, plural, =0 {No fields need attention} one {# field needs attention} other {# fields need attention}}",
   "form.reverted": "Fill reverted.",
   "form.revert": "Revert this fill ({fields})",
   "form.revertWait": "Wait for the draft to finish.",
@@ -47,7 +47,8 @@ export const formSimplifiedChinese: FormCatalogue = {
   "form.generating": "正在生成草稿……",
   "form.ready":
     "草稿已就绪{choice, plural, =0 {} other {，# 个字段需要你选择}}{invalid, plural, =0 {} other {，# 个字段需要处理}}",
-  "form.attention": "{count} 个字段需要处理",
+  "form.attention":
+    "已替换。{count, plural, =0 {没有字段需要处理} other {# 个字段需要处理}}",
   "form.reverted": "已撤销本次填充。",
   "form.revert": "撤销本次填充（{fields}）",
   "form.revertWait": "请等待草稿完成。",

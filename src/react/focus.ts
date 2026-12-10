@@ -366,7 +366,10 @@ export function pendingHandoffs(document: Document): number {
  * after a render that removed it while focus went nowhere, the first target
  * still there takes focus.
  */
-export function useHandoff(targets: () => (Element | null | undefined)[]) {
+export function useHandoff(
+  targets: () => (Element | null | undefined)[],
+  onNone?: (removed: Element) => boolean,
+) {
   const last = useRef<Element | null>(null);
   const self = useRef({});
   // The guard sees focus from the start, so a later removal can be judged.
@@ -387,13 +390,21 @@ export function useHandoff(targets: () => (Element | null | undefined)[]) {
       last.current = null;
       return void waiting.delete(self.current);
     }
-    // No target yet (the content that replaces it is still loading): wait
-    // for a later render while focus is still nowhere.
-    const target = targets().find((element) => element?.isConnected);
-    if (!(target instanceof HTMLElement)) return void waiting.add(self.current);
+    // The first candidate that takes focus wins. Cleared first: the focus
+    // it takes is recorded again by the region's own focus listener.
     last.current = null;
-    waiting.delete(self.current);
-    moveFocus(target, { root: target, owner: "", removed });
+    const landed =
+      targets().some(
+        (target) =>
+          target !== undefined &&
+          focusable(target) &&
+          moveFocus(target, { root: target, owner: "", removed }),
+      ) || !!onNone?.(removed);
+    if (landed) return void waiting.delete(self.current);
+    // None yet (the content that replaces it is still loading): wait for a
+    // later render while focus is still nowhere.
+    last.current ??= removed;
+    waiting.add(self.current);
   });
   return (event: { target: EventTarget }) => {
     last.current = event.target as Element;

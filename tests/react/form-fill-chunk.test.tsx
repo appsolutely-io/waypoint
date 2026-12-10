@@ -146,3 +146,67 @@ describe("form fill extras Retry", () => {
     h.client.dispose();
   });
 });
+
+describe("structured values while the extras are unavailable", () => {
+  async function structured() {
+    const { FormFillFields } = await import("../../src/react/form-fill");
+    const { WaypointProvider } = await import("../../src/react/ui");
+    const { createFormSession } = await import("../../src/core/form-session");
+    const { createWaypointClient } = await import("../../src/core/client");
+    const client = createWaypointClient(config());
+    await client.ready;
+    const session = createFormSession({
+      fields: [
+        { name: "object", label: "Object", tier: "low", value: { a: 1 } },
+        { name: "list", label: "List", tier: "low", value: [1, 2] },
+      ],
+      ids: () => "fill",
+    });
+    render(
+      <WaypointProvider client={client}>
+        <FormFillFields session={session} onRegenerate={() => {}} />
+      </WaypointProvider>,
+    );
+  }
+  const shown = () => document.body.textContent ?? "";
+  it("object and array values are readable while the extras load", async () => {
+    chunk.gate = new Promise<void>(() => {});
+    chunk.fail = false;
+    await load();
+    cleanup();
+    await structured();
+    expect(shown()).toContain('{"a":1}');
+    expect(shown()).toContain("[1,2]");
+  });
+  it("object and array values are readable after the extras failed", async () => {
+    chunk.gate = Promise.resolve();
+    chunk.fail = true;
+    await load();
+    await waitFor(() =>
+      expect(document.body.textContent).toContain("Draft tools couldn't load"),
+    );
+    cleanup();
+    await structured();
+    expect(shown()).toContain('{"a":1}');
+    expect(shown()).toContain("[1,2]");
+  });
+});
+
+describe("focus on the loading Generate", () => {
+  it("the loading Generate hands focus to the Message field when the extras arrive", async () => {
+    let release!: () => void;
+    chunk.gate = new Promise<void>((resolve) => (release = resolve));
+    chunk.fail = false;
+    const h = await load();
+    const placeholder = generate();
+    expect(placeholder.getAttribute("aria-disabled")).toBe("true");
+    act(() => placeholder.focus());
+    await act(async () => release());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("textbox", { name: "Message" }),
+      ),
+    );
+    h.client.dispose();
+  });
+});

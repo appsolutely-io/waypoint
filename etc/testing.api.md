@@ -1306,8 +1306,7 @@ export interface FormSession {
     begin(material: FormMaterial): FormFillRequest;
     // (undocumented)
     cancel(): void;
-    // (undocumented)
-    cancelReplacement(field: string): void;
+    cancelReplacement(field: string, fill?: string): void;
     // (undocumented)
     dispose(): void;
     // (undocumented)
@@ -1318,8 +1317,7 @@ export interface FormSession {
     markEdited(field: string, text: string): void;
     // (undocumented)
     receive(body: unknown): boolean;
-    // (undocumented)
-    replace(field: string, revision: number): boolean;
+    replace(field: string, revision: number, fill?: string): boolean;
     revert(fill: string): boolean;
     // (undocumented)
     subscribe(listener: () => void): () => void;
@@ -1343,6 +1341,7 @@ export interface FormSnapshot {
     }[];
     // (undocumented)
     pending: boolean;
+    request?: string;
 }
 
 // @public (undocumented)

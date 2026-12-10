@@ -38,8 +38,8 @@ const pressOn = (element: Element) => {
   return seen!;
 };
 
-describe("moveFocus with an origin (G2)", () => {
-  it("CK-G2-positive an origin from an in-chat press moves focus", () => {
+describe("moveFocus with an origin", () => {
+  it("an origin from an in-chat press moves focus", () => {
     const { root, control, target } = setup();
     control.focus();
     const origin = recordOrigin(pressOn(control), root, "c", "keep");
@@ -54,7 +54,7 @@ describe("moveFocus with an origin (G2)", () => {
     ).toBe(true);
     expect(document.activeElement).toBe(target);
   });
-  it("CK-G2-control a press on a nested label records the button around it", () => {
+  it("a press on a nested label records the button around it", () => {
     const { root, control } = setup();
     const label = document.createElement("span");
     control.append(label);
@@ -62,7 +62,7 @@ describe("moveFocus with an origin (G2)", () => {
     const origin = recordOrigin(pressOn(label), root, "c", "keep");
     expect(origin?.control).toBe(control);
   });
-  it("CK-G2-landed a move to an element that cannot take focus does not count", () => {
+  it("a move to an element that cannot take focus does not count", () => {
     const { root, control } = setup();
     const span = document.createElement("span");
     root.append(span);
@@ -71,17 +71,17 @@ describe("moveFocus with an origin (G2)", () => {
     expect(moveFocus(span, { origin, root, owner: "c" })).toBe(false);
     expect(document.activeElement).toBe(control);
   });
-  it("CK-G2-none without an origin or a removed element nothing moves", () => {
+  it("without an origin or a removed element nothing moves", () => {
     const { root, control, target } = setup();
     control.focus();
     expect(moveFocus(target, { root, owner: "c" })).toBe(false);
     expect(document.activeElement).toBe(control);
   });
-  it("CK-G2-host an event from outside the chat records no origin", () => {
+  it("an event from outside the chat records no origin", () => {
     const { root, host } = setup();
     expect(recordOrigin(pressOn(host), root, "c", "keep")).toBeUndefined();
   });
-  it("CK-G2-invalidated a focus outside the chat after the press invalidates it", () => {
+  it("a focus outside the chat after the press invalidates it", () => {
     const { root, control, target, host } = setup();
     control.focus();
     const origin = recordOrigin(pressOn(control), root, "c", "keep");
@@ -90,7 +90,7 @@ describe("moveFocus with an origin (G2)", () => {
     expect(moveFocus(target, { origin, root, owner: "c" })).toBe(false);
     expect(document.activeElement).toBe(control);
   });
-  it("CK-G2-left a user focusout to nothing invalidates it", async () => {
+  it("a user focusout to nothing invalidates it", async () => {
     const { root, control, target } = setup();
     control.focus();
     const origin = recordOrigin(pressOn(control), root, "c", "keep");
@@ -99,13 +99,13 @@ describe("moveFocus with an origin (G2)", () => {
     control.focus();
     expect(moveFocus(target, { origin, root, owner: "c" })).toBe(false);
   });
-  it("CK-G2-conversation another conversation refuses it", () => {
+  it("another conversation refuses it", () => {
     const { root, control, target } = setup();
     control.focus();
     const origin = recordOrigin(pressOn(control), root, "c", "keep");
     expect(moveFocus(target, { origin, root, owner: "d" })).toBe(false);
   });
-  it("CK-G2-current an action no longer current refuses it", () => {
+  it("an action no longer current refuses it", () => {
     const { root, control, target } = setup();
     control.focus();
     const origin = recordOrigin(pressOn(control), root, "c", "keep");
@@ -118,7 +118,7 @@ describe("moveFocus with an origin (G2)", () => {
       }),
     ).toBe(false);
   });
-  it("CK-G2-outside focus outside the chat at the move refuses it, even with a valid origin", () => {
+  it("focus outside the chat at the move refuses it, even with a valid origin", () => {
     const { root, control, target, host } = setup();
     control.focus();
     const origin = recordOrigin(pressOn(control), root, "c", "keep");
@@ -131,8 +131,8 @@ describe("moveFocus with an origin (G2)", () => {
   });
 });
 
-describe("moveFocus as a removal handoff (G3)", () => {
-  it("CK-G3-positive the focused control removed with nothing in between hands focus over", () => {
+describe("moveFocus as a removal handoff", () => {
+  it("the focused control removed with nothing in between hands focus over", () => {
     const { root, control, target } = setup();
     control.focus();
     control.remove();
@@ -146,7 +146,7 @@ describe("moveFocus as a removal handoff (G3)", () => {
     ).toBe(true);
     expect(document.activeElement).toBe(target);
   });
-  it("CK-G3-host a host focus between focus and removal refuses it", () => {
+  it("a host focus between focus and removal refuses it", () => {
     const { root, control, target, host } = setup();
     control.focus();
     host.focus();
@@ -156,7 +156,7 @@ describe("moveFocus as a removal handoff (G3)", () => {
     );
     expect(document.activeElement).toBe(host);
   });
-  it("CK-G3-body a focused host body between focus and removal refuses it", () => {
+  it("a focused host body between focus and removal refuses it", () => {
     const { root, control, target } = setup();
     document.body.tabIndex = -1;
     control.focus();
@@ -167,7 +167,7 @@ describe("moveFocus as a removal handoff (G3)", () => {
     );
     expect(document.activeElement).toBe(document.body);
   });
-  it("CK-G3-left a user focusout to nothing before removal refuses it", async () => {
+  it("a user focusout to nothing before removal refuses it", async () => {
     const { root, control, target } = setup();
     control.focus();
     control.blur();
@@ -177,7 +177,7 @@ describe("moveFocus as a removal handoff (G3)", () => {
       false,
     );
   });
-  it("CK-G3-current another conversation or action refuses it", () => {
+  it("another conversation or action refuses it", () => {
     const { root, control, target } = setup();
     control.focus();
     control.remove();
@@ -190,7 +190,7 @@ describe("moveFocus as a removal handoff (G3)", () => {
       }),
     ).toBe(false);
   });
-  it("CK-G3-other focus that moved on to another control, removed too, is not this control's handoff", () => {
+  it("focus that moved on to another control, removed too, is not this control's handoff", () => {
     const { root, control, target } = setup();
     const other = document.createElement("button");
     root.append(other);
@@ -202,7 +202,7 @@ describe("moveFocus as a removal handoff (G3)", () => {
       false,
     );
   });
-  it("CK-G3-unseen focus that moved without a focus event the guard saw still refuses it", () => {
+  it("focus that moved without a focus event the guard saw still refuses it", () => {
     const { root, control, target, host } = setup();
     control.focus();
     control.remove();
@@ -216,7 +216,7 @@ describe("moveFocus as a removal handoff (G3)", () => {
     );
     expect(document.activeElement).toBe(host);
   });
-  it("CK-G5 a refusal moves nothing and tries no other target", () => {
+  it("a refusal moves nothing and tries no other target", () => {
     const { root, control, target, host } = setup();
     host.focus();
     expect(moveFocus(target, { removed: control, root, owner: "c" })).toBe(

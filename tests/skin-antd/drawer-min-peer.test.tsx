@@ -47,7 +47,7 @@ vi.mock("antd", async (importActual) => {
 afterEach(cleanup);
 
 describe("the antd drawer on the lowest supported antd", () => {
-  it("CK-L1a-min its one close control is named by the chat and closes", async () => {
+  it("its one close control is named by the chat and closes", async () => {
     const { antdPrimitives } = await import("../../src/skin-antd/index");
     const D = antdPrimitives.drawer;
     const onClose = vi.fn();

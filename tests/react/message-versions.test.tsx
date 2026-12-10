@@ -58,7 +58,7 @@ async function chat(
 }
 
 describe("message versions are the host's controls", () => {
-  it("CK-MV1 the messageActions part receives each message's data", async () => {
+  it("the messageActions part receives each message's data", async () => {
     const seen: unknown[] = [];
     const client = await chat({
       messageActions: (props) => {
@@ -78,7 +78,7 @@ describe("message versions are the host's controls", () => {
     client.dispose();
   });
 
-  it("CK-MV2 the documented example regenerates once, steps within bounds, and edits only sent user messages", async () => {
+  it("the documented example regenerates once, steps within bounds, and edits only sent user messages", async () => {
     const versions: MessageVersionPort = {
       edit: vi.fn(async () => {}),
       regenerate: vi.fn(async () => {}),
@@ -124,7 +124,7 @@ describe("message versions are the host's controls", () => {
     client.dispose();
   });
 
-  it("CK-MV2 the example's actions are unavailable while a reply is written, and a queued send has none", async () => {
+  it("the example's actions are unavailable while a reply is written, and a queued send has none", async () => {
     const versions: MessageVersionPort = {
       edit: vi.fn(async () => {}),
       regenerate: vi.fn(async () => {}),

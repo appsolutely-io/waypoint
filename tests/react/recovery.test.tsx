@@ -116,7 +116,7 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
   const button = (id: string) =>
     document.querySelector(`[data-action="${id}"]`) as HTMLElement;
 
-  it("CK-UI-panel carries the derived attributes and no intent attributes without an overlay", async () => {
+  it("carries the derived attributes and no intent attributes without an overlay", async () => {
     await show();
     expect(panel().dataset).toMatchObject({
       status: "readback",
@@ -132,7 +132,7 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
       intentStatus: "sending",
     });
   });
-  it("CK-UI-steps one row per step with its truth", async () => {
+  it("one row per step with its truth", async () => {
     await show();
     const rows = [
       ...document.querySelectorAll("li[data-status]"),
@@ -147,7 +147,7 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     expect(rows[0]!.textContent).not.toContain("Update s1");
     expect(rows[0]!.textContent).not.toContain("s1:");
   });
-  it("CK-AX an unavailable action is described and sends nothing by click, Enter or Space", async () => {
+  it("an unavailable action is described and sends nothing by click, Enter or Space", async () => {
     const { onPress } = await show({
       capabilities: ["plan-recovery", "plan-keep"],
     });
@@ -171,7 +171,7 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     ["leave", "chat.recovery.leavePending", recordOf(stoppedReadback())],
     ["keep", "chat.recovery.keepPending", recordOf(stoppedReadback())],
   ] as const)(
-    "CK-I1 a sending %s is described politely without moving focus",
+    "a sending %s is described politely without moving focus",
     async (kind, key, plan) => {
       const before = document.activeElement;
       await show({ plan, overlay: overlay({ kind, delivery: "sending" }) });
@@ -208,7 +208,7 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     expect(document.activeElement).toBe(button("status"));
     return { ...shown, transcript };
   };
-  it("CK-I3 (R1) an unconfirmed request pressed here focuses its status check once", async () => {
+  it("an unconfirmed request pressed here focuses its status check once", async () => {
     const { update } = await pressLeave();
     update(statusAlert(1));
     expect(document.querySelector('[role="alert"]')?.textContent).toContain(
@@ -222,7 +222,7 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     update(statusAlert(1));
     expect(document.activeElement).toBe(document.body);
   });
-  it("CK-I4 (R1) a request pressed here that was not sent focuses Retry", async () => {
+  it("a request pressed here that was not sent focuses Retry", async () => {
     const { update, onPress } = await pressLeave();
     update({
       overlay: overlay({
@@ -236,8 +236,8 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     expect(onPress).toHaveBeenCalledWith("retry");
   });
   it.each([
-    ["CK-I5 (R1) sign-in", "signIn", "chat.recovery.signInRequired"],
-    ["CK-I6 (R1) host guidance", "hostGuidance", "chat.recovery.hostGuidance"],
+    ["sign-in", "signIn", "chat.recovery.signInRequired"],
+    ["host guidance", "hostGuidance", "chat.recovery.hostGuidance"],
   ] as const)("%s focuses its guidance text", async (_, action, key) => {
     const { update } = await pressLeave();
     update({
@@ -250,7 +250,7 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     expect(document.activeElement?.textContent).toBe(en(key));
     expect(document.activeElement?.getAttribute("tabindex")).toBe("-1");
   });
-  it("CK-I7 (R1) waiting focuses a Retry that cannot be used before retryAt, and the status check waits too", async () => {
+  it("waiting focuses a Retry that cannot be used before retryAt, and the status check waits too", async () => {
     const limited = overlay({
       delivery: "not-sent",
       retryAt: 4000,
@@ -274,13 +274,13 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     fireEvent.click(button("status"));
     expect(onPress).not.toHaveBeenCalled();
   });
-  it("CK-R1a an alert no press here answers moves no focus, though focus rests in the panel", async () => {
+  it("an alert no press here answers moves no focus, though focus rests in the panel", async () => {
     const { update } = await show();
     heading().focus();
     update(statusAlert(11));
     expect(document.activeElement).toBe(heading());
   });
-  it("CK-R1a-automatic an alert of another kind than the press moves no focus", async () => {
+  it("an alert of another kind than the press moves no focus", async () => {
     const { update } = await pressLeave();
     heading().focus();
     update({
@@ -293,7 +293,7 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     });
     expect(document.activeElement).toBe(heading());
   });
-  it("CK-R1a-invalidated a press whose focus left the chat before its alert moves no focus", async () => {
+  it("a press whose focus left the chat before its alert moves no focus", async () => {
     const { update } = await pressLeave();
     const host = document.createElement("button");
     document.body.append(host);
@@ -304,7 +304,7 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     host.remove();
   });
   it.each(outsideTargets)(
-    "CK-R2 an alert arriving while focus is on a %s moves no focus, and its actions stay reachable",
+    "an alert arriving while focus is on a %s moves no focus, and its actions stay reachable",
     async (_, focusOutside) => {
       const { update } = await pressLeave();
       const focused = focusOutside();
@@ -322,7 +322,7 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
       );
     },
   );
-  it("CK-R2-host-button (probe) a new alert with no press does not take focus from a host button", async () => {
+  it("a new alert with no press does not take focus from a host button", async () => {
     const host = document.createElement("button");
     document.body.append(host);
     host.focus();
@@ -336,7 +336,7 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     expect(document.activeElement).toBe(host);
     host.remove();
   });
-  it("CK-I8 (R3) the same alert changing from wait to retry moves no focus", async () => {
+  it("the same alert changing from wait to retry moves no focus", async () => {
     const limited = overlay({
       delivery: "not-sent",
       retryAt: 4000,
@@ -549,7 +549,7 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     expect(button("retry").getAttribute("aria-disabled")).toBe("true");
     expect(document.activeElement).toBe(focused);
   });
-  it("CK-I9 (R3) an alert does not take focus from an editable field, even after a press", async () => {
+  it("an alert does not take focus from an editable field, even after a press", async () => {
     const result = render(
       wrap(
         <>
@@ -575,19 +575,19 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     );
     expect(document.activeElement).toBe(screen.getByLabelText("draft"));
   });
-  it("CK-I10a (R4) a resolved request returns focus to where it was, while focus is still on the alert's target", async () => {
+  it("a resolved request returns focus to where it was, while focus is still on the alert's target", async () => {
     const { update, transcript } = await pressThenTranscript(7);
     update({ alert: { serial: 7, restoreFocus: true } });
     expect(document.activeElement).toBe(transcript);
   });
-  it("CK-I10b (R4) with the previous element gone, focus goes to the panel heading, while focus is in the panel", async () => {
+  it("with the previous element gone, focus goes to the panel heading, while focus is in the panel", async () => {
     const { update, transcript } = await pressThenTranscript(8);
     transcript.remove();
     update({ alert: { serial: 8, restoreFocus: true } });
     expect(document.activeElement?.tagName).toBe("H3");
   });
   it.each(outsideTargets)(
-    "CK-R5 a resolved request after the user moved to a %s moves no focus",
+    "a resolved request after the user moved to a %s moves no focus",
     async (_, focusOutside) => {
       const { update } = await pressThenTranscript(9);
       const focused = focusOutside();
@@ -595,7 +595,7 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
       expect(deepActiveElement(document)).toBe(focused);
     },
   );
-  it("CK-R5-host-input (probe) restoration after the user left for a host input, with the saved element gone, does not take focus into the heading", async () => {
+  it("restoration after the user left for a host input, with the saved element gone, does not take focus into the heading", async () => {
     const { update, transcript } = await pressThenTranscript(16);
     const input = document.createElement("input");
     document.body.append(input);
@@ -605,7 +605,7 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     expect(document.activeElement).toBe(input);
     input.remove();
   });
-  it("CK-R5-inside a resolved request while focus is elsewhere in the chat, outside the panel, moves no focus", async () => {
+  it("a resolved request while focus is elsewhere in the chat, outside the panel, moves no focus", async () => {
     const { update } = await pressThenTranscript(10);
     const other = document.createElement("button");
     screen.getByTestId("chat").append(other);
@@ -613,14 +613,14 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     update({ alert: { serial: 10, restoreFocus: true } });
     expect(document.activeElement).toBe(other);
   });
-  it("CK-R4-moved a saved element moved out of the chat is not restored to; the heading is", async () => {
+  it("a saved element moved out of the chat is not restored to; the heading is", async () => {
     const { update, transcript } = await pressThenTranscript(18);
     document.body.append(transcript);
     update({ alert: { serial: 18, restoreFocus: true } });
     expect(document.activeElement?.tagName).toBe("H3");
     transcript.remove();
   });
-  it("CK-FU3 a panel removed, or showing another plan, after its alert move keeps no origin", async () => {
+  it("a panel removed, or showing another plan, after its alert move keeps no origin", async () => {
     const before = keptOrigins(document);
     const first = await pressLeave();
     first.update(statusAlert(40));
@@ -635,7 +635,7 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     second.update({ plan: { ...base.plan!, id: "another-plan" } });
     expect(keptOrigins(document)).toBe(before);
   });
-  it("CK-R1-once a press answers only its first alert", async () => {
+  it("a press answers only its first alert", async () => {
     const { update } = await pressLeave();
     update(statusAlert(19));
     expect(document.activeElement).toBe(button("status"));
@@ -643,7 +643,7 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     update(statusAlert(20));
     expect(document.activeElement).toBe(heading());
   });
-  it("CK-R1a-settled a press whose intent settled without an alert answers no later alert", async () => {
+  it("a press whose intent settled without an alert answers no later alert", async () => {
     const { update } = await pressLeave();
     update({ overlay: overlay({ delivery: "sending" }) });
     update({});
@@ -651,14 +651,14 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     update(statusAlert(21));
     expect(document.activeElement).toBe(heading());
   });
-  it("CK-R5-never a resolved request whose alert moved no focus moves none", async () => {
+  it("a resolved request whose alert moved no focus moves none", async () => {
     const { update } = await show();
     heading().focus();
     update(statusAlert(17));
     update({ alert: { serial: 17, restoreFocus: true } });
     expect(document.activeElement).toBe(heading());
   });
-  it("CK-I11 another plan's overlay and alert are not rendered", async () => {
+  it("another plan's overlay and alert are not rendered", async () => {
     await show({
       overlay: {
         ...overlay({
@@ -671,7 +671,7 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     expect(document.querySelector('[role="alert"]')?.textContent).toBe("");
     expect(button("status")).toBeNull();
   });
-  it("CK-V1 a step status change is announced once, an unchanged render is not", async () => {
+  it("a step status change is announced once, an unchanged render is not", async () => {
     const plan = recordOf(stoppedReadback());
     const { update } = await show({ plan });
     const live = () => document.querySelector('[role="status"]')!.textContent;
@@ -698,7 +698,7 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
         .getAttribute("data-announcement"),
     ).toBe(first);
   });
-  it("CK-V3 a notice is announced with all its messages", async () => {
+  it("a notice is announced with all its messages", async () => {
     const { update } = await show();
     update({
       notice: {
@@ -710,7 +710,7 @@ describe.each(skins)("the recovery panel (%s)", (_, wrap) => {
     expect(live).toContain(en("chat.recovery.planClosedKept"));
     expect(live).toContain(en("chat.recovery.keptForwardClosed"));
   });
-  it("CK-V7 a newly reported evidence reason is announced", async () => {
+  it("a newly reported evidence reason is announced", async () => {
     const plan = recordOf(stoppedReadback());
     const sealed = {
       ...plan,
@@ -742,7 +742,7 @@ describe("the recovery UI on a real client", () => {
       const review = client.keepChangesReview() as { disabled?: string };
       return review.disabled !== "loading";
     });
-  it("CK-K1 forward-only Keep says what ends and what stays; CK-K-cancel sends nothing", async () => {
+  it("forward-only Keep says what ends and what stays; sends nothing", async () => {
     const h = await protectedHost();
     try {
       const record = await acceptedReadback(h);
@@ -768,7 +768,7 @@ describe("the recovery UI on a real client", () => {
       await h.close();
     }
   });
-  it("CK-K3 Proceed sends the review captured at opening, even after a newer record", async () => {
+  it("Proceed sends the review captured at opening, even after a newer record", async () => {
     const h = await protectedHost();
     try {
       const record = await acceptedReadback(h);
@@ -815,7 +815,7 @@ describe("the recovery UI on a real client", () => {
       await h.close();
     }
   });
-  it("CK-C3 a double Confirm sends one reply", async () => {
+  it("a double Confirm sends one reply", async () => {
     const h = await protectedHost();
     try {
       const client = await h.open();
@@ -842,7 +842,7 @@ describe("the recovery UI on a real client", () => {
       await h.close();
     }
   });
-  it("CK-V5 a stopped report for a protected plan does not add the generic stopped alert", async () => {
+  it("a stopped report for a protected plan does not add the generic stopped alert", async () => {
     const h = await protectedHost();
     try {
       const client = await h.open();
@@ -854,7 +854,7 @@ describe("the recovery UI on a real client", () => {
       await h.close();
     }
   });
-  it("CK-role and part data: messages carry their role; parts get the allowlisted data", async () => {
+  it("and part data: messages carry their role; parts get the allowlisted data", async () => {
     const h = await protectedHost();
     try {
       const client = await h.open();
@@ -909,7 +909,7 @@ describe("a Stop pressed before the intent chunk loads", () => {
     vi.doUnmock("../../src/core/intent");
     vi.resetModules();
   });
-  it("CK-AM3s-ui keeps Confirm pending through the client's reservation and sends one Stop", async () => {
+  it("keeps Confirm pending through the client's reservation and sends one Stop", async () => {
     const h = await protectedHost();
     try {
       let release!: () => void;
@@ -964,7 +964,7 @@ describe("a Stop pressed before the intent chunk loads", () => {
   });
 });
 
-it("CK-UI-steps a step row takes the host's label, numbered", async () => {
+it("a step row takes the host's label, numbered", async () => {
   const view = planView(base)!;
   render(
     <WaypointProvider

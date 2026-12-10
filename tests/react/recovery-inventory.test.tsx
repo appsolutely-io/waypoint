@@ -186,7 +186,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
     Record<string, number>?,
   ][] = [
     [
-      "S1 proposal",
+      "proposal",
       constructed(
         { phase: "proposal", executionId: undefined, steps: undefined },
         "proposed",
@@ -194,18 +194,13 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       "proposal",
       "statusProposal",
     ],
-    ["S2 initial-review", recordOf(fresh()), "initial-review", "heading"],
+    ["initial-review", recordOf(fresh()), "initial-review", "heading"],
+    ["forward-active", recordOf(running()), "forward-active", "currentRunning"],
+    ["readback", recordOf(stoppedReadback()), "readback", "heading"],
+    ["completed", recordOf(completed()), "completed", "statusCompleted"],
+    ["cancelled", recordOf(cancelled()), "cancelled", "cancelledNoChanges"],
     [
-      "S3 forward-active",
-      recordOf(running()),
-      "forward-active",
-      "currentRunning",
-    ],
-    ["S4 readback", recordOf(stoppedReadback()), "readback", "heading"],
-    ["S5 completed", recordOf(completed()), "completed", "statusCompleted"],
-    ["S6 cancelled", recordOf(cancelled()), "cancelled", "cancelledNoChanges"],
-    [
-      "S6b cancelled after a done step",
+      "cancelled after a done step",
       constructed(
         { phase: "cancelled", steps: [{ stepId: "s1", truth: "done" }] },
         "cancelled",
@@ -214,7 +209,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       "currentStopped",
     ],
     [
-      "S7 left-known",
+      "left-known",
       constructed({
         phase: "left-known",
         steps: [{ stepId: "s1", truth: "done" }],
@@ -223,7 +218,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       "leftKnown",
     ],
     [
-      "S8 left-unconfirmed",
+      "left-unconfirmed",
       constructed({
         phase: "left-unconfirmed",
         steps: [
@@ -236,21 +231,24 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       { count: 2 },
     ],
     [
-      "S9 left-reopened",
+      "left-reopened",
       constructed({ phase: "left-reopened" }),
       "left-reopened",
       "heading",
     ],
-    ["S10 sealed", recordOf(sealedPlan()), "left-known", "keptKnown"],
+    ["sealed", recordOf(sealedPlan()), "left-known", "keptKnown"],
   ];
-  it.each(statusRows)("CK-inv-%s", async (_, plan, status, label, values) => {
-    await show({ plan });
-    expect(panel()!.dataset.status).toBe(status);
-    expect(panel()!.dataset.wireState).toBe(plan.state);
-    expect(document.querySelector("h3")!.textContent).toBe(
-      text(`chat.recovery.${label}`, values),
-    );
-  });
+  it.each(statusRows)(
+    "the panel shows the status %s with its heading text",
+    async (_, plan, status, label, values) => {
+      await show({ plan });
+      expect(panel()!.dataset.status).toBe(status);
+      expect(panel()!.dataset.wireState).toBe(plan.state);
+      expect(document.querySelector("h3")!.textContent).toBe(
+        text(`chat.recovery.${label}`, values),
+      );
+    },
+  );
 
   const actionCells: [
     string,
@@ -258,17 +256,17 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
     Record<string, string | null>,
   ][] = [
     [
-      "A1 proposal",
+      "proposal",
       { plan: statusRows[0]![1], keepReview: { disabled: "keepNoDecision" } },
       { stop: null, decline: null },
     ],
     [
-      "A2 initial review",
+      "initial review",
       { plan: recordOf(fresh()), keepReview: { disabled: "keepNoDecision" } },
       { confirm: null, stop: null, decline: null },
     ],
     [
-      "A3 initial review without the host's confirmation record",
+      "initial review without the host's confirmation record",
       {
         plan: { ...recordOf(fresh()), confirmation: undefined } as PlanRecord,
         keepReview: { disabled: "keepNoDecision" },
@@ -276,7 +274,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       { stop: null, decline: null },
     ],
     [
-      "A4 forward-active",
+      "forward-active",
       {
         plan: recordOf(running()),
         keepReview: { disabled: "keepBlockedActive" },
@@ -284,7 +282,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       { stop: null, leave: null, keep: "keepReasonActive" },
     ],
     [
-      "A4b forward-active without plan-leave",
+      "forward-active without plan-leave",
       {
         plan: recordOf(running()),
         capabilities: ["plan-recovery", "plan-keep"],
@@ -293,7 +291,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       { stop: null, leave: "capabilityMissing", keep: "keepReasonActive" },
     ],
     [
-      "A5 readback",
+      "readback",
       {},
       {
         leave: null,
@@ -301,7 +299,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       },
     ],
     [
-      "A6 left-reopened",
+      "left-reopened",
       {
         plan: statusRows[9]![1],
         keepReview: { disabled: "keepBlockedUnknown" },
@@ -312,17 +310,17 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       },
     ],
     [
-      "A7 completed",
+      "completed",
       { plan: recordOf(completed()), keepReview: retention },
       { keep: null },
     ],
     [
-      "A8 left-known",
+      "left-known",
       { plan: statusRows[7]![1], keepReview: retention },
       { keep: null },
     ],
     [
-      "A9 left-unconfirmed",
+      "left-unconfirmed",
       {
         plan: statusRows[8]![1],
         keepReview: { disabled: "keepBlockedUnknown" },
@@ -330,7 +328,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       { keep: "keepReasonUnknown" },
     ],
     [
-      "A10 cancelled",
+      "cancelled",
       {
         plan: recordOf(cancelled()),
         keepReview: { disabled: "keepNoDecision" },
@@ -338,28 +336,28 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       {},
     ],
     [
-      "AK2 capability missing",
+      "capability missing",
       { keepReview: { disabled: "capabilityMissing" } },
       {
         leave: null,
       },
     ],
     [
-      "AK3 no decision",
+      "no decision",
       { keepReview: { disabled: "keepNoDecision" } },
       {
         leave: null,
       },
     ],
     [
-      "AK4 sealed",
+      "sealed",
       { keepReview: { disabled: "sealed" } },
       {
         leave: null,
       },
     ],
     [
-      "AK7 loading",
+      "loading",
       { keepReview: { disabled: "loading" } },
       {
         leave: null,
@@ -367,7 +365,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       },
     ],
     [
-      "AK8 intent client unavailable",
+      "intent client unavailable",
       { keepReview: { disabled: "intentUnavailable" } },
       {
         leave: null,
@@ -375,7 +373,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       },
     ],
     [
-      "AM1 conversation unavailable",
+      "conversation unavailable",
       { conversationUnavailable: true },
       {
         leave: "refreshConversation",
@@ -383,7 +381,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       },
     ],
     [
-      "AM2 Stop pending",
+      "Stop pending",
       {
         plan: recordOf(running()),
         overlay: overlay("stop", "uncertain"),
@@ -396,7 +394,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       },
     ],
     [
-      "AM2 Cancel pending",
+      "Cancel pending",
       {
         plan: recordOf(fresh()),
         overlay: overlay("cancel-initial", "uncertain"),
@@ -405,7 +403,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       { confirm: "intentPendingReason", stop: null, status: null },
     ],
     [
-      "AM2 Leave pending",
+      "Leave pending",
       { overlay: overlay("leave", "uncertain") },
       {
         status: null,
@@ -413,7 +411,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       },
     ],
     [
-      "AM2 Keep pending",
+      "Keep pending",
       { overlay: overlay("keep", "uncertain") },
       {
         leave: "intentPendingReason",
@@ -421,7 +419,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       },
     ],
     [
-      "AM3 Cancel pressed before the chunk",
+      "Cancel pressed before the chunk",
       {
         plan: recordOf(fresh()),
         pending: ["cancel-initial"],
@@ -434,7 +432,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       },
     ],
     [
-      "AM4 another plan's overlay",
+      "another plan's overlay",
       { overlay: { ...overlay("stop", "uncertain"), planId: "other" } },
       {
         leave: null,
@@ -442,7 +440,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       },
     ],
     [
-      "AM5a Stop pending after the record became cancelled",
+      "Stop pending after the record became cancelled",
       {
         plan: recordOf(cancelled()),
         overlay: overlay("stop", "uncertain"),
@@ -451,7 +449,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       { status: null },
     ],
     [
-      "AM5b Keep pending after the seal",
+      "Keep pending after the seal",
       {
         plan: recordOf(sealedPlan()),
         overlay: overlay("keep", "uncertain"),
@@ -460,7 +458,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       { status: null },
     ],
     [
-      "AM5c Leave pending after left-known",
+      "Leave pending after left-known",
       {
         plan: statusRows[7]![1],
         overlay: overlay("leave", "uncertain"),
@@ -469,7 +467,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       { keep: null, status: null },
     ],
     [
-      "AM5d Leave pending after losing plan-leave",
+      "Leave pending after losing plan-leave",
       {
         capabilities: ["plan-recovery", "plan-keep"],
         overlay: overlay("leave", "uncertain"),
@@ -481,13 +479,13 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
     ],
   ];
   it.each(actionCells)(
-    "CK-inv-%s renders exactly its controls and reasons",
+    "%s renders exactly its controls and reasons",
     async (_, over, cells) => {
       await show(over);
       expect(rendered()).toEqual(expected(cells));
     },
   );
-  it("CK-inv-AM2w a rate-limited status check and Retry wait, then become available", async () => {
+  it("a rate-limited status check and Retry wait, then become available", async () => {
     const limited = overlay("leave", "not-sent", {
       retryAt: 5000,
       lastProblem: { key: "leaveNotSent", cause: "rate-limited" },
@@ -511,7 +509,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
     });
   });
 
-  it("CK-A-recovery another plan or conversation shown in the panel is a first appearance, not an update", async () => {
+  it("another plan or conversation shown in the panel is a first appearance, not an update", async () => {
     const first = planView(base)!;
     const other = planView({ ...base, plan: recordOf(completed()) })!;
     const at = (conversationId: string, view: typeof first) =>
@@ -550,7 +548,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       document.querySelector('[role="dialog"]') as HTMLElement;
     const proceed = () =>
       dialog().querySelector('[data-action="keep"]') as HTMLElement;
-    it("CK-inv-K1 forward-only states what ends and what stays", async () => {
+    it("forward-only states what ends and what stays", async () => {
       const sheet = sheetOf(forward);
       await show({}, { sheet });
       await waitFor(() => expect(dialog()).not.toBeNull());
@@ -561,7 +559,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       fireEvent.click(proceed());
       expect(sheet.onProceed).toHaveBeenCalledTimes(1);
     });
-    it("CK-R10-keep the open sheet closes once when the chat shows another conversation", async () => {
+    it("the open sheet closes once when the chat shows another conversation", async () => {
       const sheet = sheetOf(forward);
       const view = planView(base)!;
       const at = (conversationId: string) =>
@@ -577,7 +575,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       expect(sheet.onCancel).toHaveBeenCalledTimes(1);
       expect(sheet.onProceed).not.toHaveBeenCalled();
     });
-    it("CK-inv-K2 end-retention states that no planned steps remain", async () => {
+    it("end-retention states that no planned steps remain", async () => {
       await show({}, { sheet: sheetOf(retention) });
       await waitFor(() => expect(dialog()).not.toBeNull());
       expect(dialog().textContent).toContain(
@@ -585,23 +583,19 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       );
     });
     it.each([
+      ["sealed while open", { plan: recordOf(sealedPlan()) }, "alreadyKept"],
       [
-        "K4a sealed while open",
-        { plan: recordOf(sealedPlan()) },
-        "alreadyKept",
-      ],
-      [
-        "K4b another intent pending while open",
+        "another intent pending while open",
         { overlay: overlay("stop", "uncertain") },
         "intentPendingReason",
       ],
       [
-        "K4c conversation unavailable",
+        "conversation unavailable",
         { conversationUnavailable: true },
         "refreshConversation",
       ],
     ] as const)(
-      "CK-inv-%s: Proceed is described and inert",
+      "%s: Proceed is described and inert",
       async (_, over, reason) => {
         const sheet = sheetOf(forward, over);
         await show(over, { sheet });
@@ -616,7 +610,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
         expect(sheet.onProceed).not.toHaveBeenCalled();
       },
     );
-    it("CK-inv-K-cancel Cancel closes without proceeding", async () => {
+    it("Cancel closes without proceeding", async () => {
       const sheet = sheetOf(forward);
       await show({}, { sheet });
       await waitFor(() => expect(dialog()).not.toBeNull());
@@ -665,7 +659,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       undo: "Undoing this change is not available in this version.",
       verificationCount: 0,
     });
-    it("CK-inv-AL1 an awaiting plan with the host's record has an available Confirm", async () => {
+    it("an awaiting plan with the host's record has an available Confirm", async () => {
       const client = await chat({
         ...legacy("awaiting-confirmation"),
         confirmation: issued(600_000),
@@ -673,7 +667,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       await waitFor(() => expect(rendered()).toEqual({ confirm: "available" }));
       client.dispose();
     });
-    it("CK-inv-AL2a an expired record's Confirm is described and unavailable", async () => {
+    it("an expired record's Confirm is described and unavailable", async () => {
       const client = await chat({
         ...legacy("awaiting-confirmation", "timed"),
         confirmation: issued(-1),
@@ -685,7 +679,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       );
       client.dispose();
     });
-    it("CK-inv-AL2b a plan without a record has no Confirm and says why", async () => {
+    it("a plan without a record has no Confirm and says why", async () => {
       const client = await chat(legacy("awaiting-confirmation"));
       await waitFor(() => expect(rendered()).toEqual({}));
       expect(document.querySelector("aside")!.textContent).toContain(
@@ -693,7 +687,7 @@ describe.each(skins)("rendered inventory (%s)", (_, wrap, skin) => {
       );
       client.dispose();
     });
-    it("CK-inv-AL3 a running plan has Stop only", async () => {
+    it("a running plan has Stop only", async () => {
       const client = await chat(legacy("running"));
       expect(rendered()).toEqual({ stop: "available" });
       client.dispose();
@@ -813,7 +807,7 @@ describe("every part boundary on the chat", () => {
     });
     return h.client;
   }
-  it("CK-inv-P every data-bearing part receives only its allowlisted keys and no-data parts receive none", async () => {
+  it("every data-bearing part receives only its allowlisted keys and no-data parts receive none", async () => {
     const h = await protectedHost();
     try {
       const client = await h.open();
@@ -905,7 +899,7 @@ describe("every part boundary on the chat", () => {
       await h.close();
     }
   });
-  it("CK-inv-P9 failed-send controls receive the pending summary only", async () => {
+  it("failed-send controls receive the pending summary only", async () => {
     const client = createWaypointClient(
       config({
         transport: {

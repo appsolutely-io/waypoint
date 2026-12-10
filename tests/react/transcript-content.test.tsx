@@ -98,7 +98,7 @@ const openOutline = () => {
 const linkLabels = () => outlineLinks().map((link) => link.textContent);
 
 describe.each(skins)("the outline (%s)", (_, skin) => {
-  it("CK-O1 the outline is a collapsed disclosure, opened with Enter and closed with Space", async () => {
+  it("the outline is a collapsed disclosure, opened with Enter and closed with Space", async () => {
     await chat([message("Hello")], skin);
     const toggle = outlineToggle()!;
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
@@ -113,7 +113,7 @@ describe.each(skins)("the outline (%s)", (_, skin) => {
     await user.keyboard(" ");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
   });
-  it("CK-O2 one link per message, in order, with role, position and excerpt, distinct for repeated and empty texts", async () => {
+  it("one link per message, in order, with role, position and excerpt, distinct for repeated and empty texts", async () => {
     const messages = [
       message("Hi   there", "user"),
       message("Hello **world**"),
@@ -141,7 +141,7 @@ describe.each(skins)("the outline (%s)", (_, skin) => {
         document.querySelector(target!)?.getAttribute("data-message-id"),
       ).toBe(messages[index]!.id);
   });
-  it("CK-O2-zh labels in Simplified Chinese", async () => {
+  it("labels in Simplified Chinese", async () => {
     await chat([message("你好", "user")], { ...skin, locale: "zh-CN" });
     const toggle = screen.getByRole("button", {
       name: simplifiedChinese["chat.outline"],
@@ -154,11 +154,11 @@ describe.each(skins)("the outline (%s)", (_, skin) => {
       ).toBe("你，第 1 条：你好"),
     );
   });
-  it("CK-O3 no messages, no outline", async () => {
+  it("no messages, no outline", async () => {
     await chat([], skin);
     expect(outlineToggle()).toBeNull();
   });
-  it("CK-O4 an expanded outline stays expanded while the conversation is shown, and collapses on a switch", async () => {
+  it("an expanded outline stays expanded while the conversation is shown, and collapses on a switch", async () => {
     const { client, set } = await chat([message("One")], skin);
     openOutline();
     await set([message("One"), message("Two")]);
@@ -179,7 +179,7 @@ describe.each(skins)("the outline (%s)", (_, skin) => {
 });
 
 describe("visible text and excerpts", () => {
-  it("CK-E1 only text the stock renderer shows: no comments, raw HTML, reference definitions, link or image destinations", () => {
+  it("only text the stock renderer shows: no comments, raw HTML, reference definitions, link or image destinations", () => {
     const source = [
       "<!-- HIDDEN-COMMENT -->",
       // An HTML block is one raw node the renderer skips; text between inline
@@ -204,7 +204,7 @@ describe("visible text and excerpts", () => {
     const shown = container.textContent ?? "";
     for (const word of text.split(" ")) expect(shown).toContain(word);
   });
-  it("CK-E1-shown an image the renderer shows contributes no alt text", () => {
+  it("an image the renderer shows contributes no alt text", () => {
     expect(
       visibleText("Look ![Secret alt](/same-origin.png)", {
         images: { origin: "https://app.test" },
@@ -216,7 +216,7 @@ describe("visible text and excerpts", () => {
     ["collapsed", "Look ![Secret alt][]\n\n[secret ALT]: /same-origin.png"],
     ["shortcut", "Look ![Secret alt]\n\n[Secret Alt]: /same-origin.png"],
   ])(
-    "CK-E1-reference a %s image reference the renderer shows contributes no alt text",
+    "a %s image reference the renderer shows contributes no alt text",
     (_, source) => {
       const policy = { images: { origin: "https://app.test" } };
       expect(visibleText(source, policy)).toBe("Look");
@@ -242,16 +242,13 @@ describe("visible text and excerpts", () => {
       "Look ![Secret alt][i]\n\n[i]: </image one.png>",
     ],
     ["an encoded destination", "Look ![Secret alt](/image%20one.png)"],
-  ])(
-    "CK-E1-normalized %s, shown as an image, contributes no alt text",
-    (_, source) => {
-      const policy = { images: { origin: "https://app.test" } };
-      const { container } = render(<StockMarkdown text={source} {...policy} />);
-      expect(container.querySelector("img")).not.toBeNull();
-      expect(visibleText(source, policy)).toBe("Look");
-    },
-  );
-  it("CK-E3 whitespace collapsed and directional formatting removed", () => {
+  ])("%s, shown as an image, contributes no alt text", (_, source) => {
+    const policy = { images: { origin: "https://app.test" } };
+    const { container } = render(<StockMarkdown text={source} {...policy} />);
+    expect(container.querySelector("img")).not.toBeNull();
+    expect(visibleText(source, policy)).toBe("Look");
+  });
+  it("whitespace collapsed and directional formatting removed", () => {
     expect(excerpt("  a‮b \n\t c⁦d⁩  ")).toBe("ab cd");
   });
   it.each([
@@ -260,12 +257,12 @@ describe("visible text and excerpts", () => {
     ["a flag", "🇳🇿"],
     ["a ZWJ family", "👨‍👩‍👧"],
     ["a surrogate pair", "𝄞"],
-  ])("CK-E4 a cut at %s keeps the whole grapheme", (_, cluster) => {
+  ])("a cut at %s keeps the whole grapheme", (_, cluster) => {
     const text = "a".repeat(119) + cluster + "tail";
     expect(excerpt(text)).toBe("a".repeat(119) + cluster + "…");
     expect(excerpt("a".repeat(120))).toBe("a".repeat(120));
   });
-  it("CK-E5 without Intl.Segmenter there is no excerpt", () => {
+  it("without Intl.Segmenter there is no excerpt", () => {
     const descriptor = Object.getOwnPropertyDescriptor(Intl, "Segmenter")!;
     try {
       // A runtime without it.
@@ -275,11 +272,11 @@ describe("visible text and excerpts", () => {
       Object.defineProperty(Intl, "Segmenter", descriptor);
     }
   });
-  it("CK-E6 nothing visible, no excerpt", () => {
+  it("nothing visible, no excerpt", () => {
     expect(excerpt("   ")).toBeUndefined();
     expect(excerpt(visibleText("<!-- only a comment -->"))).toBeUndefined();
   });
-  it("CK-E7 the outline isolates each excerpt's direction", async () => {
+  it("the outline isolates each excerpt's direction", async () => {
     await chat([message("مرحبا ⁧abc")]);
     openOutline();
     await waitFor(() =>
@@ -292,7 +289,7 @@ describe("visible text and excerpts", () => {
 
 const hidden = "Visible start HIDDEN-REDACTED";
 describe("a normalized image destination in the outline", () => {
-  it("CK-E1-normalized a shown image written with a space gives its label no alt text", async () => {
+  it("a shown image written with a space gives its label no alt text", async () => {
     await chat([message("Look ![Secret alt](</image one.png>)")], {
       markdownImages: { origin: window.location.origin },
     });
@@ -304,7 +301,7 @@ describe("a normalized image destination in the outline", () => {
 });
 
 describe("an image reference in the outline", () => {
-  it("CK-E1-reference a displayed referenced image's alt text is not in its label; a link's is", async () => {
+  it("a displayed referenced image's alt text is not in its label; a link's is", async () => {
     const source = "Look ![Secret alt][image]\n\n[image]: /same-origin.png";
     await chat([message(source)], {
       markdownImages: { origin: window.location.origin },
@@ -361,7 +358,7 @@ describe.each(skins)("visibility-unknown boundaries (%s)", (_, skin) => {
     ],
   ];
   it.each(cases)(
-    "CK-E2 %s: the outline shows the plain label, never the hidden text",
+    "%s: the outline shows the plain label, never the hidden text",
     async (_, extra) => {
       await chat([message(hidden)], { ...skin, ...extra });
       openOutline();
@@ -382,7 +379,7 @@ describe.each(skins)("visibility-unknown boundaries (%s)", (_, skin) => {
       { parts: { transcript: (props: PartProps) => <>{props.children}</> } },
     ],
   ])(
-    "CK-E2 %s alone: the chat cannot tell what is shown, so the outline is plain",
+    "%s alone: the chat cannot tell what is shown, so the outline is plain",
     async (_, extra) => {
       await chat([message(hidden)], { ...skin, ...extra });
       openOutline();
@@ -395,7 +392,7 @@ describe.each(skins)("visibility-unknown boundaries (%s)", (_, skin) => {
     },
   );
   it.each(cases)(
-    "CK-E2-host %s with messageExcerpt: the outline uses only the host text",
+    "%s with messageExcerpt: the outline uses only the host text",
     async (_, extra) => {
       await chat([message(hidden)], {
         ...skin,
@@ -418,14 +415,14 @@ describe.each(skins)("widgets without a renderer (%s)", (_, skin) => {
       fallback,
       body: { html: "<img src=x>HOSTILE-BODY" },
     }) as unknown as Block;
-  it("CK-W1 a registered widget renders", async () => {
+  it("a registered widget renders", async () => {
     await chat([message("", "assistant", [unknown("Readable")])], {
       ...skin,
       widgets: [{ type: "x-unknown", render: () => <p>Custom widget</p> }],
     });
     await waitFor(() => expect(screen.getByText("Custom widget")).toBeTruthy());
   });
-  it("CK-W2 a usable fallback is shown as text and nothing else", async () => {
+  it("a usable fallback is shown as text and nothing else", async () => {
     await chat(
       [message("", "assistant", [unknown("Readable fallback")])],
       skin,
@@ -441,7 +438,7 @@ describe.each(skins)("widgets without a renderer (%s)", (_, skin) => {
     ["empty", ""],
     ["whitespace only", "  \n "],
   ])(
-    "CK-W3 a fallback that is %s shows the unsupported-content guidance",
+    "a fallback that is %s shows the unsupported-content guidance",
     async (_, fallback) => {
       await chat([message("", "assistant", [unknown(fallback)])], skin);
       await waitFor(() =>
@@ -451,7 +448,7 @@ describe.each(skins)("widgets without a renderer (%s)", (_, skin) => {
       expect(document.body.innerHTML).not.toContain("HOSTILE-BODY");
     },
   );
-  it("CK-W4 markup in a fallback stays text", async () => {
+  it("markup in a fallback stays text", async () => {
     await chat([message("", "assistant", [unknown("<b>Bold?</b>")])], skin);
     await waitFor(() => expect(screen.getByText("<b>Bold?</b>")).toBeTruthy());
     expect(document.querySelector("b")).toBeNull();
@@ -459,7 +456,7 @@ describe.each(skins)("widgets without a renderer (%s)", (_, skin) => {
 });
 
 describe("names and catalogue texts", () => {
-  it("CK-L2 the arrow between before and after values is decorative, read as 'changes to'", async () => {
+  it("the arrow between before and after values is decorative, read as 'changes to'", async () => {
     await import("../../src/react/blocks");
     const base = config();
     const client = createWaypointClient(base);
@@ -503,7 +500,7 @@ describe("names and catalogue texts", () => {
       "此对话暂时无法使用。请重新加载后继续；重新加载不会停止服务器正在处理的回复。",
     "form.threads": "子对话",
   };
-  it("CK-L3 every new and changed key reads in English and natural Simplified Chinese", () => {
+  it("every new and changed key reads in English and natural Simplified Chinese", () => {
     for (const [key, text] of Object.entries(zh)) {
       expect([
         key,
@@ -519,7 +516,7 @@ describe("names and catalogue texts", () => {
 });
 
 describe("the host excerpt option", () => {
-  it("CK-U2 messageExcerpt is trimmed, cut and isolated like any excerpt", async () => {
+  it("messageExcerpt is trimmed, cut and isolated like any excerpt", async () => {
     await chat([message("x")], {
       renderers: { markdown: () => <span>x</span> },
       messageExcerpt: () => "  Host ‮" + "b".repeat(130) + "  ",

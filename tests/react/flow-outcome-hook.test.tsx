@@ -36,7 +36,7 @@ async function run(fail: boolean) {
   client.dispose();
   return outcome;
 }
-describe("CK-F2-outcome useFlows().run", () => {
+describe("useFlows().run", () => {
   it("resolves with nothing when the destination read failed", async () => {
     expect(await run(true)).toBeUndefined();
   });
@@ -44,7 +44,7 @@ describe("CK-F2-outcome useFlows().run", () => {
     expect(await run(false)).toBe("conversation-b");
   });
 });
-describe("CK-FL27c useFlows().status", () => {
+describe("useFlows().status", () => {
   it("follows the client's list loads, which the hook does not start itself", async () => {
     let fail = true;
     let release!: () => void;

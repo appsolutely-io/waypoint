@@ -154,7 +154,7 @@ async function unpinnedAtTop(skin: object) {
 }
 
 describe.each(skins)("transcript position (%s)", (_, skin) => {
-  it("CK-T1 at the end and pinned on the first render, after a switch, and from empty to non-empty", async () => {
+  it("at the end and pinned on the first render, after a switch, and from empty to non-empty", async () => {
     const { set, switchTo } = await chat(many(10), skin);
     expect(geometry.end()).toBe(0);
     expect(latest()).toBeNull();
@@ -169,7 +169,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     expect(geometry.end()).toBe(0);
     expect(latest()).toBeNull();
   });
-  it("CK-T2 pinned: every size change returns to the end, a browser clamp included", async () => {
+  it("pinned: every size change returns to the end, a browser clamp included", async () => {
     const { set } = await chat(many(5), skin);
     expect(geometry.end()).toBe(0);
     // A message arrives.
@@ -202,7 +202,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     expect(geometry.end()).toBe(0);
     expect(latest()).toBeNull();
   });
-  it("CK-T2 a browser clamp whose scroll event comes frames after the shrink, with a wheel token live, stays pinned", async () => {
+  it("a browser clamp whose scroll event comes frames after the shrink, with a wheel token live, stays pinned", async () => {
     await chat(many(10), skin);
     // A downward wheel at the end scrolls nothing.
     await user("wheel", 50);
@@ -218,7 +218,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     expect(geometry.end()).toBe(0);
     expect(latest()).toBeNull();
   });
-  it("CK-T2 a scroll with no user input (a host script) changes no pin", async () => {
+  it("a scroll with no user input (a host script) changes no pin", async () => {
     await chat(many(10), skin);
     geometry.scrollTo(300);
     deliverLayout();
@@ -228,7 +228,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     deliverLayout();
     expect(geometry.end()).toBe(0);
   });
-  it("CK-T3 a scrollbar drag that pauses before it moves is still the user's scroll", async () => {
+  it("a scrollbar drag that pauses before it moves is still the user's scroll", async () => {
     await chat(many(10), skin);
     expect(latest()).toBeNull();
     // The pointer goes down on the scrollbar and rests there.
@@ -249,7 +249,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     expect(latest()).not.toBeNull();
   });
   it.each(["wheel", "key", "drag"] as const)(
-    "CK-T3 an upward %s scroll inside 24 px unpins",
+    "an upward %s scroll inside 24 px unpins",
     async (kind) => {
       await chat(many(10), skin);
       expect(latest()).toBeNull();
@@ -294,7 +294,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     [24, true],
     [25, false],
   ])(
-    "CK-T4 a downward user scroll ending %s px from the end pins: %s",
+    "a downward user scroll ending %s px from the end pins: %s",
     async (distance, pins) => {
       await unpinnedAtTop(skin);
       await user("wheel", 700 - distance);
@@ -302,7 +302,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
       expect(latest() === null).toBe(pins);
     },
   );
-  it("CK-T4 momentum reaching the end more than 150 ms after the last touchmove pins", async () => {
+  it("momentum reaching the end more than 150 ms after the last touchmove pins", async () => {
     await unpinnedAtTop(skin);
     act(() => geometry.user("touch", 300));
     advanceGesture(100);
@@ -313,7 +313,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     expect(geometry.end()).toBe(0);
     expect(latest()).toBeNull();
   });
-  it("CK-T4 a delta reconciled between touchend and the final momentum scroll still pins", async () => {
+  it("a delta reconciled between touchend and the final momentum scroll still pins", async () => {
     await unpinnedAtTop(skin);
     act(() => geometry.user("touch", 300));
     advanceGesture(50);
@@ -328,7 +328,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     expect(geometry.end()).toBe(0);
     expect(latest()).toBeNull();
   });
-  it("CK-T5 unpinned: the anchor keeps its offset when content above it grows", async () => {
+  it("unpinned: the anchor keeps its offset when content above it grows", async () => {
     await unpinnedAtTop(skin);
     await user("wheel", 250);
     advanceGesture(200);
@@ -346,7 +346,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
   });
   const offsetOf = (id: string) =>
     article(id).getBoundingClientRect().top - box().getBoundingClientRect().top;
-  it("CK-T5 a removed anchor hands on to the next remaining message", async () => {
+  it("a removed anchor hands on to the next remaining message", async () => {
     const { set } = await unpinnedAtTop(skin);
     await user("wheel", 300);
     advanceGesture(200);
@@ -357,7 +357,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     expect(offsetOf("m5")).toBe(0);
     expect(latest()).not.toBeNull();
   });
-  it("CK-T5 a removed anchor with nothing after it hands on to the previous message", async () => {
+  it("a removed anchor with nothing after it hands on to the previous message", async () => {
     geometry.heights.set("m7", 1000);
     const { set } = await chat(many(20), skin);
     await user("wheel", -10000);
@@ -371,7 +371,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     expect(offsetOf("m7")).toBe(0);
     expect(latest()).not.toBeNull();
   });
-  it("CK-T5 the chat's own anchoring scroll during a live gesture is not a user scroll", async () => {
+  it("the chat's own anchoring scroll during a live gesture is not a user scroll", async () => {
     await unpinnedAtTop(skin);
     await user("wheel", 670);
     expect(geometry.end()).toBe(30);
@@ -384,7 +384,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     expect(geometry.end()).toBe(10);
     expect(latest()).not.toBeNull();
   });
-  it("CK-T5 a geometry change that leaves the end within 24 px stays unpinned", async () => {
+  it("a geometry change that leaves the end within 24 px stays unpinned", async () => {
     await unpinnedAtTop(skin);
     await user("wheel", 670);
     advanceGesture(200);
@@ -396,7 +396,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     expect(geometry.end()).toBeLessThanOrEqual(24);
     expect(latest()).not.toBeNull();
   });
-  it("CK-T6 a conversation that becomes empty is pinned, with no Back to latest", async () => {
+  it("a conversation that becomes empty is pinned, with no Back to latest", async () => {
     const { set } = await unpinnedAtTop(skin);
     await set([]);
     expect(latest()).toBeNull();
@@ -404,7 +404,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     expect(geometry.end()).toBe(0);
     expect(latest()).toBeNull();
   });
-  it("CK-T7 Back to latest is shown exactly while unpinned", async () => {
+  it("Back to latest is shown exactly while unpinned", async () => {
     await chat(many(10), skin);
     expect(latest()).toBeNull();
     await user("wheel", -100);
@@ -413,7 +413,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     expect(latest()).toBeNull();
   });
   it.each(["pointer", "Enter", "Space"])(
-    "CK-T8 Back to latest by %s: at the end, pinned, focus on the transcript box",
+    "Back to latest by %s: at the end, pinned, focus on the transcript box",
     async (how) => {
       await unpinnedAtTop(skin);
       const button = latest()!;
@@ -455,7 +455,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     ["upward", 24, true],
     ["upward", 25, false],
   ] as const)(
-    "CK-T9 an outline link moving %s and ending %s px from the end pins: %s",
+    "an outline link moving %s and ending %s px from the end pins: %s",
     async (direction, distance, pins) => {
       const rows = many(5);
       // m4's top at the box top leaves m4 and m5 below it: 300 + distance.
@@ -481,7 +481,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
       expect(document.activeElement).toBe(article("m4"));
     },
   );
-  it("CK-T9 a long newest message shown from its top stays unpinned and does not jump on the next delta", async () => {
+  it("a long newest message shown from its top stays unpinned and does not jump on the next delta", async () => {
     geometry.heights.set("m3", 900);
     await chat(many(3), skin);
     openOutline();
@@ -497,7 +497,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     ).toBe(0);
     expect(latest()).not.toBeNull();
   });
-  it("CK-T9 a target removed before activation does nothing", async () => {
+  it("a target removed before activation does nothing", async () => {
     await chat(many(10), skin);
     openOutline();
     const target = article("m2");
@@ -517,7 +517,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
       parent.insertBefore(target, next);
     }
   });
-  it("CK-G-lifetime one-shot moves keep no origins behind them", async () => {
+  it("one-shot moves keep no origins behind them", async () => {
     await chat(many(10), skin);
     openOutline();
     for (let i = 0; i < 20; i++) {
@@ -534,7 +534,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     }
     expect(keptOrigins(document)).toBe(0);
   });
-  it("CK-T10 every scroll the chat starts is instant", async () => {
+  it("every scroll the chat starts is instant", async () => {
     const { set } = await chat(many(10), skin);
     await user("wheel", -500);
     await set(many(11));
@@ -554,7 +554,7 @@ describe.each(skins)(
     const latestButton = () =>
       document.querySelector<HTMLElement>("[data-back-to-latest] button");
     const latestName = () => latestButton()?.textContent;
-    it("CK-FU13 counts distinct new replies while unpinned; deltas, status and the user's messages add nothing; repin resets", async () => {
+    it("counts distinct new replies while unpinned; deltas, status and the user's messages add nothing; repin resets", async () => {
       const { set } = await chat(many(10), skin);
       await user("wheel", -300);
       expect(latestName()).toBe(english["chat.latest"]);
@@ -583,7 +583,7 @@ describe.each(skins)(
       await user("wheel", -300);
       expect(latestName()).toBe(english["chat.latest"]);
     });
-    it("CK-FU13 a conversation switch resets the count", async () => {
+    it("a conversation switch resets the count", async () => {
       const { set, switchTo } = await chat(many(10), skin);
       await user("wheel", -300);
       await set([...many(10), message("n1")]);
@@ -597,7 +597,7 @@ describe.each(skins)(
 );
 
 describe.each(skins)("focus after a removal (%s)", (_, skin) => {
-  it("CK-F6 a removed focused message hands focus to the next, else the previous, else the box", async () => {
+  it("a removed focused message hands focus to the next, else the previous, else the box", async () => {
     const { set } = await chat(many(3), skin);
     article("m2").focus();
     await set([message("m1"), message("m3")]);
@@ -607,7 +607,7 @@ describe.each(skins)("focus after a removal (%s)", (_, skin) => {
     await set([]);
     expect(document.activeElement).toBe(box());
   });
-  it("CK-F6-client a focused message gone because another client is shown hands focus to nothing of that client", async () => {
+  it("a focused message gone because another client is shown hands focus to nothing of that client", async () => {
     const ready = async (messages: Message[]) => {
       const base = config();
       const client = createWaypointClient({
@@ -635,7 +635,7 @@ describe.each(skins)("focus after a removal (%s)", (_, skin) => {
     expect(document.activeElement).not.toBe(article("m3"));
     expect(document.activeElement).not.toBe(article("m1"));
   });
-  it("CK-F6-shadow focus in a shadow tree inside a removed message hands focus to the next", async () => {
+  it("focus in a shadow tree inside a removed message hands focus to the next", async () => {
     const { set } = await chat(many(3), skin);
     const host = document.createElement("span");
     article("m2").querySelector('[data-part="bubble"]')!.append(host);
@@ -645,7 +645,7 @@ describe.each(skins)("focus after a removal (%s)", (_, skin) => {
     await set([message("m1"), message("m3")]);
     expect(document.activeElement).toBe(article("m3"));
   });
-  it("CK-FU1 the removal handoff looks up the remaining messages once, however long the history", async () => {
+  it("the removal handoff looks up the remaining messages once, however long the history", async () => {
     // Forty messages are enough: a lookup per remembered id would make
     // twenty here, far over the bound.
     const { set } = await chat(many(40), skin);
@@ -666,7 +666,7 @@ describe.each(skins)("focus after a removal (%s)", (_, skin) => {
     expect(document.activeElement).toBe(article("m21"));
     expect(lookups).toBeLessThan(5);
   });
-  it("CK-F6 a removed focused outline link hands focus to the next link, else the previous", async () => {
+  it("a removed focused outline link hands focus to the next link, else the previous", async () => {
     const { set } = await chat(many(3), skin);
     fireEvent.click(
       screen.getByRole("button", { name: english["chat.outline"] }),
@@ -679,7 +679,7 @@ describe.each(skins)("focus after a removal (%s)", (_, skin) => {
     await set([message("m1")]);
     expect(document.activeElement).toBe(link("m1"));
   });
-  it("CK-F6 Back to latest hidden while focused hands focus to the box", async () => {
+  it("Back to latest hidden while focused hands focus to the box", async () => {
     await chat(many(10), skin);
     await user("wheel", -200);
     latest()!.focus();
@@ -688,7 +688,7 @@ describe.each(skins)("focus after a removal (%s)", (_, skin) => {
     expect(document.activeElement).toBe(box());
   });
   it.each(["a message", "an outline link", "the composer"])(
-    "CK-F3 a host switch with focus on %s moves nothing into the other conversation",
+    "a host switch with focus on %s moves nothing into the other conversation",
     async (where) => {
       const { switchTo } = await chat(many(3), skin);
       fireEvent.click(
@@ -713,7 +713,7 @@ describe.each(skins)("focus after a removal (%s)", (_, skin) => {
   );
 });
 
-describe("CK-FU13 the count's plural forms", () => {
+describe("the count's plural forms", () => {
   it("in English and Simplified Chinese", () => {
     const en = createFormatter("en");
     const zh = createFormatter("zh-CN");

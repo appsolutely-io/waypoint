@@ -54,7 +54,7 @@ const count = {
 };
 const flag = { name: "flag", type: "boolean", label: "Flag", required: false };
 
-describe("CK-FL8 schema.json and the runtime agree on a saved request's document", () => {
+describe("schema.json and the runtime agree on a saved request's document", () => {
   const corpus: [string, unknown, boolean][] = [
     ["a valid prompt", prompt, true],
     ["a valid structured request", structured({ title: "{{title}}" }), true],
@@ -126,13 +126,16 @@ describe("CK-FL8 schema.json and the runtime agree on a saved request's document
       true,
     ],
   ];
-  it.each(corpus)("%s", (_, value, valid) => {
-    expect(runtimeAccepts(value), "runtime").toBe(valid);
-    expect(schemaAccepts(value), "schema").toBe(valid);
-  });
+  it.each(corpus)(
+    "the runtime and the schema give %s the same verdict",
+    (_, value, valid) => {
+      expect(runtimeAccepts(value), "runtime").toBe(valid);
+      expect(schemaAccepts(value), "schema").toBe(valid);
+    },
+  );
 });
 
-describe("CK-FL8b rules only the runtime checks are named in the schema", () => {
+describe("rules only the runtime checks are named in the schema", () => {
   const corpus: [string, unknown][] = [
     ["duplicate parameter names", { ...prompt, parameters: [title, title] }],
     ["a placeholder naming no parameter", structured({ title: "{{x}}" })],

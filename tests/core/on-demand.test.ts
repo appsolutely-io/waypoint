@@ -33,7 +33,7 @@ const conversation = () =>
 const liveRead = () => createScope("plan-read", conversation().signal);
 describe("an undo retry dispatches only for the plan and conversation of its press", () => {
   const plan = structuredClone(samples.PlanRecord) as PlanRecord;
-  it("CK-U-guard-positive a live press for the shown plan dispatches", async () => {
+  it("a live press for the shown plan dispatches", async () => {
     const calls: string[] = [];
     const read = liveRead();
     await createOnDemand(context(plan, calls)).retryUndo(
@@ -43,7 +43,7 @@ describe("an undo retry dispatches only for the plan and conversation of its pre
     );
     expect(calls).toEqual([plan.id]);
   });
-  it("CK-U-guard-plan another plan shown, with its read still live, sends nothing", async () => {
+  it("another plan shown, with its read still live, sends nothing", async () => {
     const calls: string[] = [];
     await createOnDemand(context(plan, calls)).retryUndo(
       conversation().signal,
@@ -52,7 +52,7 @@ describe("an undo retry dispatches only for the plan and conversation of its pre
     );
     expect(calls).toEqual([]);
   });
-  it("CK-U-guard-scope an ended conversation, with its read still live, sends nothing", async () => {
+  it("an ended conversation, with its read still live, sends nothing", async () => {
     const calls: string[] = [];
     const ended = conversation();
     ended.abort();

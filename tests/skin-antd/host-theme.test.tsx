@@ -46,7 +46,7 @@ async function chat(element: ReactNode) {
   return view;
 }
 
-describe("CK-T1 following the host antd theme", () => {
+describe("following the host antd theme", () => {
   it("antd controls and the chat's tokens take the host's values, and follow a change", async () => {
     const client = createWaypointClient(config());
     let token: Record<string, unknown> = {};
@@ -74,12 +74,12 @@ describe("CK-T1 following the host antd theme", () => {
   });
 });
 
-describe("CK-T2 an explicit waypoint theme wins", () => {
+describe("an explicit waypoint theme wins", () => {
   it.each([
     ["an empty theme", {}],
     ["a complete theme equal to the defaults", { ...lightTheme }],
     ["a custom theme", { accent: "#0b6e4f" }],
-  ])("%s", async (_, given) => {
+  ])("%s still wins over the host's theme", async (_, given) => {
     const client = createWaypointClient(config());
     let token: Record<string, unknown> = {};
     render(
@@ -106,7 +106,7 @@ describe("CK-T2 an explicit waypoint theme wins", () => {
   });
 });
 
-describe("CK-T3 the scheme", () => {
+describe("the scheme", () => {
   it("a dark host gives a dark chat; an explicit colorScheme wins", async () => {
     const client = createWaypointClient(config());
     const view = await chat(
@@ -170,7 +170,7 @@ describe("CK-T3 the scheme", () => {
   });
 });
 
-describe("CK-T4 a host theme with low contrast", () => {
+describe("a host theme with low contrast", () => {
   it("is used as given, with one warning naming the pair", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const client = createWaypointClient(config());

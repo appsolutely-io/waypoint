@@ -208,7 +208,7 @@ const ringInside = (page: Page, link: string) =>
   });
 for (const skin of ["neutral", "antd"])
   for (const colors of ["light", "dark", "forced"])
-    test(`CK-FU5 CK-FU6 CK-FU7 the outline: a ring never clipped, a gap under the toggle, a visible scroller edge: ${skin} ${colors}`, async ({
+    test(`the outline: a ring never clipped, a gap under the toggle, a visible scroller edge: ${skin} ${colors}`, async ({
       page,
     }) => {
       if (colors === "forced")
@@ -244,7 +244,7 @@ for (const skin of ["neutral", "antd"])
         });
       }
     });
-test("CK-FU5 the ring checker rejects a box-shadow-only indicator under forced colors", async ({
+test("the ring checker rejects a box-shadow-only indicator under forced colors", async ({
   page,
 }) => {
   await page.emulateMedia({ forcedColors: "active" });
@@ -265,7 +265,7 @@ test("CK-FU5 the ring checker rejects a box-shadow-only indicator under forced c
 
 for (const skin of ["neutral", "antd"])
   for (const scheme of ["light", "dark"])
-    test(`CK-FU12 CK-K3 the composer's boundary is 3:1 and native controls follow the scheme: ${skin} ${scheme}`, async ({
+    test(`the composer's boundary is 3:1 and native controls follow the scheme: ${skin} ${scheme}`, async ({
       page,
     }) => {
       await page.goto(
@@ -287,7 +287,7 @@ for (const skin of ["neutral", "antd"])
     });
 
 for (const scheme of ["light", "dark"])
-  test(`CK-FU8 antd button text keeps 4.5:1 when hovered and pressed: ${scheme}`, async ({
+  test(`antd button text keeps 4.5:1 when hovered and pressed: ${scheme}`, async ({
     page,
   }) => {
     await page.goto(
@@ -346,7 +346,7 @@ for (const scheme of ["light", "dark"])
   });
 
 for (const skin of ["neutral", "antd"]) {
-  test(`CK-T2 pinned through every size change and a browser clamp: ${skin}`, async ({
+  test(`pinned through every size change and a browser clamp: ${skin}`, async ({
     page,
   }) => {
     await open(page, skin);
@@ -374,7 +374,7 @@ for (const skin of ["neutral", "antd"]) {
     await expect(latest(page)).toHaveCount(0);
   });
 
-  test(`CK-T2 unpinned: a wheel a nested scroller consumed, then a geometry change, stays unpinned: ${skin}`, async ({
+  test(`unpinned: a wheel a nested scroller consumed, then a geometry change, stays unpinned: ${skin}`, async ({
     page,
   }) => {
     await open(page, skin);
@@ -396,7 +396,7 @@ for (const skin of ["neutral", "antd"]) {
     [24, true],
     [25, false],
   ] as const)
-    test(`CK-T4 a downward user scroll ending ${distance} px from the end pins: ${pins}: ${skin}`, async ({
+    test(`a downward user scroll ending ${distance} px from the end pins: ${pins}: ${skin}`, async ({
       page,
     }) => {
       await open(page, skin);
@@ -410,7 +410,7 @@ for (const skin of ["neutral", "antd"]) {
       else await expect(latest(page)).toBeVisible();
     });
 
-  test(`CK-T4 touch momentum reaching the end more than 150 ms after the last touchmove pins, through a reconciled delta: ${skin}`, async ({
+  test(`touch momentum reaching the end more than 150 ms after the last touchmove pins, through a reconciled delta: ${skin}`, async ({
     page,
   }) => {
     await open(page, skin);
@@ -440,7 +440,7 @@ for (const skin of ["neutral", "antd"]) {
     await expect(latest(page)).toHaveCount(0);
   });
 
-  test(`CK-T4 a scrollbar drag down to the end pins, a drag up unpins: ${skin}`, async ({
+  test(`a scrollbar drag down to the end pins, a drag up unpins: ${skin}`, async ({
     page,
   }) => {
     await open(page, skin);
@@ -464,7 +464,7 @@ for (const skin of ["neutral", "antd"]) {
     await expect(latest(page)).toHaveCount(0);
   });
 
-  test(`CK-T8 Back to latest by a real click and by Enter: at the end, pinned, focus on the box: ${skin}`, async ({
+  test(`Back to latest by a real click and by Enter: at the end, pinned, focus on the box: ${skin}`, async ({
     page,
   }) => {
     await open(page, skin);
@@ -481,7 +481,7 @@ for (const skin of ["neutral", "antd"]) {
     }
   });
 
-  test(`CK-T9 an outline link moves the box itself, not the page by its URL: ${skin}`, async ({
+  test(`an outline link moves the box itself, not the page by its URL: ${skin}`, async ({
     page,
   }) => {
     await open(page, skin);
@@ -505,7 +505,7 @@ for (const skin of ["neutral", "antd"]) {
     await expect(latest(page)).toBeVisible();
   });
 
-  test(`CK-T3 a scrollbar drag that pauses before it moves is still the user's scroll: ${skin}`, async ({
+  test(`a scrollbar drag that pauses before it moves is still the user's scroll: ${skin}`, async ({
     page,
   }) => {
     await open(page, skin);
@@ -585,7 +585,7 @@ for (const skin of ["neutral", "antd"]) {
       expect(boxes[i]!.top).toBeGreaterThanOrEqual(boxes[i - 1]!.bottom);
   });
 
-  test(`CK-T5 unpinned: the anchor keeps its offset under growth above it and its own removal: ${skin}`, async ({
+  test(`unpinned: the anchor keeps its offset under growth above it and its own removal: ${skin}`, async ({
     page,
   }) => {
     await open(page, skin);

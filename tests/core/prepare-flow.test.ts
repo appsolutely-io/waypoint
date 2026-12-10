@@ -38,7 +38,7 @@ function setup(options: { load?: boolean } = {}) {
 }
 
 describe("preparing a flow", () => {
-  it("CK-FL1 loads and validates the document once; the run uses it", async () => {
+  it("loads and validates the document once; the run uses it", async () => {
     const h = setup();
     await h.client.ready;
     expect(h.client.canPrepareFlow()).toBe(true);
@@ -51,7 +51,7 @@ describe("preparing a flow", () => {
     h.client.dispose();
   });
 
-  it("CK-FL2 a source without load prepares nothing", async () => {
+  it("a source without load prepares nothing", async () => {
     const h = setup({ load: false });
     await h.client.ready;
     expect(h.client.canPrepareFlow()).toBe(false);
@@ -59,7 +59,7 @@ describe("preparing a flow", () => {
     h.client.dispose();
   });
 
-  it("CK-FL2b a prepared document is forgotten on request, and a later run loads again", async () => {
+  it("a prepared document is forgotten on request, and a later run loads again", async () => {
     const h = setup();
     await h.client.ready;
     await h.client.prepareFlow("flow-a");
@@ -69,7 +69,7 @@ describe("preparing a flow", () => {
     h.client.dispose();
   });
 
-  it("CK-FL2b a failed run keeps the document for its Retry", async () => {
+  it("a failed run keeps the document for its Retry", async () => {
     const h = setup();
     await h.client.ready;
     await h.client.prepareFlow("flow-a");
@@ -83,7 +83,7 @@ describe("preparing a flow", () => {
     h.client.dispose();
   });
 
-  it("CK-FL2b a load still on its way when the document is forgotten keeps nothing", async () => {
+  it("a load still on its way when the document is forgotten keeps nothing", async () => {
     const h = setup();
     await h.client.ready;
     let release!: () => void;
@@ -102,7 +102,7 @@ describe("preparing a flow", () => {
     h.client.dispose();
   });
 
-  it("CK-FL2b a run of one flow never forgets another flow's document", async () => {
+  it("a run of one flow never forgets another flow's document", async () => {
     const h = setup();
     await h.client.ready;
     await h.client.prepareFlow("flow-a");
@@ -126,7 +126,7 @@ describe("preparing a flow", () => {
     h.client.dispose();
   });
 
-  it("CK-FL1c a document prepared across a conversation switch is refused, never nothing", async () => {
+  it("a document prepared across a conversation switch is refused, never nothing", async () => {
     const h = setup();
     await h.client.ready;
     let release!: () => void;

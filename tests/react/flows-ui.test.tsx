@@ -97,7 +97,7 @@ const settle = () =>
   });
 
 describe("the flow parameter drawer", () => {
-  it("CK-FL1 opens on the press with a loading state, then asks for typed values and runs once", async () => {
+  it("opens on the press with a loading state, then asks for typed values and runs once", async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     const load = vi.fn(async () => {
@@ -134,7 +134,7 @@ describe("the flow parameter drawer", () => {
     h.client.dispose();
   });
 
-  it("CK-FL1 a failed load says so in the drawer, with a Retry that loads again", async () => {
+  it("a failed load says so in the drawer, with a Retry that loads again", async () => {
     const load = vi
       .fn<() => Promise<Flow>>()
       .mockRejectedValueOnce(new Error("offline"))
@@ -149,7 +149,7 @@ describe("the flow parameter drawer", () => {
     h.client.dispose();
   });
 
-  it("CK-FL1 a document with nothing to ask runs at once", async () => {
+  it("a document with nothing to ask runs at once", async () => {
     const h = await chat({ load: async () => flowDocument([]) });
     fireEvent.click(screen.getByRole("button", { name: "Rename" }));
     await settle();
@@ -158,7 +158,7 @@ describe("the flow parameter drawer", () => {
     h.client.dispose();
   });
 
-  it("CK-FL2 a source without load runs at once, with no drawer", async () => {
+  it("a source without load runs at once, with no drawer", async () => {
     const h = await chat({ load: undefined });
     fireEvent.click(screen.getByRole("button", { name: "Rename" }));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -167,7 +167,7 @@ describe("the flow parameter drawer", () => {
     h.client.dispose();
   });
 
-  it("CK-FL1c a load that lands after Cancel shows, keeps and runs nothing", async () => {
+  it("a load that lands after Cancel shows, keeps and runs nothing", async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     const h = await chat({
@@ -189,7 +189,7 @@ describe("the flow parameter drawer", () => {
     h.client.dispose();
   });
 
-  it("CK-FL1c an earlier row's late load never fills a later row's drawer", async () => {
+  it("an earlier row's late load never fills a later row's drawer", async () => {
     let releaseA!: () => void;
     const heldA = new Promise<void>((resolve) => (releaseA = resolve));
     const h = await chat(
@@ -234,7 +234,7 @@ describe("the flow parameter drawer", () => {
     h.client.dispose();
   });
 
-  it("CK-FL2b a list reload while the drawer is open keeps its document for Run", async () => {
+  it("a list reload while the drawer is open keeps its document for Run", async () => {
     const h = await chat();
     fireEvent.click(screen.getByRole("button", { name: "Rename" }));
     const dialog = screen.getByRole("dialog");
@@ -254,7 +254,7 @@ describe("the flow parameter drawer", () => {
 });
 
 describe("focus around the drawer", () => {
-  it("CK-FL1b Run returns focus to the row; a failed run leaves it there", async () => {
+  it("Run returns focus to the row; a failed run leaves it there", async () => {
     const h = await chat({
       run: vi.fn(async () => {
         throw new Error("refused");
@@ -280,7 +280,7 @@ describe("focus around the drawer", () => {
     h.client.dispose();
   });
 
-  it("CK-FL6 Retry after a failed run sends the same values and document", async () => {
+  it("Retry after a failed run sends the same values and document", async () => {
     const run = vi
       .fn<(...args: unknown[]) => Promise<{ conversationId: string }>>()
       .mockRejectedValueOnce(new Error("busy"))
@@ -305,7 +305,7 @@ describe("focus around the drawer", () => {
 });
 
 describe("saved request rows and tabs", () => {
-  it("CK-FL3 the favourite toggle shows the source's state, names its flow, and never flips on its own", async () => {
+  it("the favourite toggle shows the source's state, names its flow, and never flips on its own", async () => {
     let favourite = false;
     const setFavourite = vi.fn(async () => {});
     const h = await chat({
@@ -332,7 +332,7 @@ describe("saved request rows and tabs", () => {
     h.client.dispose();
   });
 
-  it("CK-FL3 a failed favourite write says so, and its Retry writes again", async () => {
+  it("a failed favourite write says so, and its Retry writes again", async () => {
     const setFavourite = vi
       .fn<(id: string, value: boolean) => Promise<void>>()
       .mockRejectedValueOnce(new Error("no"))
@@ -386,7 +386,7 @@ describe("saved request rows and tabs", () => {
     },
   );
 
-  it("CK-FL4 tabs control one panel, and an empty or failed list says so", async () => {
+  it("tabs control one panel, and an empty or failed list says so", async () => {
     const h = await chat({}, []);
     const tab = screen.getByRole("tab", { name: "Presets" });
     const panel = screen.getByRole("tabpanel");
@@ -399,7 +399,7 @@ describe("saved request rows and tabs", () => {
     h.client.dispose();
   });
 
-  it("CK-FL4 a list that fails to load has a Retry", async () => {
+  it("a list that fails to load has a Retry", async () => {
     let fail = true;
     const h = await chat({
       list: () => {
@@ -418,7 +418,7 @@ describe("saved request rows and tabs", () => {
 });
 
 describe("focus after a removed row", () => {
-  it("CK-FL7 unfavouriting by keyboard in a list that drops the row hands focus to the panel", async () => {
+  it("unfavouriting by keyboard in a list that drops the row hands focus to the panel", async () => {
     let shown = [{ id: "flow-a", title: "Rename", favourite: true }];
     const h = await chat({
       list: () => shown,
@@ -440,7 +440,7 @@ describe("focus after a removed row", () => {
 describe("focus after a removed row in a longer list", () => {
   const rows = (...ids: string[]) =>
     ids.map((id) => ({ id: `flow-${id}`, title: id, favourite: true }));
-  it("CK-FL7 unfavouriting a middle row hands focus to the row now at its index, the last row to the one before", async () => {
+  it("unfavouriting a middle row hands focus to the row now at its index, the last row to the one before", async () => {
     let shown = rows("a", "b", "c");
     const h = await chat(
       {
@@ -473,7 +473,7 @@ describe("focus after a removed row in a longer list", () => {
     h.client.dispose();
   });
 
-  it("CK-FL7 a row removed by a list reload while its drawer was open: Cancel, Escape and Close move focus to the panel", async () => {
+  it("a row removed by a list reload while its drawer was open: Cancel, Escape and Close move focus to the panel", async () => {
     for (const close of ["Cancel", "Close", "Escape"]) {
       let shown = rows("a", "b");
       const h = await chat({ list: () => shown }, shown);
@@ -501,7 +501,7 @@ describe("focus after a removed row in a longer list", () => {
 });
 
 describe("Retries that keep focus while they load", () => {
-  it("CK-FL4 the list's Retry stays, busy, while the list loads, then hands focus to the first row", async () => {
+  it("the list's Retry stays, busy, while the list loads, then hands focus to the first row", async () => {
     let fail = true;
     let release!: () => void;
     const h = await chat({
@@ -537,7 +537,7 @@ describe("Retries that keep focus while they load", () => {
     h.client.dispose();
   });
 
-  it("CK-FL1 the drawer's Retry keeps focus while the document loads again", async () => {
+  it("the drawer's Retry keeps focus while the document loads again", async () => {
     let release!: () => void;
     const load = vi
       .fn<() => Promise<Flow>>()
@@ -565,7 +565,7 @@ describe("Retries that keep focus while they load", () => {
     h.client.dispose();
   });
 
-  it("CK-FL1 a preparation that resolves with nothing is a failure in the drawer, never a run with no values", async () => {
+  it("a preparation that resolves with nothing is a failure in the drawer, never a run with no values", async () => {
     const h = await chat();
     vi.spyOn(h.client, "prepareFlow").mockResolvedValue(undefined);
     fireEvent.click(screen.getByRole("button", { name: "Rename" }));
@@ -585,7 +585,7 @@ describe("focus and states around the flow drawer and panel", () => {
     { id: "flow-a", title: "Rename" },
     { id: "flow-b", title: "Archive" },
   ];
-  it("CK-FL1b closing the drawer returns focus to the row that opened it", async () => {
+  it("closing the drawer returns focus to the row that opened it", async () => {
     const h = await chat({}, two);
     for (const close of ["Cancel", "Close", "Escape"]) {
       const row = screen.getByRole("button", { name: "Archive" });
@@ -606,7 +606,7 @@ describe("focus and states around the flow drawer and panel", () => {
     h.client.dispose();
   });
 
-  it("CK-FL1b a successful run moves focus to the composer", async () => {
+  it("a successful run moves focus to the composer", async () => {
     const h = await chat();
     const row = screen.getByRole("button", { name: "Rename" });
     row.focus();
@@ -628,7 +628,7 @@ describe("focus and states around the flow drawer and panel", () => {
     h.client.dispose();
   });
 
-  it("CK-FL1c a load that lands after a conversation switch closes the drawer and runs nothing", async () => {
+  it("a load that lands after a conversation switch closes the drawer and runs nothing", async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     const h = await chat({
@@ -649,7 +649,7 @@ describe("focus and states around the flow drawer and panel", () => {
     h.client.dispose();
   });
 
-  it("CK-FL1c a switch while the drawer asks for values closes it and runs nothing", async () => {
+  it("a switch while the drawer asks for values closes it and runs nothing", async () => {
     const h = await chat();
     fireEvent.click(screen.getByRole("button", { name: "Rename" }));
     await within(screen.getByRole("dialog")).findByRole("textbox", {
@@ -667,7 +667,7 @@ describe("focus and states around the flow drawer and panel", () => {
     h.client.dispose();
   });
 
-  it("CK-FL1c a preparation the client refuses closes the drawer, with no Retry", async () => {
+  it("a preparation the client refuses closes the drawer, with no Retry", async () => {
     const h = await chat();
     vi.spyOn(h.client, "prepareFlow").mockRejectedValue({
       code: "refused",
@@ -792,7 +792,7 @@ describe("focus and states around the flow drawer and panel", () => {
     client.dispose();
   });
 
-  it("CK-FL1 Retry in the drawer hands focus to the form it loads", async () => {
+  it("Retry in the drawer hands focus to the form it loads", async () => {
     const load = vi
       .fn<() => Promise<Flow>>()
       .mockRejectedValueOnce(new Error("offline"))
@@ -810,7 +810,7 @@ describe("focus and states around the flow drawer and panel", () => {
     h.client.dispose();
   });
 
-  it("CK-FL6 Retry of a failed run hands focus to its row when the alert goes", async () => {
+  it("Retry of a failed run hands focus to its row when the alert goes", async () => {
     const run = vi
       .fn<(...args: unknown[]) => Promise<{ conversationId: string }>>()
       .mockRejectedValueOnce(new Error("busy"))
@@ -830,7 +830,7 @@ describe("focus and states around the flow drawer and panel", () => {
 });
 
 describe("the saved requests' panel chunk", () => {
-  it("CK-FL4 a panel whose code failed to load says so in its panel, and a Retry loads it", async () => {
+  it("a panel whose code failed to load says so in its panel, and a Retry loads it", async () => {
     vi.resetModules();
     const state = { fail: true };
     vi.doMock("../../src/react/flows-panel", async (original) => {
@@ -968,7 +968,7 @@ describe("Retry after the request changed", () => {
     return { ...h, run };
   }
 
-  it("CK-FL18 Retry asks again with the kept values, and Run sends the new document under a new run id", async () => {
+  it("Retry asks again with the kept values, and Run sends the new document under a new run id", async () => {
     const h = await failedOnce(withNote);
     const dialog = await screen.findByRole("dialog", {}, { timeout: 2000 });
     const notice = await within(dialog).findByText(CHANGED);
@@ -1001,7 +1001,7 @@ describe("Retry after the request changed", () => {
     h.client.dispose();
   });
 
-  it("CK-FL18 a re-confirm Run refused as changed again asks again with the values just submitted", async () => {
+  it("a re-confirm Run refused as changed again asks again with the values just submitted", async () => {
     const h = await failedOnce(withNote);
     const dialog = await screen.findByRole("dialog", {}, { timeout: 2000 });
     await within(dialog).findByText(CHANGED);
@@ -1039,7 +1039,7 @@ describe("Retry after the request changed", () => {
     h.client.dispose();
   });
 
-  it("CK-FL18b a changed document with nothing to ask still waits for Run", async () => {
+  it("a changed document with nothing to ask still waits for Run", async () => {
     const h = await failedOnce(flowDocument([]));
     const dialog = await screen.findByRole("dialog", {}, { timeout: 2000 });
     expect(await within(dialog).findByText(CHANGED)).toBeDefined();
@@ -1052,7 +1052,7 @@ describe("Retry after the request changed", () => {
     h.client.dispose();
   });
 
-  it("CK-FL18c a document that ran at once is the one its Retry checks against", async () => {
+  it("a document that ran at once is the one its Retry checks against", async () => {
     let current = flowDocument([]);
     const run = vi
       .fn<(...args: unknown[]) => Promise<RunResult>>()
@@ -1075,7 +1075,7 @@ describe("Retry after the request changed", () => {
     h.client.dispose();
   });
 
-  it("CK-FL18 one refusal opens the drawer once, even when the panel mounts again", async () => {
+  it("one refusal opens the drawer once, even when the panel mounts again", async () => {
     const h = await failedOnce(withNote);
     const dialog = await screen.findByRole("dialog", {}, { timeout: 2000 });
     fireEvent.click(
@@ -1092,7 +1092,7 @@ describe("Retry after the request changed", () => {
     h.client.dispose();
   });
 
-  it("CK-FL18 a refusal while the same request's drawer is open fills it with the kept values", async () => {
+  it("a refusal while the same request's drawer is open fills it with the kept values", async () => {
     let current = flowDocument(parameters);
     const run = vi
       .fn<(...args: unknown[]) => Promise<RunResult>>()
@@ -1155,7 +1155,7 @@ describe("Retry after the request changed", () => {
     return { ...h, run, load, release };
   }
 
-  it("CK-FL18 a refusal that lands after the client was replaced opens nothing in the new one", async () => {
+  it("a refusal that lands after the client was replaced opens nothing in the new one", async () => {
     const h = await heldRefusal();
     const base = config();
     const next = createWaypointClient({
@@ -1187,7 +1187,7 @@ describe("Retry after the request changed", () => {
 
   // Guards the core: a switch ends the superseded run before its refusal,
   // so the chat's own check is never reached here (see the next test).
-  it("CK-FL18 a Retry whose load ends after a conversation switch opens nothing there, as the core drops the run", async () => {
+  it("a Retry whose load ends after a conversation switch opens nothing there, as the core drops the run", async () => {
     const h = await heldRefusal();
     await act(async () => {
       await h.client.switchConversation("conversation-b");
@@ -1202,7 +1202,7 @@ describe("Retry after the request changed", () => {
     h.client.dispose();
   });
 
-  it("CK-FL18 a refusal a client reports after a conversation switch opens nothing there", async () => {
+  it("a refusal a client reports after a conversation switch opens nothing there", async () => {
     const h = await chat();
     let refuse!: (problem: unknown) => void;
     vi.spyOn(h.client, "runFlow").mockImplementationOnce(
@@ -1247,7 +1247,7 @@ describe("Retry after the request changed", () => {
     return h;
   }
 
-  it("CK-FL18 a refusal while the panel is hidden asks again when it shows", async () => {
+  it("a refusal while the panel is hidden asks again when it shows", async () => {
     const h = await refusedWhileHidden(async () => undefined);
     const dialog = await screen.findByRole("dialog", {}, { timeout: 2000 });
     expect(await within(dialog).findByText(CHANGED)).toBeDefined();
@@ -1258,7 +1258,7 @@ describe("Retry after the request changed", () => {
   // as it mounts, which hides whether the re-confirm effect itself ran
   // twice, so this pins one drawer and a plain open's loads rather than
   // the effect's guard.
-  it("CK-FL18 baseline: a panel mounting under StrictMode with a kept refusal shows one drawer", async () => {
+  it("baseline: a panel mounting under StrictMode with a kept refusal shows one drawer", async () => {
     const base = config();
     const load = vi.fn(async (id: string) => ({
       ...flowDocument(parameters),
@@ -1307,7 +1307,7 @@ describe("Retry after the request changed", () => {
     client.dispose();
   });
 
-  it("CK-FL18 a refusal kept while the panel is hidden is dropped by a conversation switch", async () => {
+  it("a refusal kept while the panel is hidden is dropped by a conversation switch", async () => {
     const h = await refusedWhileHidden(async (h) => {
       await act(async () => {
         await h.client.switchConversation("conversation-b");
@@ -1318,7 +1318,7 @@ describe("Retry after the request changed", () => {
     h.client.dispose();
   });
 
-  it("CK-FL18 a refusal kept while the panel is hidden is dropped by a replaced client", async () => {
+  it("a refusal kept while the panel is hidden is dropped by a replaced client", async () => {
     let next: ReturnType<typeof createWaypointClient> | undefined;
     const h = await refusedWhileHidden(async () => {
       const base = config();
@@ -1349,7 +1349,7 @@ describe("Retry after the request changed", () => {
     next!.dispose();
   });
 
-  it("CK-FL18d Cancel of the asking drawer keeps the failure and its Retry", async () => {
+  it("Cancel of the asking drawer keeps the failure and its Retry", async () => {
     const h = await failedOnce(withNote);
     const dialog = await screen.findByRole("dialog", {}, { timeout: 2000 });
     const cancel = await within(dialog).findByRole("button", {
@@ -1370,7 +1370,7 @@ describe("Retry after the request changed", () => {
 });
 
 describe("what a Retry runs", () => {
-  it("CK-FL19 Retry sends the values as pressed, whatever the host did to them", async () => {
+  it("Retry sends the values as pressed, whatever the host did to them", async () => {
     const run = vi
       .fn<(...args: unknown[]) => Promise<RunResult>>()
       .mockImplementationOnce(async (_id, values) => {
@@ -1389,7 +1389,7 @@ describe("what a Retry runs", () => {
     h.client.dispose();
   });
 
-  it("CK-FL19 Retry checks against the document as reviewed, whatever the host did to it", async () => {
+  it("Retry checks against the document as reviewed, whatever the host did to it", async () => {
     const run = vi
       .fn<(...args: unknown[]) => Promise<RunResult>>()
       .mockImplementationOnce(async (_id, _values, document) => {
@@ -1409,7 +1409,7 @@ describe("what a Retry runs", () => {
     h.client.dispose();
   });
 
-  it("CK-FL19 Retry of the kept document runs it, whatever the host did to it", async () => {
+  it("Retry of the kept document runs it, whatever the host did to it", async () => {
     const run = vi
       .fn<(...args: unknown[]) => Promise<RunResult>>()
       .mockImplementationOnce(async (_id, _values, document) => {
@@ -1432,7 +1432,7 @@ describe("what a Retry runs", () => {
     h.client.dispose();
   });
 
-  it("CK-FL20 an older press failing late never replaces the newer press's Retry", async () => {
+  it("an older press failing late never replaces the newer press's Retry", async () => {
     let failA!: (error: unknown) => void;
     let pressesOfB = 0;
     const run = vi.fn(async (id: string): Promise<RunResult> => {
@@ -1463,7 +1463,7 @@ describe("what a Retry runs", () => {
     h.client.dispose();
   });
 
-  it("CK-FL16b Retry sends the run id of the press it retries", async () => {
+  it("Retry sends the run id of the press it retries", async () => {
     const run = vi
       .fn<(...args: unknown[]) => Promise<RunResult>>()
       .mockRejectedValueOnce(new Error("busy"))
@@ -1479,7 +1479,7 @@ describe("what a Retry runs", () => {
     h.client.dispose();
   });
 
-  it("CK-FL23 a Retry that goes hands focus to its row whatever characters its id has", async () => {
+  it("a Retry that goes hands focus to its row whatever characters its id has", async () => {
     const id = 'a"b]\\';
     const run = vi
       .fn<(...args: unknown[]) => Promise<RunResult>>()
@@ -1501,7 +1501,7 @@ describe("what a Retry runs", () => {
     h.client.dispose();
   });
 
-  it("CK-FL24 a number that does not parse blocks Run and Enter; an unchecked box runs as false", async () => {
+  it("a number that does not parse blocks Run and Enter; an unchecked box runs as false", async () => {
     const h = await chat({
       load: async () =>
         flowDocument([
@@ -1537,7 +1537,7 @@ describe("what a Retry runs", () => {
 });
 
 describe("a replaced client", () => {
-  it("CK-FL21 closes the drawer it did not open, and forgets only on the client that opened it", async () => {
+  it("closes the drawer it did not open, and forgets only on the client that opened it", async () => {
     const make = () => {
       const base = config();
       const run = vi.fn(async () => ({ conversationId: "conversation-a" }));
@@ -1585,7 +1585,7 @@ describe("a replaced client", () => {
     b.client.dispose();
   });
 
-  it("CK-FL21 leaves focus that already left the drawer where it is", async () => {
+  it("leaves focus that already left the drawer where it is", async () => {
     const make = () => {
       const base = config();
       return createWaypointClient({
@@ -1633,7 +1633,7 @@ describe("a list refresh while rows are shown", () => {
     { id: "flow-a", title: "Rename" },
     { id: "flow-b", title: "Archive" },
   ];
-  it("CK-FL22 keeps the rows and says the list is refreshing", async () => {
+  it("keeps the rows and says the list is refreshing", async () => {
     const held = heldLists();
     const h = await loadedChat(held, rows);
     expect(screen.getByRole("button", { name: "Rename" })).toBeDefined();
@@ -1656,7 +1656,7 @@ describe("a list refresh while rows are shown", () => {
     h.client.dispose();
   });
 
-  it("CK-FL22b a refresh that fails shows its alert and Retry above the rows; the Retry reloads and hands focus to the first row", async () => {
+  it("a refresh that fails shows its alert and Retry above the rows; the Retry reloads and hands focus to the first row", async () => {
     const held = heldLists();
     const h = await loadedChat(held, rows);
     await act(async () => held.calls[1]!.reject(new Error("offline")));
@@ -1682,7 +1682,7 @@ describe("a list refresh while rows are shown", () => {
     h.client.dispose();
   });
 
-  it("CK-FL22c the reload after a favourite write shows as the list's own refresh and failure", async () => {
+  it("the reload after a favourite write shows as the list's own refresh and failure", async () => {
     const held = heldLists();
     const setFavourite = vi.fn(async () => {});
     const h = await loadedChat(held, rows, { setFavourite });
@@ -1705,7 +1705,7 @@ describe("a list refresh while rows are shown", () => {
     h.client.dispose();
   });
 
-  it("CK-FL22d only the latest of two favourite reloads sets the list's state", async () => {
+  it("only the latest of two favourite reloads sets the list's state", async () => {
     for (const order of [1, 2]) {
       const held = heldLists();
       const h = await loadedChat(held, rows);
@@ -1743,7 +1743,7 @@ describe("a list refresh while rows are shown", () => {
     }
   });
 
-  it("CK-FL22e a replaced client's panel shows only its own loads", async () => {
+  it("a replaced client's panel shows only its own loads", async () => {
     const heldA = heldLists();
     let write!: () => void;
     const a = await loadedChat(heldA, [{ id: "flow-a", title: "Rename" }], {
@@ -1799,7 +1799,7 @@ describe("a list refresh while rows are shown", () => {
     b.dispose();
   });
 
-  it("CK-FL22f a client with no flow source shows the empty list, never loading", async () => {
+  it("a client with no flow source shows the empty list, never loading", async () => {
     const base = config();
     const client = createWaypointClient({
       ...base,

@@ -4,7 +4,7 @@ import { flush } from "../support/client";
 import { renegotiationHost as host } from "../support/renegotiation";
 
 describe("controls across a renegotiation", () => {
-  it("CK-W5-transition (b) an agreement without plan recovery makes the plan read-only", async () => {
+  it("an agreement without plan recovery makes the plan read-only", async () => {
     const h = host({ recovery: true });
     await h.client.ready;
     h.client.setPlan(structuredClone(h.plan) as PlanRecord);
@@ -17,7 +17,7 @@ describe("controls across a renegotiation", () => {
     h.client.dispose();
   });
 
-  it("CK-W5-transition (c) an agreement with plan recovery gives controls back only after one fresh read", async () => {
+  it("an agreement with plan recovery gives controls back only after one fresh read", async () => {
     const h = host({ recovery: false });
     await h.client.ready;
     h.client.setPlan(structuredClone(h.plan) as PlanRecord);

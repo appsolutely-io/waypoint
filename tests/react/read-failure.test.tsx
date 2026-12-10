@@ -38,7 +38,7 @@ const alertWith = (text: string) =>
 describe.each(skins)(
   "a conversation that could not be read (%s)",
   (_, skin) => {
-    it("CK-FU11 a failed read says so with Retry; Retry reads the conversation current then", async () => {
+    it("a failed read says so with Retry; Retry reads the conversation current then", async () => {
       const base = config();
       const reads: string[] = [];
       let fail = true;
@@ -75,7 +75,7 @@ describe.each(skins)(
       );
       client.dispose();
     });
-    it("CK-FU11 a conversation that is gone keeps its own text", async () => {
+    it("a conversation that is gone keeps its own text", async () => {
       const base = config();
       const client = createWaypointClient({
         ...base,
@@ -100,7 +100,7 @@ describe.each(skins)(
       );
       client.dispose();
     });
-    it("CK-FU11 the conversation list's failure has a Retry that lists again", async () => {
+    it("the conversation list's failure has a Retry that lists again", async () => {
       let lists = 0;
       const client = createWaypointClient(config());
       render(
@@ -133,7 +133,7 @@ describe.each(skins)(
     });
   },
 );
-describe("CK-FU11 the catalogue", () => {
+describe("the catalogue", () => {
   it("has the text in English and Simplified Chinese", () => {
     expect(english["chat.conversationReadFailed"]).toBe(
       "This conversation could not be loaded.",

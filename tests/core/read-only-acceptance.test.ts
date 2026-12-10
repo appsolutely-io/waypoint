@@ -23,7 +23,7 @@ const held = () => {
 };
 
 describe("an acceptance that lands while the plan is read-only", () => {
-  it("CK-W5-4d across a higher revision under another profile: discarded, then a new confirm on the controllable revision starts the run", async () => {
+  it("across a higher revision under another profile: discarded, then a new confirm on the controllable revision starts the run", async () => {
     const h = renegotiationHost({ recovery: true });
     await h.client.ready;
     const revision = h.plan.recovery!.revision;
@@ -56,7 +56,7 @@ describe("an acceptance that lands while the plan is read-only", () => {
     h.client.dispose();
   });
 
-  it("CK-W5-4d across an agreement without plan recovery: discarded, then the fresh read gives controls back and a new confirm starts the run", async () => {
+  it("across an agreement without plan recovery: discarded, then the fresh read gives controls back and a new confirm starts the run", async () => {
     const h = renegotiationHost({ recovery: true });
     await h.client.ready;
     const revision = h.plan.recovery!.revision;
@@ -93,7 +93,7 @@ describe("an acceptance that lands while the plan is read-only", () => {
 });
 
 describe("a plan this client could not control", () => {
-  it("CK-W5-transition an unknown profile that arrives as plan-recovery-v1 at a higher revision gets controls", async () => {
+  it("an unknown profile that arrives as plan-recovery-v1 at a higher revision gets controls", async () => {
     const h = renegotiationHost({ recovery: true });
     await h.client.ready;
     const revision = h.plan.recovery!.revision;

@@ -39,7 +39,7 @@ async function open(locale?: string) {
 }
 
 describe("a plan this client cannot control", () => {
-  it("CK-W5-view shows its recorded status and why it cannot act, with no controls", async () => {
+  it("shows its recorded status and why it cannot act, with no controls", async () => {
     chunk.fail = false;
     const { client, plan } = await open();
     await within(plan).findByText(
@@ -50,7 +50,7 @@ describe("a plan this client cannot control", () => {
     client.dispose();
   });
 
-  it("CK-W5-view says it in Simplified Chinese", async () => {
+  it("says it in Simplified Chinese", async () => {
     chunk.fail = false;
     const { client, plan } = await open("zh-CN");
     await within(plan).findByText(
@@ -59,7 +59,7 @@ describe("a plan this client cannot control", () => {
     client.dispose();
   });
 
-  it("CK-W5-view a failed panel load says so, and a keyboard Retry loads it and lands on the plan heading", async () => {
+  it("a failed panel load says so, and a keyboard Retry loads it and lands on the plan heading", async () => {
     chunk.fail = true;
     const { client, plan } = await open();
     const alert = await within(plan).findByRole("alert");

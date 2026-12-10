@@ -33,7 +33,7 @@ const fill = (
 };
 
 describe("reverting a fill", () => {
-  it("CK-FF9 restores what the fill replaced, with a new revision", () => {
+  it("restores what the fill replaced, with a new revision", () => {
     const session = setup();
     const before = session.getSnapshot().fields.title!.revision;
     const id = fill(session, { title: "Drafted", count: 7 });
@@ -47,7 +47,7 @@ describe("reverting a fill", () => {
     expect(session.getSnapshot().fills).toEqual([]);
   });
 
-  it("CK-FF9 never undoes a later edit", () => {
+  it("never undoes a later edit", () => {
     const session = setup();
     const id = fill(session, { title: "Drafted", count: 7 });
     session.edit("count", 8);
@@ -56,7 +56,7 @@ describe("reverting a fill", () => {
     expect(session.getSnapshot().fields.count!.value).toBe(8);
   });
 
-  it("CK-FF9 an older fill touches nothing a newer one owns", () => {
+  it("an older fill touches nothing a newer one owns", () => {
     const session = setup();
     const first = fill(session, { title: "A", count: 1 });
     fill(session, { title: "B" }, "title");
@@ -65,7 +65,7 @@ describe("reverting a fill", () => {
     expect(session.getSnapshot().fields.count!.value).toBe(42);
   });
 
-  it("CK-FF9 withdraws the suggestions that fill made", () => {
+  it("withdraws the suggestions that fill made", () => {
     const session = setup();
     session.edit("count", 5);
     const id = fill(session, { title: "Drafted", count: 7 });
@@ -75,7 +75,7 @@ describe("reverting a fill", () => {
     expect(session.getSnapshot().fields.count!.value).toBe(5);
   });
 
-  it("CK-FF9 is unavailable while a request is pending, and a pending request survives an older revert", () => {
+  it("is unavailable while a request is pending, and a pending request survives an older revert", () => {
     const session = setup();
     const id = fill(session, { title: "Drafted", count: 7 });
     session.begin({ text: "Again" });
@@ -84,7 +84,7 @@ describe("reverting a fill", () => {
     expect(session.getSnapshot().fields.title!.value).toBe("Drafted");
   });
 
-  it("CK-FF9 keeps the last 20 fills", () => {
+  it("keeps the last 20 fills", () => {
     const session = setup();
     const ids = Array.from({ length: 21 }, (_, n) =>
       fill(session, { title: `T${n}`, count: n }),
@@ -97,7 +97,7 @@ describe("reverting a fill", () => {
 });
 
 describe("an entry that is not a value yet", () => {
-  it("CK-FF6b counts as an edit and keeps its text", () => {
+  it("counts as an edit and keeps its text", () => {
     const session = setup();
     const before = session.getSnapshot().fields.count!.revision;
     session.markEdited("count", "1e");
@@ -112,7 +112,7 @@ describe("an entry that is not a value yet", () => {
     expect(session.getSnapshot().fields.count!.localText).toBeUndefined();
   });
 
-  it("CK-FF6b a fill for it arrives as a suggestion, and Replace clears the local error", () => {
+  it("a fill for it arrives as a suggestion, and Replace clears the local error", () => {
     const session = setup();
     const request = session.begin({ text: "Fill" });
     session.markEdited("count", "1e");
@@ -132,7 +132,7 @@ describe("an entry that is not a value yet", () => {
 });
 
 describe("a draft that cannot be used", () => {
-  it("CK-FF13 ends the pending request it belongs to only", () => {
+  it("ends the pending request it belongs to only", () => {
     const session = setup();
     const request = session.begin({ text: "Fill" });
     session.failRequest("another");

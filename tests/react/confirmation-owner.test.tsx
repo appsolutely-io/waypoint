@@ -31,7 +31,7 @@ const record = (token: string, conversationId: string) =>
     undo: "Undoing this change is not available in this version.",
   }) as unknown as ConfirmationRecord;
 
-describe("CK-A-confirmation which confirmation a replacement belongs to", () => {
+describe("which confirmation a replacement belongs to", () => {
   const client = createWaypointClient(config());
   const at = (owner: string, token: string) => (
     <WaypointProvider client={client}>

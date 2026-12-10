@@ -183,7 +183,7 @@ const DEPRECATED_KEYS = [
   "chat.recovery.notAvailableYet",
 ] as const;
 
-it("CK-AD3 formatting a deprecated recovery key warns once per catalogue", async () => {
+it("formatting a deprecated recovery key warns once per catalogue", async () => {
   vi.stubEnv("NODE_ENV", "development");
   const warn = warnings();
   const { web, standalone } = await entries();
@@ -216,7 +216,7 @@ it("CK-AD3 formatting a deprecated recovery key warns once per catalogue", async
   expect([...DEPRECATED_MESSAGE_KEYS]).toEqual([...DEPRECATED_KEYS]);
 });
 
-it("CK-AD4 deprecated keys format silently in production", async () => {
+it("deprecated keys format silently in production", async () => {
   vi.stubEnv("NODE_ENV", "production");
   const warn = warnings();
   const { web, standalone } = await entries();

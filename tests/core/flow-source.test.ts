@@ -113,7 +113,7 @@ function lists() {
   const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
   return { calls, list, settle };
 }
-it("CK-FL27 the list status is the client's own, and only the latest load sets it", async () => {
+it("the list status is the client's own, and only the latest load sets it", async () => {
   const l = lists();
   const client = createWaypointClient({
     ...config(),
@@ -158,7 +158,7 @@ it("CK-FL27 the list status is the client's own, and only the latest load sets i
   ]);
   client.dispose();
 });
-it("CK-FL27 an older load that fails while a newer one is pending changes nothing", async () => {
+it("an older load that fails while a newer one is pending changes nothing", async () => {
   const l = lists();
   const client = createWaypointClient({
     ...config(),
@@ -183,7 +183,7 @@ it("CK-FL27 an older load that fails while a newer one is pending changes nothin
   expect(client.getSnapshot().flowsLoad).toBe("done");
   client.dispose();
 });
-it("CK-FL27 a retry superseded by another load is still a retry", async () => {
+it("a retry superseded by another load is still a retry", async () => {
   const l = lists();
   const client = createWaypointClient({
     ...config(),
@@ -210,7 +210,7 @@ it("CK-FL27 a retry superseded by another load is still a retry", async () => {
   expect(client.getSnapshot().flowsLoad).toBe("done");
   client.dispose();
 });
-it("CK-FL27b a favourite written but not reloaded resolves, and the list status says the reload failed", async () => {
+it("a favourite written but not reloaded resolves, and the list status says the reload failed", async () => {
   const l = lists();
   const setFavourite = vi.fn(async () => {});
   const client = createWaypointClient({
@@ -231,7 +231,7 @@ it("CK-FL27b a favourite written but not reloaded resolves, and the list status 
   expect(client.getSnapshot().flowsLoad).toBe("failed");
   client.dispose();
 });
-it("CK-FL27b a load whose client actions cannot load ends failed, never loading", async () => {
+it("a load whose client actions cannot load ends failed, never loading", async () => {
   vi.resetModules();
   vi.doMock("../../src/core/on-demand", () => {
     throw new Error("chunk unavailable");

@@ -252,7 +252,7 @@ const wait = (ms: number) =>
   });
 
 describe.each(skins)("drawer focus (%s)", (_, skin) => {
-  it("CK-R6 a drawer opened by a press in the chat takes focus", async () => {
+  it("a drawer opened by a press in the chat takes focus", async () => {
     render(<App skin={skin} control={{}} />);
     openButton().focus();
     fireEvent.click(openButton());
@@ -281,7 +281,7 @@ describe.each(skins)("drawer focus (%s)", (_, skin) => {
     expect(document.activeElement).toBe(dialog());
   });
   it.each(outside)(
-    "CK-R7-race a host focus on a %s between the opening render and its effect keeps focus there",
+    "a host focus on a %s between the opening render and its effect keeps focus there",
     async (_, focusOutside) => {
       let focused: Element | undefined;
       render(
@@ -315,7 +315,7 @@ describe.each(skins)("drawer focus (%s)", (_, skin) => {
     await wait(0);
     expect(deepActiveElement(document)).toBe(openButton());
   });
-  it("CK-R8 closing from inside the drawer returns focus to its opener", async () => {
+  it("closing from inside the drawer returns focus to its opener", async () => {
     render(<App skin={skin} control={{}} />);
     openButton().focus();
     fireEvent.click(openButton());
@@ -325,7 +325,7 @@ describe.each(skins)("drawer focus (%s)", (_, skin) => {
     expect(dialog()).toBeNull();
     expect(document.activeElement).toBe(openButton());
   });
-  it("CK-G-lifetime a drawer's origin ends with its way back, and with the chat", async () => {
+  it("a drawer's origin ends with its way back, and with the chat", async () => {
     const view = render(<App skin={skin} control={{}} />);
     openButton().focus();
     fireEvent.click(openButton());
@@ -341,7 +341,7 @@ describe.each(skins)("drawer focus (%s)", (_, skin) => {
     view.unmount();
     expect(keptOrigins(document)).toBe(0);
   });
-  it("CK-R8-nested a press on the opener's nested label returns focus to the opener button", async () => {
+  it("a press on the opener's nested label returns focus to the opener button", async () => {
     render(<App skin={skin} control={{}} nested />);
     openButton().focus();
     fireEvent.click(screen.getByTestId("opener-label"));
@@ -353,7 +353,7 @@ describe.each(skins)("drawer focus (%s)", (_, skin) => {
     expect(dialog()).toBeNull();
     expect(document.activeElement).toBe(openButton());
   });
-  it("CK-R8-disabled with its opener disabled meanwhile, focus goes to the transcript box", async () => {
+  it("with its opener disabled meanwhile, focus goes to the transcript box", async () => {
     const control: Control = {};
     const view = render(<App skin={skin} control={control} />);
     openButton().focus();
@@ -364,7 +364,7 @@ describe.each(skins)("drawer focus (%s)", (_, skin) => {
     await wait(0);
     expect(document.activeElement).toBe(screen.getByTestId("transcript"));
   });
-  it("CK-R8-unfocusable an opener that can no longer take focus falls back to the transcript box", async () => {
+  it("an opener that can no longer take focus falls back to the transcript box", async () => {
     const control: Control = {};
     const view = render(
       <App skin={skin} control={control} openerInput="button" />,
@@ -377,7 +377,7 @@ describe.each(skins)("drawer focus (%s)", (_, skin) => {
     await wait(0);
     expect(document.activeElement).toBe(screen.getByTestId("transcript"));
   });
-  it("CK-R8-css-hidden an opener hidden by CSS (not rendered) falls back to the transcript box", async () => {
+  it("an opener hidden by CSS (not rendered) falls back to the transcript box", async () => {
     render(<App skin={skin} control={{}} />);
     openButton().focus();
     fireEvent.click(openButton());
@@ -390,7 +390,7 @@ describe.each(skins)("drawer focus (%s)", (_, skin) => {
     await wait(0);
     expect(document.activeElement).toBe(screen.getByTestId("transcript"));
   });
-  it("CK-R8-missed an opener whose focus does not land falls back to the transcript box", async () => {
+  it("an opener whose focus does not land falls back to the transcript box", async () => {
     render(<App skin={skin} control={{}} />);
     openButton().focus();
     fireEvent.click(openButton());
@@ -401,7 +401,7 @@ describe.each(skins)("drawer focus (%s)", (_, skin) => {
     await wait(0);
     expect(document.activeElement).toBe(screen.getByTestId("transcript"));
   });
-  it("CK-R8-shadow closing from a Cancel button inside a shadow root returns focus to the opener", async () => {
+  it("closing from a Cancel button inside a shadow root returns focus to the opener", async () => {
     const shadowSkin = {
       primitives: {
         ...(("primitives" in skin ? skin.primitives : {}) as object),
@@ -423,7 +423,7 @@ describe.each(skins)("drawer focus (%s)", (_, skin) => {
     expect(dialog()).toBeNull();
     expect(document.activeElement).toBe(openButton());
   });
-  it("CK-R8-gone with its opener gone, focus goes to the transcript box", async () => {
+  it("with its opener gone, focus goes to the transcript box", async () => {
     const control: Control = {};
     const view = render(<App skin={skin} control={control} />);
     openButton().focus();
@@ -435,7 +435,7 @@ describe.each(skins)("drawer focus (%s)", (_, skin) => {
     expect(document.activeElement).toBe(screen.getByTestId("transcript"));
   });
   it.each(outside)(
-    "CK-R9 a drawer closed after the user moved to a %s does not take focus back",
+    "a drawer closed after the user moved to a %s does not take focus back",
     async (_, focusOutside) => {
       const control: Control = {};
       render(<App skin={skin} control={control} />);
@@ -449,7 +449,7 @@ describe.each(skins)("drawer focus (%s)", (_, skin) => {
       expect(deepActiveElement(document)).toBe(focused);
     },
   );
-  it("CK-R9-inside a drawer closed while focus is elsewhere in the chat does not move it", async () => {
+  it("a drawer closed while focus is elsewhere in the chat does not move it", async () => {
     const control: Control = {};
     render(<App skin={skin} control={control} />);
     openButton().focus();
@@ -461,7 +461,7 @@ describe.each(skins)("drawer focus (%s)", (_, skin) => {
     await wait(0);
     expect(document.activeElement).toBe(transcript);
   });
-  it("CK-R10 a conversation change while the drawer is open closes it, and never puts focus into the new conversation", async () => {
+  it("a conversation change while the drawer is open closes it, and never puts focus into the new conversation", async () => {
     const control: Control = {};
     render(<App skin={skin} control={control} />);
     openButton().focus();
@@ -477,7 +477,7 @@ describe.each(skins)("drawer focus (%s)", (_, skin) => {
     expect(document.activeElement).not.toBe(openButton());
     expect(document.activeElement).not.toBe(screen.getByTestId("transcript"));
   });
-  it("CK-R10-memo a sheet behind a host memo also closes on a conversation change", async () => {
+  it("a sheet behind a host memo also closes on a conversation change", async () => {
     const control: Control = {};
     render(<MemoApp skin={skin} control={control} />);
     await wait(0);
@@ -487,7 +487,7 @@ describe.each(skins)("drawer focus (%s)", (_, skin) => {
     expect(dialog()).toBeNull();
     expect(control.cancelled).toBe(1);
   });
-  it("CK-G4-drawer-shadow a drawer of a chat in a shadow root puts the page behind it out of reach, across the host", async () => {
+  it("a drawer of a chat in a shadow root puts the page behind it out of reach, across the host", async () => {
     const before = document.createElement("button");
     before.textContent = "Before the host";
     document.body.append(before);
@@ -515,7 +515,7 @@ describe.each(skins)("drawer focus (%s)", (_, skin) => {
     before.remove();
     host.remove();
   });
-  it("CK-G4-drawer-inert while the sheet is open nothing outside it is reachable; what the host made inert stays so", async () => {
+  it("while the sheet is open nothing outside it is reachable; what the host made inert stays so", async () => {
     const kept = document.createElement("div");
     kept.setAttribute("inert", "");
     document.body.append(kept);
@@ -531,7 +531,7 @@ describe.each(skins)("drawer focus (%s)", (_, skin) => {
     expect(kept.hasAttribute("inert")).toBe(true);
     kept.remove();
   });
-  it("CK-L1 the close button is named by the chat, its glyph decorative", async () => {
+  it("the close button is named by the chat, its glyph decorative", async () => {
     render(<App skin={skin} control={{}} />);
     openButton().focus();
     fireEvent.click(openButton());
@@ -596,7 +596,7 @@ describe.each(skins)("the form-fill popup's focus (%s)", (_, skin) => {
     fireEvent.click(adornment);
     return adornment;
   };
-  it("CK-FU2-a a press that opens nothing ends the hold: with focus and pointer gone the adornment hides", async () => {
+  it("a press that opens nothing ends the hold: with focus and pointer gone the adornment hides", async () => {
     render(<FormHost skin={skin} control={{}} opens={false} />);
     await pressAdornment();
     await wait(10);
@@ -604,7 +604,7 @@ describe.each(skins)("the form-fill popup's focus (%s)", (_, skin) => {
     await wait(10);
     expect(adornmentShown()).toBe(false);
   });
-  it("CK-FU2-b a popup closed after a host focus ends the hold and the adornment hides", async () => {
+  it("a popup closed after a host focus ends the hold and the adornment hides", async () => {
     const control: Control = {};
     render(<FormHost skin={skin} control={control} />);
     await pressAdornment();
@@ -615,7 +615,7 @@ describe.each(skins)("the form-fill popup's focus (%s)", (_, skin) => {
     await wait(10);
     expect(adornmentShown()).toBe(false);
   });
-  it("CK-FU2-c a popup closed normally hands focus back and the adornment stays shown", async () => {
+  it("a popup closed normally hands focus back and the adornment stays shown", async () => {
     render(<FormHost skin={skin} control={{}} />);
     const adornment = await pressAdornment();
     await wait(0);
@@ -624,7 +624,7 @@ describe.each(skins)("the form-fill popup's focus (%s)", (_, skin) => {
     expect(document.activeElement).toBe(adornment);
     expect(adornmentShown()).toBe(true);
   });
-  it("CK-FU2-d the field refocused ends the hold; the adornment stays while the field has focus, then hides on blur", async () => {
+  it("the field refocused ends the hold; the adornment stays while the field has focus, then hides on blur", async () => {
     render(<FormHost skin={skin} control={{}} opens={false} />);
     await pressAdornment();
     const field = screen.getByRole("textbox", { name: "Title" });
@@ -635,7 +635,7 @@ describe.each(skins)("the form-fill popup's focus (%s)", (_, skin) => {
     await wait(10);
     expect(adornmentShown()).toBe(false);
   });
-  it("CK-R8-unfocusable-form-fill an adornment that can no longer take focus gives way to its field", async () => {
+  it("an adornment that can no longer take focus gives way to its field", async () => {
     render(<FormHost skin={skin} control={{}} />);
     const title = screen.getByRole("textbox", { name: "Title" });
     title.focus();
@@ -653,7 +653,7 @@ describe.each(skins)("the form-fill popup's focus (%s)", (_, skin) => {
     await wait(0);
     expect(document.activeElement).toBe(title);
   });
-  it("CK-R8-nested-form-fill a press on the adornment's nested label returns focus to the adornment", async () => {
+  it("a press on the adornment's nested label returns focus to the adornment", async () => {
     render(<FormHost skin={skin} control={{}} />);
     screen.getByRole("textbox", { name: "Title" }).focus();
     const adornment = await screen.findByRole("button", {
@@ -671,7 +671,7 @@ describe.each(skins)("the form-fill popup's focus (%s)", (_, skin) => {
     await wait(0);
     expect(document.activeElement).toBe(adornment);
   });
-  it("CK-R6-form-fill the field's own adornment opens the popup with focus in it, and closing returns it there", async () => {
+  it("the field's own adornment opens the popup with focus in it, and closing returns it there", async () => {
     render(<FormHost skin={skin} control={{}} />);
     // The adornment shows once its field has focus.
     screen.getByRole("textbox", { name: "Title" }).focus();
@@ -688,7 +688,7 @@ describe.each(skins)("the form-fill popup's focus (%s)", (_, skin) => {
     expect(document.activeElement).toBe(adornment);
   });
   it.each(outside)(
-    "CK-R9-form-fill a popup the host closes after the user moved to a %s does not take focus back",
+    "a popup the host closes after the user moved to a %s does not take focus back",
     async (_, focusOutside) => {
       const control: Control = {};
       render(<FormHost skin={skin} control={control} />);
@@ -705,7 +705,7 @@ describe.each(skins)("the form-fill popup's focus (%s)", (_, skin) => {
       expect(deepActiveElement(document)).toBe(focused);
     },
   );
-  it("CK-R9-form-fill-field focus moved back to the field before the host closes the popup stays in the field", async () => {
+  it("focus moved back to the field before the host closes the popup stays in the field", async () => {
     const control: Control = {};
     render(<FormHost skin={skin} control={control} />);
     const field = screen.getByRole("textbox", { name: "Title" });
@@ -763,7 +763,7 @@ describe.each(skins)("the form-fill popup's focus (%s)", (_, skin) => {
 });
 
 describe("the antd drawer's own name and focus", () => {
-  it("CK-L1a its close button uses the chat's locale under a host antd zh-CN locale, and a custom formatter", async () => {
+  it("its close button uses the chat's locale under a host antd zh-CN locale, and a custom formatter", async () => {
     const client = createWaypointClient(config());
     const view = render(
       <ConfigProvider locale={zhCN}>

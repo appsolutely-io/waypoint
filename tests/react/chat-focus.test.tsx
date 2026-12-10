@@ -115,7 +115,7 @@ const composer = () => screen.getByRole("textbox", { name: "Message" });
 
 describe.each(skins)("focus around the chat (%s)", (_, skin) => {
   it.each(outside().map((target) => [target.name, target] as const))(
-    "CK-F1 mount does not take focus from a %s",
+    "mount does not take focus from a %s",
     async (_, target) => {
       const focused = target.focus();
       const client = createWaypointClient(config());
@@ -127,7 +127,7 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
       client.dispose();
     },
   );
-  it("CK-F1-nothing with nothing focused, mount focuses nothing", async () => {
+  it("with nothing focused, mount focuses nothing", async () => {
     const client = createWaypointClient(config());
     render(<WaypointChat client={client} {...skin} />);
     await act(async () => {
@@ -136,7 +136,7 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
     expect(document.activeElement).toBe(document.body);
     client.dispose();
   });
-  it("CK-F2 a switch the user starts from the rail focuses the composer", async () => {
+  it("a switch the user starts from the rail focuses the composer", async () => {
     const base = config();
     const client = createWaypointClient({
       ...base,
@@ -164,7 +164,7 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
     await waitFor(() => expect(document.activeElement).toBe(composer()));
     client.dispose();
   });
-  it("CK-F2-held focus that moved to the host while the switch settles stays there", async () => {
+  it("focus that moved to the host while the switch settles stays there", async () => {
     const base = config();
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
@@ -200,7 +200,7 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
     expect(document.activeElement).toBe(host);
     client.dispose();
   });
-  it("CK-F2-superseded a rail switch overtaken by a host switch before it settles moves no focus", async () => {
+  it("a rail switch overtaken by a host switch before it settles moves no focus", async () => {
     const base = config();
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
@@ -237,7 +237,7 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
     expect(document.activeElement).not.toBe(composer());
     client.dispose();
   });
-  it("CK-F3 a switch the host starts moves no focus, even from inside the chat", async () => {
+  it("a switch the host starts moves no focus, even from inside the chat", async () => {
     const base = config();
     const client = createWaypointClient({
       ...base,
@@ -271,38 +271,35 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
         },
       },
     ] as const,
-  ])(
-    "CK-F4 an arriving card does not take focus from %s",
-    async (_, target) => {
-      const base = config();
-      let messages: Message[] = [];
-      const client = createWaypointClient({
-        ...base,
-        transport: {
-          ...base.transport,
-          read: async (id) => conversation(id, messages),
-        },
-      });
-      render(<WaypointChat client={client} {...skin} />);
-      await act(async () => {
-        await client.ready;
-      });
-      const focused = target.focus();
-      messages = [card("message-b")];
-      await act(async () => {
-        await client.refresh();
-      });
-      expect(screen.getByText("Question")).toBeTruthy();
-      expect(deepActiveElement(document)).toBe(focused);
-      client.dispose();
-    },
-  );
+  ])("an arriving card does not take focus from %s", async (_, target) => {
+    const base = config();
+    let messages: Message[] = [];
+    const client = createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        read: async (id) => conversation(id, messages),
+      },
+    });
+    render(<WaypointChat client={client} {...skin} />);
+    await act(async () => {
+      await client.ready;
+    });
+    const focused = target.focus();
+    messages = [card("message-b")];
+    await act(async () => {
+      await client.refresh();
+    });
+    expect(screen.getByText("Question")).toBeTruthy();
+    expect(deepActiveElement(document)).toBe(focused);
+    client.dispose();
+  });
   it.each([
     ...outside()
       .filter((target) => target.name !== "host input")
       .map((target) => [target.name, target] as const),
   ])(
-    "CK-F7 a / pressed on a %s outside the chat moves nothing",
+    "a / pressed on a %s outside the chat moves nothing",
     async (_, target) => {
       const client = createWaypointClient(config());
       render(<WaypointChat client={client} {...skin} />);
@@ -315,7 +312,7 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
       client.dispose();
     },
   );
-  it("CK-F7-inside a / pressed on a chat control focuses the composer; in a chat input it does nothing", async () => {
+  it("a / pressed on a chat control focuses the composer; in a chat input it does nothing", async () => {
     const client = createWaypointClient(config());
     render(<WaypointChat client={client} {...skin} />);
     await act(async () => {
@@ -329,7 +326,7 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
     expect(document.activeElement).toBe(composer());
     client.dispose();
   });
-  it("CK-U1 shortcuts.global no longer moves focus from the host", async () => {
+  it("shortcuts.global no longer moves focus from the host", async () => {
     const client = createWaypointClient(config());
     render(
       <WaypointChat client={client} {...skin} shortcuts={{ global: true }} />,
@@ -349,7 +346,7 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
     expect(deepActiveElement(document)).toBe(shadowEditor);
     client.dispose();
   });
-  it("CK-F8-portal a flow tab portalled outside the chat moves nothing on arrow keys; the root shortcut neither", async () => {
+  it("a flow tab portalled outside the chat moves nothing on arrow keys; the root shortcut neither", async () => {
     const away = document.createElement("div");
     document.body.append(away);
     const Base = (
@@ -396,7 +393,7 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
     }
     client.dispose();
   });
-  it("CK-F8-guards each guard alone stops a move: a key from outside while focus is inside, and a key on the chat while focus is outside", async () => {
+  it("each guard alone stops a move: a key from outside while focus is inside, and a key on the chat while focus is outside", async () => {
     const away = document.createElement("button");
     document.body.append(away);
     const client = createWaypointClient(config());
@@ -431,7 +428,7 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
     expect(document.activeElement).toBe(away);
     client.dispose();
   });
-  it("CK-F2-flow a flow run the user starts from the flow tabs focuses the composer in the conversation it opens", async () => {
+  it("a flow run the user starts from the flow tabs focuses the composer in the conversation it opens", async () => {
     const base = config();
     const client = createWaypointClient({
       ...base,
@@ -459,7 +456,7 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
     client.dispose();
   });
   it.each(["a host switch", "a newer flow that fails"])(
-    "CK-F2-flow-superseded a flow overtaken by %s before its result moves no focus",
+    "a flow overtaken by %s before its result moves no focus",
     async (overtaken) => {
       const base = config();
       let release!: () => void;
@@ -506,7 +503,7 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
       client.dispose();
     },
   );
-  it("CK-F2-flow-client a flow held on a replaced client moves no focus in its replacement", async () => {
+  it("a flow held on a replaced client moves no focus in its replacement", async () => {
     const base = config();
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
@@ -556,7 +553,7 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
     old.dispose();
     next.dispose();
   });
-  it("CK-FU10 a flow run that fails says so with a Retry that runs it again; focus stays on the button", async () => {
+  it("a flow run that fails says so with a Retry that runs it again; focus stays on the button", async () => {
     const base = config();
     let runs = 0;
     const client = createWaypointClient({
@@ -595,7 +592,7 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
     expect(runs).toBe(2);
     client.dispose();
   });
-  it("CK-FU3 flow runs that open nothing, or a conversation not shown, keep no origin", async () => {
+  it("flow runs that open nothing, or a conversation not shown, keep no origin", async () => {
     const base = config();
     let next: string | undefined;
     const client = createWaypointClient({
@@ -625,7 +622,7 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
     client.dispose();
   });
   it.each(["a transient failure", "a missing conversation"])(
-    "CK-F2-failed a rail switch whose read ends in %s moves no focus",
+    "a rail switch whose read ends in %s moves no focus",
     async (outcome) => {
       const base = config();
       const client = createWaypointClient({
@@ -660,7 +657,7 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
       client.dispose();
     },
   );
-  it("CK-F8-inside arrow keys on the chat's own tablist move between its tabs", async () => {
+  it("arrow keys on the chat's own tablist move between its tabs", async () => {
     const client = createWaypointClient(config());
     render(<WaypointChat client={client} {...skin} />);
     await act(async () => {

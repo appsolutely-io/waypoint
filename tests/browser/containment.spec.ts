@@ -23,7 +23,7 @@ for (const [kind, expected] of [
   ["shadow", ["Confirm", "Cancel"]],
   ["editable", ["Notes", "Close"]],
 ] as const)
-  test(`A11Y focus never leaves the open drawer, and the page is reachable again after: ${kind}`, async ({
+  test(`focus never leaves the open drawer, and the page is reachable again after: ${kind}`, async ({
     page,
   }) => {
     const opener = await open(page, kind);
@@ -44,7 +44,7 @@ for (const [kind, expected] of [
     expect(await nothingInert(page)).toBe(0);
     await expect(opener).toBeFocused();
   });
-test("A11Y stacked drawers: only the topmost is reachable, then the one below, then the page", async ({
+test("stacked drawers: only the topmost is reachable, then the one below, then the page", async ({
   page,
 }) => {
   await open(page, "stacked");

@@ -70,13 +70,13 @@ const toggle = () =>
   screen.getByRole("button", { name: english["chat.outline"] });
 
 describe("excerpt cost", () => {
-  it("CK-E-cost a collapsed outline makes no excerpts while the user types", async () => {
+  it("a collapsed outline makes no excerpts while the user types", async () => {
     const h = await chat();
     const segment = vi.spyOn(Intl.Segmenter.prototype, "segment");
     for (const text of ["a", "ab", "abc"]) await h.type(text);
     expect(segment).not.toHaveBeenCalled();
   });
-  it("CK-E-cost an open outline projects each message once; typing adds none, a new message adds one", async () => {
+  it("an open outline projects each message once; typing adds none, a new message adds one", async () => {
     const h = await chat();
     const segment = vi.spyOn(Intl.Segmenter.prototype, "segment");
     fireEvent.click(toggle());
@@ -89,7 +89,7 @@ describe("excerpt cost", () => {
     await h.add(message("m10"));
     expect(segment).toHaveBeenCalledTimes(11);
   });
-  it("CK-E-cost a changed image policy projects again", async () => {
+  it("a changed image policy projects again", async () => {
     await import("../../src/react/markdown");
     const base = config();
     const shown = [{ ...message("p1"), content: "Look ![Alt](/x.png)" }];
@@ -118,7 +118,7 @@ describe("excerpt cost", () => {
     );
     await waitFor(() => expect(label()).toBe("Assistant, message 1: Look"));
   });
-  it("CK-E4-cost a long text is segmented only to the bound plus one cluster", () => {
+  it("a long text is segmented only to the bound plus one cluster", () => {
     let taken = 0;
     const real = Intl.Segmenter.prototype.segment;
     vi.spyOn(Intl.Segmenter.prototype, "segment").mockImplementation(function (

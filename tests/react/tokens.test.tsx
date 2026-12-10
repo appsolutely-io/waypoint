@@ -42,7 +42,7 @@ const added = [
   "controlBorder",
 ] as const;
 
-describe("CK-K1 the token set", () => {
+describe("the token set", () => {
   it("has every new token in both schemes, emitted as a custom property", () => {
     for (const key of added) {
       expect(lightTheme[key]).toBeTruthy();
@@ -74,7 +74,7 @@ describe("CK-K1 the token set", () => {
   });
 });
 
-describe("CK-K4 contrast pairs", () => {
+describe("contrast pairs", () => {
   for (const [scheme, theme] of [
     ["light", lightTheme],
     ["dark", darkTheme],
@@ -107,7 +107,7 @@ describe("CK-K4 contrast pairs", () => {
   }
 });
 
-describe("CK-K2 an old theme", () => {
+describe("an old theme", () => {
   it("a complete old 13-key theme is still a Theme, and the new tokens default", async () => {
     const old: Theme = {
       background: "#ffffff",
@@ -135,7 +135,7 @@ describe("CK-K2 an old theme", () => {
   });
 });
 
-describe("CK-K3 color-scheme", () => {
+describe("color-scheme", () => {
   it.each(["light", "dark"] as const)(
     "the root declares color-scheme %s",
     async (scheme) => {

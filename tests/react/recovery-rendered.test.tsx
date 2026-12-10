@@ -123,29 +123,27 @@ describe.each(skins)("rendered recovery tables (%s)", (_, wrap) => {
   };
 
   it.each([
-    ["S2 initial review", recordOf(fresh()), "initial-review", "heading"],
+    ["initial review", recordOf(fresh()), "initial-review", "heading"],
+    ["forward-active", recordOf(running()), "forward-active", "currentRunning"],
+    ["readback", recordOf(stoppedReadback()), "readback", "heading"],
+    ["completed", recordOf(completed()), "completed", "statusCompleted"],
     [
-      "S3 forward-active",
-      recordOf(running()),
-      "forward-active",
-      "currentRunning",
-    ],
-    ["S4 readback", recordOf(stoppedReadback()), "readback", "heading"],
-    ["S5 completed", recordOf(completed()), "completed", "statusCompleted"],
-    [
-      "S7 left-known after Keep, sealed (S10)",
+      "left-known after Keep, sealed",
       recordOf(sealedPlan()),
       "left-known",
       "keptKnown",
     ],
-  ] as const)("CK-S-rendered %s", async (_, plan, status, label) => {
-    await show({ plan });
-    expect(panel()!.dataset.status).toBe(status);
-    expect(panel()!.dataset.wireState).toBe(plan.state);
-    expect(document.querySelector("h3")!.textContent).toBe(text(label));
-  });
+  ] as const)(
+    "the panel shows the status %s with its heading text",
+    async (_, plan, status, label) => {
+      await show({ plan });
+      expect(panel()!.dataset.status).toBe(status);
+      expect(panel()!.dataset.wireState).toBe(plan.state);
+      expect(document.querySelector("h3")!.textContent).toBe(text(label));
+    },
+  );
 
-  it("CK-R-attr step rows carry data-status and the late-report marker", async () => {
+  it("step rows carry data-status and the late-report marker", async () => {
     const plan = recordOf(stoppedReadback());
     await show({ plan });
     const rows = [
@@ -170,7 +168,7 @@ describe.each(skins)("rendered recovery tables (%s)", (_, wrap) => {
   it.each([
     ["omitted", undefined],
     ["empty", []],
-  ])("CK-R5-rendered %s step evidence says not known yet", async (_, steps) => {
+  ])("%s step evidence says not known yet", async (_, steps) => {
     const plan = recordOf(stoppedReadback());
     await show({
       plan: { ...plan, recovery: { ...plan.recovery!, steps } } as PlanRecord,
@@ -181,7 +179,7 @@ describe.each(skins)("rendered recovery tables (%s)", (_, wrap) => {
 
   it.each([
     [
-      "A4 forward-active",
+      "forward-active",
       {
         plan: recordOf(running()),
         keepReview: { disabled: "keepBlockedActive" },
@@ -189,7 +187,7 @@ describe.each(skins)("rendered recovery tables (%s)", (_, wrap) => {
       { stop: null, leave: null, keep: "keepReasonActive" },
     ],
     [
-      "A5 readback",
+      "readback",
       {},
       {
         leave: null,
@@ -197,7 +195,7 @@ describe.each(skins)("rendered recovery tables (%s)", (_, wrap) => {
       },
     ],
     [
-      "A7 completed",
+      "completed",
       {
         plan: recordOf(completed()),
         keepReview: {
@@ -209,7 +207,7 @@ describe.each(skins)("rendered recovery tables (%s)", (_, wrap) => {
       { keep: null },
     ],
     [
-      "A4b Leave without plan-leave",
+      "Leave without plan-leave",
       { capabilities: ["plan-recovery", "plan-keep"] },
       {
         leave: "capabilityMissing",
@@ -217,7 +215,7 @@ describe.each(skins)("rendered recovery tables (%s)", (_, wrap) => {
       },
     ],
   ] as const)(
-    "CK-A-rendered %s renders exactly its controls and reasons",
+    "%s renders exactly its controls and reasons",
     async (_, over, expected) => {
       await show(over as Partial<PlanViewInput>);
       const rendered = [
@@ -247,7 +245,7 @@ describe.each(skins)("rendered recovery tables (%s)", (_, wrap) => {
     },
   );
 
-  it("CK-AM1-retry alert Retry is unavailable with the status check while the conversation is unavailable", async () => {
+  it("alert Retry is unavailable with the status check while the conversation is unavailable", async () => {
     const { onPress } = await show({
       conversationUnavailable: true,
       overlay: overlay({
@@ -273,7 +271,7 @@ describe.each(skins)("rendered recovery tables (%s)", (_, wrap) => {
     ["leave", recordOf(stoppedReadback()), "leavePending"],
     ["keep", recordOf(stoppedReadback()), "keepPending"],
   ] as const)(
-    "CK-I1-announced a %s that starts sending is announced politely",
+    "a %s that starts sending is announced politely",
     async (kind, plan, key) => {
       const { update } = await show({ plan });
       await update({ plan, overlay: overlay({ kind, delivery: "sending" }) });
@@ -289,7 +287,7 @@ describe.each(skins)("rendered recovery tables (%s)", (_, wrap) => {
     ["leave", recordOf(stoppedReadback()), "leavePending"],
     ["keep", recordOf(stoppedReadback()), "keepPending"],
   ] as const)(
-    "CK-I1-first a panel that first appears with a sending %s announces it once, politely, without moving focus",
+    "a panel that first appears with a sending %s announces it once, politely, without moving focus",
     async (kind, plan, key) => {
       const before = document.activeElement;
       const sending = { plan, overlay: overlay({ kind, delivery: "sending" }) };
@@ -308,11 +306,11 @@ describe.each(skins)("rendered recovery tables (%s)", (_, wrap) => {
       expect(document.activeElement).toBe(before);
     },
   );
-  it("CK-I1-quiet a panel that first appears without a sending request announces nothing", async () => {
+  it("a panel that first appears without a sending request announces nothing", async () => {
     await show();
     expect(document.querySelector('[role="status"]')!.textContent).toBe("");
   });
-  it("CK-H-rendered a repeated Keep by the same caller claims no other window or device", async () => {
+  it("a repeated Keep by the same caller claims no other window or device", async () => {
     const sealed = sealedPlan();
     const reply = resolve(
       sealed,
@@ -343,20 +341,17 @@ describe.each(skins)("rendered recovery tables (%s)", (_, wrap) => {
       },
       ["leftKnown"],
     ],
-  ] as const)(
-    "CK-H-rendered %s shows the host's own messages",
-    async (_, make, keys) => {
-      await show({ notice: noticeOf(make()) });
-      for (const key of keys)
-        expect(document.querySelector("[data-notice]")!.textContent).toContain(
-          text(key),
-        );
-    },
-  );
+  ] as const)("%s shows the host's own messages", async (_, make, keys) => {
+    await show({ notice: noticeOf(make()) });
+    for (const key of keys)
+      expect(document.querySelector("[data-notice]")!.textContent).toContain(
+        text(key),
+      );
+  });
 });
 
 describe.each(skins)("the chat with a protected plan (%s)", (_, __, skin) => {
-  it("CK-confirm-absent no Confirm control where the table has none", async () => {
+  it("no Confirm control where the table has none", async () => {
     const h = await protectedHost();
     try {
       const client = await h.open();
@@ -369,7 +364,7 @@ describe.each(skins)("the chat with a protected plan (%s)", (_, __, skin) => {
       await h.close();
     }
   });
-  it("CK-confirm-pending Confirm stays focusable, described and inert while a Cancel is pending", async () => {
+  it("Confirm stays focusable, described and inert while a Cancel is pending", async () => {
     const h = await protectedHost();
     try {
       let hold!: () => void;
@@ -404,7 +399,7 @@ describe.each(skins)("the chat with a protected plan (%s)", (_, __, skin) => {
 });
 
 describe("messages and parts on the chat", () => {
-  it("CK-role user, assistant and pending articles carry their role; bubble, composer and widget data are allowlisted", async () => {
+  it("user, assistant and pending articles carry their role; bubble, composer and widget data are allowlisted", async () => {
     let fail!: (error: unknown) => void;
     const client = createWaypointClient(
       config({

@@ -17,7 +17,7 @@ const why =
   "Update the app to control this plan. Its recorded status is shown here.";
 
 describe("the plan view across a renegotiation", () => {
-  it("CK-W5-transition (c) offers no control while the fresh read is due, then offers it", async () => {
+  it("offers no control while the fresh read is due, then offers it", async () => {
     const h = renegotiationHost({ recovery: false });
     await h.client.ready;
     h.client.setPlan(structuredClone(h.plan) as PlanRecord);

@@ -58,7 +58,7 @@ async function load() {
 const generate = () => screen.getByRole("button", { name: "Generate draft" });
 
 describe("form fill while its extras load", () => {
-  it("CK-FF0 the fields are there and editable at once, and stay put when the extras arrive", async () => {
+  it("the fields are there and editable at once, and stay put when the extras arrive", async () => {
     let release!: () => void;
     chunk.gate = new Promise<void>((resolve) => (release = resolve));
     chunk.fail = false;
@@ -90,7 +90,7 @@ describe("form fill while its extras load", () => {
     h.client.dispose();
   });
 
-  it("CK-FF0 a failed load leaves the fields usable, says so in the popup, and a Retry loads again", async () => {
+  it("a failed load leaves the fields usable, says so in the popup, and a Retry loads again", async () => {
     chunk.gate = Promise.resolve();
     chunk.fail = true;
     const h = await load();
@@ -129,7 +129,7 @@ describe("form fill while its extras load", () => {
 });
 
 describe("form fill extras Retry", () => {
-  it("CK-FF12 a Retry that loads the extras hands focus to the Message field", async () => {
+  it("a Retry that loads the extras hands focus to the Message field", async () => {
     chunk.gate = Promise.resolve();
     chunk.fail = true;
     const h = await load();

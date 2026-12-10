@@ -241,7 +241,8 @@ describe("every Replace is said", () => {
       },
       b: { value: "y", validation: valid },
     });
-    // The fields' status follows the fields' own regions.
+    // The fields' status is drawn with the suggestion, once the tools load.
+    await screen.findAllByRole("button", { name: "Replace" });
     const region = await waitFor(() => {
       const found = [
         ...document.querySelectorAll("[role=status].wp-sr-only"),
@@ -249,18 +250,18 @@ describe("every Replace is said", () => {
       expect(found).toBeDefined();
       return found!;
     });
-    let changes = 0;
-    new MutationObserver(() => changes++).observe(region, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-    });
+    const said = "Replaced. 1 field needs attention";
     const [first] = screen.getAllByRole("button", { name: "Replace" });
     fireEvent.click(first!);
-    await waitFor(() => expect(changes).toBe(1));
+    await waitFor(() => expect(region.textContent).toBe(said));
+    const before = region.firstChild;
     fireEvent.click(screen.getByRole("button", { name: "Replace" }));
-    await waitFor(() => expect(changes).toBe(2));
-    expect(region.textContent).toBe("Replaced. 1 field needs attention");
+    await waitFor(() =>
+      expect(screen.queryAllByRole("button", { name: "Replace" })).toEqual([]),
+    );
+    expect(region.textContent).toBe(said);
+    // Same words, new node: a screen reader says them again.
+    expect(region.firstChild).not.toBe(before);
   });
   it("the Chinese catalogue says the result and 0", () => {
     const t = createFormatter("zh-Hans");
@@ -330,7 +331,10 @@ it("the popup sends nothing for an empty field name", async () => {
   );
   await toolsReady();
   fireEvent.click(generate());
-  await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
+  // The press ends in an alert or a send; only the alert is right.
+  await waitFor(() =>
+    expect(h.sent.length + screen.queryAllByRole("alert").length).toBe(1),
+  );
   expect(h.sent).toEqual([]);
   expect(h.session.getSnapshot().pending).toBe(false);
 });
@@ -461,6 +465,27 @@ function heldReady(client: WaypointClient) {
     },
   };
 }
+// The client as the popup sees it, with each reply answered by the test,
+// as a client that reports an acceptance after the user left would.
+function heldReply(client: WaypointClient) {
+  const replies: ReturnType<typeof deferred<boolean>>[] = [];
+  const bound = new Map<PropertyKey, unknown>();
+  const proxy = new Proxy(client, {
+    get(target, key) {
+      if (key === "reply")
+        return () => {
+          const answer = deferred<boolean>();
+          replies.push(answer);
+          return answer.promise;
+        };
+      const value: unknown = Reflect.get(target, key, target);
+      if (typeof value !== "function") return value;
+      if (!bound.has(key)) bound.set(key, value.bind(target));
+      return bound.get(key);
+    },
+  });
+  return { client: proxy, replies };
+}
 // A session written before `request` existed.
 function withoutRequest(session: FormSession) {
   const plain = new WeakMap<object, FormSnapshot>();
@@ -565,7 +590,9 @@ const scenarios = {
     const h = await host({ send: s.send });
     const custom = withoutRequest(h.session);
     await openPopup(h, { session: custom });
-    await failedSend();
+    // Only the failure: whether Retry shows is what the fallback decides.
+    fireEvent.click(generate());
+    await waitFor(() => expect(alerts()).toBe(1));
     await leaveAndReturn(h.client);
     return {
       h,
@@ -714,13 +741,15 @@ describe("an operation belongs to the visit it started in", () => {
     });
     const failRequest = vi.spyOn(h.session, "failRequest");
     const source = { create: h.create, list: async () => [] };
-    const { view, ui } = await openPopup(h, { field: "title", source });
+    // The earlier send is for the whole form, so only the later one
+    // switches into a child of its own.
+    const { view, ui } = await openPopup(h, { source });
     fireEvent.click(generate());
     await waitFor(() => expect(popupStatus()).toContain("Generating draft"));
     view.rerender(ui(h.client, { field: "body", source }));
     await waitFor(() => expect(generate().disabled).toBe(false));
     fireEvent.click(generate());
-    await waitFor(() => expect(h.create).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(h.create).toHaveBeenCalledTimes(1));
     await act(async () => gate.resolve());
     await waitFor(() => expect(s.sent).toEqual(["fill-1", "fill-2"]));
     expect(alerts()).toBe(0);
@@ -753,6 +782,34 @@ describe("an operation belongs to the visit it started in", () => {
     expect(retryButton()).toBeNull();
     expect(generate().disabled).toBe(false);
   });
+  // An acceptance that arrives after the visit changed is for a
+  // conversation the user left: it is not said and its request ends.
+  for (const [name, retried] of [
+    ["a send", false],
+    ["a Retry", true],
+  ] as const)
+    it(`${name} accepted after a visit change ends its own request`, async () => {
+      const h = await host();
+      const r = heldReply(h.client);
+      const failRequest = vi.spyOn(h.session, "failRequest");
+      await openPopup(h, {}, r.client);
+      fireEvent.click(generate());
+      await waitFor(() => expect(r.replies).toHaveLength(1));
+      if (retried) {
+        await act(async () => r.replies[0]!.resolve(false));
+        await waitFor(() => expect(retryButton()).not.toBeNull());
+        fireEvent.click(retryButton()!);
+        await waitFor(() => expect(r.replies).toHaveLength(2));
+      }
+      await leaveAndReturn(h.client);
+      await act(async () => r.replies.at(-1)!.resolve(true));
+      await waitFor(() => expect(failRequest).toHaveBeenCalledWith("fill-1"));
+      expect(h.session.getSnapshot().pending).toBe(false);
+      expect(popupStatus()).not.toContain("Generating draft");
+      expect(alerts()).toBe(1);
+      expect(retryButton()).toBeNull();
+      expect(generate().disabled).toBe(false);
+    });
   it("leaving after a completed send says nothing", async () => {
     const h = await host();
     const failRequest = vi.spyOn(h.session, "failRequest");
@@ -846,7 +903,7 @@ describe("an operation belongs to the visit it started in", () => {
     fireEvent.click(generate());
     await waitFor(() => expect(s.held).toHaveLength(1));
     await act(() => h.client.switchConversation("conversation-b"));
-    await act(async () => s.held[0]!.reject());
+    await act(async () => s.held[0]!.resolve());
     await waitFor(() => expect(alerts()).toBe(1));
     expect(retryButton()).toBeNull();
     expect(h.session.getSnapshot().pending).toBe(false);
@@ -919,19 +976,30 @@ describe("a Retry's own mark never sticks", () => {
     );
   });
   it("an older Retry's reply after a scope change throws nothing", async () => {
-    const s = sender(["fail", "hold"]);
-    const h = await host({ send: s.send });
-    const next = createFormSession({
-      fields: [low("title")],
-      ids: () => "next-1",
-    });
-    const { view, ui } = await openPopup(h);
-    await failedSend();
-    fireEvent.click(retryButton()!);
-    await waitFor(() => expect(s.held).toHaveLength(1));
-    view.rerender(ui(h.client, { session: next }));
-    await act(async () => s.held[0]!.reject());
-    expect(alerts()).toBe(0);
+    const thrown: unknown[] = [];
+    const note = (reason: unknown) => thrown.push(reason);
+    process.on("unhandledRejection", note);
+    try {
+      const s = sender(["fail", "hold"]);
+      const h = await host({
+        send: s.send,
+        fields: [low("title"), low("body")],
+      });
+      const { view, ui } = await openPopup(h);
+      await failedSend();
+      fireEvent.click(retryButton()!);
+      await waitFor(() => expect(s.held).toHaveLength(1));
+      view.rerender(ui(h.client, { field: "body" }));
+      await act(async () => s.held[0]!.resolve());
+      // The Retry ends within these turns; a throw from it is reported
+      // as an unhandled rejection before the second one.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(thrown).toEqual([]);
+      expect(alerts()).toBe(0);
+    } finally {
+      process.off("unhandledRejection", note);
+    }
   });
   it("a stale-scope operation leaves the new scope untouched", async () => {
     const s = sender(["hold", "hold", "ok"]);
@@ -1028,7 +1096,8 @@ describe("one session, two popups, sessions without request", () => {
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     act(() => h.session.dispose());
     await act(async () => held.resolve());
-    await act(async () => {});
+    // The operation ends either by sending or by saying it failed.
+    await waitFor(() => expect(h.sent.length + alerts()).toBe(1));
     expect(h.sent).toEqual([]);
   });
   it("a custom session without request keeps Retry and Generating", async () => {

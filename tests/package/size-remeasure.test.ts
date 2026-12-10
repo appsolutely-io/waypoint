@@ -257,20 +257,21 @@ it("exports the Node major used for size measurements", () => {
 
 it("reports the wrong runtime and gives a runnable command from another directory", () => {
   const root = fixtureMeasurement();
-  const script = fixtureCommand(root);
+  const script = fixtureCommand(root, "real");
+  const unsupportedVersion = `${runtime.sizeNodeMajor + 1}.0.0`;
   const result = spawnSync(
     process.execPath,
     [
       "--input-type=module",
       "-e",
-      `Object.defineProperty(process.versions, "node", { value: "24.0.0" });
+      `Object.defineProperty(process.versions, "node", { value: ${JSON.stringify(unsupportedVersion)} });
      process.argv = [process.execPath, ${JSON.stringify(script)}, "--write"];
      await import(${JSON.stringify(pathToFileURL(script).href)});`,
     ],
     { cwd: tmpdir(), encoding: "utf8" },
   );
   expect(result.status, result.stderr).toBe(3);
-  expect(result.stderr).toContain("found 24.0.0");
+  expect(result.stderr).toContain(`found ${unsupportedVersion}`);
   expect(result.stderr).toContain(`require Node.js ${runtime.sizeNodeMajor}`);
   expect(result.stderr).toContain("rerun npm run size:remeasure.");
   expect(result.stderr).not.toContain("rerun npm run size.");
@@ -338,13 +339,21 @@ function fixtureMeasurement(
   return root;
 }
 
-function fixtureCommand(root: string): string {
+function fixtureCommand(root: string, runtimeCheck: "real" | "stub"): string {
   const scripts = join(root, "scripts");
   mkdirSync(scripts);
   const command = join(scripts, "size-remeasure.mjs");
   writeFileSync(command, readFileSync(resolve("scripts/size-remeasure.mjs")));
-  for (const name of ["size-limits.mjs", "size-runtime.cjs"])
+  for (const name of [
+    "size-limits.mjs",
+    ...(runtimeCheck === "real" ? ["size-runtime.cjs"] : []),
+  ])
     symlinkSync(resolve("scripts", name), join(scripts, name));
+  if (runtimeCheck === "stub")
+    writeFileSync(
+      join(scripts, "size-runtime.cjs"),
+      `module.exports = { sizeNodeMajor: ${runtime.sizeNodeMajor}, checkSizeRuntime() {} };\n`,
+    );
   return command;
 }
 
@@ -453,7 +462,7 @@ it.each(["missing build", "non-JSON output", "config mismatch"])(
   "%s exits 3 instead of reporting a budget overrun",
   (failure) => {
     const root = fixtureMeasurement();
-    const script = fixtureCommand(root);
+    const script = fixtureCommand(root, "stub");
     if (failure === "missing build")
       rmSync(join(root, "dist/metafile-esm.json"));
     else if (failure === "non-JSON output")

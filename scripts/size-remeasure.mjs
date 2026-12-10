@@ -3,16 +3,13 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  parseLimit,
-  proposeBudgets,
-  rewriteLimits,
-} from "./size-remeasure-utils.mjs";
+import { parseLimit, proposeBudgets, rewriteLimits } from "./size-limits.mjs";
 
-const { checkSizeRuntime } = createRequire(import.meta.url)(
+const { sizeNodeMajor, checkSizeRuntime } = createRequire(import.meta.url)(
   "./size-runtime.cjs",
 );
-const usage = "Usage: npm run size:remeasure -- [--write]";
+const usage =
+  "Usage: npm run size:remeasure -- [--write]\nExit codes: 0 within limits; 1 budget overrun; 2 wrong usage; 3 run error.";
 
 function documentationFiles(root) {
   const files = [];
@@ -38,15 +35,20 @@ function reportDocumentation(root, changes) {
       .split(/\r?\n/)
       .forEach((line, index) => {
         const matching = changes.filter((change) => {
-          const mentionsName = line
-            .toLowerCase()
-            .includes(change.name.toLowerCase());
-          const mentionsLimit = [
-            ...line.matchAll(/\b\d+(?:\.\d+)?\s*k?b\b/gi),
-          ].some(
-            ([value]) =>
-              parseLimit(value).bytes === parseLimit(change.previous).bytes,
-          );
+          const tableName = line.trimStart().startsWith("|")
+            ? line.split("|")[1]?.trim().toLowerCase()
+            : undefined;
+          const name = change.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const mentionsName =
+            tableName === undefined
+              ? new RegExp(`\\b${name}\\b`, "i").test(line)
+              : tableName === change.name.toLowerCase();
+          const mentionsLimit =
+            tableName === undefined &&
+            [...line.matchAll(/\b\d+(?:\.\d+)?\s*k?b\b/gi)].some(
+              ([value]) =>
+                parseLimit(value).bytes === parseLimit(change.previous).bytes,
+            );
           return (
             mentionsLimit ||
             (mentionsName && /\d+(?:\.\d+)?\s*k?b\b/i.test(line))
@@ -147,9 +149,12 @@ function main(args) {
   try {
     try {
       checkSizeRuntime(process.versions.node);
-    } catch {
+    } catch (error) {
+      const argumentsToRepeat = [fileURLToPath(import.meta.url), ...args]
+        .map((argument) => `'${argument.replaceAll("'", "'\\''")}'`)
+        .join(" ");
       throw new Error(
-        `Size measurements require Node.js 22 to match CI. Run: npx --yes -p node@22 node scripts/size-remeasure.mjs${args.length ? " --write" : ""}`,
+        `${error.message}\nRun: npx --yes -p node@${sizeNodeMajor} -- node ${argumentsToRepeat}`,
       );
     }
     return runRemeasure(
@@ -158,7 +163,7 @@ function main(args) {
     );
   } catch (error) {
     console.error(error.message);
-    return 1;
+    return 3;
   }
 }
 

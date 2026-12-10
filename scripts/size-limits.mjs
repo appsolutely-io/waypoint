@@ -1,5 +1,9 @@
 import ts from "typescript";
+import { createRequire } from "node:module";
 
+const { parse: parseBytes } = createRequire(
+  createRequire(import.meta.url).resolve("size-limit/package.json"),
+)("bytes-iec");
 const roundingBytes = 100;
 const headroomPercent = 5;
 const maximumMeasuredBytes = Math.floor(
@@ -51,7 +55,7 @@ export function parseLimit(value) {
   if (!match) throw new Error(`Unsupported config limit: ${value}`);
   const multiplier = match[4].toLowerCase() === "kb" ? 1000 : 1;
   return {
-    bytes: Math.floor(Number(match[1]) * multiplier),
+    bytes: parseBytes(value),
     digits: match[2]?.length ?? 0,
     separator: match[3],
     unit: match[4],
@@ -63,7 +67,8 @@ function formatLimit(previous, bytes) {
   const parsed = parseLimit(previous);
   const value = bytes / parsed.multiplier;
   const digits = Math.max(parsed.digits, Number.isInteger(value) ? 0 : 1);
-  return `${value.toFixed(digits)}${parsed.separator}${parsed.unit}`;
+  const limit = `${value.toFixed(digits)}${parsed.separator}${parsed.unit}`;
+  return parseBytes(limit) === bytes ? limit : `${bytes} B`;
 }
 
 export function rewriteLimits(source, proposals) {
@@ -122,6 +127,7 @@ export function rewriteLimits(source, proposals) {
     const end = literal.getEnd() - 1;
     const line = file.getLineAndCharacterOfPosition(start).line + 1;
     const limit = formatLimit(previous, row.proposedLimit);
+    if (limit === previous) continue;
     const before = source.split(/\r?\n/)[line - 1];
     const lineStart = source.lastIndexOf("\n", start - 1) + 1;
     const column = start - lineStart;

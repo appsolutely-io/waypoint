@@ -10,4 +10,4 @@ function checkSizeRuntime(nodeVersion) {
 
 if (require.main === module) checkSizeRuntime(process.versions.node);
 
-module.exports = { checkSizeRuntime };
+module.exports = { sizeNodeMajor, checkSizeRuntime };

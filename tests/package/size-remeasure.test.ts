@@ -3,19 +3,34 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { createRequire } from "node:module";
 import { runRemeasure } from "../../scripts/size-remeasure.mjs";
 import { spawnSync } from "node:child_process";
 import {
+  parseLimit,
   proposeBudgets,
   rewriteLimits,
   roundLimit,
-} from "../../scripts/size-remeasure-utils.mjs";
+} from "../../scripts/size-limits.mjs";
+
+const { parse: measuredBytes } = createRequire(
+  createRequire(import.meta.url).resolve("size-limit/package.json"),
+)("bytes-iec") as {
+  parse(value: string): number;
+};
+const runtime = createRequire(import.meta.url)(
+  "../../scripts/size-runtime.cjs",
+) as {
+  sizeNodeMajor: number;
+};
 
 const measurement = (name: string, size: number, sizeLimit: number) => ({
   name,
@@ -159,6 +174,28 @@ it("keeps CRLF and can add the fractional digit a whole-kilobyte limit needs", (
   );
 });
 
+it.each(["64.0 KB", "64.1 KB"])(
+  "writes exactly 64100 bytes from %s and makes the next write empty",
+  (previous) => {
+    const source = `module.exports = [{ name: "entry", limit: "${previous}" }];\n`;
+    const rows = proposeBudgets([
+      measurement("entry", 61000, measuredBytes(previous)),
+    ]);
+    expect(rows[0]!.proposedLimit).toBe(64100);
+    const first = rewriteLimits(source, rows);
+    expect(first.changes).toHaveLength(1);
+    expect(measuredBytes(first.changes[0]!.limit)).toBe(64100);
+    expect(first.source).not.toBe(source);
+    const second = rewriteLimits(
+      first.source,
+      proposeBudgets([
+        measurement("entry", 61000, measuredBytes(first.changes[0]!.limit)),
+      ]),
+    );
+    expect(second).toEqual({ source: first.source, changes: [] });
+  },
+);
+
 it.each([
   config.replace('\n    name: "entry",', '\n    name: "different",'),
   config.replace('limit: "2.0 KB"', 'limit: "3.0 KB"'),
@@ -176,14 +213,12 @@ it.each([
 it("matches every production budget, including the shared-chunk declarations", () => {
   const source = readFileSync(resolve(".size-limit.cjs"), "utf8");
   const entries = [
-    ...source.matchAll(/name: "([^"]+)"[\s\S]*?limit: "([\d.]+) (k?b)"/gi),
+    ...source.matchAll(/name: "([^"]+)"[\s\S]*?limit: "([^"]+)"/g),
   ];
   expect(entries.length).toBeGreaterThan(30);
   const rows = proposeBudgets(
-    entries.map(([, name, amount, unit]) => {
-      const sizeLimit = Math.round(
-        Number(amount) * (unit!.toLowerCase() === "kb" ? 1000 : 1),
-      );
+    entries.map(([, name, limit]) => {
+      const sizeLimit = parseLimit(limit!).bytes;
       return measurement(name!, sizeLimit, sizeLimit);
     }),
   );
@@ -216,8 +251,13 @@ it.each([
   expect(result.stderr).toContain("Usage: npm run size:remeasure -- [--write]");
 });
 
-it("gives the exact Node 22 invocation on a different runtime", () => {
-  const script = resolve("scripts/size-remeasure.mjs");
+it("exports the Node major used for size measurements", () => {
+  expect(runtime.sizeNodeMajor).toBe(22);
+});
+
+it("reports the wrong runtime and gives a runnable command from another directory", () => {
+  const root = fixtureMeasurement();
+  const script = fixtureCommand(root);
   const result = spawnSync(
     process.execPath,
     [
@@ -227,12 +267,38 @@ it("gives the exact Node 22 invocation on a different runtime", () => {
      process.argv = [process.execPath, ${JSON.stringify(script)}, "--write"];
      await import(${JSON.stringify(pathToFileURL(script).href)});`,
     ],
-    { encoding: "utf8" },
+    { cwd: tmpdir(), encoding: "utf8" },
   );
-  expect(result.status, result.stderr).toBe(1);
-  expect(result.stderr).toContain(
-    "npx --yes -p node@22 node scripts/size-remeasure.mjs --write",
+  expect(result.status, result.stderr).toBe(3);
+  expect(result.stderr).toContain("found 24.0.0");
+  expect(result.stderr).toContain(`require Node.js ${runtime.sizeNodeMajor}`);
+  const hint = result.stderr
+    .split("\n")
+    .find((line) => line.startsWith("Run: "));
+  expect(hint).toBeDefined();
+  const bin = join(root, "bin");
+  const recorded = join(root, "arguments.json");
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "npx"),
+    `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(recorded)}, JSON.stringify(process.argv.slice(2)));\n`,
+    { mode: 0o700 },
   );
+  const rerun = spawnSync("/bin/sh", ["-c", hint!.slice("Run: ".length)], {
+    cwd: tmpdir(),
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` },
+  });
+  expect(rerun.status, rerun.stderr).toBe(0);
+  expect(JSON.parse(readFileSync(recorded, "utf8"))).toEqual([
+    "--yes",
+    "-p",
+    `node@${runtime.sizeNodeMajor}`,
+    "--",
+    "node",
+    script,
+    "--write",
+  ]);
 });
 
 const temporaryRoots: string[] = [];
@@ -247,7 +313,9 @@ function fixtureMeasurement(
   exitCode = size > 2000 ? 1 : 0,
   output: unknown = [measurement("entry", size, 2000)],
 ) {
-  const root = mkdtempSync(join(tmpdir(), "waypoint-remeasure-"));
+  const root = realpathSync(
+    mkdtempSync(join(tmpdir(), "waypoint remeasure 'quoted-")),
+  );
   temporaryRoots.push(root);
   mkdirSync(join(root, "dist"));
   mkdirSync(join(root, "node_modules/size-limit"), { recursive: true });
@@ -266,6 +334,16 @@ function fixtureMeasurement(
   `,
   );
   return root;
+}
+
+function fixtureCommand(root: string): string {
+  const scripts = join(root, "scripts");
+  mkdirSync(scripts);
+  const command = join(scripts, "size-remeasure.mjs");
+  writeFileSync(command, readFileSync(resolve("scripts/size-remeasure.mjs")));
+  for (const name of ["size-limits.mjs", "size-runtime.cjs"])
+    symlinkSync(resolve("scripts", name), join(scripts, name));
+  return command;
 }
 
 it.each([1900, 2000, 2001])(
@@ -299,6 +377,81 @@ it("writes increases, prints the diff and flags equivalent copied numbers withou
   expect(output).toContain("Review README.md:2 (entry)");
   expect(output).toContain("exit status uses the original limits");
 });
+
+it("a core increase flags only the whole core budget name in a table", () => {
+  const root = fixtureMeasurement(2001, 1, [
+    measurement("core", 2001, 2000),
+    measurement("core with lazy recovery", 2100, 3000),
+  ]);
+  writeFileSync(
+    join(root, ".size-limit.cjs"),
+    'module.exports = [{name: "core", limit: "2 KB"}, {name: "core with lazy recovery", limit: "3 KB"}];\n',
+  );
+  mkdirSync(join(root, "docs"));
+  writeFileSync(
+    join(root, "docs/budgets.md"),
+    "| Budget | Limit |\n| core | 2 KB |\n| core with lazy recovery | 3 KB |\n| scoreboard | 3 KB |\n",
+  );
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  expect(runRemeasure(root, true)).toBe(1);
+  const output = log.mock.calls.flat().join("\n");
+  expect(output).toContain("Review docs/budgets.md:2 (core)");
+  expect(output).not.toContain("Review docs/budgets.md:3");
+  expect(output).not.toContain("Review docs/budgets.md:4");
+});
+
+it("a concurrent config edit is retained when write mode refuses to overwrite it", () => {
+  const root = fixtureMeasurement();
+  const configPath = join(root, ".size-limit.cjs");
+  const otherEdit = readFileSync(configPath, "utf8").replace(
+    "2.0 KB",
+    "4.0 KB",
+  );
+  writeFileSync(
+    join(root, "node_modules/size-limit/bin.js"),
+    `
+    require("node:fs").writeFileSync(process.argv[3], ${JSON.stringify(otherEdit)});
+    console.log(${JSON.stringify(JSON.stringify([measurement("entry", 2001, 2000)]))});
+    process.exit(1);
+  `,
+  );
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  expect(() => runRemeasure(root, true)).toThrow(
+    "Config changed during measurement",
+  );
+  expect(readFileSync(configPath, "utf8")).toBe(otherEdit);
+});
+
+it.each(["missing build", "non-JSON output", "config mismatch"])(
+  "%s exits 3 instead of reporting a budget overrun",
+  (failure) => {
+    const root = fixtureMeasurement();
+    const script = fixtureCommand(root);
+    if (failure === "missing build")
+      rmSync(join(root, "dist/metafile-esm.json"));
+    else if (failure === "non-JSON output")
+      writeFileSync(
+        join(root, "node_modules/size-limit/bin.js"),
+        'console.log("not JSON");',
+      );
+    else
+      writeFileSync(
+        join(root, ".size-limit.cjs"),
+        'module.exports = [{name: "different", limit: "2.0 KB"}];\n',
+      );
+    const result = spawnSync(process.execPath, [script, "--write"], {
+      encoding: "utf8",
+    });
+    expect(result.status, result.stderr).toBe(3);
+    expect(result.stderr).toContain(
+      failure === "missing build"
+        ? "Run npm run build"
+        : failure === "non-JSON output"
+          ? "did not return measurement JSON"
+          : "Config budget missing",
+    );
+  },
+);
 
 it("write mode leaves a sufficient limit untouched", () => {
   const root = fixtureMeasurement(1900);

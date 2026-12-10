@@ -93,16 +93,20 @@ export function FormFillFields({
       order().some((name) => {
         const wrapper = wrappers.current.get(name);
         if (!wrapper) return false;
-        wrapper.tabIndex = -1;
+        // Focusable and named as its field only while it holds focus.
+        const fallback = { tabindex: "-1", role: "group" };
+        const restore = () => {
+          for (const key of [...Object.keys(fallback), "aria-label"])
+            wrapper.removeAttribute(key);
+        };
+        for (const [key, value] of Object.entries(fallback))
+          wrapper.setAttribute(key, value);
+        wrapper.setAttribute("aria-label", fields[name]?.label ?? name);
         if (moveFocus(wrapper, { root: wrapper, owner: "", removed })) {
-          wrapper.addEventListener(
-            "focusout",
-            () => wrapper.removeAttribute("tabindex"),
-            { once: true },
-          );
+          wrapper.addEventListener("focusout", restore, { once: true });
           return true;
         }
-        wrapper.removeAttribute("tabindex");
+        restore();
         return false;
       }),
   );

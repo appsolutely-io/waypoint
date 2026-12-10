@@ -486,6 +486,34 @@ function heldReply(client: WaypointClient) {
   });
   return { client: proxy, replies };
 }
+// The client as the popup sees it, without the optional
+// `pendingRestoration` (no visit count), as a custom client may publish.
+function withoutVisits(client: WaypointClient) {
+  const plain = new WeakMap<
+    object,
+    ReturnType<WaypointClient["getSnapshot"]>
+  >();
+  const getSnapshot = () => {
+    const at = client.getSnapshot();
+    let seen = plain.get(at);
+    if (!seen) {
+      seen = { ...at };
+      delete (seen as { pendingRestoration?: unknown }).pendingRestoration;
+      plain.set(at, seen);
+    }
+    return seen;
+  };
+  const bound = new Map<PropertyKey, unknown>();
+  return new Proxy(client, {
+    get(target, key) {
+      if (key === "getSnapshot") return getSnapshot;
+      const value: unknown = Reflect.get(target, key, target);
+      if (typeof value !== "function") return value;
+      if (!bound.has(key)) bound.set(key, value.bind(target));
+      return bound.get(key);
+    },
+  });
+}
 // A session written before `request` existed.
 function withoutRequest(session: FormSession) {
   const plain = new WeakMap<object, FormSnapshot>();
@@ -1242,9 +1270,14 @@ describe("focus stays in the form when a field's control goes", () => {
     await waitFor(() => expect(document.activeElement).toBe(a));
     expect(shown(a!)).toBe(true);
     expect(a!.getAttribute("tabindex")).toBe("-1");
-    // Leaving the wrapper takes its temporary tab stop away.
+    // While it holds focus, the wrapper is a group named as its field.
+    expect(a!.getAttribute("role")).toBe("group");
+    expect(a!.getAttribute("aria-label")).toBe("A");
+    // Leaving the wrapper takes its temporary tab stop, role and name away.
     act(() => (document.activeElement as HTMLElement).blur());
     expect(a!.hasAttribute("tabindex")).toBe(false);
+    expect(a!.hasAttribute("role")).toBe(false);
+    expect(a!.hasAttribute("aria-label")).toBe(false);
     h.client.dispose();
   });
 
@@ -1342,6 +1375,21 @@ describe("focus goes where the user can type first", () => {
         screen.getByRole("textbox", { name: "Body" }),
       ),
     );
+    h.client.dispose();
+  });
+});
+
+describe("a client without visit counts", () => {
+  it("a single-field Generate sends after the popup's own child switch", async () => {
+    const h = await host();
+    await openPopup(
+      h,
+      { field: "title", source: { create: h.create, list: async () => [] } },
+      withoutVisits(h.client),
+    );
+    fireEvent.click(generate());
+    await waitFor(() => expect(h.sent).toEqual(["fill-1"]));
+    expect(alerts()).toBe(0);
     h.client.dispose();
   });
 });

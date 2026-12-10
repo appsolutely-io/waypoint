@@ -477,13 +477,32 @@ export function PopupBody({
     | undefined
   >(undefined);
   // A conversation visit: leaving and coming back, or selecting the open
-  // conversation again, is another one.
+  // conversation again, is another one. A client that publishes no
+  // `pendingRestoration` has no visit count, so only a change of
+  // conversation is seen.
+  const visitKey = (conversationId: string, visit: number | undefined) =>
+    `${conversationId}\n${visit ?? 0}`;
   const visitOf = (at = client.getSnapshot()) =>
-    `${at.conversationId}\n${at.pendingRestoration?.visit ?? 0}`;
+    visitKey(at.conversationId, at.pendingRestoration?.visit);
   // Whether a request is the session's pending one. A session that does not
   // publish `request` counts any pending request.
   const isCurrent = (id: string, at = session.getSnapshot()) =>
     at.request === undefined ? at.pending : at.request === id;
+  type RetryRecord = NonNullable<typeof retry.current>;
+  // A failed send's record still belongs to this client and visit.
+  const belongsHere = (record: RetryRecord, at = client.getSnapshot()) =>
+    record.client === client && record.visit === visitOf(at);
+  // Its Retry may run now: failed, not already resending, still here, and
+  // its request still the pending one.
+  const retryable = (
+    record: RetryRecord | undefined,
+    at = client.getSnapshot(),
+    sessionAt = session.getSnapshot(),
+  ): record is RetryRecord =>
+    !!record?.failed &&
+    !record.inFlight &&
+    belongsHere(record, at) &&
+    isCurrent(record.request.requestId, sessionAt);
   const serial = useRef(0);
   const prefix = useId();
   const reason = useId();
@@ -501,13 +520,11 @@ export function PopupBody({
   // A failed send waiting for Retry belongs to its visit and client: once
   // either is gone, its Retry is gone and its request ends (its failure was
   // already said). A Retry under way is judged by its own send.
+  // Only the client and visit decide here: a record whose request another
+  // `begin` replaced is not this effect's to end.
   useEffect(() => {
     const record = retry.current;
-    if (
-      record?.failed &&
-      !record.inFlight &&
-      (record.client !== client || record.visit !== visitOf())
-    ) {
+    if (record?.failed && !record.inFlight && !belongsHere(record)) {
       retry.current = undefined;
       if (isCurrent(record.request.requestId))
         session.failRequest(record.request.requestId);
@@ -544,15 +561,7 @@ export function PopupBody({
     )
       return;
     const record = retryFailed ? retry.current : undefined;
-    if (
-      retryFailed &&
-      (!record?.failed ||
-        record.inFlight ||
-        record.client !== client ||
-        record.visit !== visitOf() ||
-        !isCurrent(record.request.requestId))
-    )
-      return;
+    if (retryFailed && !retryable(record)) return;
     // Marked only once the press is taken; cleared on every way out.
     if (record) record.inFlight = true;
     active.current = true;
@@ -566,23 +575,24 @@ export function PopupBody({
     let expected = record?.visit ?? "";
     let own = record?.request.requestId;
     let sendInFlight = !!record;
-    // Whether the operation may go on. An older scope's operation stops and
-    // touches nothing; one whose visit is gone is void: its Retry goes, its
-    // own request ends, and a send it had under way is said to have failed.
-    const owns = (want = expected) => {
-      if (token !== scope.current) return false;
-      if (visitOf() === want) return true;
+    // Stops the operation unless it still owns the popup: an older scope's
+    // operation stops and touches nothing; one whose visit is gone is
+    // voided: its Retry goes, its own request ends, and a send it had under
+    // way is said to have failed. True when the caller must return.
+    const stopUnlessOwned = (want = expected) => {
+      if (token !== scope.current) return true;
+      if (visitOf() === want) return false;
       retry.current = undefined;
       if (own !== undefined && isCurrent(own)) session.failRequest(own);
       if (sendInFlight) setProblem(true);
-      return false;
+      return true;
     };
     try {
       await client.ready;
       if (!record) expected = visitOf();
-      if (!owns()) return;
+      if (stopUnlessOwned()) return;
       const current = client.getSnapshot();
-      const visit = current.pendingRestoration?.visit ?? 0;
+      const visit = current.pendingRestoration?.visit;
       const matches = (attempt: ChildCreationAttempt) =>
         attempt.field === field &&
         attempt.conversationId === current.conversationId;
@@ -649,7 +659,7 @@ export function PopupBody({
             throw new Error("Invalid child");
           attempt.conversationId = child.id;
         }
-        if (!owns()) return;
+        if (stopUnlessOwned()) return;
         origin.current = attempt;
         const snapshot = client.getSnapshot();
         const already =
@@ -668,9 +678,17 @@ export function PopupBody({
         // Its own switch is the next visit, on the child; any other
         // selection meanwhile voids it.
         if (!already) {
-          if (!owns(`${attempt.conversationId}\n${visit + 1}`)) return;
+          if (
+            stopUnlessOwned(
+              visitKey(
+                attempt.conversationId,
+                visit === undefined ? undefined : visit + 1,
+              ),
+            )
+          )
+            return;
           expected = visitOf();
-        } else if (!owns()) return;
+        } else if (stopUnlessOwned()) return;
         // A child that is gone, or one whose own record names another
         // parent or field, is never right for this key: forget it.
         const wrong =
@@ -721,7 +739,7 @@ export function PopupBody({
         clientReplyId: request.requestId,
         request,
       });
-      if (!owns()) return;
+      if (stopUnlessOwned()) return;
       sendInFlight = false;
       if (!delivered) {
         attempt.failed = true;
@@ -798,11 +816,7 @@ export function PopupBody({
       <PopupExtras control={control} />
       {pending && <p>{t("form.closeHint")}</p>}
       {problem && <p role="alert">{t("chat.failure")}</p>}
-      {retry.current?.failed &&
-      !retry.current.inFlight &&
-      retry.current.client === client &&
-      retry.current.visit === visitOf(state) &&
-      isCurrent(retry.current.request.requestId, snapshot) ? (
+      {retryable(retry.current, state, snapshot) ? (
         <span onFocus={recordMessage}>
           <Button
             aria-disabled={blocked ? true : undefined}

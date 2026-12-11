@@ -184,13 +184,19 @@ describe("the stock renderer while its chunk is not there", () => {
         protocol: "1.0",
         id,
         title: id,
-        messages: [reply("Latest **shipping** reply", "latest")],
+        messages: [
+          reply("Loaded **shipping** reply", "loaded"),
+          reply("Newest reply", "tail"),
+        ],
       },
       snapshotId: "snapshot",
       outline: [
         entry("old", "Earlier shipping question"),
         entry("other", "Something else"),
-        entry("latest", "Latest shipping reply"),
+        entry("loaded", "Loaded shipping reply"),
+        // After the message that waits, so making the texts goes past it.
+        entry("later", "Later shipping note"),
+        entry("tail", "Newest reply"),
       ],
       olderCursor: "older",
       heldClientMessageIds: [],
@@ -203,21 +209,47 @@ describe("the stock renderer while its chunk is not there", () => {
     await client.ready;
     render(<WaypointChat client={client} />);
     await waitFor(() =>
-      expect(screen.getByText(english["chat.messageLoading"])).toBeTruthy(),
+      expect(screen.getAllByText(english["chat.messageLoading"])).toHaveLength(
+        2,
+      ),
     );
     openAndFilter("shipping");
-    await waitFor(() => expect(outlineIds()).toEqual(["old"]));
-    // The loaded message's text still waits for the renderer.
+    await waitFor(() => expect(outlineIds()).toEqual(["old", "later"]));
+    // The loaded messages' texts still wait for the renderer.
     expect(outlineStatus()).toBe(english["chat.outlineSearching"]);
     await act(async () => {
       release();
       await chunk.hold;
     });
     chunk.hold = undefined;
-    await waitFor(() => expect(outlineStatus()).toBe("2 messages match"));
-    expect(outlineIds()).toEqual(["old", "latest"]);
+    await waitFor(() => expect(outlineStatus()).toBe("3 messages match"));
+    expect(outlineIds()).toEqual(["old", "loaded", "later"]);
     expect(readPage).toHaveBeenCalledOnce();
     client.dispose();
+  });
+  it("while loading, the filter already matches a host's own text", async () => {
+    let release!: () => void;
+    chunk.hold = new Promise<void>((resolve) => (release = resolve));
+    // A replaced bubble hides what a message shows, so only the host's text
+    // is searched, and that needs no renderer.
+    await chat([reply(marked), reply("Something else", "m-2")], {
+      slots: { bubble: () => <span>Redacted</span> },
+      messageExcerpt: (message) =>
+        message.id === "m-1" ? "Host summary" : "Other note",
+    });
+    await waitFor(() =>
+      expect(document.querySelector("article[data-message-id]")).toBeTruthy(),
+    );
+    openAndFilter("host summary");
+    await waitFor(() => expect(outlineStatus()).toBe("1 message matches"));
+    expect(outlineIds()).toEqual(["m-1"]);
+    // Let the held load finish: still pending, it would take the next
+    // test's failure.
+    await act(async () => {
+      release();
+      await import(MARKDOWN);
+    });
+    chunk.hold = undefined;
   });
   it("after the chunk failed to load, the filter lists the matches and says how many", async () => {
     chunk.fail = 1;

@@ -849,16 +849,24 @@ it("own-child-fast-path-keeps-visit", async () => {
   await waitFor(() => expect(h.requests).toHaveLength(2));
   expect(h.client.getSnapshot().pendingRestoration?.visit).toBe(visit);
 });
-it("wrong-child-cannot-keep-material", async () => {
-  const h = await host();
-  type();
-  h.reads["child-title"] = { parentConversationId: "wrong" };
-  await h.show({ field: "title", source: childSource(h) });
-  fireEvent.click(generate());
-  await waitFor(() => expect(message().value).toBe(""));
-  expect(h.requests).toHaveLength(0);
-  expect(h.form.getSnapshot().pending).toBe(false);
-});
+it.each([{ parentConversationId: "wrong" }, { mode: undefined }])(
+  "wrong-child-cannot-keep-material",
+  async (wrong) => {
+    const h = await host();
+    const adapter = await attach(h);
+    type();
+    h.reads["child-title"] = wrong;
+    await h.show({ field: "title", source: childSource(h) });
+    fireEvent.click(generate());
+    await waitFor(() => expect(message().value).toBe(""));
+    expect(links().value).toBe("");
+    expect(remove()).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(adapter.remove).toHaveBeenCalledWith("ref-a"));
+    expect(h.requests).toHaveLength(0);
+    expect(h.form.getSnapshot().pending).toBe(false);
+  },
+);
 it("failed-own-child-breaks-continuity", async () => {
   const h = await host();
   type();

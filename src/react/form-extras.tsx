@@ -749,6 +749,13 @@ export function PopupBody({
           selected?.kind === "loaded" &&
           (selected.conversation.parentConversationId !== attempt.parent ||
             selected.conversation.field !== attempt.field);
+        const valid =
+          selected?.kind === "loaded" &&
+          selected.conversationId === attempt.conversationId &&
+          selected.conversation.id === attempt.conversationId &&
+          selected.conversation.mode === "form-fill" &&
+          selected.conversation.subject?.key === attempt.subject.key &&
+          !wrong;
         if (
           (wrong ||
             (selected?.kind === "missing" &&
@@ -756,15 +763,10 @@ export function PopupBody({
           creation.get(key) === attempt
         )
           creation.delete(key);
-        finishSwitch?.(
-          selected?.kind !== "loaded" ||
-            selected.conversation.subject?.key !== attempt.subject.key ||
-            selected.conversation.parentConversationId !== attempt.parent ||
-            selected.conversation.field !== attempt.field,
-        );
+        finishSwitch?.(!valid);
         if (
           already &&
-          wrong &&
+          !valid &&
           token === scope.current &&
           material.current(revision)
         )
@@ -783,17 +785,7 @@ export function PopupBody({
             return;
           expected = visitOf();
         } else if (stopUnlessOwned()) return;
-        // A child that is gone, or one whose own record names another
-        // parent or field, is never right for this key: forget it.
-        if (
-          wrong ||
-          selected?.kind !== "loaded" ||
-          selected.conversationId !== attempt.conversationId ||
-          selected.conversation.id !== attempt.conversationId ||
-          selected.conversation.mode !== "form-fill" ||
-          selected.conversation.subject?.key !== attempt.subject.key
-        )
-          throw new Error("Child unavailable");
+        if (!valid) throw new Error("Child unavailable");
       }
       if (token !== scope.current) return;
       if (!material.admits(revision)) return;

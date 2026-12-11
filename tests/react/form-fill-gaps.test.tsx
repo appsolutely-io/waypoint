@@ -389,7 +389,7 @@ describe("the selected child is checked for its real parent and field", () => {
     await stops(await childPopup({ field: "other" }));
   });
   it("a selected child with another mode stops", async () => {
-    await stops(await childPopup({ mode: undefined }), true);
+    await stops(await childPopup({ mode: undefined }));
   });
   it("a selected child with another subject stops", async () => {
     await stops(await childPopup({ subject: { ...subject, key: "other" } }));

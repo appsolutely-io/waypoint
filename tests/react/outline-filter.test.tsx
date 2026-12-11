@@ -187,19 +187,46 @@ it("says it is searching while the texts are made, with the matches so far", asy
   fireEvent.change(filter(), { target: { value: "apples" } });
   await waitFor(() => expect(status()).toBe(english["chat.outlineSearching"]));
   expect(links()).toEqual([]);
-  // One idle slice with room for a few texts.
-  let budget = 3;
-  idle.shift()!({
-    didTimeout: false,
-    timeRemaining: () => (budget-- > 0 ? 10 : 0),
-  });
-  await waitFor(() => expect(links().length).toBeGreaterThan(0));
+  // Each slice makes the texts of the next messages, in conversation order:
+  // one, plus one for each time the deadline still shows room.
+  const slice = async (more: number) => {
+    let room = more;
+    await act(async () => {
+      idle.shift()!({
+        didTimeout: false,
+        timeRemaining: () => (room-- > 0 ? 10 : 0),
+      });
+    });
+  };
+  await slice(3);
+  // m1 to m4 are made and match; m5 (which does not match) and the
+  // messages after it have no text yet, so none of them is listed.
+  await waitFor(() => expect(links()).toEqual(["m1", "m2", "m3", "m4"]));
+  expect(status()).toBe(english["chat.outlineSearching"]);
+  await slice(2);
+  // m5 is made now and does not match; m6 and m7 do, after the earlier ones.
+  await waitFor(() =>
+    expect(links()).toEqual(["m1", "m2", "m3", "m4", "m6", "m7"]),
+  );
   expect(status()).toBe(english["chat.outlineSearching"]);
   while (idle.length)
     await act(async () => {
       idle.shift()!({ didTimeout: false, timeRemaining: () => 10 });
     });
   await waitFor(() => expect(status()).toBe("11 messages match"));
+  expect(links()).toEqual([
+    "m1",
+    "m2",
+    "m3",
+    "m4",
+    "m6",
+    "m7",
+    "m8",
+    "m9",
+    "m10",
+    "m11",
+    "m12",
+  ]);
   client.dispose();
 });
 

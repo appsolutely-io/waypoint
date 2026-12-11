@@ -404,6 +404,45 @@ describe.each(skins)("visibility-unknown boundaries (%s)", (_, skin) => {
       expect(link.getAttribute("aria-label") ?? "").not.toMatch(/HIDDEN/);
     },
   );
+  const filterBy = async (value: string) => {
+    fireEvent.change(
+      screen.getByRole("searchbox", { name: english["chat.outlineFilter"] }),
+      { target: { value } },
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+  };
+  it.each(cases)(
+    "%s: the filter never matches the text it cannot see",
+    async (_, extra) => {
+      await chat([message(hidden)], { ...skin, ...extra });
+      openOutline();
+      await waitFor(() => expect(outlineLinks()).toHaveLength(1));
+      await filterBy("hidden-redacted");
+      await waitFor(() =>
+        expect(
+          document.querySelector("nav[data-outline] [role=status]")
+            ?.textContent,
+        ).toBe("No messages match"),
+      );
+      expect(outlineLinks()).toHaveLength(0);
+    },
+  );
+  it.each(cases)(
+    "%s with messageExcerpt: the filter matches only the host text",
+    async (_, extra) => {
+      await chat([message(hidden)], {
+        ...skin,
+        ...extra,
+        messageExcerpt: () => "Host summary",
+      });
+      openOutline();
+      await waitFor(() => expect(outlineLinks()).toHaveLength(1));
+      await filterBy("hidden-redacted");
+      await waitFor(() => expect(outlineLinks()).toHaveLength(0));
+      await filterBy("host SUMMARY");
+      await waitFor(() => expect(outlineLinks()).toHaveLength(1));
+    },
+  );
   it.each(cases)(
     "%s with messageExcerpt: the outline uses only the host text",
     async (_, extra) => {

@@ -336,13 +336,17 @@ it("upload-completes-during-reselection", async () => {
   await waitFor(() => expect(h.requests).toHaveLength(1));
   expect(h.requests[0]?.attachments).toEqual(["ref-a"]);
 });
-it("remove-uses-uploading-adapter", async () => {
+it.each([true, false])("remove-uses-uploading-adapter", async (available) => {
   const h = await host();
   const original = await attach(h);
   const next = port();
-  await h.show({ attachments: next });
+  await h.show({ attachments: available ? next : undefined });
+  expect(remove()).not.toBeNull();
+  if (!available) act(() => remove()!.focus());
   fireEvent.click(remove()!);
   await waitFor(() => expect(remove()).toBeNull());
+  if (!available)
+    await waitFor(() => expect(document.activeElement).toBe(message()));
   expect(original.remove).toHaveBeenCalledWith("ref-a");
   expect(next.remove).not.toHaveBeenCalled();
 });
@@ -1058,12 +1062,21 @@ it("unmount-ends-popup-work", async () => {
 it("unmount-upload-cleanup-has-original-adapter", async () => {
   const h = await host();
   const gate = deferred<string>();
-  const adapter = { upload: () => gate.promise, remove: vi.fn(async () => {}) };
-  await h.show({ attachments: adapter });
+  const adapter = {
+    upload: vi
+      .fn()
+      .mockResolvedValueOnce("listed")
+      .mockImplementationOnce(() => gate.promise),
+    remove: vi.fn(async () => {}),
+  };
+  await attach(h, adapter);
   paste();
+  expect(adapter.upload).toHaveBeenCalledTimes(2);
+  h.reads["conversation-b"] = { subject: { ...subject, key: "other" } };
   h.view.unmount();
+  await h.select("conversation-b");
   await act(async () => gate.resolve("old"));
-  expect(adapter.remove).toHaveBeenCalledWith("old");
+  expect(adapter.remove.mock.calls).toEqual([["old"]]);
 });
 it("adapter-identity-is-not-material-identity", async () => {
   const h = await host();

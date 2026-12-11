@@ -296,6 +296,7 @@ function PopupExtras({ control }: { control: PopupControl }) {
   const recordList = useHandoff(() => [
     ...near(list.current),
     picker.current?.querySelector("button"),
+    control.messageField(),
   ]);
   const recordRevert = useHandoff(() => [
     ...near(reverts.current),
@@ -376,6 +377,10 @@ function PopupExtras({ control }: { control: PopupControl }) {
           <div ref={picker}>
             <B onPress={() => input.current?.click()}>{t("form.attach")}</B>
           </div>
+        </>
+      ) : null}
+      {files.length ? (
+        <>
           {removalBlocked && files.length ? (
             <span id={removalReason} className="wp-sr-only">
               {t("form.revertWait")}
@@ -414,6 +419,7 @@ export interface PopupBodyProps {
   source?: ConversationSource;
   attachments?: PrivateAttachmentPort;
   material: PopupMaterial;
+  values: ReturnType<PopupMaterial["getSnapshot"]>;
   retire: MutableRefObject<(() => void) | undefined>;
   scope: MutableRefObject<number>;
   upload: MutableRefObject<((files: File[]) => void) | undefined>;
@@ -427,6 +433,7 @@ export function PopupBody({
   source,
   attachments,
   material,
+  values,
   retire,
   scope,
   upload: bindUpload,
@@ -444,11 +451,6 @@ export function PopupBody({
     session.getSnapshot,
   );
   const { pending } = snapshot;
-  const values = useSyncExternalStore(
-    material.subscribe,
-    material.getSnapshot,
-    material.getSnapshot,
-  );
   const revision = values.revision;
   const files = values.files;
   // A failed send's Retry, once gone, hands focus to the Message field.
@@ -893,10 +895,8 @@ export function PopupBody({
       attachmentActive.current = false;
       setBusy(false);
     },
-    scope: () => {
-      material.check();
-      return material.current(revision) ? scope.current : undefined;
-    },
+    scope: () =>
+      retire.current && material.current(revision) ? scope.current : undefined,
     admits: () => open && material.admits(revision),
     accepted: accepted && isCurrent(accepted, snapshot) ? accepted : undefined,
     sent,

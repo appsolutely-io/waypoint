@@ -361,6 +361,7 @@ export function FormFillPopup({
           source={source}
           attachments={attachments}
           material={material}
+          values={values}
           retire={retire}
           scope={scope}
           upload={upload}

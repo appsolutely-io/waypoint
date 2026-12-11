@@ -20,7 +20,11 @@ import { WaypointChat } from "../../src/react/index";
 import { english } from "../../src/react/i18n";
 import { createWaypointClient } from "../../src/core/client";
 import type { TransportEvent } from "../../src/core/client";
-import type { Conversation, Message } from "../../src/protocol/generated";
+import type {
+  Conversation,
+  ConversationPage,
+  Message,
+} from "../../src/protocol/generated";
 import {
   OVERSCAN,
   WINDOW_FROM,
@@ -600,7 +604,11 @@ describe("the address fragment", () => {
   // Chats side by side with the same message ids. Windowing starts only
   // when asked, so a fragment can be in place before a transcript's first
   // windowed pass without remounting the page instance that owns it.
-  async function chats(number: number, windowed: boolean): Promise<Chats> {
+  async function chats(
+    number: number,
+    windowed: boolean,
+    readPage?: (id: string) => Promise<ConversationPage>,
+  ): Promise<Chats> {
     const base = config();
     const made = Array.from({ length: number }, () =>
       createWaypointClient({
@@ -608,6 +616,7 @@ describe("the address fragment", () => {
         conversationId: "a",
         transport: {
           ...base.transport,
+          ...(readPage && { readPage }),
           read: async (id) =>
             ({
               protocol: "1.0",
@@ -722,18 +731,33 @@ describe("the address fragment", () => {
   it.each(events)(
     "a fragment for a message that is not loaded does not load history (%s)",
     async (event) => {
-      const target = await prepare(event);
+      // The outline knows an earlier message whose body is not loaded.
+      const messages = many(COUNT);
+      const readPage = vi.fn(async (id: string): Promise<ConversationPage> => ({
+        conversation: { protocol: "1.0", id, title: id, messages },
+        snapshotId: "snapshot",
+        outline: [
+          { id: "earlier", role: "user", text: "Earlier", revision: "1" },
+          ...messages.map((message) => ({
+            id: message.id,
+            role: message.role,
+            text: message.content,
+            revision: "1",
+          })),
+        ],
+        olderCursor: "older",
+        heldClientMessageIds: [],
+      }));
+      const target = await chats(1, event === "hashchange", readPage);
       const [container] = target.containers;
       const load = vi.spyOn(target.clients[0]!, "loadMessage");
-      const href = anchorOf(container!, "m5");
-      const absent = href.replace(/m5$/, "m999");
-      expect(absent).not.toBe(href);
+      const href = anchorOf(container!, "earlier");
       const focused = document.activeElement;
-      await deliver(target, absent, event);
+      await deliver(target, href, event);
       expect(load).not.toHaveBeenCalled();
-      expect(mountedIn(container!)).not.toContain("m5");
-      expect(mountedIn(container!)).not.toContain("m999");
-      expect(location.hash).toBe(absent);
+      expect(readPage).toHaveBeenCalledOnce();
+      expect(mountedIn(container!)).not.toContain("earlier");
+      expect(location.hash).toBe(href);
       expect(document.activeElement).toBe(focused);
       expect(errors).toEqual([]);
     },

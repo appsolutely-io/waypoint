@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// The outline's search index is rebuilt when the Markdown parser becomes
-// ready after the index was made from raw message text: until the new
-// texts are made it says "Searching…", never "No messages match".
+// The outline's search texts are made once the Markdown parser is ready:
+// until then the filter says "Searching…", never "No messages match", and
+// when the texts are made it says how many match.
 import { afterEach, expect, it, vi } from "vitest";
 import {
   act,
@@ -70,8 +70,10 @@ it("rebuilds the index when the parser becomes ready", async () => {
     { target: { value: "apples" } },
   );
   await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
-  // Made from the raw text while the parser is not there yet.
-  await waitFor(() => expect(status()).toBe("2 messages match"));
+  // The raw source is not what the messages show, so no text is made, and
+  // nothing is listed, until the parser is there.
+  await waitFor(() => expect(status()).toBe(english["chat.outlineSearching"]));
+  expect(links()).toBe(0);
   expect(document.querySelectorAll(".wp-markdown")).toHaveLength(0);
   const seen: string[] = [];
   const observer = new MutationObserver(() => seen.push(status()));

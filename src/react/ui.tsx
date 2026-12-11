@@ -169,10 +169,18 @@ function ReportFailure({ id }: { id: string }) {
   }, [failures, id]);
   return null;
 }
-/** The stock renderer's module once its chunk has loaded. */
-function useMarkdownModule(): MarkdownModule | undefined {
+/**
+ * The stock renderer's module once its chunk has loaded, and whether the
+ * chunk is still on its way (not loaded and not failed).
+ */
+function useMarkdownModule(): {
+  module?: MarkdownModule;
+  pending: boolean;
+} {
   const load = useChunk(markdownChunk);
-  return load.status === "ready" ? load.module : undefined;
+  return load.status === "ready"
+    ? { module: load.module, pending: false }
+    : { pending: load.status !== "failed" };
 }
 // An id for an element of this component, usable in id references.
 const useDomId = (name: string) =>
@@ -2941,7 +2949,8 @@ function ChatBody({
         (message) => message.role === "assistant" && !seen.ids.has(message.id),
       ).length
     : 0;
-  const markdownModule = useMarkdownModule();
+  const { module: markdownModule, pending: markdownPending } =
+    useMarkdownModule();
   // A replacement that can hide message text leaves what a message visibly
   // shows unknown: only the host's own excerpt may then name its content.
   const visibilityUnknown = Boolean(
@@ -3079,8 +3088,14 @@ function ChatBody({
         provider.lang,
       ),
   );
+  // The raw source is not what a message shows until the parser has failed
+  // to arrive, so the texts wait for the parser rather than list a message
+  // for markup it hides. The host's own text needs no parser.
+  const searchWaits = markdownPending && !visibilityUnknown;
   useEffect(() => {
-    if (outlineOpen) search.start();
+    if (!outlineOpen) return;
+    if (searchWaits) markdownChunk.request();
+    else search.start();
   });
   useEffect(
     () => (outlineOpen ? () => search.stop() : undefined),

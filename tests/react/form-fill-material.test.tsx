@@ -767,6 +767,35 @@ it("upload-completes-for-current-bundle", async () => {
   await waitFor(() => expect(h.requests).toHaveLength(1));
   expect(h.requests[0]?.attachments).toEqual(["ref-a"]);
 });
+it("stale-upload-cleanup-isolates-removal-failures", async () => {
+  const h = await host();
+  const held = deferred<string>();
+  const adapter = port();
+  vi.mocked(adapter.upload)
+    .mockImplementationOnce(() => held.promise)
+    .mockResolvedValue("late-b");
+  vi.mocked(adapter.remove).mockImplementationOnce(() => {
+    throw new Error("cleanup failed");
+  });
+  await h.show({ attachments: adapter });
+  fireEvent.paste(message(), {
+    clipboardData: {
+      files: [
+        new File(["first"], "first.png", { type: "image/png" }),
+        new File(["second"], "second.png", { type: "image/png" }),
+      ],
+    },
+  });
+  await waitFor(() => expect(adapter.upload).toHaveBeenCalledTimes(1));
+  await h.show({ open: false });
+  await act(async () => held.resolve("late-a"));
+  await waitFor(() => expect(adapter.remove).toHaveBeenCalledTimes(2));
+  expect(adapter.remove).toHaveBeenNthCalledWith(1, "late-a");
+  expect(adapter.remove).toHaveBeenNthCalledWith(2, "late-b");
+  await h.show({ open: true });
+  expect(remove()).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
 it("scope-ended-upload-cannot-touch-new-work", async () => {
   const h = await host();
   const old = deferred<string>();

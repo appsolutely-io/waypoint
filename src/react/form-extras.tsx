@@ -21,7 +21,11 @@ import { Value } from "./value";
 import { blockEnglish, blockSimplifiedChinese } from "./block-messages";
 import { context, type ButtonProps, type PrimitiveComponents } from "./ui";
 import type { PrivateAttachmentPort } from "./form-fill";
-import type { PopupMaterial, PrivateImage } from "./form-material";
+import {
+  removeImages,
+  type PopupMaterial,
+  type PrivateImage,
+} from "./form-material";
 import type { FormSubject } from "../protocol/generated";
 import type { WaypointClient } from "../core/client";
 import type { ConversationSource } from "../core/form-fill";
@@ -143,7 +147,7 @@ interface PopupControl {
   // The rows as they stand now (ahead of a render), and their setter.
   rows(): Attachment[];
   setRows(rows: Attachment[]): void;
-  removalBlocked(): boolean;
+  pending(): boolean;
   // One upload or removal at a time; the popup's own guard.
   claim(): boolean;
   release(): void;
@@ -224,9 +228,7 @@ async function upload(control: PopupControl, files: readonly File[]) {
       failed.push(image.name || "image");
     }
   if (scope !== control.scope()) {
-    await Promise.allSettled(
-      added.map((file) => attachments.remove(file.reference)),
-    );
+    await removeImages(added);
     return;
   }
   // Uploads and removals run one at a time, so the rows now are the ones
@@ -256,7 +258,7 @@ function PopupExtras({ control }: { control: PopupControl }) {
     session.getSnapshot,
   );
   const removalReason = useId();
-  const removalBlocked = control.removalBlocked();
+  const removalBlocked = control.pending();
   const input = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -308,7 +310,7 @@ function PopupExtras({ control }: { control: PopupControl }) {
   const remove = (file: Attachment) => {
     const scope = control.scope();
     if (scope === undefined) return;
-    if (control.removalBlocked()) return control.say(t("form.revertWait"));
+    if (control.pending()) return control.say(t("form.revertWait"));
     if (!control.claim()) return control.say(t("form.busy"));
     control.setRows(control.rows().filter((kept) => kept !== file));
     void Promise.resolve()
@@ -381,7 +383,7 @@ function PopupExtras({ control }: { control: PopupControl }) {
       ) : null}
       {files.length ? (
         <>
-          {removalBlocked && files.length ? (
+          {removalBlocked ? (
             <span id={removalReason} className="wp-sr-only">
               {t("form.revertWait")}
             </span>
@@ -668,7 +670,7 @@ export function PopupBody({
           : !cached) ||
         !subject
       )
-        throw new Error("Form unavailable");
+        throw new Error();
       if (token !== scope.current) return;
       if (retryFailed) {
         creationAttempt = record?.creationAttempt;
@@ -678,7 +680,7 @@ export function PopupBody({
         }
       }
       if (field && !retryFailed) {
-        if (!source) throw new Error("Subthreads unavailable");
+        if (!source) throw new Error();
         const parent =
           current.conversation?.parentConversationId ??
           cached?.parent ??
@@ -713,7 +715,7 @@ export function PopupBody({
             child.parentConversationId !== parent ||
             child.subject?.key !== subject.key
           )
-            throw new Error("Invalid child");
+            throw new Error();
           attempt.conversationId = child.id;
         }
         if (stopUnlessOwned()) return;
@@ -745,16 +747,17 @@ export function PopupBody({
               conversation: snapshot.conversation!,
             }
           : await client.switchConversation(attempt.conversationId);
+        const child =
+          selected?.kind === "loaded" ? selected.conversation : undefined;
         const wrong =
-          selected?.kind === "loaded" &&
-          (selected.conversation.parentConversationId !== attempt.parent ||
-            selected.conversation.field !== attempt.field);
+          child &&
+          (child.parentConversationId !== attempt.parent ||
+            child.field !== attempt.field);
         const valid =
-          selected?.kind === "loaded" &&
+          child?.mode === "form-fill" &&
           selected.conversationId === attempt.conversationId &&
-          selected.conversation.id === attempt.conversationId &&
-          selected.conversation.mode === "form-fill" &&
-          selected.conversation.subject?.key === attempt.subject.key &&
+          child.id === attempt.conversationId &&
+          child.subject?.key === attempt.subject.key &&
           !wrong;
         if (
           (wrong ||
@@ -785,7 +788,7 @@ export function PopupBody({
             return;
           expected = visitOf();
         } else if (stopUnlessOwned()) return;
-        if (!valid) throw new Error("Child unavailable");
+        if (!valid) throw new Error();
       }
       if (token !== scope.current) return;
       if (!material.admits(revision)) return;
@@ -833,7 +836,7 @@ export function PopupBody({
       sendInFlight = false;
       if (!delivered) {
         attempt.failed = true;
-        throw new Error("Form send failed");
+        throw new Error();
       }
       setAccepted(request.requestId);
       if (
@@ -876,7 +879,7 @@ export function PopupBody({
     files,
     rows: () => material.getSnapshot().files,
     setRows: (rows) => material.files(rows, revision),
-    removalBlocked: () => active.current || session.getSnapshot().pending,
+    pending: () => active.current || session.getSnapshot().pending,
     claim: () => {
       if (attachmentActive.current) return false;
       attachmentActive.current = true;

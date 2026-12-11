@@ -17,6 +17,16 @@ interface MaterialSnapshot {
 }
 export type PopupMaterial = ReturnType<typeof createPopupMaterial>;
 
+export function removeImages(
+  files: readonly PrivateImage[],
+): Promise<PromiseSettledResult<void>[]> {
+  return Promise.allSettled(
+    files.map((file) =>
+      Promise.resolve().then(() => file.port.remove(file.reference)),
+    ),
+  );
+}
+
 export function createPopupMaterial(retire: () => void) {
   let state: MaterialSnapshot = {
     revision: 0,
@@ -54,11 +64,7 @@ export function createPopupMaterial(retire: () => void) {
       ready: false,
     });
     retire();
-    void Promise.allSettled(
-      files.map((file) =>
-        Promise.resolve().then(() => file.port.remove(file.reference)),
-      ),
-    );
+    void removeImages(files);
   };
   const check = () => {
     if (!client) return;

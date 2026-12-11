@@ -865,6 +865,20 @@ it.each([{ parentConversationId: "wrong" }, { mode: undefined }])(
     await waitFor(() => expect(adapter.remove).toHaveBeenCalledWith("ref-a"));
     expect(h.requests).toHaveLength(0);
     expect(h.form.getSnapshot().pending).toBe(false);
+    type("provisional");
+    expect(message().value).toBe("provisional");
+    expect(links().value).toBe("provisional-link");
+    await act(() => h.client.setDraft("another publication"));
+    expect(message().value).toBe("provisional");
+    expect(links().value).toBe("provisional-link");
+    paste();
+    fireEvent.click(generate());
+    expect(adapter.upload).toHaveBeenCalledTimes(1);
+    expect(h.requests).toHaveLength(0);
+    h.reads["child-title"] = {};
+    await act(() => h.client.refresh());
+    expect(message().value).toBe("");
+    expect(links().value).toBe("");
   },
 );
 it("failed-own-child-breaks-continuity", async () => {

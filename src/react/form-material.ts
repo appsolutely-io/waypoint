@@ -1,5 +1,6 @@
 import type { FormSession } from "../core/form-fill";
 import type { WaypointClient } from "../core/client";
+import type { Conversation } from "../protocol/generated";
 import type { PrivateAttachmentPort } from "./form-fill";
 
 export interface PrivateImage {
@@ -30,6 +31,8 @@ export function createPopupMaterial(retire: () => void) {
   let bound = false;
   let subject: string | null = null;
   let continuity: string | undefined;
+  // Ordinary publications cannot confirm a rejected child result.
+  let rejected: Conversation | undefined;
   let switching:
     { target: string; revision: number; valid(): boolean } | undefined;
   const listeners = new Set<() => void>();
@@ -37,8 +40,11 @@ export function createPopupMaterial(retire: () => void) {
     state = { ...state, ...patch };
     for (const listener of listeners) listener();
   };
-  const clear = () => {
+  const clear = (rejectLoaded = false) => {
     const files = state.files;
+    rejected = rejectLoaded
+      ? (client?.getSnapshot().conversation ?? undefined)
+      : undefined;
     bound = false;
     continuity = undefined;
     switching = undefined;
@@ -71,7 +77,10 @@ export function createPopupMaterial(retire: () => void) {
     if (at.conversationUnavailable) {
       if (bound) clear();
       if (state.ready) publish({ ready: false });
-    } else if (at.conversation?.id === at.conversationId) {
+    } else if (
+      at.conversation?.id === at.conversationId &&
+      at.conversation !== rejected
+    ) {
       const value = at.conversation.subject?.key ?? null;
       if (!bound || value !== subject) clear();
       subject = value;
@@ -108,6 +117,7 @@ export function createPopupMaterial(retire: () => void) {
       }
       if (client !== nextClient) {
         switching = undefined;
+        rejected = undefined;
         client = nextClient;
         cursor = nextClient.getSnapshot().conversationId;
       }
@@ -116,7 +126,7 @@ export function createPopupMaterial(retire: () => void) {
     check,
     invalidate(revision: number) {
       check();
-      if (revision === state.revision) clear();
+      if (revision === state.revision) clear(true);
     },
     current(revision: number) {
       check();
@@ -145,7 +155,7 @@ export function createPopupMaterial(retire: () => void) {
         if (switching !== marker) return;
         switching = undefined;
         if (failed && marker.revision === state.revision && marker.valid())
-          clear();
+          clear(true);
       };
     },
   };

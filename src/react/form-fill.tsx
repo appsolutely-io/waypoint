@@ -27,6 +27,7 @@ const asNumber = (text: string) => {
   const value = text.trim() === "" ? NaN : Number(text);
   return Number.isFinite(value) ? value : undefined;
 };
+/** Private image storage; reference lifetimes follow docs/form-fill-protocol.md (React and skins). */
 export interface PrivateAttachmentPort {
   upload(file: File): Promise<string>;
   remove(reference: string): Promise<void>;

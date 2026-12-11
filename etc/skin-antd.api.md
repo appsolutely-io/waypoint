@@ -2419,7 +2419,7 @@ export interface PrimitiveComponents {
     textarea: ComponentType<PartProps>;
 }
 
-// @public (undocumented)
+// @public
 export interface PrivateAttachmentPort {
     // (undocumented)
     remove(reference: string): Promise<void>;

@@ -8,7 +8,7 @@ import { readConfirmation } from "../../src/core/read-confirmation";
 import { createFormSession } from "../../src/core/form-session";
 import { createPopupMaterial } from "../../src/react/form-material";
 import type { Conversation } from "../../src/protocol/generated";
-import { config, flush } from "../support/client";
+import { config, createManualClock, flush } from "../support/client";
 
 const conversation = (id = "conversation-a"): Conversation => ({
   protocol: "1.1",
@@ -167,6 +167,167 @@ it("read-confirmation-waits-for-the-published-subject", async () => {
   expect(during[0]).toEqual({ ready: false, text: "provisional" });
   expect(material.getSnapshot()).toMatchObject({ ready: true, text: "" });
 });
+
+it.each(["loaded", "failed"] as const)(
+  "stream-recovery-confirms-accepted-reads-before-reopening (%s)",
+  async (outcome) => {
+    const manual = createManualClock(1000);
+    const cfg = config();
+    cfg.platform = { ...cfg.platform, clock: manual.clock };
+    cfg.transport.negotiate = async () => ({
+      protocol: "1.1",
+      capabilities: ["form-fill"],
+      agreementId: "agreement-a",
+    });
+    const subject = {
+      key: "item-a",
+      resource: "items",
+      label: "Item",
+      route: "/items/new",
+      state: "pending" as const,
+    };
+    const initialConversation = {
+      ...conversation(),
+      mode: "form-fill" as const,
+      subject,
+    };
+    const recoveredConversation = {
+      ...initialConversation,
+      title: "Recovery read",
+    };
+    const recovery = defer<void>();
+    const reopened = defer<Conversation>();
+    const connections: ((event: TransportEvent) => void)[] = [];
+    const agreements: (string | undefined)[] = [];
+    const order: string[] = [];
+    let reads = 0;
+    cfg.transport.read = async (id, context) => {
+      agreements.push(context?.agreementId);
+      order.push(`read:${++reads}`);
+      if (reads === 1) return initialConversation;
+      if (reads === 2) {
+        await recovery.promise;
+        if (outcome === "failed") throw new ConversationReadError(id, 503);
+        return recoveredConversation;
+      }
+      if (reads === 3) return reopened.promise;
+      throw new Error("Unexpected conversation read");
+    };
+    cfg.transport.subscribe = (_id, listener) => {
+      const connection = connections.push(listener);
+      order.push(`connect:${connection}`);
+      if (connection === 2) listener({ type: "status", status: "open" });
+      return () => order.push(`close:${connection}`);
+    };
+    const client = createWaypointClient(cfg);
+    try {
+      await manual.advance(0);
+      await client.ready;
+      const initial = readConfirmation(client);
+      expect(initial).toMatchObject({
+        kind: "loaded",
+        conversationId: cfg.conversationId,
+      });
+      expect(reads).toBe(1);
+      expect(connections).toHaveLength(1);
+      const form = createFormSession({
+        fields: [{ name: "title", label: "Title", tier: "low", value: "" }],
+        ids: cfg.platform.ids,
+      });
+      const material = createPopupMaterial(() => {});
+      material.bind(form, client);
+      material.invalidate(material.getSnapshot().revision);
+      material.text("provisional", material.getSnapshot().revision);
+      type Observation = {
+        confirmation: ReturnType<typeof readConfirmation>;
+        reads: number;
+        connections: number;
+        material: Pick<
+          ReturnType<typeof material.getSnapshot>,
+          "ready" | "text"
+        >;
+      };
+      let publication: Observation | undefined;
+      let failure: Observation | undefined;
+      client.subscribe(() => {
+        material.check();
+        const observed = {
+          confirmation: readConfirmation(client),
+          reads,
+          connections: connections.length,
+          material: material.getSnapshot(),
+        };
+        if (
+          !publication &&
+          client.getSnapshot().conversation?.title ===
+            recoveredConversation.title
+        ) {
+          publication = observed;
+          order.push("recovery-publication");
+        }
+        if (
+          !failure &&
+          client.getSnapshot().problem?.id === "conversation-read"
+        ) {
+          failure = observed;
+          order.push("failed-publication");
+        }
+      });
+      connections[0]!({ type: "status", status: "reconnecting" });
+      await manual.advance(249);
+      expect(reads).toBe(1);
+      await manual.advance(1);
+      expect(reads).toBe(2);
+      expect(readConfirmation(client)).toBe(initial);
+      recovery.resolve(undefined);
+      await flush();
+      if (outcome === "loaded") {
+        expect(publication).toBeDefined();
+        expect(publication?.reads).toBe(2);
+        expect(publication?.connections).toBe(1);
+        expect(publication?.confirmation).not.toBe(initial);
+        expect(publication?.confirmation).toMatchObject({
+          kind: "loaded",
+          conversation: { title: recoveredConversation.title },
+        });
+        expect(publication?.material).toMatchObject({ ready: true, text: "" });
+        expect(reads).toBe(3);
+        expect(connections).toHaveLength(2);
+        expect(order.indexOf("recovery-publication")).toBeLessThan(
+          order.indexOf("connect:2"),
+        );
+        expect(order.indexOf("connect:2")).toBeLessThan(
+          order.indexOf("read:3"),
+        );
+        expect(readConfirmation(client)).toBe(publication?.confirmation);
+        expect(agreements).toEqual([
+          "agreement-a",
+          "agreement-a",
+          "agreement-a",
+        ]);
+      } else {
+        expect(failure).toBeDefined();
+        expect(failure?.reads).toBe(2);
+        expect(failure?.connections).toBe(1);
+        expect(failure?.confirmation).toBe(initial);
+        expect(failure?.material).toMatchObject({
+          ready: false,
+          text: "provisional",
+        });
+        expect(publication).toBeUndefined();
+        expect(reads).toBe(2);
+        expect(connections).toHaveLength(1);
+        expect(readConfirmation(client)).toBe(initial);
+        expect(agreements).toEqual(["agreement-a", "agreement-a"]);
+      }
+    } finally {
+      client.dispose();
+      recovery.resolve(undefined);
+      reopened.resolve(conversation());
+      await flush();
+    }
+  },
+);
 
 it("read-confirmation-is-not-a-public-export", async () => {
   for (const entry of [

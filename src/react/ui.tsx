@@ -169,10 +169,18 @@ function ReportFailure({ id }: { id: string }) {
   }, [failures, id]);
   return null;
 }
-/** The stock renderer's module once its chunk has loaded. */
-function useMarkdownModule(): MarkdownModule | undefined {
+/**
+ * The stock renderer's module once its chunk has loaded, and whether message
+ * bodies still wait for it: its first load has neither finished nor failed.
+ * While a failed load is retried, they show their stored text.
+ */
+function useMarkdownModule(): { module?: MarkdownModule; pending: boolean } {
   const load = useChunk(markdownChunk);
-  return load.status === "ready" ? load.module : undefined;
+  if (load.status === "ready") return { module: load.module, pending: false };
+  return {
+    pending:
+      load.status === "idle" || (load.status === "loading" && !load.retrying),
+  };
 }
 // An id for an element of this component, usable in id references.
 const useDomId = (name: string) =>
@@ -2566,7 +2574,13 @@ function ChatBody({
   // A link to a message the window has not mounted (the page's address
   // names its anchor) mounts it, then shows it at the top of the box.
   const revealLinked = () => {
-    const hash = decodeURIComponent(location.hash.slice(1));
+    let hash: string;
+    try {
+      hash = decodeURIComponent(location.hash.slice(1));
+    } catch {
+      // An address fragment that is not valid percent-encoding names no message.
+      return;
+    }
     const linked = hash.startsWith(`${anchorPrefix}-`)
       ? messageIds.find((id) => anchor(id) === hash)
       : undefined;
@@ -2935,7 +2949,8 @@ function ChatBody({
         (message) => message.role === "assistant" && !seen.ids.has(message.id),
       ).length
     : 0;
-  const markdownModule = useMarkdownModule();
+  const { module: markdownModule, pending: markdownPending } =
+    useMarkdownModule();
   // A replacement that can hide message text leaves what a message visibly
   // shows unknown: only the host's own excerpt may then name its content.
   const visibilityUnknown = Boolean(
@@ -3030,6 +3045,11 @@ function ChatBody({
       : visibilityUnknown
         ? message
         : message.content;
+  // The raw source is not what a loaded message shows while the parser is on
+  // its way, so that text waits rather than list the message for markup the
+  // parser hides. The host's own text, and the plain text of a message not
+  // loaded yet, need no parser.
+  const searchWaits = markdownPending && !visibilityUnknown;
   const searched = useMemo(
     () =>
       outlineMessages.map((message) => ({
@@ -3041,8 +3061,9 @@ function ChatBody({
               ? message
               : message.content,
         message,
+        waits: searchWaits && !("revision" in message),
       })),
-    [outlineMessages, visibilityUnknown],
+    [outlineMessages, visibilityUnknown, searchWaits],
   );
   // Its inputs: each message's version (its source), the chat's language,
   // the parser being ready and what it is told. The host's excerpt is read
@@ -3074,7 +3095,9 @@ function ChatBody({
       ),
   );
   useEffect(() => {
-    if (outlineOpen) search.start();
+    if (!outlineOpen) return;
+    if (searchWaits) markdownChunk.request();
+    search.start();
   });
   useEffect(
     () => (outlineOpen ? () => search.stop() : undefined),

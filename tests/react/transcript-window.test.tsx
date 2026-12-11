@@ -9,12 +9,22 @@ import { useContext, useRef, type ReactElement } from "react";
 // Chunk loading has its own tests; these cases exercise the real renderer's layout.
 import "../../src/react/markdown";
 import { useTranscriptPosition } from "../../src/react/transcript";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { WaypointChat } from "../../src/react/index";
 import { english } from "../../src/react/i18n";
 import { createWaypointClient } from "../../src/core/client";
 import type { TransportEvent } from "../../src/core/client";
-import type { Conversation, Message } from "../../src/protocol/generated";
+import type {
+  Conversation,
+  ConversationPage,
+  Message,
+} from "../../src/protocol/generated";
 import {
   OVERSCAN,
   WINDOW_FROM,
@@ -566,6 +576,283 @@ it("a link to a message's anchor mounts it and shows it", async () => {
   expect(mounted()).toContain("m5");
   expect(geometry.top()).toBe(400);
   client.dispose();
+});
+
+describe("the address fragment", () => {
+  const COUNT = NAVIGATION_THRESHOLD;
+  const events = ["initial", "hashchange"] as const;
+  type Event = (typeof events)[number];
+  const spelled = (text: string) =>
+    [...text].map((c) => `%${c.charCodeAt(0).toString(16).padStart(2, "0")}`);
+
+  let errors: unknown[];
+  const record = (event: ErrorEvent) => {
+    errors.push(event.error ?? event.message);
+    event.preventDefault();
+  };
+  beforeEach(() => {
+    errors = [];
+    window.addEventListener("error", record);
+  });
+  afterEach(() => window.removeEventListener("error", record));
+
+  interface Chats {
+    containers: HTMLElement[];
+    clients: TestClient[];
+    window: (on: boolean) => Promise<void>;
+  }
+  // Chats side by side with the same message ids. Windowing starts only
+  // when asked, so a fragment can be in place before a transcript's first
+  // windowed pass without remounting the page instance that owns it.
+  async function chats(
+    number: number,
+    windowed: boolean,
+    readPage?: (id: string) => Promise<ConversationPage>,
+  ): Promise<Chats> {
+    const base = config();
+    const made = Array.from({ length: number }, () =>
+      createWaypointClient({
+        ...base,
+        conversationId: "a",
+        transport: {
+          ...base.transport,
+          ...(readPage && { readPage }),
+          read: async (id) =>
+            ({
+              protocol: "1.0",
+              id,
+              title: id,
+              messages: many(COUNT),
+            }) as Conversation,
+        },
+      }),
+    );
+    for (const client of made) {
+      clients.add(client);
+      await client.ready;
+    }
+    const view = (on: boolean) => (
+      <TranscriptWindowThresholdContext.Provider value={on ? COUNT : COUNT + 1}>
+        {made.map((client, index) => (
+          <section key={index} data-chat={index}>
+            <WaypointChat client={client} />
+          </section>
+        ))}
+      </TranscriptWindowThresholdContext.Provider>
+    );
+    const rendered = render(view(windowed));
+    const settle = async () => {
+      await act(async () => {
+        await vi.dynamicImportSettled();
+      });
+      deliverScrollTask();
+      readWindowFrame();
+      measureLayout();
+      deliverScrollTask();
+      readWindowFrame();
+    };
+    await settle();
+    return {
+      clients: made,
+      containers: [
+        ...rendered.container.querySelectorAll<HTMLElement>("[data-chat]"),
+      ],
+      window: async (on) => {
+        rendered.rerender(view(on));
+        await settle();
+      },
+    };
+  }
+  const mountedIn = (container: HTMLElement) =>
+    [...container.querySelectorAll("article[data-message-id]")].map((row) =>
+      row.getAttribute("data-message-id"),
+    );
+  const anchorOf = (container: HTMLElement, id: string) => {
+    const open = container.querySelector<HTMLElement>("button[aria-controls]")!;
+    if (open.getAttribute("aria-expanded") !== "true") act(() => open.click());
+    return container
+      .querySelector(`[data-outline-link="${id}"]`)!
+      .getAttribute("href")!;
+  };
+  const flushScroll = () => {
+    deliverScrollTask();
+    readWindowFrame();
+    deliverScrollTask();
+    readWindowFrame();
+  };
+  // Puts the fragment in the address, then delivers it the way the event
+  // names: before the transcript's first windowed pass, or as a change.
+  async function deliver(target: Chats, fragment: string, event: Event) {
+    if (event === "initial") {
+      history.replaceState(null, "", fragment);
+      await target.window(true);
+    } else {
+      await target.window(true);
+      act(() => {
+        history.replaceState(null, "", fragment);
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+      flushScroll();
+    }
+  }
+  const prepare = (event: Event, number = 1) =>
+    chats(number, event === "hashchange");
+  const fragments = (list: string[]) =>
+    events.flatMap((event) =>
+      list.map((fragment) => [event, fragment] as const),
+    );
+
+  it.each(events)(
+    "a message's fragment reveals a loaded unmounted message (%s)",
+    async (event) => {
+      const target = await prepare(event);
+      const [container] = target.containers;
+      const href = anchorOf(container!, "m5");
+      expect(mountedIn(container!).includes("m5")).toBe(event === "initial");
+      await deliver(target, href, event);
+      expect(mountedIn(container!)).toContain("m5");
+      expect(location.hash).toBe(href);
+      expect(errors).toEqual([]);
+    },
+  );
+
+  it.each(events)(
+    "the percent-encoded spelling of a message's fragment reveals it (%s)",
+    async (event) => {
+      const target = await prepare(event);
+      const [container] = target.containers;
+      const href = anchorOf(container!, "m5");
+      await deliver(target, `#${spelled(href.slice(1)).join("")}`, event);
+      expect(mountedIn(container!)).toContain("m5");
+      expect(errors).toEqual([]);
+    },
+  );
+
+  it.each(events)(
+    "a fragment for a message that is not loaded does not load history (%s)",
+    async (event) => {
+      // The outline knows an earlier message whose body is not loaded.
+      const messages = many(COUNT);
+      const readPage = vi.fn(async (id: string): Promise<ConversationPage> => ({
+        conversation: { protocol: "1.0", id, title: id, messages },
+        snapshotId: "snapshot",
+        outline: [
+          { id: "earlier", role: "user", text: "Earlier", revision: "1" },
+          ...messages.map((message) => ({
+            id: message.id,
+            role: message.role,
+            text: message.content,
+            revision: "1",
+          })),
+        ],
+        olderCursor: "older",
+        heldClientMessageIds: [],
+      }));
+      const target = await chats(1, event === "hashchange", readPage);
+      const [container] = target.containers;
+      const load = vi.spyOn(target.clients[0]!, "loadMessage");
+      const href = anchorOf(container!, "earlier");
+      const focused = document.activeElement;
+      await deliver(target, href, event);
+      expect(load).not.toHaveBeenCalled();
+      expect(readPage).toHaveBeenCalledOnce();
+      expect(mountedIn(container!)).not.toContain("earlier");
+      expect(location.hash).toBe(href);
+      expect(document.activeElement).toBe(focused);
+      expect(errors).toEqual([]);
+    },
+  );
+
+  it.each(events)(
+    "a fragment stays within the chat that owns it (%s)",
+    async (event) => {
+      const target = await prepare(event, 2);
+      const [first, second] = target.containers;
+      const href = anchorOf(second!, "m5");
+      expect(anchorOf(first!, "m5")).not.toBe(href);
+      await deliver(target, href, event);
+      expect(mountedIn(second!)).toContain("m5");
+      expect(mountedIn(first!)).not.toContain("m5");
+      expect(errors).toEqual([]);
+    },
+  );
+
+  it.each(fragments(["", "#"]))(
+    "an empty fragment changes nothing (%s, %j)",
+    async (event, fragment) => {
+      const target = await prepare(event);
+      const [container] = target.containers;
+      const load = vi.spyOn(target.clients[0]!, "loadMessage");
+      const focused = document.activeElement;
+      await deliver(target, `${location.pathname}${fragment}`, event);
+      expect(mountedIn(container!)).not.toContain("m5");
+      expect(load).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(focused);
+      expect(errors).toEqual([]);
+    },
+  );
+
+  it.each(events)(
+    "text that is no message's fragment is ignored once decoded (%s)",
+    async (event) => {
+      const target = await prepare(event);
+      const [container] = target.containers;
+      await deliver(target, "#%E4%BD%A0%E5%A5%BD", event);
+      expect(mountedIn(container!)).not.toContain("m5");
+      expect(errors).toEqual([]);
+    },
+  );
+
+  // "{anchor}" stands for the real fragment of a message of this chat.
+  it.each(fragments(["#%E0", "#%", "{anchor}%E0", "#%77%70-%E0"]))(
+    "a fragment that cannot be decoded is ignored and the chat still works (%s, %s)",
+    async (event, fragment) => {
+      const target = await prepare(event);
+      const [container] = target.containers;
+      const href = anchorOf(container!, "m5");
+      await deliver(target, fragment.replace("{anchor}", href), event);
+      expect(mountedIn(container!)).not.toContain("m5");
+      const composer = container!.querySelector("textarea")!;
+      act(() => {
+        fireEvent.change(composer, { target: { value: "still typing" } });
+      });
+      expect(composer.value).toBe("still typing");
+      expect(mountedIn(container!)).toContain("m24");
+      expect(errors).toEqual([]);
+      act(() => {
+        history.replaceState(null, "", href);
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+      flushScroll();
+      expect(mountedIn(container!)).toContain("m5");
+      expect(errors).toEqual([]);
+    },
+  );
+
+  it("a malformed fragment in place before the first render leaves the chat usable", async () => {
+    history.replaceState(null, "", "#%E0");
+    const target = await chats(1, true);
+    const [container] = target.containers;
+    expect(mountedIn(container!)).toContain("m24");
+    const composer = container!.querySelector("textarea")!;
+    act(() => {
+      fireEvent.change(composer, { target: { value: "hello" } });
+    });
+    expect(composer.value).toBe("hello");
+    expect(errors).toEqual([]);
+  });
+
+  it("a malformed fragment leaves a transcript that is not windowed usable", async () => {
+    history.replaceState(null, "", "#%E0");
+    const target = await chats(1, false);
+    const [container] = target.containers;
+    expect(mountedIn(container!)).toHaveLength(COUNT);
+    act(() => {
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(mountedIn(container!)).toHaveLength(COUNT);
+    expect(errors).toEqual([]);
+  });
 });
 
 it("a message mounted again keeps its parse", async () => {

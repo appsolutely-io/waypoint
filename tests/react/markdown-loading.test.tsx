@@ -15,9 +15,14 @@ import {
   within,
 } from "@testing-library/react";
 import { english } from "../../src/react/i18n";
-import type { Conversation, Message } from "../../src/protocol/generated";
+import type {
+  Conversation,
+  ConversationPage,
+  Message,
+} from "../../src/protocol/generated";
 import type { WaypointChatProps } from "../../src/react/index";
 import { config } from "../support/client";
+import { outlineIds, outlineStatus } from "../support/outline-dom";
 
 // The chunk's availability, controlled per test.
 const chunk = {
@@ -156,6 +161,133 @@ describe("the stock renderer while its chunk is not there", () => {
     within(unavailable()[0] as HTMLElement).getByRole("button", {
       name: english["chat.retry"],
     });
+  const openAndFilter = (value: string) => {
+    fireEvent.click(toggle());
+    fireEvent.change(
+      screen.getByRole("searchbox", { name: english["chat.outlineFilter"] }),
+      { target: { value } },
+    );
+  };
+  it("while loading, the filter already matches messages not loaded yet", async () => {
+    let release!: () => void;
+    chunk.hold = new Promise<void>((resolve) => (release = resolve));
+    const { WaypointChat } = await import("../../src/react/index");
+    const { createWaypointClient } = await import("../../src/core/client");
+    const entry = (id: string, text: string) => ({
+      id,
+      role: "assistant" as const,
+      text,
+      revision: "1",
+    });
+    const readPage = vi.fn(async (id: string): Promise<ConversationPage> => ({
+      conversation: {
+        protocol: "1.0",
+        id,
+        title: id,
+        messages: [
+          reply("Loaded **shipping** reply", "loaded"),
+          reply("Newest reply", "tail"),
+        ],
+      },
+      snapshotId: "snapshot",
+      outline: [
+        entry("old", "Earlier shipping question"),
+        entry("other", "Something else"),
+        entry("loaded", "Loaded shipping reply"),
+        // After the message that waits, so making the texts goes past it.
+        entry("later", "Later shipping note"),
+        entry("tail", "Newest reply"),
+      ],
+      olderCursor: "older",
+      heldClientMessageIds: [],
+    }));
+    const base = config();
+    const client = createWaypointClient({
+      ...base,
+      transport: { ...base.transport, readPage },
+    });
+    await client.ready;
+    render(<WaypointChat client={client} />);
+    await waitFor(() =>
+      expect(screen.getAllByText(english["chat.messageLoading"])).toHaveLength(
+        2,
+      ),
+    );
+    openAndFilter("shipping");
+    await waitFor(() => expect(outlineIds()).toEqual(["old", "later"]));
+    // The loaded messages' texts still wait for the renderer.
+    expect(outlineStatus()).toBe(english["chat.outlineSearching"]);
+    await act(async () => {
+      release();
+      await chunk.hold;
+    });
+    chunk.hold = undefined;
+    await waitFor(() => expect(outlineStatus()).toBe("3 messages match"));
+    expect(outlineIds()).toEqual(["old", "loaded", "later"]);
+    expect(readPage).toHaveBeenCalledOnce();
+    client.dispose();
+  });
+  it("while loading, the filter already matches a host's own text", async () => {
+    let release!: () => void;
+    chunk.hold = new Promise<void>((resolve) => (release = resolve));
+    // A replaced bubble hides what a message shows, so only the host's text
+    // is searched, and that needs no renderer.
+    await chat([reply(marked), reply("Something else", "m-2")], {
+      slots: { bubble: () => <span>Redacted</span> },
+      messageExcerpt: (message) =>
+        message.id === "m-1" ? "Host summary" : "Other note",
+    });
+    await waitFor(() =>
+      expect(document.querySelector("article[data-message-id]")).toBeTruthy(),
+    );
+    openAndFilter("host summary");
+    await waitFor(() => expect(outlineStatus()).toBe("1 message matches"));
+    expect(outlineIds()).toEqual(["m-1"]);
+    // Let the held load finish: still pending, it would take the next
+    // test's failure.
+    await act(async () => {
+      release();
+      await import(MARKDOWN);
+    });
+    chunk.hold = undefined;
+  });
+  it("after the chunk failed to load, the filter lists the matches and says how many", async () => {
+    chunk.fail = 1;
+    await chat([
+      reply(marked),
+      reply("Also failed", "m-2"),
+      reply("Failed too", "m-3"),
+    ]);
+    await waitFor(() => expect(unavailable()).toHaveLength(1));
+    openAndFilter("failed");
+    await waitFor(() => expect(outlineStatus()).toBe("2 messages match"));
+    expect(outlineIds()).toEqual(["m-2", "m-3"]);
+    expect(chunk.fail).toBe(0);
+    // The load is still failed: nothing asked for the chunk again.
+    expect(unavailable()).toHaveLength(1);
+  });
+  it("while a Retry loads, the filter searches the stored text the bodies show", async () => {
+    chunk.fail = 1;
+    await chat([reply(marked), reply("Also failed", "m-2")]);
+    await waitFor(() => expect(unavailable()).toHaveLength(1));
+    let release!: () => void;
+    chunk.hold = new Promise<void>((resolve) => (release = resolve));
+    await act(async () => {
+      fireEvent.click(retry());
+    });
+    // Opened only now, so no text was made while the load had failed.
+    openAndFilter("hidden-comment");
+    await waitFor(() => expect(outlineStatus()).toBe("1 message matches"));
+    expect(outlineIds()).toEqual(["m-1"]);
+    await act(async () => {
+      release();
+      await chunk.hold;
+    });
+    chunk.hold = undefined;
+    // Rendered, the comment is not shown, so it no longer matches.
+    await waitFor(() => expect(outlineStatus()).toBe("No messages match"));
+    expect(outlineIds()).toEqual([]);
+  });
   it("an empty body draws the empty markdown wrapper while the chunk loads and after it failed, and reports no failure", async () => {
     let release!: () => void;
     chunk.hold = new Promise<void>((resolve) => (release = resolve));

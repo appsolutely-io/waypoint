@@ -316,6 +316,20 @@ it("notice rows remain in feed positions outline anchors and storage", async () 
   ).toBeTruthy();
   client.dispose();
 });
+it("the outline names each sender at its own position", async () => {
+  const client = await chat({}, undefined, namedMessages);
+  fireEvent.click(screen.getByRole("button", { name: "Message outline" }));
+  await screen.findByRole("link", { name: /Notice/ });
+  const labels = [...document.querySelectorAll("[data-outline-link]")].map(
+    (link) => link.textContent,
+  );
+  expect(labels).toEqual([
+    "Reviewer, message 1: Reviewed",
+    "Editor, message 2: Edited",
+    "Notice, message 3: Review started",
+  ]);
+  client.dispose();
+});
 it("a notice has Copy without conversational actions", async () => {
   const client = await chat({}, undefined, namedMessages);
   const notice = screen.getByRole("article", { name: "Notice" });

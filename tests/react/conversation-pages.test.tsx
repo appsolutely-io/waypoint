@@ -49,25 +49,32 @@ const outline: OutlineMessage[] = messages.map((message) => ({
   text: message.content,
   revision: "1",
 }));
-async function show() {
+async function show(older?: "rejects" | "empty") {
   await import("../../src/react/markdown");
   const cfg = config();
   const readPage = vi.fn(
     async (
       _id: string,
       input: ConversationPageInput,
-    ): Promise<ConversationPage> => ({
-      conversation: {
-        protocol: "1.0",
-        id: "conversation-a",
-        title: "Chat",
-        messages: input.cursor ? messages.slice(0, 2) : messages.slice(2),
-      },
-      snapshotId: "snapshot",
-      outline,
-      olderCursor: input.cursor ? null : "older",
-      heldClientMessageIds: [],
-    }),
+    ): Promise<ConversationPage> => {
+      if (input.cursor && older === "rejects") throw new Error("unavailable");
+      return {
+        conversation: {
+          protocol: "1.0",
+          id: "conversation-a",
+          title: "Chat",
+          messages: input.cursor
+            ? older === "empty"
+              ? []
+              : messages.slice(0, 2)
+            : messages.slice(2),
+        },
+        snapshotId: "snapshot",
+        outline,
+        olderCursor: input.cursor ? null : "older",
+        heldClientMessageIds: [],
+      };
+    },
   );
   cfg.transport.readPage = readPage;
   const client = createWaypointClient(cfg);
@@ -99,6 +106,38 @@ it("an unloaded outline target loads before navigation and receives focus", asyn
     client.dispose();
   }
 });
+it.each(["rejects", "empty"] as const)(
+  "an outline target whose page %s leaves focus and the loaded messages alone",
+  async (older) => {
+    const { client, readPage, container } = await show(older);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Message outline" }));
+      const target = await screen.findByRole("link", {
+        name: /message 1: Earlier shipping question/,
+      });
+      target.focus();
+      fireEvent.click(target);
+      await waitFor(() => expect(readPage).toHaveBeenCalledTimes(2));
+      await waitFor(() =>
+        expect(client.getSnapshot().history?.failed).toBe(true),
+      );
+      expect(container.querySelector('[data-message-id="old"]')).toBeNull();
+      // Focus stays on the link that was pressed.
+      expect(document.activeElement).toBe(target);
+      expect(
+        container.querySelector('[data-message-id="latest"]'),
+      ).not.toBeNull();
+      expect(
+        client.getSnapshot().conversation?.messages.map((m) => m.id),
+      ).toEqual(["latest"]);
+      const composer = screen.getByRole("textbox", { name: "Message" });
+      fireEvent.change(composer, { target: { value: "still works" } });
+      expect((composer as HTMLTextAreaElement).value).toBe("still works");
+    } finally {
+      client.dispose();
+    }
+  },
+);
 it("paged feed positions use the complete outline", async () => {
   const { client, container } = await show();
   try {

@@ -60,6 +60,7 @@ const conversation = (contents: readonly string[]) =>
 async function chat(
   contents: readonly string[] = twelve,
   beforeOpen?: () => void,
+  props: object = {},
 ) {
   const messages = conversation(contents);
   const base = config();
@@ -73,7 +74,7 @@ async function chat(
     },
   });
   await client.ready;
-  render(<WaypointChat client={client} />);
+  render(<WaypointChat client={client} {...props} />);
   // A long conversation mounts only a window of its messages.
   const mounted = contents.length > 12 ? 1 : contents.length;
   await waitFor(
@@ -242,6 +243,133 @@ it("matches text whatever its normal form, accents and case", async () => {
   expect(links()).toEqual(["m1"]);
   await type("STRASSE");
   expect(links()).toEqual(["m2"]);
+  client.dispose();
+});
+
+it("finds the full visible text of a message that is not mounted, and reaches it", async () => {
+  const contents = Array.from({ length: 600 }, (_, index) =>
+    index === 299 ? long : `Message about item ${index + 1}`,
+  );
+  const client = await chat(contents);
+  expect(document.querySelector('[data-message-id="m300"]')).toBeNull();
+  await type("needle at the end");
+  expect(links()).toEqual(["m300"]);
+  const link = document.querySelector<HTMLElement>(
+    '[data-outline-link="m300"]',
+  )!;
+  expect(link.textContent).toContain("message 300");
+  link.focus();
+  await act(async () => {
+    link.click();
+  });
+  await waitFor(() =>
+    expect(document.activeElement?.getAttribute("data-message-id")).toBe(
+      "m300",
+    ),
+  );
+  client.dispose();
+}, 120_000);
+
+it("clearing the filter lists every message at once", async () => {
+  const client = await chat();
+  await type("needle");
+  expect(links()).toEqual(["m5"]);
+  act(() => {
+    fireEvent.change(filter(), { target: { value: "" } });
+  });
+  // No pause is waited for: the list and its status are restored now, and
+  // a pause that was already running does not apply the old query again.
+  expect(links()).toHaveLength(12);
+  expect(status()).toBe("");
+  await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+  expect(links()).toHaveLength(12);
+  expect(status()).toBe("");
+  client.dispose();
+});
+
+it("applies only the latest query once typing pauses, while texts are still being made", async () => {
+  const idle: ((deadline: IdleDeadline) => void)[] = [];
+  const client = await chat(twelve, () => {
+    vi.stubGlobal("requestIdleCallback", (run: (d: IdleDeadline) => void) => {
+      idle.push(run);
+      return idle.length;
+    });
+    vi.stubGlobal("cancelIdleCallback", () => {});
+  });
+  const seen = new Set<string>();
+  const observer = new MutationObserver(() => seen.add(status()));
+  observer.observe(document.querySelector("nav[data-outline]")!, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+  });
+  act(() => {
+    fireEvent.change(filter(), { target: { value: "needle" } });
+  });
+  expect((filter() as HTMLInputElement).value).toBe("needle");
+  act(() => {
+    fireEvent.change(filter(), { target: { value: "apples 1" } });
+  });
+  // Each keystroke is in the field at once; neither is applied yet.
+  expect((filter() as HTMLInputElement).value).toBe("apples 1");
+  expect(links()).toHaveLength(12);
+  expect(status()).toBe("");
+  await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+  expect(status()).toBe(english["chat.outlineSearching"]);
+  expect(links()).toEqual([]);
+  while (idle.length)
+    await act(async () => {
+      idle.shift()!({ didTimeout: false, timeRemaining: () => 10 });
+    });
+  await waitFor(() => expect(status()).toBe("4 messages match"));
+  expect(links()).toEqual(["m1", "m10", "m11", "m12"]);
+  observer.disconnect();
+  // The first query was superseded before its pause ended, so it never
+  // produced a result.
+  expect(seen).not.toContain("1 message matches");
+  client.dispose();
+});
+
+// A host that formats its own text names the language the chat is shown in.
+it("matches in the language the chat is shown in", async () => {
+  const client = await chat(["ISPARTA is a city", "Plain words"], undefined, {
+    locale: "tr",
+    format: createFormatter("en"),
+  });
+  // Turkish capital I lowers to a dotless letter, in the text and the query.
+  await type("\u0131sparta");
+  expect(links()).toEqual(["m1"]);
+  await type("isparta");
+  expect(links()).toEqual([]);
+  client.dispose();
+});
+
+it("matches the accents of Greek and Cyrillic text, whatever the normal form", async () => {
+  const client = await chat([
+    "\u0395\u03bb\u03bb\u03b7\u03bd\u03b9\u03ba\u03ac \u0386\u039b\u03a6\u0391",
+    "\u0451\u043b\u043a\u0430 \u0438 \u0419\u043e\u0433\u0430",
+    "\u0418\u0301 \u0433\u0440\u0435\u0447\u0435\u0441\u043a\u0438\u0439",
+    "plain",
+  ]);
+  await type("\u03b1\u03bb\u03c6\u03b1");
+  expect(links()).toEqual(["m1"]);
+  await type("\u0391\u039b\u03a6\u03ac");
+  expect(links()).toEqual(["m1"]);
+  await type("\u0435\u043b\u043a\u0430");
+  expect(links()).toEqual(["m2"]);
+  await type("\u0419\u041e\u0413\u0410");
+  expect(links()).toEqual(["m2"]);
+  await type("\u0438\u043e\u0433\u0430");
+  expect(links()).toEqual(["m2"]);
+  // A decomposed accent in the text meets the plain letter.
+  await type("\u0438 \u0433\u0440\u0435");
+  expect(links()).toEqual(["m3"]);
+  // A different letter is a different letter.
+  await type("\u03b2\u03b7\u03c4\u03b1");
+  expect(links()).toEqual([]);
+  expect(foldForSearch("\u03ac", "el")).toBe(foldForSearch("\u03b1", "el"));
+  expect(foldForSearch("\u0451", "ru")).toBe(foldForSearch("\u0435", "ru"));
+  expect(foldForSearch("\u03b1", "el")).not.toBe(foldForSearch("\u03b2", "el"));
   client.dispose();
 });
 

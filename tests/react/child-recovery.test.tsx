@@ -75,8 +75,8 @@ const generationFinished = () =>
         screen.getByRole("button", {
           name: "Generate draft",
         }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(false),
+      ).getAttribute("aria-disabled"),
+    ).toBeNull(),
   );
 const expectCleanReply = (
   reply: Parameters<ReturnType<typeof config>["transport"]["send"]>[0],
@@ -427,8 +427,8 @@ it("retains 100 attempts per client and evicts the oldest before the next insert
           screen.getByRole("button", {
             name: "Generate draft",
           }) as HTMLButtonElement
-        ).disabled,
-      ).toBe(false),
+        ).getAttribute("aria-disabled"),
+      ).toBeNull(),
     );
   };
   for (let i = 0; i < 100; i++) await generate(`field-${i}`);
@@ -613,7 +613,9 @@ for (const operation of ["creation", "send", "retry"] as const)
     const generate = async (field: string) => {
       replacement.rerender(popup(field));
       fireEvent.click(button());
-      await waitFor(() => expect(button().disabled).toBe(false));
+      await waitFor(() =>
+        expect(button().getAttribute("aria-disabled")).toBeNull(),
+      );
     };
     for (let i = 0; i < 100; i++) await generate(`field-${i}`);
     const oldestSettled = create.mock.calls[1]![0].clientCreationId;
@@ -689,7 +691,9 @@ it("allows all-active overflow and prunes only after the last operation settles"
   await waitFor(() => expect(create).toHaveBeenCalledTimes(102));
   expect(create.mock.lastCall![0].clientCreationId).toBe(identity);
   await act(async () => failures.get("field-0")![0]!());
-  await waitFor(() => expect(original.disabled).toBe(false));
+  await waitFor(() =>
+    expect(original.getAttribute("aria-disabled")).toBeNull(),
+  );
   const third = render(
     <WaypointProvider client={client}>{popup("field-0")}</WaypointProvider>,
   );
@@ -739,7 +743,9 @@ it("keeps abandoned identities isolated between clients", async () => {
       name: "Generate draft",
     }) as HTMLButtonElement;
     fireEvent.click(button);
-    await waitFor(() => expect(button.disabled).toBe(false));
+    await waitFor(() =>
+      expect(button.getAttribute("aria-disabled")).toBeNull(),
+    );
   };
   await generate();
   const identity = create.mock.lastCall![0].clientCreationId;

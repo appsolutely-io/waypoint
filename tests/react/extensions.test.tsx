@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import { WaypointChat, createFormatter } from "../../src/react/index";
 import { createWaypointClient } from "../../src/core/client";
-import { config } from "../support/client";
+import { config, flush } from "../support/client";
 afterEach(cleanup);
 it("problemText can provide text and an action without exposing raw problem details", async () => {
   const client = createWaypointClient(config());
@@ -46,7 +46,11 @@ it("features and disabled shortcuts are honored independently of negotiated capa
   fireEvent.keyDown(document.querySelector(".waypoint")!, { key: "/" });
   expect(document.activeElement).not.toBe(field);
   fireEvent.change(field, { target: { value: "Keep" } });
-  fireEvent.keyDown(field, { key: "Enter" });
+  await act(async () => {
+    field.focus();
+    fireEvent.keyDown(field, { key: "Enter" });
+    await flush();
+  });
   expect(client.getSnapshot().draft).toBe("Keep");
   client.dispose();
 });

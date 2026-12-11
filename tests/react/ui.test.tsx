@@ -14,12 +14,14 @@ import {
   WaypointProvider,
   useComposer,
   useConversation,
+  type WaypointChatProps,
 } from "../../src/react/index";
 import {
   createWaypointClient,
   ConversationReadError,
   type TransportEvent,
 } from "../../src/core/client";
+import { createPortal } from "react-dom";
 import { createFormSession } from "../../src/core/form-session";
 import { config, flush } from "../support/client";
 import samples from "../protocol/samples.json";
@@ -37,6 +39,7 @@ it("sends with Enter, preserves Shift/IME input, scopes shortcuts and supports h
   field.blur();
   fireEvent.keyDown(document.body, { key: "/" });
   expect(document.activeElement).not.toBe(field);
+  field.focus();
   fireEvent.keyDown(field, { key: "Enter" });
   await waitFor(() => expect(client.getSnapshot().draft).toBe(""));
   cleanup();
@@ -315,4 +318,447 @@ it("marks a withdrawal as pending until its commit lands, then offers the text t
   fireEvent.click(within(restored).getByRole("button", { name: "Discard" }));
   await waitFor(() => expect(client.getSnapshot().restored).toEqual([]));
   client.dispose();
+});
+
+const shortcutClients = new Set<ReturnType<typeof createWaypointClient>>();
+afterEach(() => {
+  for (const client of shortcutClients) client.dispose();
+  shortcutClients.clear();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+async function shortcutChat(
+  shortcuts?: WaypointChatProps["shortcuts"],
+  modal = false,
+) {
+  const cfg = config();
+  const send = vi.fn(cfg.transport.send);
+  cfg.transport.send = send;
+  const client = createWaypointClient(cfg);
+  shortcutClients.add(client);
+  await client.ready;
+  const view = render(
+    <WaypointChat
+      client={client}
+      shortcuts={shortcuts}
+      quota={
+        <>
+          <button type="button">Shortcut target</button>
+          {modal ? (
+            <div role="dialog" aria-modal="true">
+              <button type="button">Modal target</button>
+            </div>
+          ) : null}
+        </>
+      }
+    />,
+  );
+  const composer = within(view.container).getByRole("textbox", {
+    name: "Message",
+  }) as HTMLTextAreaElement;
+  const target = within(view.container).getByRole("button", {
+    name: "Shortcut target",
+  });
+  const root = view.container.querySelector<HTMLElement>(".waypoint")!;
+  const focus = (element: HTMLElement) => act(() => element.focus());
+  focus(target);
+  await act(async () => {
+    await client.setDraft("Keep this draft");
+  });
+  return { client, composer, target, root, send, view, focus };
+}
+const shortcutEvent = (
+  target: Element,
+  key: string,
+  modifiers: KeyboardEventInit = {},
+) => fireEvent.keyDown(target, { key, ...modifiers });
+
+it("focusComposerMatchesExactCombination", async () => {
+  const h = await shortcutChat({ focusComposer: "Ctrl+Alt+k" });
+  expect(shortcutEvent(h.target, "k", { ctrlKey: true, altKey: true })).toBe(
+    false,
+  );
+  expect(document.activeElement).toBe(h.composer);
+  expect(h.send).not.toHaveBeenCalled();
+});
+it("focusComposerRejectsExtraModifiers", async () => {
+  for (const modifier of ["ctrlKey", "altKey", "shiftKey", "metaKey"]) {
+    const h = await shortcutChat();
+    expect(shortcutEvent(h.target, "/", { [modifier]: true })).toBe(true);
+    expect(document.activeElement).toBe(h.target);
+    cleanup();
+  }
+});
+it("focusComposerRejectsMissingModifiers", async () => {
+  const h = await shortcutChat({ focusComposer: "Ctrl+Alt+k" });
+  for (const modifiers of [{}, { ctrlKey: true }, { altKey: true }]) {
+    expect(shortcutEvent(h.target, "k", modifiers)).toBe(true);
+    expect(document.activeElement).toBe(h.target);
+  }
+});
+it("focusComposerResolvesModForPlatform", async () => {
+  for (const platform of ["MacIntel", "Linux x86_64"]) {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    const h = await shortcutChat({ focusComposer: "Mod+k" });
+    const apple = platform === "MacIntel";
+    expect(
+      shortcutEvent(h.target, "k", { ctrlKey: apple, metaKey: !apple }),
+    ).toBe(true);
+    expect(shortcutEvent(h.target, "k", { ctrlKey: true, metaKey: true })).toBe(
+      true,
+    );
+    expect(document.activeElement).toBe(h.target);
+    expect(
+      shortcutEvent(h.target, "k", { ctrlKey: !apple, metaKey: apple }),
+    ).toBe(false);
+    expect(document.activeElement).toBe(h.composer);
+    cleanup();
+  }
+});
+it("focusComposerPreservesEnterOwnership", async () => {
+  const h = await shortcutChat();
+  expect(shortcutEvent(h.target, "Enter")).toBe(true);
+  h.view.rerender(
+    <WaypointChat
+      client={h.client}
+      shortcuts={{ focusComposer: "Enter" }}
+      quota={<button>Shortcut target</button>}
+    />,
+  );
+  expect(shortcutEvent(h.target, "Enter")).toBe(false);
+  expect(document.activeElement).toBe(h.composer);
+  expect(shortcutEvent(h.composer, "Enter")).toBe(false);
+  await waitFor(() => expect(h.send).toHaveBeenCalledTimes(1));
+});
+it("focusComposerPreservesShiftEnterInput", async () => {
+  const h = await shortcutChat({ focusComposer: "Shift+Enter" });
+  h.focus(h.composer);
+  expect(shortcutEvent(h.composer, "Enter", { shiftKey: true })).toBe(true);
+  expect(h.client.getSnapshot().draft).toBe("Keep this draft");
+  expect(h.send).not.toHaveBeenCalled();
+  h.focus(h.target);
+  expect(shortcutEvent(h.target, "Enter", { shiftKey: true })).toBe(false);
+  expect(document.activeElement).toBe(h.composer);
+});
+it("focusComposerIgnoresComposition", async () => {
+  const h = await shortcutChat();
+  for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
+    expect(shortcutEvent(h.target, "/", composition)).toBe(true);
+    expect(document.activeElement).toBe(h.target);
+  }
+});
+it("focusComposerRequiresOwnedEventAndFocus", async () => {
+  const h = await shortcutChat({ global: true });
+  const other = await shortcutChat({ global: true });
+  other.focus(other.target);
+  expect(shortcutEvent(h.target, "/")).toBe(true);
+  expect(document.activeElement).toBe(other.target);
+  h.focus(h.target);
+  expect(shortcutEvent(document.body, "/")).toBe(true);
+  expect(document.activeElement).toBe(h.target);
+  expect(shortcutEvent(other.target, "/")).toBe(true);
+  expect(document.activeElement).toBe(h.target);
+});
+it("focusComposerLeavesEditableFieldsAlone", async () => {
+  const h = await shortcutChat();
+  const fields = [h.composer];
+  for (const tag of ["input", "textarea", "select", "div", "span"]) {
+    const element = document.createElement(tag);
+    if (tag === "div") element.setAttribute("contenteditable", "true");
+    if (tag === "span") element.setAttribute("role", "listbox");
+    element.tabIndex = 0;
+    h.root.append(element);
+    fields.push(element as HTMLTextAreaElement);
+  }
+  for (const field of fields) {
+    h.focus(field);
+    expect(shortcutEvent(field, "/")).toBe(true);
+    expect(shortcutEvent(h.target, "/")).toBe(true);
+    expect(document.activeElement).toBe(field);
+  }
+  expect(h.send).not.toHaveBeenCalled();
+});
+it("focusComposerRespectsModalDrawer", async () => {
+  const h = await shortcutChat(undefined, true);
+  const modal = within(h.view.container).getByRole("button", {
+    name: "Modal target",
+  });
+  h.focus(modal);
+  expect(shortcutEvent(modal, "/")).toBe(true);
+  expect(shortcutEvent(h.target, "/")).toBe(true);
+  expect(document.activeElement).toBe(modal);
+  h.focus(h.target);
+  expect(shortcutEvent(h.target, "/")).toBe(true);
+  expect(document.activeElement).toBe(h.target);
+});
+it("focusComposerDisablesInvalidBinding", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  for (const production of [false, true]) {
+    vi.stubEnv("NODE_ENV", production ? "production" : "test");
+    for (const binding of ["Cmd+k", "Ctrl+"]) {
+      warn.mockClear();
+      const h = await shortcutChat({ focusComposer: binding });
+      expect(shortcutEvent(h.target, "k", { ctrlKey: true })).toBe(true);
+      expect(document.activeElement).toBe(h.target);
+      if (production) expect(warn).not.toHaveBeenCalled();
+      else
+        expect(
+          warn.mock.calls.some(([text]) =>
+            String(text).includes("shortcuts.focusComposer"),
+          ),
+        ).toBe(true);
+      cleanup();
+    }
+  }
+});
+it("focusComposerHonorsDisabledBinding", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const h = await shortcutChat({ focusComposer: false });
+  expect(shortcutEvent(h.target, "/")).toBe(true);
+  expect(document.activeElement).toBe(h.target);
+  expect(warn).not.toHaveBeenCalled();
+  h.focus(h.composer);
+  expect(shortcutEvent(h.composer, "Enter")).toBe(false);
+  await waitFor(() => expect(h.send).toHaveBeenCalledTimes(1));
+});
+it("sendMatchesExactCombination", async () => {
+  const h = await shortcutChat({ send: "Ctrl+Alt+k" });
+  h.focus(h.composer);
+  expect(shortcutEvent(h.composer, "k", { ctrlKey: true, altKey: true })).toBe(
+    false,
+  );
+  await waitFor(() => expect(h.send).toHaveBeenCalledTimes(1));
+  expect(h.client.getSnapshot().draft).toBe("");
+});
+it("sendRejectsExtraModifiers", async () => {
+  const h = await shortcutChat();
+  h.focus(h.composer);
+  for (const modifier of ["ctrlKey", "altKey", "shiftKey", "metaKey"]) {
+    expect(shortcutEvent(h.composer, "Enter", { [modifier]: true })).toBe(true);
+    expect(h.client.getSnapshot().draft).toBe("Keep this draft");
+  }
+  expect(h.send).not.toHaveBeenCalled();
+});
+it("sendRejectsMissingModifiers", async () => {
+  const h = await shortcutChat({ send: "Ctrl+Alt+k" });
+  h.focus(h.composer);
+  for (const modifiers of [{}, { ctrlKey: true }, { altKey: true }]) {
+    expect(shortcutEvent(h.composer, "k", modifiers)).toBe(true);
+    expect(h.client.getSnapshot().draft).toBe("Keep this draft");
+  }
+  expect(h.send).not.toHaveBeenCalled();
+});
+it("sendResolvesModForPlatform", async () => {
+  for (const platform of ["MacIntel", "Linux x86_64"]) {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    const h = await shortcutChat({ send: "Mod+Enter" });
+    h.focus(h.composer);
+    const apple = platform === "MacIntel";
+    expect(
+      shortcutEvent(h.composer, "Enter", { ctrlKey: apple, metaKey: !apple }),
+    ).toBe(true);
+    expect(
+      shortcutEvent(h.composer, "Enter", { ctrlKey: true, metaKey: true }),
+    ).toBe(true);
+    expect(h.send).not.toHaveBeenCalled();
+    expect(
+      shortcutEvent(h.composer, "Enter", { ctrlKey: !apple, metaKey: apple }),
+    ).toBe(false);
+    await waitFor(() => expect(h.send).toHaveBeenCalledTimes(1));
+    cleanup();
+  }
+});
+it("sendPreservesDefaultEnterAndCustomBinding", async () => {
+  const h = await shortcutChat();
+  h.focus(h.composer);
+  expect(shortcutEvent(h.composer, "Enter")).toBe(false);
+  await waitFor(() => expect(h.send).toHaveBeenCalledTimes(1));
+  h.view.rerender(
+    <WaypointChat client={h.client} shortcuts={{ send: "Mod+Enter" }} />,
+  );
+  await act(async () => {
+    await h.client.setDraft("Custom draft");
+  });
+  h.focus(h.composer);
+  expect(shortcutEvent(h.composer, "Enter")).toBe(true);
+  expect(h.client.getSnapshot().draft).toBe("Custom draft");
+  expect(h.send).toHaveBeenCalledTimes(1);
+});
+it("sendReservesShiftEnterForNewline", async () => {
+  const h = await shortcutChat({ send: "Shift+Enter" });
+  h.focus(h.composer);
+  expect(shortcutEvent(h.composer, "Enter", { shiftKey: true })).toBe(true);
+  expect(h.client.getSnapshot().draft).toBe("Keep this draft");
+  expect(h.send).not.toHaveBeenCalled();
+  h.view.rerender(
+    <WaypointChat client={h.client} shortcuts={{ send: "Shift+k" }} />,
+  );
+  expect(shortcutEvent(h.composer, "K", { shiftKey: true })).toBe(false);
+  await waitFor(() => expect(h.send).toHaveBeenCalledTimes(1));
+});
+it("sendIgnoresComposition", async () => {
+  const h = await shortcutChat();
+  h.focus(h.composer);
+  for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
+    expect(shortcutEvent(h.composer, "Enter", composition)).toBe(true);
+    expect(h.client.getSnapshot().draft).toBe("Keep this draft");
+  }
+  expect(h.send).not.toHaveBeenCalled();
+});
+it("sendRequiresOwnedComposerEventAndFocus", async () => {
+  const h = await shortcutChat({ global: true });
+  const other = await shortcutChat();
+  other.focus(other.composer);
+  expect(shortcutEvent(h.composer, "Enter")).toBe(true);
+  expect(shortcutEvent(h.target, "Enter")).toBe(true);
+  expect(shortcutEvent(document.body, "Enter")).toBe(true);
+  expect(h.client.getSnapshot().draft).toBe("Keep this draft");
+  expect(h.send).not.toHaveBeenCalled();
+  h.focus(h.target);
+  expect(shortcutEvent(other.composer, "Enter")).toBe(true);
+  expect(other.send).not.toHaveBeenCalled();
+});
+it("sendAllowsOnlyItsOwnEditableComposer", async () => {
+  const h = await shortcutChat();
+  const other = await shortcutChat();
+  for (const tag of ["input", "textarea", "select", "div"]) {
+    const element = document.createElement(tag);
+    element.tabIndex = 0;
+    if (tag === "div") element.setAttribute("contenteditable", "true");
+    h.root.append(element);
+    h.focus(element);
+    expect(shortcutEvent(element, "Enter")).toBe(true);
+    expect(shortcutEvent(h.composer, "Enter")).toBe(true);
+    expect(h.client.getSnapshot().draft).toBe("Keep this draft");
+  }
+  h.focus(h.composer);
+  expect(shortcutEvent(h.composer, "Enter")).toBe(false);
+  await waitFor(() => expect(h.send).toHaveBeenCalledTimes(1));
+  expect(other.send).not.toHaveBeenCalled();
+  expect(other.client.getSnapshot().draft).toBe("Keep this draft");
+});
+it("sendRespectsModalDrawer", async () => {
+  const h = await shortcutChat(undefined, true);
+  const modal = within(h.view.container).getByRole("button", {
+    name: "Modal target",
+  });
+  h.focus(modal);
+  expect(shortcutEvent(modal, "Enter")).toBe(true);
+  expect(shortcutEvent(h.composer, "Enter")).toBe(true);
+  h.focus(h.composer);
+  expect(shortcutEvent(h.composer, "Enter")).toBe(true);
+  expect(h.send).not.toHaveBeenCalled();
+  expect(h.client.getSnapshot().draft).toBe("Keep this draft");
+});
+it("sendDisablesInvalidBinding", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  for (const production of [false, true]) {
+    vi.stubEnv("NODE_ENV", production ? "production" : "test");
+    for (const binding of ["Cmd+Enter", "Ctrl+"]) {
+      warn.mockClear();
+      const h = await shortcutChat({ send: binding });
+      h.focus(h.composer);
+      expect(shortcutEvent(h.composer, "Enter", { ctrlKey: true })).toBe(true);
+      expect(h.client.getSnapshot().draft).toBe("Keep this draft");
+      expect(h.send).not.toHaveBeenCalled();
+      if (production) expect(warn).not.toHaveBeenCalled();
+      else
+        expect(
+          warn.mock.calls.some(([text]) =>
+            String(text).includes("shortcuts.send"),
+          ),
+        ).toBe(true);
+      cleanup();
+    }
+  }
+});
+it("sendHonorsDisabledBinding", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const h = await shortcutChat({ send: false });
+  h.focus(h.composer);
+  expect(shortcutEvent(h.composer, "Enter")).toBe(true);
+  expect(h.client.getSnapshot().draft).toBe("Keep this draft");
+  expect(h.send).not.toHaveBeenCalled();
+  expect(warn).not.toHaveBeenCalled();
+  h.focus(h.target);
+  expect(shortcutEvent(h.target, "/")).toBe(false);
+  expect(document.activeElement).toBe(h.composer);
+  fireEvent.click(
+    within(h.view.container).getByRole("button", { name: "Send" }),
+  );
+  await waitFor(() => expect(h.send).toHaveBeenCalledTimes(1));
+});
+it("handledShortcutEventsKeepTheirOwner", async () => {
+  const h = await shortcutChat();
+  h.target.addEventListener("keydown", (event) => event.preventDefault());
+  expect(shortcutEvent(h.target, "/")).toBe(false);
+  expect(document.activeElement).toBe(h.target);
+  h.focus(h.composer);
+  h.composer.addEventListener("keydown", (event) => event.preventDefault());
+  await act(async () => {
+    expect(shortcutEvent(h.composer, "Enter")).toBe(false);
+    await flush();
+  });
+  expect(h.send).not.toHaveBeenCalled();
+  expect(h.client.getSnapshot().draft).toBe("Keep this draft");
+});
+it("shortcutBindingsUpdateWithoutStaleMatches", async () => {
+  const h = await shortcutChat({ focusComposer: "Alt+k", send: "Alt+Enter" });
+  h.view.rerender(
+    <WaypointChat
+      client={h.client}
+      shortcuts={{ focusComposer: "Ctrl+k", send: "Ctrl+Enter" }}
+      quota={<button>Shortcut target</button>}
+    />,
+  );
+  expect(shortcutEvent(h.target, "k", { altKey: true })).toBe(true);
+  expect(shortcutEvent(h.target, "k", { ctrlKey: true })).toBe(false);
+  expect(shortcutEvent(h.composer, "Enter", { altKey: true })).toBe(true);
+  expect(shortcutEvent(h.composer, "Enter", { ctrlKey: true })).toBe(false);
+  await waitFor(() => expect(h.send).toHaveBeenCalledTimes(1));
+});
+
+it("portalledShortcutTargetsRequireChatOwnership", async () => {
+  const h = await shortcutChat();
+  h.view.rerender(
+    <WaypointChat
+      client={h.client}
+      quota={
+        <>
+          <button>Shortcut target</button>
+          {createPortal(<button>Outside portal</button>, document.body)}
+        </>
+      }
+    />,
+  );
+  h.focus(h.target);
+  expect(
+    shortcutEvent(screen.getByRole("button", { name: "Outside portal" }), "/"),
+  ).toBe(true);
+  expect(document.activeElement).toBe(h.target);
+  cleanup();
+  const view = render(
+    <WaypointChat
+      client={h.client}
+      primitives={{
+        textarea: (props) =>
+          createPortal(
+            <textarea
+              ref={props.inputRef}
+              aria-label={props.label}
+              value={props.value}
+              onChange={(event) => props.onChange?.(event.currentTarget.value)}
+              onKeyDown={props.onKeyDown}
+            />,
+            document.body,
+          ),
+      }}
+    />,
+  );
+  const composer = screen.getByRole("textbox", { name: "Message" });
+  h.focus(composer);
+  expect(shortcutEvent(composer, "Enter")).toBe(true);
+  expect(h.send).not.toHaveBeenCalled();
+  expect(h.client.getSnapshot().draft).toBe("Keep this draft");
+  view.unmount();
 });

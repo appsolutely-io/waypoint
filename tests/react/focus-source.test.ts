@@ -55,6 +55,12 @@ const ALLOWED: FocusAllowance[] = [
       "arrow, Home and End between the chat's own tabs, deep target and focus in the tablist",
   },
   {
+    site: "src/testing/contracts.tsx|defineSkinContract|-",
+    count: 1,
+    reason:
+      "explicit composer caret setup for keyboard input in the opt-in testing entry, imported by no runtime module",
+  },
+  {
     site: "src/testing/contracts.tsx|defineFormFillContract|-",
     count: 1,
     reason:

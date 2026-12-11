@@ -220,6 +220,7 @@ for (const recovery of ["discard", "reselect"] as const)
       }) as HTMLButtonElement;
       await waitFor(() => expect(sendButton.disabled).toBe(true));
       expect(describedBy(sendButton)).toContain("Pick the files again");
+      act(() => textbox.focus());
       fireEvent.keyDown(textbox, { key: "Enter", code: "Enter" });
       await act(async () => {
         await Promise.resolve();
@@ -1878,6 +1879,7 @@ for (const recovery of ["discard", "reselect"] as const)
         name: "Send",
       }) as HTMLButtonElement;
       await waitFor(() => expect(sendButton.disabled).toBe(true));
+      act(() => screen.getByRole("textbox", { name: "Message" }).focus());
       fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), {
         key: "Enter",
         code: "Enter",
@@ -1977,6 +1979,7 @@ it("sends picked files without text on Enter", async () => {
   const { input } = await chatWith(client);
   await pick(input);
   await act(async () => {
+    messageField().focus();
     fireEvent.keyDown(messageField(), { key: "Enter", code: "Enter" });
   });
   await waitFor(() => expect(sent).toHaveLength(1));
@@ -2006,6 +2009,7 @@ it("keeps Send off with neither text nor files where files alone may be sent", a
   await chatWith(client);
   expect(sendButton().disabled).toBe(true);
   await act(async () => {
+    messageField().focus();
     fireEvent.keyDown(messageField(), { key: "Enter", code: "Enter" });
   });
   await act(async () => {
@@ -2026,6 +2030,7 @@ it("waits for a file still being read, then sends it alone", async () => {
   await waitFor(() => expect(describedBy(sendButton())).toContain("Reading"));
   expect(sendButton().disabled).toBe(true);
   await act(async () => {
+    messageField().focus();
     fireEvent.keyDown(messageField(), { key: "Enter", code: "Enter" });
   });
   expect(sent).toHaveLength(0);
@@ -2179,6 +2184,7 @@ it("says nothing about text before the site has answered", async () => {
   await pick(input);
   expect(sendButton().disabled).toBe(true);
   await act(async () => {
+    messageField().focus();
     fireEvent.keyDown(messageField(), { key: "Enter", code: "Enter" });
   });
   expect(sent).toHaveLength(0);

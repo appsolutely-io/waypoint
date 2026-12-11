@@ -142,7 +142,7 @@ async function host(
     view.rerender(ui());
     if (props.open)
       await waitFor(() =>
-        expect(generate().getAttribute("aria-describedby")).toBeNull(),
+        expect(document.querySelector(".wp-form-status")).not.toBeNull(),
       );
   };
   await show();
@@ -1239,6 +1239,7 @@ it("session-change-never-cancels-new-session", async () => {
   const request = next.begin({ text: "host" });
   const cancel = vi.spyOn(next, "cancel");
   await h.show({ session: next });
+  expect(generate().getAttribute("aria-disabled")).toBe("true");
   await act(async () => old.resolve({ id: "fill-1" }));
   expect(h.form.getSnapshot().pending).toBe(false);
   expect(next.getSnapshot().request).toBe(request.requestId);

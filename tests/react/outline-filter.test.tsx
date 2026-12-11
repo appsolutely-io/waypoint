@@ -274,11 +274,11 @@ it("clearing the filter lists every message at once", async () => {
   const client = await chat();
   await type("needle");
   expect(links()).toEqual(["m5"]);
-  act(() => {
-    fireEvent.change(filter(), { target: { value: "" } });
-  });
+  // Another query, cleared while its pause is still running.
+  fireEvent.change(filter(), { target: { value: "apples 1" } });
+  fireEvent.change(filter(), { target: { value: "" } });
   // No pause is waited for: the list and its status are restored now, and
-  // a pause that was already running does not apply the old query again.
+  // stay so after the time that pause would have ended.
   expect(links()).toHaveLength(12);
   expect(status()).toBe("");
   await act(() => new Promise((resolve) => setTimeout(resolve, 200)));

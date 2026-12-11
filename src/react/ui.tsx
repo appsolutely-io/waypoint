@@ -4397,6 +4397,7 @@ function ChatBody({
               {suggestions.map((suggestion) => (
                 <B
                   key={suggestion}
+                  disabled={state.conversationUnavailable}
                   onPress={() => {
                     void client.setDraft(suggestion);
                   }}

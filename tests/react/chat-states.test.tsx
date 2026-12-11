@@ -2,7 +2,14 @@
 // What the transcript says while a conversation is loading, empty, holding
 // only a message that waits to send, not readable, or gone.
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { WaypointChat } from "../../src/react/index";
 import { english } from "../../src/react/i18n";
 import {
@@ -92,6 +99,31 @@ describe("the transcript's empty state", () => {
     render(<WaypointChat client={client} />);
     await screen.findByRole("alert");
     expect(emptyText()).toBeNull();
+    client.dispose();
+  });
+});
+
+describe("controls of a conversation that is gone", () => {
+  it("suggestions are disabled while the conversation is missing", async () => {
+    let gone = false;
+    const client = clientWith(async (id) => {
+      if (gone) throw new ConversationReadError(id, 404);
+      return empty(id);
+    });
+    render(<WaypointChat client={client} suggestions={["Ask about prices"]} />);
+    const suggestion = await screen.findByRole("button", {
+      name: "Ask about prices",
+    });
+    expect((suggestion as HTMLButtonElement).disabled).toBe(false);
+    gone = true;
+    await act(async () => {
+      await client.refresh();
+    });
+    expect(client.getSnapshot().conversationUnavailable).toBe(true);
+    const shown = screen.getByRole("button", { name: "Ask about prices" });
+    expect((shown as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(shown);
+    expect(client.getSnapshot().draft).toBe("");
     client.dispose();
   });
 });

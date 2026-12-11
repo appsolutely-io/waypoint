@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { StrictMode } from "react";
+import {
+  StrictMode,
+  type ChangeEvent,
+  type DragEvent,
+  type HTMLAttributes,
+  type InputHTMLAttributes,
+} from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   act,
@@ -590,24 +596,136 @@ it("missing-adapter-keeps-drop-private", async () => {
   expect(remove()).toBeNull();
   h.client.dispose();
 });
-it("stale-picker-cannot-start-upload", async () => {
-  const h = await host();
-  const old = deferred<string>();
-  const adapter = {
-    upload: vi.fn(() => old.promise),
-    remove: vi.fn(async () => {}),
-  };
-  await h.show({ attachments: adapter });
-  paste();
-  await h.show({ session: session() });
-  const next = port();
-  await h.show({ attachments: next });
-  paste();
-  await waitFor(() => expect(remove()).not.toBeNull());
-  await act(async () => old.resolve("stale"));
-  expect(adapter.remove).toHaveBeenCalledWith("stale");
-  expect(next.upload).toHaveBeenCalledTimes(1);
-});
+it.each(["session", "subject"] as const)(
+  "stale-picker-cannot-start-upload (%s)",
+  async (boundary) => {
+    type Handlers = Pick<InputHTMLAttributes<HTMLInputElement>, "onChange"> &
+      Pick<HTMLAttributes<HTMLDivElement>, "onDrop">;
+    // React delegates DOM events; retain the installed callbacks before props change.
+    const handlers = (element: Element): Handlers | undefined => {
+      const key = Object.keys(element).find((name) =>
+        name.startsWith("__reactProps$"),
+      );
+      return key ? (Reflect.get(element, key) as Handlers) : undefined;
+    };
+    const old = deferred<string>();
+    const held = deferred<string>();
+    try {
+      const h = await host();
+      const original = port();
+      vi.mocked(original.upload)
+        .mockImplementationOnce(() => old.promise)
+        .mockResolvedValue("unexpected-old-ref");
+      await h.show({ attachments: original });
+      const input = document.querySelector('input[type="file"]');
+      expect(input).not.toBeNull();
+      const oldPicker = handlers(input!)?.onChange;
+      if (!oldPicker) throw new Error("Missing installed picker handler");
+      const oldDrop = (() => {
+        for (
+          let element: Element | null = message();
+          element;
+          element = element.parentElement
+        ) {
+          const callback = handlers(element)?.onDrop;
+          if (callback) return callback;
+        }
+        throw new Error("Missing installed drop handler");
+      })();
+      expect(oldPicker).toBeTypeOf("function");
+      expect(oldDrop).toBeTypeOf("function");
+      paste();
+      await waitFor(() => expect(original.upload).toHaveBeenCalledTimes(1));
+      const current = port();
+      vi.mocked(current.upload)
+        .mockImplementationOnce(() => held.promise)
+        .mockResolvedValue("forwarded-ref");
+      if (boundary === "session") {
+        await h.show({ session: session(), attachments: current });
+      } else {
+        h.reads["conversation-a"] = { subject: { ...subject, key: "item-b" } };
+        await act(() => h.client.refresh());
+        await h.show({ attachments: current });
+      }
+      type("current");
+      paste();
+      await waitFor(() => expect(current.upload).toHaveBeenCalledTimes(1));
+      const uploading = screen.getByRole("status").textContent;
+      expect(uploading).toContain("Uploading");
+      const pickerEvent = () =>
+        ({
+          target: {
+            files: [new File(["old"], "old.png", { type: "image/png" })],
+            value: "",
+          },
+        }) as unknown as ChangeEvent<HTMLInputElement>;
+      const dropped = {
+        dataTransfer: {
+          files: [new File(["drop"], "dropped.png", { type: "image/png" })],
+        },
+        preventDefault: vi.fn(),
+      } as unknown as DragEvent<HTMLDivElement>;
+      await act(async () => oldPicker(pickerEvent()));
+      expect(original.upload).toHaveBeenCalledTimes(1);
+      expect(current.upload).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("status").textContent).toBe(uploading);
+      expect(remove()).toBeNull();
+      await act(async () => oldDrop(dropped));
+      expect(original.upload).toHaveBeenCalledTimes(1);
+      expect(current.upload).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("status").textContent).toContain(
+        "Wait for the current upload",
+      );
+      const busy = screen.getByRole("status").textContent;
+      await act(async () => oldPicker(pickerEvent()));
+      expect(screen.getByRole("status").textContent).toBe(busy);
+      await act(async () => old.resolve("stale-ref"));
+      await waitFor(() =>
+        expect(original.remove).toHaveBeenCalledWith("stale-ref"),
+      );
+      expect(current.remove).not.toHaveBeenCalled();
+      expect(current.upload).toHaveBeenCalledTimes(1);
+      expect(remove()).toBeNull();
+      expect(screen.getByRole("status").textContent).toBe(busy);
+      paste();
+      fireEvent.click(generate());
+      expect(current.upload).toHaveBeenCalledTimes(1);
+      expect(h.requests).toHaveLength(0);
+      expect(message().value).toBe("current");
+      expect(links().value).toBe("current-link");
+      await act(async () => held.resolve("current-ref"));
+      await waitFor(() => expect(remove()).not.toBeNull());
+      const attached = screen.getByRole("status").textContent;
+      expect(attached).toContain("1 image attached");
+      await act(async () => oldPicker(pickerEvent()));
+      expect(original.upload).toHaveBeenCalledTimes(1);
+      expect(current.upload).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("status").textContent).toBe(attached);
+      expect(screen.getAllByRole("button", { name: /^Remove / })).toHaveLength(
+        1,
+      );
+      // Drop dispatches through the current upload binding, including when its old handler is retained.
+      await act(async () => oldDrop(dropped));
+      await waitFor(() => expect(current.upload).toHaveBeenCalledTimes(2));
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Remove dropped.png" }),
+        ).toBeDefined(),
+      );
+      expect(original.upload).toHaveBeenCalledTimes(1);
+      expect(screen.getAllByRole("button", { name: /^Remove / })).toHaveLength(
+        2,
+      );
+      expect(screen.getByRole("status").textContent).toBe(attached);
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      await act(async () => {
+        old.resolve("stale-ref");
+        held.resolve("current-ref");
+      });
+    }
+  },
+);
 it("generate-uses-current-material-only", async () => {
   const h = await host();
   await attach(h);

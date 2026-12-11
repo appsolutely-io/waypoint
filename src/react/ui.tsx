@@ -3743,7 +3743,7 @@ function ChatBody({
                       !state.conversationUnavailable &&
                       !state.problem ? (
                         <p>{t("chat.startupLoading")}</p>
-                      ) : !feedCount ? (
+                      ) : state.conversation && !feedCount && !tail.length ? (
                         <Part name="emptyState" slots={slots}>
                           <p>{t("chat.empty")}</p>
                         </Part>

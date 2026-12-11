@@ -90,7 +90,11 @@ const advanceGesture = (ms: number) =>
   act(() => {
     vi.advanceTimersByTime(ms);
   });
-async function chat(messages: Message[], skin: object = {}) {
+async function chat(
+  messages: Message[],
+  skin: object = {},
+  waitForFormatting: boolean = true,
+) {
   const base = config();
   const shown: Record<string, Message[]> = { a: messages, b: many(2, "b") };
   const client = createWaypointClient({
@@ -109,9 +113,10 @@ async function chat(messages: Message[], skin: object = {}) {
   });
   await client.ready;
   render(<WaypointChat client={client} {...skin} />);
-  await act(async () => {
-    await vi.dynamicImportSettled();
-  });
+  if (waitForFormatting)
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
   expect(client.getSnapshot().conversation?.id).toBe("a");
   deliverLayout();
   return {
@@ -989,6 +994,28 @@ describe("exact latest combinations", () => {
     expect(document.activeElement).toBe(box());
     expect(latest()).toBeNull();
     expect(press(box(), "k", { ctrlKey: true, altKey: true })).toBe(true);
+  });
+  it("latestLeavesPinnedTranscriptKeysUnconsumed", async () => {
+    // Keyboard ownership does not depend on lazy message formatting.
+    await chat(many(10), { shortcuts: { latest: "Ctrl+Alt+k" } }, false);
+    await user("wheel", -1000);
+    expect(latest()).not.toBeNull();
+    await user("wheel", 1000);
+    expect(geometry.end()).toBe(0);
+    expect(latest()).toBeNull();
+    const focusedMessage = article("m10");
+    act(() => focusedMessage.focus());
+    expect(document.activeElement).toBe(focusedMessage);
+    const scrollTop = geometry.top();
+    geometry.behaviors.length = 0;
+
+    expect(press(focusedMessage, "k", { ctrlKey: true, altKey: true })).toBe(
+      true,
+    );
+    deliverLayout();
+    expect(document.activeElement).toBe(focusedMessage);
+    expect(geometry.top()).toBe(scrollTop);
+    expect(geometry.behaviors).toEqual([]);
   });
   it("latestRejectsExtraModifiers", async () => {
     await setup({ latest: "k" });

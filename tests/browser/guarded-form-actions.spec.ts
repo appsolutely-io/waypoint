@@ -135,7 +135,6 @@ for (const skin of ["neutral", "antd"])
       });
       await expect(dialog.getByRole("status")).toHaveText("Uploading 1 image…");
       const generate = dialog.getByRole("button", { name: "Generate draft" });
-      await generate.scrollIntoViewIfNeeded();
       await generate.focus();
       await expect(generate).toBeFocused();
       await expect(generate).toHaveAttribute("aria-disabled", "true");
@@ -144,6 +143,12 @@ for (const skin of ["neutral", "antd"])
       );
       await generate.press("Enter");
       await generate.press("Space");
+      // antd's drawer starts off-screen at translateX(100%) and can hold that
+      // pose, so a stability check passes while the button is still outside
+      // the viewport. A force click does not retry that, so wait until the
+      // button is actually inside.
+      await expect(generate).toBeInViewport({ ratio: 1 });
+      await generate.scrollIntoViewIfNeeded();
       await generate.click({ force: true });
       expect(
         await page.evaluate(

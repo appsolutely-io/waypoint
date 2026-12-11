@@ -931,7 +931,7 @@ describe("attachments", () => {
     h.client.dispose();
   });
 
-  it("a failed removal keeps the row and says so", async () => {
+  it("a failed removal drops the row and says so", async () => {
     const h = await formHost();
     popup(h, {
       upload: async () => "ref-a",
@@ -951,7 +951,7 @@ describe("attachments", () => {
     await waitFor(() =>
       expect(status()).toEqual(["a.png could not be removed."]),
     );
-    expect(screen.getByRole("button", { name: "Remove a.png" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Remove a.png" })).toBeNull();
     h.client.dispose();
   });
 

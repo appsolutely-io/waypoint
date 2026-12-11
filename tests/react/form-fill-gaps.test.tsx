@@ -359,9 +359,14 @@ describe("the selected child is checked for its real parent and field", () => {
     await toolsReady();
     return h;
   };
-  const stops = async (h: Awaited<ReturnType<typeof host>>) => {
+  const stops = async (h: Awaited<ReturnType<typeof host>>, alert = false) => {
     fireEvent.click(generate());
-    await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
+    await waitFor(() =>
+      expect(h.client.getSnapshot().conversation?.id).toBe("child-title"),
+    );
+    await waitFor(() => expect(generate().disabled).toBe(false));
+    if (alert) expect(screen.getByRole("alert")).toBeDefined();
+    else expect(screen.queryByRole("alert")).toBeNull();
     expect(h.sent).toEqual([]);
     // Stopped before `begin`: no request waits and no Retry is offered.
     expect(h.session.getSnapshot().pending).toBe(false);
@@ -384,7 +389,7 @@ describe("the selected child is checked for its real parent and field", () => {
     await stops(await childPopup({ field: "other" }));
   });
   it("a selected child with another mode stops", async () => {
-    await stops(await childPopup({ mode: undefined }));
+    await stops(await childPopup({ mode: undefined }), true);
   });
   it("a selected child with another subject stops", async () => {
     await stops(await childPopup({ subject: { ...subject, key: "other" } }));
@@ -416,7 +421,8 @@ describe("the selected child is checked for its real parent and field", () => {
     await waitFor(() => expect(generate().disabled).toBe(false));
     expect(h.sent).toEqual([]);
     fireEvent.click(generate());
-    await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
+    await waitFor(() => expect(generate().disabled).toBe(false));
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(create).toHaveBeenCalledTimes(1);
     expect(h.sent).toEqual([]);
   });
@@ -733,7 +739,7 @@ describe("an operation belongs to the visit it started in", () => {
       await visit(h.client);
       await waitFor(() => expect(retryButton()).toBeNull());
       expect(h.session.getSnapshot().pending).toBe(false);
-      expect(alerts()).toBe(1);
+      expect(alerts()).toBe(name === "selecting it again" ? 1 : 0);
       expect(generate().disabled).toBe(false);
       fireEvent.click(generate());
       await waitFor(() => expect(s.sent).toEqual(["fill-1", "fill-2"]));
@@ -748,18 +754,18 @@ describe("an operation belongs to the visit it started in", () => {
   });
   it("a reply in flight across a visit change ends its own request", async () => {
     await scenarios.sendingThenLeft();
-    await waitFor(() => expect(alerts()).toBe(1));
+    await waitFor(() => expect(alerts()).toBe(0));
     expect(retryButton()).toBeNull();
     expect(popupStatus()).not.toContain("Generating draft");
-    expect(screen.queryAllByRole("alert")).toHaveLength(1);
+    expect(screen.queryAllByRole("alert")).toHaveLength(0);
     expect(generate().disabled).toBe(false);
   });
   it("without request, the own voided request still ends", async () => {
-    const { h, failRequest } = await scenarios.withoutRequestThenLeft();
-    await waitFor(() => expect(failRequest).toHaveBeenCalledWith("fill-1"));
+    const { h } = await scenarios.withoutRequestThenLeft();
+    await waitFor(() => expect(h.session.getSnapshot().pending).toBe(false));
     expect(h.session.getSnapshot().pending).toBe(false);
     expect(retryButton()).toBeNull();
-    expect(alerts()).toBe(1);
+    expect(alerts()).toBe(0);
     expect(generate().disabled).toBe(false);
   });
   it("the own child switch after a completed send is not a leave", async () => {
@@ -806,10 +812,10 @@ describe("an operation belongs to the visit it started in", () => {
     expect(failRequest).not.toHaveBeenCalled();
   });
   it("a Retry's reply in flight across a visit change ends its own request", async () => {
-    const { h, failRequest } = await scenarios.retryThenLeft();
-    await waitFor(() => expect(failRequest).toHaveBeenCalledWith("fill-1"));
+    const { h } = await scenarios.retryThenLeft();
+    await waitFor(() => expect(h.session.getSnapshot().pending).toBe(false));
     expect(h.session.getSnapshot().pending).toBe(false);
-    expect(alerts()).toBe(1);
+    expect(alerts()).toBe(0);
     expect(retryButton()).toBeNull();
     expect(generate().disabled).toBe(false);
   });
@@ -822,7 +828,6 @@ describe("an operation belongs to the visit it started in", () => {
     it(`${name} accepted after a visit change ends its own request`, async () => {
       const h = await host();
       const r = heldReply(h.client);
-      const failRequest = vi.spyOn(h.session, "failRequest");
       await openPopup(h, {}, r.client);
       fireEvent.click(generate());
       await waitFor(() => expect(r.replies).toHaveLength(1));
@@ -834,10 +839,10 @@ describe("an operation belongs to the visit it started in", () => {
       }
       await leaveAndReturn(h.client);
       await act(async () => r.replies.at(-1)!.resolve(true));
-      await waitFor(() => expect(failRequest).toHaveBeenCalledWith("fill-1"));
+      await waitFor(() => expect(h.session.getSnapshot().pending).toBe(false));
       expect(h.session.getSnapshot().pending).toBe(false);
       expect(popupStatus()).not.toContain("Generating draft");
-      expect(alerts()).toBe(1);
+      expect(alerts()).toBe(0);
       expect(retryButton()).toBeNull();
       expect(generate().disabled).toBe(false);
     });
@@ -885,7 +890,7 @@ describe("an operation belongs to the visit it started in", () => {
     await failedSend();
     act(() => h.session.cancel());
     await act(() => h.client.switchConversation("conversation-b"));
-    expect(alerts()).toBe(1);
+    expect(alerts()).toBe(0);
     expect(failRequest).not.toHaveBeenCalled();
   });
   it("a Retry never switches conversation", async () => {
@@ -906,7 +911,7 @@ describe("an operation belongs to the visit it started in", () => {
   it("Generate is never stuck after a voided own request", async () => {
     for (const run of Object.values(scenarios)) {
       const { session } = await run();
-      await waitFor(() => expect(alerts()).toBe(1));
+      await waitFor(() => expect(alerts()).toBe(0));
       ended(session);
       cleanup();
     }
@@ -914,7 +919,6 @@ describe("an operation belongs to the visit it started in", () => {
   it("a Retry voided while it waits for ready does not send", async () => {
     const s = sender(["fail", "ok"]);
     const h = await host({ send: s.send });
-    const failRequest = vi.spyOn(h.session, "failRequest");
     const r = heldReady(h.client);
     await openPopup(h, {}, r.client);
     await failedSend();
@@ -922,12 +926,12 @@ describe("an operation belongs to the visit it started in", () => {
     fireEvent.click(retryButton()!);
     await leaveAndReturn(h.client);
     await act(async () => ready.resolve());
-    await waitFor(() => expect(failRequest).toHaveBeenCalledWith("fill-1"));
+    await waitFor(() => expect(h.session.getSnapshot().pending).toBe(false));
     expect(s.sent).toEqual(["fill-1"]);
-    expect(alerts()).toBe(1);
+    expect(alerts()).toBe(0);
     expect(generate().disabled).toBe(false);
   });
-  it("with the client's own form session, a leave during a send still alerts", async () => {
+  it("with the client's own form session, a leave clears old send feedback", async () => {
     const s = sender(["hold"]);
     const h = await host({ send: s.send, ownSession: true });
     await openPopup(h);
@@ -935,7 +939,7 @@ describe("an operation belongs to the visit it started in", () => {
     await waitFor(() => expect(s.held).toHaveLength(1));
     await act(() => h.client.switchConversation("conversation-b"));
     await act(async () => s.held[0]!.resolve());
-    await waitFor(() => expect(alerts()).toBe(1));
+    await waitFor(() => expect(alerts()).toBe(0));
     expect(retryButton()).toBeNull();
     expect(h.session.getSnapshot().pending).toBe(false);
     expect(generate().disabled).toBe(false);
@@ -1528,12 +1532,11 @@ describe("a rejected reply and the sending status", () => {
     expect(retryButton()).not.toBeNull();
   });
   it("a reply that rejects after the visit changed ends its request", async () => {
-    const { h, r, failRequest } = await heldPopup();
+    const { h, r } = await heldPopup();
     await press(r, 1);
     await leaveAndReturn(h.client);
     await act(async () => r.replies[0]!.reject(new Error("Reply lost")));
-    await waitFor(() => expect(alerts()).toBe(1));
-    expect(failRequest).toHaveBeenCalledWith("fill-1");
+    await waitFor(() => expect(alerts()).toBe(0));
     ended(h.session);
   });
   it("a reply that rejects after the field changed touches nothing", async () => {

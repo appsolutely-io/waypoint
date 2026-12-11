@@ -2566,7 +2566,13 @@ function ChatBody({
   // A link to a message the window has not mounted (the page's address
   // names its anchor) mounts it, then shows it at the top of the box.
   const revealLinked = () => {
-    const hash = decodeURIComponent(location.hash.slice(1));
+    let hash: string;
+    try {
+      hash = decodeURIComponent(location.hash.slice(1));
+    } catch {
+      // An address fragment that is not valid percent-encoding names no message.
+      return;
+    }
     const linked = hash.startsWith(`${anchorPrefix}-`)
       ? messageIds.find((id) => anchor(id) === hash)
       : undefined;

@@ -22,6 +22,7 @@ import type {
 } from "../../src/protocol/generated";
 import type { WaypointChatProps } from "../../src/react/index";
 import { config } from "../support/client";
+import { outlineIds, outlineStatus } from "../support/outline-dom";
 
 // The chunk's availability, controlled per test.
 const chunk = {
@@ -167,12 +168,6 @@ describe("the stock renderer while its chunk is not there", () => {
       { target: { value } },
     );
   };
-  const matches = () =>
-    [...document.querySelectorAll("[data-outline-link]")].map((link) =>
-      link.getAttribute("data-outline-link"),
-    );
-  const filterStatus = () =>
-    document.querySelector("nav[data-outline] [role=status]")?.textContent;
   it("while loading, the filter already matches messages not loaded yet", async () => {
     let release!: () => void;
     chunk.hold = new Promise<void>((resolve) => (release = resolve));
@@ -211,16 +206,16 @@ describe("the stock renderer while its chunk is not there", () => {
       expect(screen.getByText(english["chat.messageLoading"])).toBeTruthy(),
     );
     openAndFilter("shipping");
-    await waitFor(() => expect(matches()).toEqual(["old"]));
+    await waitFor(() => expect(outlineIds()).toEqual(["old"]));
     // The loaded message's text still waits for the renderer.
-    expect(filterStatus()).toBe(english["chat.outlineSearching"]);
+    expect(outlineStatus()).toBe(english["chat.outlineSearching"]);
     await act(async () => {
       release();
       await chunk.hold;
     });
     chunk.hold = undefined;
-    await waitFor(() => expect(filterStatus()).toBe("2 messages match"));
-    expect(matches()).toEqual(["old", "latest"]);
+    await waitFor(() => expect(outlineStatus()).toBe("2 messages match"));
+    expect(outlineIds()).toEqual(["old", "latest"]);
     expect(readPage).toHaveBeenCalledOnce();
     client.dispose();
   });
@@ -233,8 +228,8 @@ describe("the stock renderer while its chunk is not there", () => {
     ]);
     await waitFor(() => expect(unavailable()).toHaveLength(1));
     openAndFilter("failed");
-    await waitFor(() => expect(filterStatus()).toBe("2 messages match"));
-    expect(matches()).toEqual(["m-2", "m-3"]);
+    await waitFor(() => expect(outlineStatus()).toBe("2 messages match"));
+    expect(outlineIds()).toEqual(["m-2", "m-3"]);
     expect(chunk.fail).toBe(0);
     // The load is still failed: nothing asked for the chunk again.
     expect(unavailable()).toHaveLength(1);
@@ -250,16 +245,16 @@ describe("the stock renderer while its chunk is not there", () => {
     });
     // Opened only now, so no text was made while the load had failed.
     openAndFilter("hidden-comment");
-    await waitFor(() => expect(filterStatus()).toBe("1 message matches"));
-    expect(matches()).toEqual(["m-1"]);
+    await waitFor(() => expect(outlineStatus()).toBe("1 message matches"));
+    expect(outlineIds()).toEqual(["m-1"]);
     await act(async () => {
       release();
       await chunk.hold;
     });
     chunk.hold = undefined;
     // Rendered, the comment is not shown, so it no longer matches.
-    await waitFor(() => expect(filterStatus()).toBe("No messages match"));
-    expect(matches()).toEqual([]);
+    await waitFor(() => expect(outlineStatus()).toBe("No messages match"));
+    expect(outlineIds()).toEqual([]);
   });
   it("an empty body draws the empty markdown wrapper while the chunk loads and after it failed, and reports no failure", async () => {
     let release!: () => void;

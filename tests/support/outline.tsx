@@ -13,13 +13,9 @@ import type { Conversation, Message } from "../../src/protocol/generated";
 import { english } from "../../src/react/i18n";
 import { WaypointChat } from "../../src/react/index";
 import { config } from "./client";
+import { outlineIds, outlineStatus } from "./outline-dom";
 
-export const outlineStatus = () =>
-  document.querySelector("nav[data-outline] [role=status]")?.textContent ?? "";
-export const outlineIds = () =>
-  [...document.querySelectorAll("[data-outline-link]")].map((link) =>
-    link.getAttribute("data-outline-link"),
-  );
+export { outlineIds, outlineStatus };
 
 /** Shows messages `m1`, `m2`, … with these texts and opens their outline. */
 export async function showOutline(contents: readonly string[]) {

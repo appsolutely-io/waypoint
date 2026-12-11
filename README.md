@@ -236,6 +236,8 @@ For the full list of breaking changes and host duties, see [CHANGELOG Upgrading]
 
 **Shortcut combinations (breaking).** Focus and send now use the same exact modifier matching as Back to latest: extra modifiers no longer trigger a bare binding. Set `send: "Mod+Enter"` explicitly to send with Command+Enter on Apple platforms or Control+Enter elsewhere; bare Enter then stays ordinary composer input. Shift+Enter always remains a newline, including with `send: "Shift+Enter"`. Omit `shortcuts.global` from new configurations; it remains accepted, deprecated and ignored. Events and active focus must belong to the current chat; root shortcuts leave editable fields, key-owning widgets and open modal drawers alone.
 
+**Generate draft availability.** The popup's Generate draft action remains focusable while unavailable. Custom primitives and tests should read `aria-disabled` instead of native `disabled` for its availability, and keep activation routed through the supplied `onPress` callback. Sending and pending drafts expose a waiting reason through `aria-describedby`; Retry retains its separate eligibility rules.
+
 The [plan protocol guide](docs/plan-protocol.md) describes the implemented host contract, delivery uncertainty, packaging checks and quality backlog. The following adapter changes are additive unless identified as replacements:
 
 | Before                                                                                       | Now                                                         | Consumer action                                                                                                                                                             |

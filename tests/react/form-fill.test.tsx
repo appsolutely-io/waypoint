@@ -131,8 +131,8 @@ it.each(["1.1", "1.2"])(
           screen.getByRole("button", {
             name: "Generate draft",
           }) as HTMLButtonElement
-        ).disabled,
-      ).toBe(false),
+        ).getAttribute("aria-disabled"),
+      ).toBeNull(),
     );
     fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
@@ -266,12 +266,13 @@ it("keeps successful private uploads removable when a later pasted image fails",
     </WaypointProvider>,
   );
   await waitFor(() =>
-    expect(
-      screen
-        .getByRole("button", { name: "Generate draft" })
-        .getAttribute("aria-disabled"),
-    ).toBeNull(),
+    expect(document.querySelector(".wp-form-status")).not.toBeNull(),
   );
+  expect(
+    screen
+      .getByRole("button", { name: "Generate draft" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
   fireEvent.paste(screen.getByRole("textbox", { name: "Message" }), {
     clipboardData: {
       files: [
@@ -435,8 +436,8 @@ it("abandons child generation when navigation changes during child loading", asy
         screen.getByRole("button", {
           name: "Generate draft",
         }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(false),
+      ).getAttribute("aria-disabled"),
+    ).toBeNull(),
   );
   expect(send).not.toHaveBeenCalled();
   c.dispose();
@@ -529,8 +530,8 @@ it("closing discards an accepted fill while its late reply remains in the transc
       screen.getByRole("button", {
         name: "Generate draft",
       }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true);
+    ).getAttribute("aria-disabled"),
+  ).toBe("true");
   expect(
     screen.getByText(
       "Closing discards this fill; the reply stays in the conversation.",
@@ -725,7 +726,7 @@ it("falls back to the key when a peer supplies an object label", async () => {
   expect(screen.getByText("title")).toBeDefined();
   c.dispose();
 });
-it("disables the popup Generate button for an accepted pending fill", async () => {
+it("keeps the popup Generate button focusable and inert for an accepted pending fill", async () => {
   const cfg = config();
   cfg.transport.negotiate = async () => ({
     protocol: "1.1",
@@ -747,7 +748,8 @@ it("disables the popup Generate button for an accepted pending fill", async () =
   const button = screen.getByRole("button", {
     name: "Generate draft",
   }) as HTMLButtonElement;
-  expect(button.disabled).toBe(true);
+  expect(button.disabled).toBe(false);
+  expect(button.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(button);
   expect(send).not.toHaveBeenCalled();
   c.dispose();
@@ -898,8 +900,8 @@ it("retries a failed pending fill with the same request identity", async () => {
       screen.getByRole("button", {
         name: "Generate draft",
       }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true);
+    ).getAttribute("aria-disabled"),
+  ).toBe("true");
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() =>
     expect(session.getSnapshot().fields.title?.value).toBe("Recovered"),

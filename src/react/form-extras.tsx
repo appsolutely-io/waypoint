@@ -610,12 +610,12 @@ export function PopupBody({
             }
           }
   }, [state.conversation, session]);
-  const generate = async (retryFailed = false) => {
+  const generate = async (retryFailed?: boolean) => {
     if (
       active.current ||
       attachmentActive.current ||
       !open ||
-      (session.getSnapshot().pending && !retryFailed)
+      (!retryFailed && !canGenerate())
     )
       return;
     if (!material.admits(revision)) return;
@@ -793,28 +793,28 @@ export function PopupBody({
       if (token !== scope.current) return;
       if (!material.admits(revision)) return;
       const currentMaterial = material.getSnapshot();
-      const requestMaterial = {
-        text: currentMaterial.text,
-        field: field ?? client.getSnapshot().conversation?.field,
-        references: currentMaterial.references.split(/\r?\n/).filter(Boolean),
-        attachments: currentMaterial.files.map((file) => file.reference),
-      };
-      if (!record) {
-        retry.current = {
-          request: session.begin(requestMaterial),
+      const attempt: RetryRecord =
+        record ??
+        (retry.current = {
+          request: session.begin({
+            text: currentMaterial.text,
+            field: field ?? client.getSnapshot().conversation?.field,
+            references: currentMaterial.references
+              .split(/\r?\n/)
+              .filter(Boolean),
+            attachments: currentMaterial.files.map((file) => file.reference),
+          }),
           session,
           client,
           visit: expected,
           creationKey,
           creationAttempt,
-        };
-      }
-      const attempt = record ?? retry.current!;
+        });
       const request = attempt.request;
       own = request.requestId;
       sendInFlight = true;
       attempt.failed = false;
-      setSent(request.requestId);
+      setSent(own);
       // Said only once the reply goes out. It ends with "Generating", the
       // failure alert, or an empty status when the scope, visit or client
       // changes before the reply settles.
@@ -826,19 +826,16 @@ export function PopupBody({
       try {
         delivered = await client.reply({
           kind: "form-fill",
-          clientReplyId: request.requestId,
+          clientReplyId: own,
           request,
         });
       } catch {
         delivered = false;
       }
       if (stopUnlessOwned()) return;
-      sendInFlight = false;
-      if (!delivered) {
-        attempt.failed = true;
-        throw new Error();
-      }
-      setAccepted(request.requestId);
+      attempt.failed = !delivered;
+      if (attempt.failed) throw new Error();
+      setAccepted(own);
       if (
         attempt.creationKey &&
         creation.get(attempt.creationKey) === attempt.creationAttempt
@@ -871,6 +868,12 @@ export function PopupBody({
     : busy
       ? t("form.busy")
       : undefined;
+  const canGenerate = () =>
+    !blocked &&
+    !control.pending() &&
+    client.getSnapshot().capabilities.includes("form-fill");
+  const generateReason =
+    blocked ?? (sending || pending ? t("form.revertWait") : undefined);
   const control: PopupControl = {
     session,
     t,
@@ -896,12 +899,12 @@ export function PopupBody({
     accepted: accepted && isCurrent(accepted, snapshot) ? accepted : undefined,
     sent,
     generate: () => {
-      if (!blocked) void generate();
+      void generate();
     },
     say,
     status,
     unusable,
-    blocked,
+    blocked: generateReason,
     messageField,
   };
   // The popup's paste, drop and picker upload through here.
@@ -926,18 +929,13 @@ export function PopupBody({
         </span>
       ) : null}
       <Button
-        disabled={
-          sending || pending || !state.capabilities.includes("form-fill")
-        }
-        aria-disabled={blocked ? true : undefined}
-        aria-describedby={blocked ? reason : undefined}
-        onPress={() => {
-          if (!blocked) void generate();
-        }}
+        aria-disabled={!canGenerate() ? true : undefined}
+        aria-describedby={generateReason ? reason : undefined}
+        onPress={control.generate}
       >
         {t("form.generate")}
       </Button>
-      {blocked ? <span id={reason}>{blocked}</span> : null}
+      {generateReason ? <span id={reason}>{generateReason}</span> : null}
     </>
   );
 }

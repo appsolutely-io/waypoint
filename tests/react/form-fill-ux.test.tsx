@@ -10,6 +10,8 @@ import {
 } from "@testing-library/react";
 import { antdSkin } from "../../src/skin-antd";
 import { FormFillFields, FormFillPopup } from "../../src/react/form-fill";
+// Load action fixtures before timed cases; lazy loading has its own coverage.
+import "../../src/react/form-extras";
 import { WaypointProvider, type PartProps } from "../../src/react/ui";
 import { createFormSession } from "../../src/core/form-session";
 import {
@@ -17,7 +19,7 @@ import {
   type TransportPort,
 } from "../../src/core/client";
 import type { Conversation, FormFillValue } from "../../src/protocol/generated";
-import { config } from "../support/client";
+import { config, flush } from "../support/client";
 afterEach(cleanup);
 
 const valid = { status: "valid" as const, messages: [] };
@@ -39,12 +41,13 @@ async function formHost(
     fields?: { name: string; label: string; value: unknown }[];
     answer?: (requestId: string) => Values | "malformed" | undefined;
     send?: TransportPort["send"];
+    capabilities?: string[];
   } = {},
 ) {
   const cfg = config();
   cfg.transport.negotiate = async () => ({
     protocol: "1.1",
-    capabilities: ["form-fill"],
+    capabilities: options.capabilities ?? ["form-fill"],
   });
   const conversation: Conversation = {
     protocol: "1.1",
@@ -552,7 +555,8 @@ describe("attachments", () => {
       await screen.findByRole("button", { name: "Remove a.png" }),
     ).toBeDefined();
     expect(reply.request.attachments).toEqual([]);
-    expect(generate().disabled).toBe(true);
+    expect(generate().disabled).toBe(false);
+    expect(generate().getAttribute("aria-disabled")).toBe("true");
     await act(async () => {
       finish();
       await held;
@@ -1318,4 +1322,174 @@ describe("focus after removed attachments and reverts, and a busy picker", () =>
     );
     h.client.dispose();
   });
+});
+
+it("generateRetainsFocusWhileSending", async () => {
+  let finish!: () => void;
+  const held = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const send = vi.fn<TransportPort["send"]>(async (reply) => {
+    await held;
+    return { id: reply.clientReplyId };
+  });
+  const h = await formHost({ send });
+  render(
+    <WaypointProvider client={h.client}>
+      <FormFillPopup session={h.session} open onClose={() => {}} />
+    </WaypointProvider>,
+  );
+  await toolsReady();
+  const button = generate();
+  act(() => button.focus());
+  try {
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.disabled).toBe(false);
+    fireEvent.click(button);
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(button);
+    expect(
+      document.getElementById(button.getAttribute("aria-describedby")!)
+        ?.textContent,
+    ).toBe("Wait for the draft to finish.");
+    fireEvent.click(button);
+    expect(send).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      finish();
+      await held;
+    });
+    await waitFor(() => expect(status()).toEqual(["Generating draft…"]));
+    await act(async () => {
+      h.session.failRequest(h.session.getSnapshot().request!);
+    });
+    await toolsReady();
+    expect(generate()).toBe(button);
+    expect(document.activeElement).toBe(button);
+  } finally {
+    finish();
+    h.client.dispose();
+  }
+});
+it("generateRetainsFocusWhileDraftPending", async () => {
+  const h = await formHost();
+  render(
+    <WaypointProvider client={h.client}>
+      <FormFillPopup session={h.session} open onClose={() => {}} />
+    </WaypointProvider>,
+  );
+  await toolsReady();
+  const button = generate();
+  act(() => button.focus());
+  fireEvent.click(button);
+  await waitFor(() => expect(h.sent).toHaveLength(1));
+  await waitFor(() => expect(status()).toEqual(["Generating draft…"]));
+  expect(button.disabled).toBe(false);
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(button);
+  fireEvent.click(button);
+  expect(h.sent).toHaveLength(1);
+  const message = screen.getByRole("textbox", { name: "Message" });
+  act(() => message.focus());
+  await act(async () => {
+    h.session.failRequest(h.session.getSnapshot().request!);
+  });
+  await toolsReady();
+  expect(document.activeElement).toBe(message);
+  expect(generate()).toBe(button);
+  fireEvent.click(button);
+  await waitFor(() => expect(h.sent).toHaveLength(2));
+  h.client.dispose();
+});
+it("generateRemainsInertWithoutFormFillCapability", async () => {
+  const send = vi.fn<TransportPort["send"]>(async (reply) => ({
+    id: reply.clientReplyId,
+  }));
+  const h = await formHost({ send, capabilities: [] });
+  render(
+    <WaypointProvider client={h.client}>
+      <FormFillPopup session={h.session} open onClose={() => {}} />
+    </WaypointProvider>,
+  );
+  await waitFor(() => expect(status()).toEqual([""]));
+  const button = generate();
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  act(() => button.focus());
+  expect(button.disabled).toBe(false);
+  fireEvent.click(button);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(document.activeElement).toBe(button);
+  expect(send).not.toHaveBeenCalled();
+  expect(h.session.getSnapshot().pending).toBe(false);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(status()).toEqual([""]);
+  h.client.dispose();
+});
+
+it("generateRejectsDuplicateActivationBeforeRequestBegins", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const send = vi.fn<TransportPort["send"]>(async (reply) => {
+    await held;
+    return { id: reply.clientReplyId };
+  });
+  const h = await formHost({ send });
+  render(
+    <WaypointProvider client={h.client}>
+      <FormFillPopup session={h.session} open onClose={() => {}} />
+    </WaypointProvider>,
+  );
+  await toolsReady();
+  try {
+    await act(async () => {
+      fireEvent.click(generate());
+      fireEvent.click(generate());
+      await flush();
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+  } finally {
+    release();
+    h.client.dispose();
+  }
+});
+
+it("generateRetryRetainsItsPendingRequest", async () => {
+  const send = vi.fn<TransportPort["send"]>(async (reply) => {
+    if (send.mock.calls.length === 1) throw new Error("offline");
+    return { id: reply.clientReplyId };
+  });
+  const h = await formHost({ send });
+  render(
+    <WaypointProvider client={h.client}>
+      <FormFillPopup session={h.session} open onClose={() => {}} />
+    </WaypointProvider>,
+  );
+  await toolsReady();
+  try {
+    await act(async () => {
+      fireEvent.click(generate());
+      await flush();
+    });
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    const original = structuredClone(send.mock.calls[0]![0]);
+    expect(h.session.getSnapshot().pending).toBe(true);
+    expect(generate().getAttribute("aria-disabled")).toBe("true");
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+      target: { value: "Changed instructions" },
+    });
+    await act(async () => {
+      fireEvent.click(retry);
+      await flush();
+    });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[1]![0]).toEqual(original);
+  } finally {
+    h.client.dispose();
+  }
 });

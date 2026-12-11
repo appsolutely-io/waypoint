@@ -364,7 +364,9 @@ describe("the selected child is checked for its real parent and field", () => {
     await waitFor(() =>
       expect(h.client.getSnapshot().conversation?.id).toBe("child-title"),
     );
-    await waitFor(() => expect(generate().disabled).toBe(false));
+    await waitFor(() =>
+      expect(generate().getAttribute("aria-disabled")).toBeNull(),
+    );
     if (alert) expect(screen.getByRole("alert")).toBeDefined();
     else expect(screen.queryByRole("alert")).toBeNull();
     expect(h.sent).toEqual([]);
@@ -378,7 +380,9 @@ describe("the selected child is checked for its real parent and field", () => {
     expect(h.create).toHaveBeenCalledTimes(1);
     // The entry is gone: the next press asks for a child again.
     await act(() => h.client.switchConversation("conversation-a"));
-    await waitFor(() => expect(generate().disabled).toBe(false));
+    await waitFor(() =>
+      expect(generate().getAttribute("aria-disabled")).toBeNull(),
+    );
     fireEvent.click(generate());
     await waitFor(() => expect(h.create).toHaveBeenCalledTimes(2));
     expect(h.create.mock.calls[1]![0].clientCreationId).not.toBe(
@@ -418,10 +422,14 @@ describe("the selected child is checked for its real parent and field", () => {
     // The user opens the child before its creation answers.
     await act(() => h.client.switchConversation("child-title"));
     await act(async () => held.resolve(await h.create({ field: "title" })));
-    await waitFor(() => expect(generate().disabled).toBe(false));
+    await waitFor(() =>
+      expect(generate().getAttribute("aria-disabled")).toBeNull(),
+    );
     expect(h.sent).toEqual([]);
     fireEvent.click(generate());
-    await waitFor(() => expect(generate().disabled).toBe(false));
+    await waitFor(() =>
+      expect(generate().getAttribute("aria-disabled")).toBeNull(),
+    );
     expect(screen.queryByRole("alert")).toBeNull();
     expect(create).toHaveBeenCalledTimes(1);
     expect(h.sent).toEqual([]);
@@ -669,7 +677,9 @@ describe("an operation belongs to the visit it started in", () => {
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     await leaveAndReturn(h.client);
     await act(async () => held.resolve());
-    await waitFor(() => expect(generate().disabled).toBe(false));
+    await waitFor(() =>
+      expect(generate().getAttribute("aria-disabled")).toBeNull(),
+    );
     expect(switches.mock.calls.map(([id]) => id)).not.toContain("child-title");
     expect(h.sent).toEqual([]);
     fireEvent.click(generate());
@@ -691,7 +701,9 @@ describe("an operation belongs to the visit it started in", () => {
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     await act(() => h.client.switchConversation("conversation-b"));
     await act(async () => held.resolve());
-    await waitFor(() => expect(generate().disabled).toBe(false));
+    await waitFor(() =>
+      expect(generate().getAttribute("aria-disabled")).toBeNull(),
+    );
     expect(switches.mock.calls.map(([id]) => id)).not.toContain("child-title");
     expect(h.sent).toEqual([]);
     expect(alerts()).toBe(0);
@@ -708,7 +720,9 @@ describe("an operation belongs to the visit it started in", () => {
         values: { title: { value: "A", validation: valid } },
       });
     });
-    await waitFor(() => expect(generate().disabled).toBe(false));
+    await waitFor(() =>
+      expect(generate().getAttribute("aria-disabled")).toBeNull(),
+    );
     fireEvent.click(generate());
     await waitFor(() => expect(s.held).toHaveLength(1));
     await act(async () => {});
@@ -784,7 +798,9 @@ describe("an operation belongs to the visit it started in", () => {
     fireEvent.click(generate());
     await waitFor(() => expect(popupStatus()).toContain("Generating draft"));
     view.rerender(ui(h.client, { field: "body", source }));
-    await waitFor(() => expect(generate().disabled).toBe(false));
+    await waitFor(() =>
+      expect(generate().getAttribute("aria-disabled")).toBeNull(),
+    );
     fireEvent.click(generate());
     await waitFor(() => expect(h.create).toHaveBeenCalledTimes(1));
     await act(async () => gate.resolve());
@@ -877,7 +893,9 @@ describe("an operation belongs to the visit it started in", () => {
       const user = h.client.switchConversation(target);
       await act(async () => gate.resolve());
       await act(() => user);
-      await waitFor(() => expect(generate().disabled).toBe(false));
+      await waitFor(() =>
+        expect(generate().getAttribute("aria-disabled")).toBeNull(),
+      );
       expect(s.sent).toEqual([]);
       expect(alerts()).toBe(0);
       expect(h.session.getSnapshot().pending).toBe(false);
@@ -997,7 +1015,9 @@ describe("a Retry's own mark never sticks", () => {
     fireEvent.click(retryButton()!);
     await waitFor(() => expect(s.held).toHaveLength(1));
     view.rerender(ui(r.client, { session: next }));
-    await waitFor(() => expect(generate().disabled).toBe(false));
+    await waitFor(() =>
+      expect(generate().getAttribute("aria-disabled")).toBeNull(),
+    );
     await failedSend();
     const ready = r.hold();
     fireEvent.click(retryButton()!);
@@ -1044,12 +1064,15 @@ describe("a Retry's own mark never sticks", () => {
     fireEvent.click(generate());
     await waitFor(() => expect(s.held).toHaveLength(1));
     view.rerender(ui(h.client, { field: "body", source }));
-    await waitFor(() => expect(generate().disabled).toBe(false));
+    await waitFor(() =>
+      expect(generate().getAttribute("aria-disabled")).toBeNull(),
+    );
     fireEvent.click(generate());
     await waitFor(() => expect(s.held).toHaveLength(2));
     await act(async () => s.held[0]!.resolve());
     expect(alerts()).toBe(0);
-    expect(generate().disabled).toBe(true);
+    expect(generate().disabled).toBe(false);
+    expect(generate().getAttribute("aria-disabled")).toBe("true");
     await act(async () => s.held[1]!.reject());
     await waitFor(() => expect(retryButton()).not.toBeNull());
     expect(alerts()).toBe(1);
@@ -1113,7 +1136,8 @@ describe("one session, two popups, sessions without request", () => {
       );
     await waitFor(() => expect(statuses()[0]).toContain("Generating draft"));
     expect(statuses()[1]).not.toContain("Generating draft");
-    expect((buttons()[1] as HTMLButtonElement).disabled).toBe(true);
+    expect((buttons()[1] as HTMLButtonElement).disabled).toBe(false);
+    expect(buttons()[1]!.getAttribute("aria-disabled")).toBe("true");
     expect(retryButton()).toBeNull();
   });
   it("a session disposed during child creation sends nothing", async () => {
@@ -1514,7 +1538,8 @@ describe("a rejected reply and the sending status", () => {
     await waitFor(() => expect(alerts()).toBe(1));
     expect(retryButton()).not.toBeNull();
     expect(h.session.getSnapshot().pending).toBe(true);
-    expect(generate().disabled).toBe(true);
+    expect(generate().disabled).toBe(false);
+    expect(generate().getAttribute("aria-disabled")).toBe("true");
     await press(r, 2);
     expect(r.inputs[1]!.clientReplyId).toBe(r.inputs[0]!.clientReplyId);
     await act(async () => r.replies[1]!.resolve(true));
@@ -1543,7 +1568,9 @@ describe("a rejected reply and the sending status", () => {
     const { r, failRequest, view, ui } = await heldPopup();
     await press(r, 1);
     view.rerender(ui(r.client, { field: "title" }));
-    await waitFor(() => expect(generate().disabled).toBe(false));
+    await waitFor(() =>
+      expect(generate().getAttribute("aria-disabled")).toBeNull(),
+    );
     await act(async () => r.replies[0]!.reject(new Error("Reply lost")));
     expect(alerts()).toBe(0);
     expect(retryButton()).toBeNull();
@@ -1597,14 +1624,18 @@ describe("a rejected reply and the sending status", () => {
     await press(r, 1);
     await leaveAndReturn(h.client);
     await act(async () => r.replies[0]!.resolve(true));
-    await waitFor(() => expect(generate().disabled).toBe(false));
+    await waitFor(() =>
+      expect(generate().getAttribute("aria-disabled")).toBeNull(),
+    );
     expect(popupStatus()).toBe("");
   });
   it("a field change during a send drops the Sending status", async () => {
     const { r, view, ui } = await heldPopup();
     await press(r, 1);
     view.rerender(ui(r.client, { field: "title" }));
-    await waitFor(() => expect(generate().disabled).toBe(false));
+    await waitFor(() =>
+      expect(generate().getAttribute("aria-disabled")).toBeNull(),
+    );
     expect(popupStatus()).toBe("");
     expect(r.replies).toHaveLength(1);
   });
@@ -1641,7 +1672,9 @@ describe("a rejected reply and the sending status", () => {
     expect(popupStatus()).not.toBe("Sending");
     await leaveAndReturn(h.client);
     await act(async () => held.resolve());
-    await waitFor(() => expect(generate().disabled).toBe(false));
+    await waitFor(() =>
+      expect(generate().getAttribute("aria-disabled")).toBeNull(),
+    );
     expect(r.replies).toHaveLength(0);
     expect(alerts()).toBe(0);
     expect(popupStatus()).toBe("");
@@ -1683,7 +1716,9 @@ describe("a rejected reply and the sending status", () => {
     await act(async () => held.resolve());
     // Either the old operation sent its reply or it stopped.
     await waitFor(() =>
-      expect(r.replies.length > 0 || !generate().disabled).toBe(true),
+      expect(
+        r.replies.length > 0 || !generate().hasAttribute("aria-disabled"),
+      ).toBe(true),
     );
     expect(popupStatus()).toBe("");
     expect(r.replies).toHaveLength(0);

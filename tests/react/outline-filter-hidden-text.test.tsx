@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The outline's filter never lists a message for text the renderer does
-// not show (a link's destination, a comment), including while the Markdown
-// parser has not arrived and the texts are still made from the raw source.
+// not show (a link or image destination, a comment, raw HTML, a reference
+// definition), including while the Markdown parser has not arrived.
 import { afterEach, expect, it, vi } from "vitest";
 import {
   act,
@@ -42,6 +42,9 @@ it("does not match text the renderer will not show, before or after the parser i
     "Public [label](https://example.com/HIDDEN-LINK)",
     "Pears <!-- HIDDEN-COMMENT -->",
     "Plain label words",
+    "<div>HIDDEN-HTML</div>\n\nShown after a block",
+    "![Chart](https://images.invalid/HIDDEN-IMAGE.png)",
+    "Words\n\n[unused]: https://example.com/HIDDEN-DEFINITION",
   ].map(
     (content, index) =>
       ({
@@ -68,7 +71,7 @@ it("does not match text the renderer will not show, before or after the parser i
   await act(async () => {
     screen.getByRole("button", { name: english["chat.outline"] }).click();
   });
-  await waitFor(() => expect(links()).toBe(3));
+  await waitFor(() => expect(links()).toBe(messages.length));
   const filter = () =>
     screen.getByRole("searchbox", { name: english["chat.outlineFilter"] });
   const ids = () =>
@@ -92,13 +95,17 @@ it("does not match text the renderer will not show, before or after the parser i
     gate.open();
   });
   await waitFor(() =>
-    expect(document.querySelectorAll(".wp-markdown")).toHaveLength(3),
+    expect(document.querySelectorAll(".wp-markdown")).toHaveLength(
+      messages.length,
+    ),
   );
   await waitFor(() => expect(status()).toBe("No messages match"));
   observer.disconnect();
   expect(ids()).toEqual([]);
   // At no point were the hidden texts listed as matches.
-  expect(seen.filter((list) => list.length > 0 && list.length < 3)).toEqual([]);
+  expect(
+    seen.filter((list) => list.length > 0 && list.length < messages.length),
+  ).toEqual([]);
   // The label of the first message is shown text.
   fireEvent.change(filter(), { target: { value: "label" } });
   await pause();

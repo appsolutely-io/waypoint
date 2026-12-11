@@ -296,37 +296,41 @@ it("applies only the latest query once typing pauses, while texts are still bein
     });
     vi.stubGlobal("cancelIdleCallback", () => {});
   });
-  const seen = new Set<string>();
-  const observer = new MutationObserver(() => seen.add(status()));
-  observer.observe(document.querySelector("nav[data-outline]")!, {
-    subtree: true,
-    childList: true,
-    characterData: true,
-  });
-  act(() => {
-    fireEvent.change(filter(), { target: { value: "needle" } });
-  });
-  expect((filter() as HTMLInputElement).value).toBe("needle");
-  act(() => {
-    fireEvent.change(filter(), { target: { value: "apples 1" } });
-  });
-  // Each keystroke is in the field at once; neither is applied yet.
-  expect((filter() as HTMLInputElement).value).toBe("apples 1");
-  expect(links()).toHaveLength(12);
-  expect(status()).toBe("");
-  await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
-  expect(status()).toBe(english["chat.outlineSearching"]);
-  expect(links()).toEqual([]);
+  const keystroke = (value: string) =>
+    act(() => {
+      fireEvent.change(filter(), { target: { value } });
+    });
+  const elapse = (ms: number) =>
+    act(() => {
+      vi.advanceTimersByTime(ms);
+    });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    keystroke("needle");
+    expect((filter() as HTMLInputElement).value).toBe("needle");
+    elapse(100);
+    keystroke("apples 1");
+    // Each keystroke is in the field at once.
+    expect((filter() as HTMLInputElement).value).toBe("apples 1");
+    // Past the first keystroke's pause, short of the second's: the first
+    // query was superseded, so nothing is applied.
+    elapse(100);
+    expect(status()).toBe("");
+    expect(links()).toHaveLength(12);
+    // The latest query applies once its own pause ends, without waiting for
+    // the texts.
+    elapse(100);
+    expect(status()).toBe(english["chat.outlineSearching"]);
+    expect(links()).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
   while (idle.length)
     await act(async () => {
       idle.shift()!({ didTimeout: false, timeRemaining: () => 10 });
     });
   await waitFor(() => expect(status()).toBe("4 messages match"));
   expect(links()).toEqual(["m1", "m10", "m11", "m12"]);
-  observer.disconnect();
-  // The first query was superseded before its pause ended, so it never
-  // produced a result.
-  expect(seen).not.toContain("1 message matches");
   client.dispose();
 });
 
@@ -350,7 +354,11 @@ it("matches the accents of Greek and Cyrillic text, whatever the normal form", a
     "\u0451\u043b\u043a\u0430 \u0438 \u0419\u043e\u0433\u0430",
     "\u0418\u0301 \u0433\u0440\u0435\u0447\u0435\u0441\u043a\u0438\u0439",
     "plain",
+    "\uff37\uff49\uff44\uff45 form",
   ]);
+  // Full-width letters in a message meet the ordinary ones typed.
+  await type("wide form");
+  expect(links()).toEqual(["m5"]);
   await type("\u03b1\u03bb\u03c6\u03b1");
   expect(links()).toEqual(["m1"]);
   await type("\u0391\u039b\u03a6\u03ac");

@@ -779,13 +779,14 @@ describe("the address fragment", () => {
     },
   );
 
-  it.each(fragments(["#%E0", "#%", "#wp%E0-m5", "#%77%70-%E0"]))(
+  // "{anchor}" stands for the real fragment of a message of this chat.
+  it.each(fragments(["#%E0", "#%", "{anchor}%E0", "#%77%70-%E0"]))(
     "a fragment that cannot be decoded is ignored and the chat still works (%s, %s)",
     async (event, fragment) => {
       const target = await prepare(event);
       const [container] = target.containers;
       const href = anchorOf(container!, "m5");
-      await deliver(target, fragment, event);
+      await deliver(target, fragment.replace("{anchor}", href), event);
       expect(mountedIn(container!)).not.toContain("m5");
       const composer = container!.querySelector("textarea")!;
       act(() => {

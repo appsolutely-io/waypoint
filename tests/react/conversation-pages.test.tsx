@@ -122,9 +122,8 @@ it.each(["rejects", "empty"] as const)(
         expect(client.getSnapshot().history?.failed).toBe(true),
       );
       expect(container.querySelector('[data-message-id="old"]')).toBeNull();
-      expect(
-        document.activeElement?.getAttribute("data-message-id") ?? null,
-      ).not.toBe("old");
+      // Focus stays on the link that was pressed.
+      expect(document.activeElement).toBe(target);
       expect(
         container.querySelector('[data-message-id="latest"]'),
       ).not.toBeNull();

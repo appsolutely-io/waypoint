@@ -28,6 +28,65 @@ const toolsReady = () =>
         .getAttribute("aria-disabled"),
     ).toBeNull(),
   );
+const privateMaterial = {
+  text: "private message",
+  references: ["https://example.test/private"],
+  attachments: ["private-image"],
+};
+const privateImageName = "private.png";
+const materialPort = () => ({
+  upload: vi.fn(async () => privateMaterial.attachments[0]!),
+  remove: vi.fn(async (_reference: string) => {}),
+});
+const input = (name: "Message" | "Reference links") =>
+  screen.getByRole("textbox", { name }) as HTMLTextAreaElement;
+const typeMaterial = (text: string, references: readonly string[]): void => {
+  fireEvent.change(input("Message"), { target: { value: text } });
+  fireEvent.change(input("Reference links"), {
+    target: { value: references.join("\n") },
+  });
+  expect(input("Message").value).toBe(text);
+  expect(input("Reference links").value).toBe(references.join("\n"));
+};
+const seedMaterial = async (): Promise<void> => {
+  typeMaterial(privateMaterial.text, privateMaterial.references);
+  fireEvent.paste(input("Message"), {
+    clipboardData: {
+      files: [new File(["image"], privateImageName, { type: "image/png" })],
+    },
+  });
+  await screen.findByRole("button", { name: `Remove ${privateImageName}` });
+  expect(input("Message").value).toBe(privateMaterial.text);
+  expect(input("Reference links").value).toBe(
+    privateMaterial.references.join("\n"),
+  );
+};
+const expectEmptyMaterial = (): void => {
+  expect(input("Message").value).toBe("");
+  expect(input("Reference links").value).toBe("");
+  expect(
+    screen.queryByRole("button", { name: `Remove ${privateImageName}` }),
+  ).toBeNull();
+};
+const generationFinished = () =>
+  waitFor(() =>
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Generate draft",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false),
+  );
+const expectCleanReply = (
+  reply: Parameters<ReturnType<typeof config>["transport"]["send"]>[0],
+): void => {
+  expect(reply.kind).toBe("form-fill");
+  if (reply.kind !== "form-fill") throw new Error("Expected a form request");
+  expect(reply.request.text).toBe("");
+  expect(reply.request.references).toEqual([]);
+  expect(reply.request.attachments).toEqual([]);
+};
 for (const failure of ["transient", "switch"] as const)
   it(`keeps the child creation identity after a ${failure} failure and retries its read`, async () => {
     const cfg = config();
@@ -65,19 +124,21 @@ for (const failure of ["transient", "switch"] as const)
     const send = vi.spyOn(cfg.transport, "send");
     const client = createWaypointClient(cfg);
     await client.ready;
+    const select = vi.spyOn(client, "switchConversation");
     if (failure === "switch")
-      vi.spyOn(client, "switchConversation").mockRejectedValueOnce(
-        new Error("Switch failed"),
-      );
+      select.mockRejectedValueOnce(new Error("Switch failed"));
     const create = vi.fn(async () => conversation("child"));
     const session = createFormSession({
       fields: [{ name: "title", label: "Title", tier: "low", value: "" }],
       ids: () => "fill",
     });
+    const begin = vi.spyOn(session, "begin");
+    const attachments = materialPort();
     render(
       <WaypointProvider client={client}>
         <FormFillPopup
           session={session}
+          attachments={attachments}
           field="title"
           source={{ create, list: async () => [] }}
           open
@@ -86,14 +147,50 @@ for (const failure of ["transient", "switch"] as const)
       </WaypointProvider>,
     );
     await toolsReady();
+    if (failure === "transient") await seedMaterial();
     fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
-    await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
+    if (failure === "transient") {
+      await waitFor(() => expect(select).toHaveBeenCalledOnce());
+      await act(async () => {
+        await select.mock.results[0]!.value;
+      });
+      await generationFinished();
+      expect(client.getSnapshot().problem?.id).toBe("conversation-read");
+      expectEmptyMaterial();
+      expect(screen.queryByRole("alert")).toBeNull();
+      await waitFor(() =>
+        expect(attachments.remove).toHaveBeenCalledWith(
+          privateMaterial.attachments[0],
+        ),
+      );
+      typeMaterial("provisional", ["provisional-link"]);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
+      });
+      expect(select).toHaveBeenCalledOnce();
+      expect(create).toHaveBeenCalledOnce();
+      expect(begin).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+      await act(async () => {
+        expect(await client.refresh()).toMatchObject({
+          kind: "loaded",
+          conversationId: "child",
+        });
+      });
+      expectEmptyMaterial();
+    } else {
+      await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
+    }
     expect(send).not.toHaveBeenCalled();
     expect(session.getSnapshot().pending).toBe(false);
     await toolsReady();
     fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
     await waitFor(() => expect(send).toHaveBeenCalledOnce());
     expect(create).toHaveBeenCalledOnce();
+    if (failure === "transient") {
+      expect(begin).toHaveBeenCalledOnce();
+      expectCleanReply(send.mock.calls[0]![0]);
+    }
     expect(client.getSnapshot().conversationId).toBe("child");
     client.dispose();
   });
@@ -162,6 +259,10 @@ for (const outcome of ["missing", "loaded"] as const)
     const send = vi.spyOn(cfg.transport, "send");
     const client = createWaypointClient(cfg);
     await client.ready;
+    const select = vi.spyOn(client, "switchConversation");
+    const session = formSession();
+    const begin = vi.spyOn(session, "begin");
+    const attachments = materialPort();
     let creations = 0;
     const create = vi.fn(
       async (
@@ -171,7 +272,8 @@ for (const outcome of ["missing", "loaded"] as const)
     render(
       <WaypointProvider client={client}>
         <FormFillPopup
-          session={formSession()}
+          session={session}
+          attachments={attachments}
           field="title"
           source={{ create, list: async () => [] }}
           open
@@ -180,6 +282,7 @@ for (const outcome of ["missing", "loaded"] as const)
       </WaypointProvider>,
     );
     await toolsReady();
+    if (outcome === "missing") await seedMaterial();
     fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
     await waitFor(() => expect(reads).toBe(1));
     act(() => listener({ type: "status", status: "reconnecting" }));
@@ -194,11 +297,39 @@ for (const outcome of ["missing", "loaded"] as const)
       await next;
     });
     if (outcome === "missing") {
-      await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
+      await act(async () => {
+        await select.mock.results[0]!.value;
+      });
+      await generationFinished();
+      expect(client.getSnapshot().conversationUnavailable).toBe(true);
+      expectEmptyMaterial();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(session.getSnapshot().pending).toBe(false);
+      await waitFor(() =>
+        expect(attachments.remove).toHaveBeenCalledWith(
+          privateMaterial.attachments[0],
+        ),
+      );
+      typeMaterial("provisional", ["provisional-link"]);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
+      });
+      expect(select).toHaveBeenCalledOnce();
+      expect(create).toHaveBeenCalledOnce();
+      expect(begin).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+      await act(async () => {
+        expect(await client.switchConversation("conversation-a")).toMatchObject(
+          { kind: "loaded" },
+        );
+      });
+      expectEmptyMaterial();
       await toolsReady();
       fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
       await waitFor(() => expect(send).toHaveBeenCalledOnce());
       expect(create).toHaveBeenCalledTimes(2);
+      expect(begin).toHaveBeenCalledOnce();
+      expectCleanReply(send.mock.calls[0]![0]);
       expect(create.mock.calls[1]![0].clientCreationId).not.toBe(
         create.mock.calls[0]![0].clientCreationId,
       );
@@ -316,8 +447,9 @@ it("retains 100 attempts per client and evicts the oldest before the next insert
 for (const invalid of ["ordinary", "subject"] as const)
   it(`refuses a read-confirmed ${invalid} child instead of trusting creation metadata`, async () => {
     const cfg = formConfig();
+    let repaired = false;
     cfg.transport.read = async (id) =>
-      id === "child"
+      id === "child" && !repaired
         ? {
             ...conversation(id),
             ...(invalid === "ordinary"
@@ -328,11 +460,16 @@ for (const invalid of ["ordinary", "subject"] as const)
     const send = vi.spyOn(cfg.transport, "send");
     const client = createWaypointClient(cfg);
     await client.ready;
+    const select = vi.spyOn(client, "switchConversation");
     const create = vi.fn(async () => conversation("child"));
+    const session = formSession();
+    const begin = vi.spyOn(session, "begin");
+    const attachments = materialPort();
     render(
       <WaypointProvider client={client}>
         <FormFillPopup
-          session={formSession()}
+          session={session}
+          attachments={attachments}
           field="title"
           source={{ create, list: async () => [] }}
           open
@@ -341,22 +478,59 @@ for (const invalid of ["ordinary", "subject"] as const)
       </WaypointProvider>,
     );
     await toolsReady();
+    await seedMaterial();
     fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
-    await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
+    await waitFor(() => expect(select).toHaveBeenCalledOnce());
+    await act(async () => {
+      await select.mock.results[0]!.value;
+    });
+    await generationFinished();
+    expectEmptyMaterial();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(begin).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
-    await toolsReady();
-    fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
+    expect(session.getSnapshot().pending).toBe(false);
     await waitFor(() =>
-      expect(
-        (
-          screen.getByRole("button", {
-            name: "Generate draft",
-          }) as HTMLButtonElement
-        ).disabled,
-      ).toBe(false),
+      expect(attachments.remove).toHaveBeenCalledWith(
+        privateMaterial.attachments[0],
+      ),
     );
+    typeMaterial("provisional", ["provisional-link"]);
+    await act(async () => {
+      expect(await client.refresh()).toMatchObject({ kind: "loaded" });
+    });
+    await toolsReady();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
+    });
+    if (invalid === "ordinary") {
+      await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
+      expect(select).toHaveBeenCalledOnce();
+    } else {
+      await waitFor(() => expect(select).toHaveBeenCalledTimes(2));
+      await act(async () => {
+        await select.mock.results[1]!.value;
+      });
+    }
+    await generationFinished();
+    expectEmptyMaterial();
+    expect(begin).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
     expect(create).toHaveBeenCalledOnce();
+    repaired = true;
+    await act(async () => {
+      expect(await client.refresh()).toMatchObject({
+        kind: "loaded",
+        conversationId: "child",
+      });
+    });
+    expectEmptyMaterial();
+    await toolsReady();
+    fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+    expect(begin).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledOnce();
+    expectCleanReply(send.mock.calls[0]![0]);
     client.dispose();
   });
 for (const operation of ["creation", "send", "retry"] as const)
@@ -610,12 +784,20 @@ for (const status of [404, 410, 503])
         .mockRejectedValueOnce(new Error("Send unavailable"));
       const client = createWaypointClient(cfg);
       await client.ready;
-      const create = vi.fn(async () => conversation("child"));
+      const select = vi.spyOn(client, "switchConversation");
+      const create = vi.fn(
+        async (
+          _input: import("../../src/protocol/generated").CreateConversation,
+        ) => conversation("child"),
+      );
       const session = formSession();
+      const begin = vi.spyOn(session, "begin");
+      const attachments = materialPort();
       render(
         <WaypointProvider client={client}>
           <FormFillPopup
             session={session}
+            attachments={attachments}
             field="title"
             source={{ create, list: async () => [] }}
             open
@@ -624,6 +806,7 @@ for (const status of [404, 410, 503])
         </WaypointProvider>,
       );
       await toolsReady();
+      if (status !== 503) await seedMaterial();
       fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
       await waitFor(() => expect(reads).toBe(1));
       act(() => listener({ type: "status", status: "open" }));
@@ -652,11 +835,41 @@ for (const status of [404, 410, 503])
           await failed;
         });
       }
-      await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
       if (status === 404 || status === 410) {
+        await act(async () => {
+          await select.mock.results[0]!.value;
+        });
+        await generationFinished();
         expect(send).not.toHaveBeenCalled();
+        expect(begin).not.toHaveBeenCalled();
         expect(client.getSnapshot().conversation).toBeNull();
+        expect(client.getSnapshot().conversationUnavailable).toBe(true);
+        expect(session.getSnapshot().pending).toBe(false);
+        expectEmptyMaterial();
+        expect(screen.queryByRole("alert")).toBeNull();
+        await waitFor(() =>
+          expect(attachments.remove).toHaveBeenCalledWith(
+            privateMaterial.attachments[0],
+          ),
+        );
+        typeMaterial("provisional", ["provisional-link"]);
+        await act(async () => {
+          fireEvent.click(
+            screen.getByRole("button", { name: "Generate draft" }),
+          );
+        });
+        expect(select).toHaveBeenCalledOnce();
+        expect(create).toHaveBeenCalledOnce();
+        expect(send).not.toHaveBeenCalled();
+        expect(begin).not.toHaveBeenCalled();
+        await act(async () => {
+          expect(
+            await client.switchConversation("conversation-a"),
+          ).toMatchObject({ kind: "loaded" });
+        });
+        expectEmptyMaterial();
       } else {
+        await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
         expect(send).toHaveBeenCalledOnce();
         act(() => session.cancel());
       }
@@ -666,11 +879,19 @@ for (const status of [404, 410, 503])
         expect(send).toHaveBeenCalledTimes(status === 503 ? 2 : 1),
       );
       expect(create).toHaveBeenCalledTimes(status === 503 ? 1 : 2);
+      if (status !== 503) {
+        expect(begin).toHaveBeenCalledOnce();
+        expectCleanReply(send.mock.calls[0]![0]);
+        expect(create.mock.calls[1]![0].clientCreationId).not.toBe(
+          create.mock.calls[0]![0].clientCreationId,
+        );
+        await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
+      }
       client.dispose();
     });
 
 for (const status of [404, 410, 503, "network"] as const)
-  it(`reselects a loaded child after a subsequent ${status} read failure`, async () => {
+  it(`recovers a child after a subsequent ${status} read failure only after an accepted read`, async () => {
     const cfg = formConfig();
     let listener!: (event: TransportEvent) => void;
     cfg.transport.subscribe = (_id, fn) => {
@@ -694,10 +915,13 @@ for (const status of [404, 410, 503, "network"] as const)
     const select = vi.spyOn(client, "switchConversation");
     const create = vi.fn(async () => conversation("child"));
     const session = formSession();
+    const begin = vi.spyOn(session, "begin");
+    const attachments = materialPort();
     render(
       <WaypointProvider client={client}>
         <FormFillPopup
           session={session}
+          attachments={attachments}
           field="title"
           source={{ create, list: async () => [] }}
           open
@@ -706,8 +930,13 @@ for (const status of [404, 410, 503, "network"] as const)
       </WaypointProvider>,
     );
     await toolsReady();
+    await seedMaterial();
     fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
     await waitFor(() => expect(send).toHaveBeenCalledOnce());
+    expect(send.mock.calls[0]![0]).toMatchObject({
+      kind: "form-fill",
+      request: privateMaterial,
+    });
     await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
     await act(async () => {
       listener({ type: "status", status: "open" });
@@ -721,17 +950,49 @@ for (const status of [404, 410, 503, "network"] as const)
     );
     await toolsReady();
     fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
-    await waitFor(() => expect(select).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
+    if (status === 404 || status === 410) {
+      await act(async () => {});
+      expect(select).toHaveBeenCalledOnce();
+    } else {
+      await waitFor(() => expect(select).toHaveBeenCalledTimes(2));
+      await act(async () => {
+        await select.mock.results[1]!.value;
+      });
+    }
+    await generationFinished();
+    expectEmptyMaterial();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(session.getSnapshot().pending).toBe(false);
+    await waitFor(() =>
+      expect(attachments.remove).toHaveBeenCalledWith(
+        privateMaterial.attachments[0],
+      ),
+    );
     expect(send).toHaveBeenCalledOnce();
+    expect(begin).toHaveBeenCalledOnce();
     expect(create).toHaveBeenCalledOnce();
+    typeMaterial("provisional", ["provisional-link"]);
+    const selections = select.mock.calls.length;
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
+    });
+    expect(select).toHaveBeenCalledTimes(selections);
+    expect(send).toHaveBeenCalledOnce();
+    expect(begin).toHaveBeenCalledOnce();
     failing = false;
+    await act(async () => {
+      expect(await client.refresh()).toMatchObject({
+        kind: "loaded",
+        conversationId: "child",
+      });
+    });
+    expectEmptyMaterial();
     await toolsReady();
     fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-    expect(create).toHaveBeenCalledTimes(
-      status === 404 || status === 410 ? 2 : 1,
-    );
+    expect(create).toHaveBeenCalledOnce();
+    expect(begin).toHaveBeenCalledTimes(2);
+    expectCleanReply(send.mock.calls[1]![0]);
     client.dispose();
   });
 

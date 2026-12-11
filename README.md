@@ -230,6 +230,8 @@ The **initial core** has a 25.5 KB gzip limit in `.size-limit.cjs`, checked by `
 
 For the full list of breaking changes and host duties, see [CHANGELOG Upgrading](CHANGELOG.md#upgrading).
 
+**Private form images (breaking).** `PrivateAttachmentPort` adapters that return a content hash or shared object key must issue a fresh, independently revocable handle for every successful upload, including across wrappers and popup instances. Make removal idempotent and restrict it to that handle; keep deduplicated bytes while other live handles need them. TypeScript signatures are unchanged. Verify identical-image uploads remain readable after another handle is removed, including delayed cleanup. The [private attachment reference lifetime contract](docs/form-fill-protocol.md#react-and-skins) defines the full requirements.
+
 **Shortcut scope.** Remove `shortcuts.global`; it is deprecated and ignored. The composer focus shortcut acts only while focus is inside the chat and outside an editable field.
 
 The [plan protocol guide](docs/plan-protocol.md) describes the implemented host contract, delivery uncertainty, packaging checks and quality backlog. The following adapter changes are additive unless identified as replacements:

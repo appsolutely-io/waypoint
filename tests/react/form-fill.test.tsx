@@ -982,9 +982,15 @@ for (const status of [404, 410])
     }
     render(<Wrapper />);
     fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
-    await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
+    await waitFor(() =>
+      expect(client.getSnapshot().conversationUnavailable).toBe(true),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(send).not.toHaveBeenCalled();
     expect(session.getSnapshot().pending).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
+    expect(create).toHaveBeenCalledTimes(1);
+    await act(() => client.switchConversation("conversation-a"));
     fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(send).toHaveBeenCalledOnce());

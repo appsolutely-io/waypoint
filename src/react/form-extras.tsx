@@ -21,6 +21,11 @@ import { Value } from "./value";
 import { blockEnglish, blockSimplifiedChinese } from "./block-messages";
 import { context, type ButtonProps, type PrimitiveComponents } from "./ui";
 import type { PrivateAttachmentPort } from "./form-fill";
+import {
+  removeImages,
+  type PopupMaterial,
+  type PrivateImage,
+} from "./form-material";
 import type { FormSubject } from "../protocol/generated";
 import type { WaypointClient } from "../core/client";
 import type { ConversationSource } from "../core/form-fill";
@@ -131,10 +136,7 @@ export function FieldsStatus({ text, n }: { text: string; n: number }) {
 export const attentionText = (snapshot: FormSnapshot, t: FormatMessage) =>
   t("form.attention", { count: invalidCount(snapshot) });
 
-interface Attachment {
-  reference: string;
-  name: string;
-}
+type Attachment = PrivateImage;
 /** What the popup lends its extras. */
 interface PopupControl {
   session: FormSession;
@@ -145,12 +147,13 @@ interface PopupControl {
   // The rows as they stand now (ahead of a render), and their setter.
   rows(): Attachment[];
   setRows(rows: Attachment[]): void;
-  removalBlocked(): boolean;
+  pending(): boolean;
   // One upload or removal at a time; the popup's own guard.
   claim(): boolean;
   release(): void;
   // The popup's scope: an older scope's result is dropped.
-  scope(): number;
+  scope(): number | undefined;
+  admits(): boolean;
   // The request this popup sent and the host accepted, if it is pending.
   accepted?: string;
   // The request this popup sent, if any.
@@ -201,6 +204,8 @@ const uniqueName = (taken: readonly Attachment[], name: string) => {
 };
 /** Uploads images one by one; a failure does not stop the rest. */
 async function upload(control: PopupControl, files: readonly File[]) {
+  const scope = control.scope();
+  if (scope === undefined) return;
   const { t, attachments } = control;
   if (!files.length) return;
   const images = files.filter((file) => file.type.startsWith("image/"));
@@ -211,22 +216,19 @@ async function upload(control: PopupControl, files: readonly File[]) {
     control.say([...parts, skipped].filter(Boolean).join(" "));
   if (!images.length) return say();
   if (!attachments) return say(t("form.imagesHere"));
-  if (!control.claim()) return say(t("form.busy"));
-  const scope = control.scope();
+  if (!control.admits() || !control.claim()) return say(t("form.busy"));
   say(t("form.uploading", { count: images.length }));
   const added: Attachment[] = [];
   const failed: string[] = [];
   for (const image of images)
     try {
       const reference = await attachments.upload(image);
-      added.push({ reference, name: image.name || "image" });
+      added.push({ reference, name: image.name || "image", port: attachments });
     } catch {
       failed.push(image.name || "image");
     }
   if (scope !== control.scope()) {
-    await Promise.allSettled(
-      added.map((file) => attachments.remove(file.reference)),
-    );
+    await removeImages(added);
     return;
   }
   // Uploads and removals run one at a time, so the rows now are the ones
@@ -256,7 +258,7 @@ function PopupExtras({ control }: { control: PopupControl }) {
     session.getSnapshot,
   );
   const removalReason = useId();
-  const removalBlocked = control.removalBlocked();
+  const removalBlocked = control.pending();
   const input = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -296,6 +298,7 @@ function PopupExtras({ control }: { control: PopupControl }) {
   const recordList = useHandoff(() => [
     ...near(list.current),
     picker.current?.querySelector("button"),
+    control.messageField(),
   ]);
   const recordRevert = useHandoff(() => [
     ...near(reverts.current),
@@ -305,24 +308,24 @@ function PopupExtras({ control }: { control: PopupControl }) {
   const labels = (fields: readonly string[]) =>
     fields.map((name) => snapshot.fields[name]?.label ?? name).join(", ");
   const remove = (file: Attachment) => {
-    if (!attachments) return;
-    if (control.removalBlocked()) return control.say(t("form.revertWait"));
-    if (!control.claim()) return control.say(t("form.busy"));
     const scope = control.scope();
-    void attachments.remove(file.reference).then(
-      () => {
-        if (scope !== control.scope()) return;
-        control.setRows(
-          control.rows().filter((kept) => kept.reference !== file.reference),
-        );
-        control.release();
-      },
-      () => {
-        if (scope !== control.scope()) return;
-        control.release();
-        control.say(t("form.removeFailed", { name: file.name }));
-      },
-    );
+    if (scope === undefined) return;
+    if (control.pending()) return control.say(t("form.revertWait"));
+    if (!control.claim()) return control.say(t("form.busy"));
+    control.setRows(control.rows().filter((kept) => kept !== file));
+    void Promise.resolve()
+      .then(() => file.port.remove(file.reference))
+      .then(
+        () => {
+          if (scope !== control.scope()) return;
+          control.release();
+        },
+        () => {
+          if (scope !== control.scope()) return;
+          control.release();
+          control.say(t("form.removeFailed", { name: file.name }));
+        },
+      );
   };
   return (
     <>
@@ -376,7 +379,11 @@ function PopupExtras({ control }: { control: PopupControl }) {
           <div ref={picker}>
             <B onPress={() => input.current?.click()}>{t("form.attach")}</B>
           </div>
-          {removalBlocked && files.length ? (
+        </>
+      ) : null}
+      {files.length ? (
+        <>
+          {removalBlocked ? (
             <span id={removalReason} className="wp-sr-only">
               {t("form.revertWait")}
             </span>
@@ -413,8 +420,9 @@ export interface PopupBodyProps {
   field?: string;
   source?: ConversationSource;
   attachments?: PrivateAttachmentPort;
-  text: string;
-  references: string;
+  material: PopupMaterial;
+  values: ReturnType<PopupMaterial["getSnapshot"]>;
+  retire: MutableRefObject<(() => void) | undefined>;
   scope: MutableRefObject<number>;
   upload: MutableRefObject<((files: File[]) => void) | undefined>;
   messageField(): Element | null;
@@ -426,8 +434,9 @@ export function PopupBody({
   field,
   source,
   attachments,
-  text,
-  references,
+  material,
+  values,
+  retire,
   scope,
   upload: bindUpload,
   messageField,
@@ -444,11 +453,10 @@ export function PopupBody({
     session.getSnapshot,
   );
   const { pending } = snapshot;
-  const [files, setFiles] = useState<Attachment[]>([]);
+  const revision = values.revision;
+  const files = values.files;
   // A failed send's Retry, once gone, hands focus to the Message field.
   const recordMessage = useHandoff(() => [messageField()]);
-  const rowsNow = useRef(files);
-  rowsNow.current = files;
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState(false);
@@ -480,6 +488,7 @@ export function PopupBody({
   const retry = useRef<
     | {
         request: ReturnType<FormSession["begin"]>;
+        session: FormSession;
         client: typeof client;
         visit: string;
         creationKey?: string;
@@ -516,6 +525,29 @@ export function PopupBody({
     !record.inFlight &&
     belongsHere(record, at) &&
     isCurrent(record.request.requestId, sessionAt);
+  useLayoutEffect(() => {
+    const reset = () => {
+      const record = retry.current;
+      if (record && record.session.getSnapshot().pending)
+        record.session.failRequest(record.request.requestId);
+      retry.current = undefined;
+      origin.current = undefined;
+      active.current = false;
+      attachmentActive.current = false;
+      saying.current = undefined;
+      setBusy(false);
+      setSending(false);
+      setProblem(false);
+      setStatus("");
+      setSent(undefined);
+      setAccepted(undefined);
+      setUnusable(undefined);
+    };
+    retire.current = reset;
+    return () => {
+      if (retire.current === reset) retire.current = undefined;
+    };
+  }, [retire]);
   const serial = useRef(0);
   const prefix = useId();
   const reason = useId();
@@ -586,6 +618,7 @@ export function PopupBody({
       (session.getSnapshot().pending && !retryFailed)
     )
       return;
+    if (!material.admits(revision)) return;
     const record = retryFailed ? retry.current : undefined;
     if (retryFailed && !retryable(record)) return;
     // Marked only once the press is taken; cleared on every way out.
@@ -606,7 +639,7 @@ export function PopupBody({
     // voided: its Retry goes, its own request ends, and a send it had under
     // way is said to have failed. True when the caller must return.
     const stopUnlessOwned = (want = expected) => {
-      if (token !== scope.current) return true;
+      if (token !== scope.current || !material.current(revision)) return true;
       if (clientNow.current === client && visitOf() === want) return false;
       retry.current = undefined;
       if (own !== undefined && isCurrent(own)) session.failRequest(own);
@@ -637,7 +670,7 @@ export function PopupBody({
           : !cached) ||
         !subject
       )
-        throw new Error("Form unavailable");
+        throw new Error();
       if (token !== scope.current) return;
       if (retryFailed) {
         creationAttempt = record?.creationAttempt;
@@ -647,7 +680,7 @@ export function PopupBody({
         }
       }
       if (field && !retryFailed) {
-        if (!source) throw new Error("Subthreads unavailable");
+        if (!source) throw new Error();
         const parent =
           current.conversation?.parentConversationId ??
           cached?.parent ??
@@ -682,7 +715,7 @@ export function PopupBody({
             child.parentConversationId !== parent ||
             child.subject?.key !== subject.key
           )
-            throw new Error("Invalid child");
+            throw new Error();
           attempt.conversationId = child.id;
         }
         if (stopUnlessOwned()) return;
@@ -694,6 +727,19 @@ export function PopupBody({
           snapshot.status === "open" &&
           !snapshot.conversationUnavailable &&
           snapshot.problem?.id !== "conversation-read";
+        const finishSwitch = already
+          ? undefined
+          : material.switchTo(
+              attempt.conversationId!,
+              () =>
+                token === scope.current &&
+                (visitOf() === visitKey(attempt.conversationId!, visit) ||
+                  visitOf() ===
+                    visitKey(
+                      attempt.conversationId!,
+                      visit === undefined ? undefined : visit + 1,
+                    )),
+            );
         const selected = already
           ? {
               kind: "loaded" as const,
@@ -701,6 +747,33 @@ export function PopupBody({
               conversation: snapshot.conversation!,
             }
           : await client.switchConversation(attempt.conversationId);
+        const child =
+          selected?.kind === "loaded" ? selected.conversation : undefined;
+        const wrong =
+          child &&
+          (child.parentConversationId !== attempt.parent ||
+            child.field !== attempt.field);
+        const valid =
+          child?.mode === "form-fill" &&
+          selected.conversationId === attempt.conversationId &&
+          child.id === attempt.conversationId &&
+          child.subject?.key === attempt.subject.key &&
+          !wrong;
+        if (
+          (wrong ||
+            (selected?.kind === "missing" &&
+              selected.conversationId === attempt.conversationId)) &&
+          creation.get(key) === attempt
+        )
+          creation.delete(key);
+        finishSwitch?.(!valid);
+        if (
+          already &&
+          !valid &&
+          token === scope.current &&
+          material.current(revision)
+        )
+          material.invalidate(revision);
         // Its own switch is the next visit, on the child; any other
         // selection meanwhile voids it.
         if (!already) {
@@ -715,39 +788,21 @@ export function PopupBody({
             return;
           expected = visitOf();
         } else if (stopUnlessOwned()) return;
-        // A child that is gone, or one whose own record names another
-        // parent or field, is never right for this key: forget it.
-        const wrong =
-          selected?.kind === "loaded" &&
-          (selected.conversation.parentConversationId !== attempt.parent ||
-            selected.conversation.field !== attempt.field);
-        if (
-          (wrong ||
-            (selected?.kind === "missing" &&
-              selected.conversationId === attempt.conversationId)) &&
-          creation.get(key) === attempt
-        )
-          creation.delete(key);
-        if (
-          wrong ||
-          selected?.kind !== "loaded" ||
-          selected.conversationId !== attempt.conversationId ||
-          selected.conversation.id !== attempt.conversationId ||
-          selected.conversation.mode !== "form-fill" ||
-          selected.conversation.subject?.key !== attempt.subject.key
-        )
-          throw new Error("Child unavailable");
+        if (!valid) throw new Error();
       }
       if (token !== scope.current) return;
-      const material = {
-        text,
+      if (!material.admits(revision)) return;
+      const currentMaterial = material.getSnapshot();
+      const requestMaterial = {
+        text: currentMaterial.text,
         field: field ?? client.getSnapshot().conversation?.field,
-        references: references.split(/\r?\n/).filter(Boolean),
-        attachments: files.map((file) => file.reference),
+        references: currentMaterial.references.split(/\r?\n/).filter(Boolean),
+        attachments: currentMaterial.files.map((file) => file.reference),
       };
       if (!record) {
         retry.current = {
-          request: session.begin(material),
+          request: session.begin(requestMaterial),
+          session,
           client,
           visit: expected,
           creationKey,
@@ -781,7 +836,7 @@ export function PopupBody({
       sendInFlight = false;
       if (!delivered) {
         attempt.failed = true;
-        throw new Error("Form send failed");
+        throw new Error();
       }
       setAccepted(request.requestId);
       if (
@@ -822,12 +877,9 @@ export function PopupBody({
     primitives,
     attachments,
     files,
-    rows: () => rowsNow.current,
-    setRows: (rows) => {
-      rowsNow.current = rows;
-      setFiles(rows);
-    },
-    removalBlocked: () => active.current || session.getSnapshot().pending,
+    rows: () => material.getSnapshot().files,
+    setRows: (rows) => material.files(rows, revision),
+    pending: () => active.current || session.getSnapshot().pending,
     claim: () => {
       if (attachmentActive.current) return false;
       attachmentActive.current = true;
@@ -838,7 +890,9 @@ export function PopupBody({
       attachmentActive.current = false;
       setBusy(false);
     },
-    scope: () => scope.current,
+    scope: () =>
+      retire.current && material.current(revision) ? scope.current : undefined,
+    admits: () => open && material.admits(revision),
     accepted: accepted && isCurrent(accepted, snapshot) ? accepted : undefined,
     sent,
     generate: () => {

@@ -1,6 +1,7 @@
 import { ModalDrawer, usePopupFocus } from "./chat-focus";
 import {
   useEffect,
+  useLayoutEffect,
   useId,
   useRef,
   useState,
@@ -11,6 +12,7 @@ import type { ConversationSource, FormSession } from "../core/form-fill";
 import { context, LoadFailure, useColorScheme, type Slots } from "./ui";
 import { lazyChunk, useChunk } from "./chunks";
 import { FieldAdornment } from "./field-adornment";
+import { createPopupMaterial } from "./form-material";
 import { deepActiveElement, FOCUSABLE, moveFocus, useHandoff } from "./focus";
 // Suggestions, fill reverts, the popup's status and attachments: loaded
 // with the first form, tried again by a Retry after a failure. The fields
@@ -25,6 +27,7 @@ const asNumber = (text: string) => {
   const value = text.trim() === "" ? NaN : Number(text);
   return Number.isFinite(value) ? value : undefined;
 };
+/** Private image storage; reference lifetimes follow docs/form-fill-protocol.md (React and skins). */
 export interface PrivateAttachmentPort {
   upload(file: File): Promise<string>;
   remove(reference: string): Promise<void>;
@@ -249,9 +252,7 @@ export function FormFillPopup({
   source,
   attachments,
 }: FormFillPopupProps) {
-  const { format: t, primitives } = context();
-  const [text, setText] = useState("");
-  const [references, setReferences] = useState("");
+  const { client, format: t, primitives } = context();
   const [notice, setNotice] = useState("");
   const extras = useExtras();
   const X = extras.status === "ready" ? extras.module : undefined;
@@ -259,6 +260,23 @@ export function FormFillPopup({
   // The popup's scope: closing it or changing what it fills retires work
   // started before.
   const scope = useRef(0);
+  const retire = useRef<(() => void) | undefined>(undefined);
+  const [material] = useState(() =>
+    createPopupMaterial(() => {
+      retire.current?.();
+      scope.current++;
+      setNotice("");
+    }),
+  );
+  const values = useSyncExternalStore(
+    material.subscribe,
+    material.getSnapshot,
+    material.getSnapshot,
+  );
+  useLayoutEffect(() => {
+    material.bind(session, client);
+    return client.subscribe(material.check);
+  }, [client, material, session]);
   // Uploads, once the extras have loaded.
   const upload = useRef<((files: File[]) => void) | undefined>(undefined);
   const Button = primitives.button,
@@ -266,7 +284,7 @@ export function FormFillPopup({
     Textarea = primitives.textarea;
   const popupFocus = usePopupFocus();
   const reason = useId();
-  useEffect(() => {
+  useLayoutEffect(() => {
     scope.current++;
     return () => {
       scope.current++;
@@ -321,12 +339,16 @@ export function FormFillPopup({
         }}
       >
         <p>{t("chat.message")}</p>
-        <Textarea label={t("chat.message")} value={text} onChange={setText} />
+        <Textarea
+          label={t("chat.message")}
+          value={values.text}
+          onChange={(value) => material.text(value, values.revision)}
+        />
         <p>{t("form.references")}</p>
         <Textarea
           label={t("form.references")}
-          value={references}
-          onChange={setReferences}
+          value={values.references}
+          onChange={(value) => material.references(value, values.revision)}
         />
       </div>
       {/* One status: the extras' own once they have loaded. */}
@@ -338,8 +360,9 @@ export function FormFillPopup({
           field={field}
           source={source}
           attachments={attachments}
-          text={text}
-          references={references}
+          material={material}
+          values={values}
+          retire={retire}
           scope={scope}
           upload={upload}
           messageField={() => body.current?.querySelector("textarea") ?? null}

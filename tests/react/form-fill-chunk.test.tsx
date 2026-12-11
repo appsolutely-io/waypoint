@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 const chunk = { gate: Promise.resolve(), fail: false };
-async function load() {
+async function load(form = false) {
   vi.resetModules();
   vi.doMock("../../src/react/form-extras", async (original) => {
     await chunk.gate;
@@ -34,6 +34,21 @@ async function load() {
     protocol: "1.1",
     capabilities: ["form-fill"],
   });
+  if (form)
+    cfg.transport.read = async (id) => ({
+      protocol: "1.1",
+      id,
+      title: "Form",
+      messages: [],
+      mode: "form-fill",
+      subject: {
+        key: "draft",
+        resource: "items",
+        label: "Item",
+        route: "/items/new",
+        state: "pending",
+      },
+    });
   const client = createWaypointClient(cfg);
   await client.ready;
   const session = createFormSession({
@@ -53,7 +68,21 @@ async function load() {
       />
     </WaypointProvider>,
   );
-  return { client, session, view };
+  const changeSession = (next: typeof session) =>
+    view.rerender(
+      <WaypointProvider client={client}>
+        <form data-host="">
+          <FormFillFields session={next} onRegenerate={() => {}} />
+        </form>
+        <FormFillPopup
+          session={next}
+          open
+          onClose={() => {}}
+          attachments={{ upload: async () => "ref", remove: async () => {} }}
+        />
+      </WaypointProvider>,
+    );
+  return { client, session, view, changeSession, createFormSession };
 }
 const generate = () => screen.getByRole("button", { name: "Generate draft" });
 
@@ -209,4 +238,58 @@ describe("focus on the loading Generate", () => {
     );
     h.client.dispose();
   });
+});
+
+it("isolation-does-not-depend-on-extras", async () => {
+  let release!: () => void;
+  chunk.gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  chunk.fail = true;
+  const h = await load(true);
+  const message = () =>
+    screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+  fireEvent.change(message(), { target: { value: "private" } });
+  await act(() => h.client.switchConversation("conversation-b"));
+  expect(message().value).toBe("");
+  await act(async () => release());
+  await screen.findByRole("alert");
+  fireEvent.change(message(), { target: { value: "new private" } });
+  await act(() => h.client.switchConversation("conversation-a"));
+  expect(message().value).toBe("");
+  chunk.fail = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(generate().getAttribute("aria-disabled")).toBeNull(),
+  );
+  expect(message().value).toBe("");
+  h.client.dispose();
+});
+it("new-session-before-tools-load", async () => {
+  let release!: () => void;
+  chunk.gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  chunk.fail = false;
+  const h = await load(true);
+  const message = () =>
+    screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+  fireEvent.change(message(), { target: { value: "old private" } });
+  const next = h.createFormSession({
+    fields: [{ name: "title", label: "Title", tier: "low", value: "" }],
+    ids: () => "next-fill",
+  });
+  h.changeSession(next);
+  expect(message().value).toBe("");
+  fireEvent.change(message(), { target: { value: "new private" } });
+  const begin = vi.spyOn(next, "begin");
+  await act(async () => release());
+  await waitFor(() =>
+    expect(generate().getAttribute("aria-disabled")).toBeNull(),
+  );
+  expect(message().value).toBe("new private");
+  fireEvent.click(generate());
+  await waitFor(() => expect(begin).toHaveBeenCalled());
+  expect(begin.mock.calls[0]?.[0].text).toBe("new private");
+  h.client.dispose();
 });

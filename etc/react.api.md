@@ -3211,7 +3211,6 @@ export interface WaypointChatProps extends Partial<Omit<WaypointProviderProps, "
     onStop?: () => void;
     // (undocumented)
     quota?: ReactNode;
-    // (undocumented)
     shortcuts?: {
         focusComposer?: string | false;
         send?: string | false;

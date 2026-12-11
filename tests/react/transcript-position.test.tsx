@@ -10,7 +10,8 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { WaypointChat } from "../../src/react/index";
+import { WaypointChat, type WaypointChatProps } from "../../src/react/index";
+import { createPortal } from "react-dom";
 import { antdPrimitives } from "../../src/skin-antd/index";
 import { createFormatter, english } from "../../src/react/i18n";
 import { createWaypointClient as makeClient } from "../../src/core/client";
@@ -954,5 +955,273 @@ describe("the shortcut hint's message", () => {
     expect(
       createFormatter("zh-CN")("chat.latestShortcut", { keys: "⌘↓" }),
     ).toBe("⌘↓");
+  });
+});
+
+describe("exact latest combinations", () => {
+  const hint = () =>
+    document.querySelector<HTMLElement>("[data-shortcut-hint]");
+  const press = (
+    target: Element,
+    key: string,
+    modifiers: KeyboardEventInit = {},
+  ) => fireEvent.keyDown(target, { key, ...modifiers });
+  const setup = async (
+    shortcuts?: WaypointChatProps["shortcuts"],
+    quota?: React.ReactNode,
+  ) => {
+    const h = await unpinnedAtTop({ shortcuts, quota });
+    act(() => article("m1").focus());
+    return h;
+  };
+  const stays = () => {
+    deliverLayout();
+    expect(geometry.top()).toBe(0);
+    expect(latest()).not.toBeNull();
+  };
+  it("latestMatchesExactCombinationWhenUnpinned", async () => {
+    await setup({ latest: "Ctrl+Alt+k" });
+    expect(press(article("m1"), "k", { ctrlKey: true, altKey: true })).toBe(
+      false,
+    );
+    deliverLayout();
+    expect(geometry.end()).toBe(0);
+    expect(document.activeElement).toBe(box());
+    expect(latest()).toBeNull();
+    expect(press(box(), "k", { ctrlKey: true, altKey: true })).toBe(true);
+  });
+  it("latestRejectsExtraModifiers", async () => {
+    await setup({ latest: "k" });
+    for (const modifier of ["ctrlKey", "altKey", "shiftKey", "metaKey"]) {
+      expect(press(article("m1"), "k", { [modifier]: true })).toBe(true);
+      stays();
+      expect(document.activeElement).toBe(article("m1"));
+    }
+  });
+  it("latestRejectsMissingModifiers", async () => {
+    await setup({ latest: "Ctrl+Alt+k" });
+    for (const modifiers of [{}, { ctrlKey: true }, { altKey: true }]) {
+      expect(press(article("m1"), "k", modifiers)).toBe(true);
+      stays();
+    }
+  });
+  it("latestResolvesModAndAccessibleHintForPlatform", async () => {
+    for (const platform of ["MacIntel", "Linux x86_64"]) {
+      const own = Object.getOwnPropertyDescriptor(navigator, "platform");
+      Object.defineProperty(navigator, "platform", {
+        configurable: true,
+        get: () => platform,
+      });
+      try {
+        await setup();
+        const apple = platform === "MacIntel";
+        expect(latest()!.getAttribute("aria-keyshortcuts")).toBe(
+          apple ? "Meta+ArrowDown" : "Control+ArrowDown",
+        );
+        expect(hint()!.textContent).toBe(apple ? "⌘↓" : "Ctrl+↓");
+        expect(
+          press(article("m1"), "ArrowDown", {
+            ctrlKey: apple,
+            metaKey: !apple,
+          }),
+        ).toBe(true);
+        stays();
+        expect(
+          press(article("m1"), "ArrowDown", { ctrlKey: true, metaKey: true }),
+        ).toBe(true);
+        stays();
+        expect(
+          press(article("m1"), "ArrowDown", {
+            ctrlKey: !apple,
+            metaKey: apple,
+          }),
+        ).toBe(false);
+        deliverLayout();
+        expect(geometry.end()).toBe(0);
+        cleanup();
+      } finally {
+        if (own) Object.defineProperty(navigator, "platform", own);
+        else Reflect.deleteProperty(navigator, "platform");
+      }
+    }
+  });
+  it("latestPreservesEnterOwnershipAndFocusPrecedence", async () => {
+    await setup();
+    expect(press(article("m1"), "Enter")).toBe(true);
+    stays();
+    cleanup();
+    const { client } = await setup({ latest: "Enter" });
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    await act(async () => {
+      await client.setDraft("Enter draft");
+      composer.focus();
+    });
+    await act(async () => {
+      expect(press(composer, "Enter")).toBe(false);
+      await Promise.resolve();
+    });
+    expect(client.getSnapshot().draft).toBe("");
+    stays();
+    act(() => article("m1").focus());
+    expect(press(article("m1"), "Enter")).toBe(false);
+    deliverLayout();
+    expect(latest()).toBeNull();
+    cleanup();
+    await setup({ latest: "Enter", focusComposer: "Enter" });
+    expect(press(article("m1"), "Enter")).toBe(false);
+    stays();
+    expect(document.activeElement).toBe(
+      screen.getByRole("textbox", { name: "Message" }),
+    );
+  });
+  it("latestPreservesShiftEnterInput", async () => {
+    const { client } = await setup({ latest: "Shift+Enter" });
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    await act(async () => {
+      await client.setDraft("Newline draft");
+      composer.focus();
+    });
+    expect(press(composer, "Enter", { shiftKey: true })).toBe(true);
+    expect(client.getSnapshot().draft).toBe("Newline draft");
+    stays();
+    act(() => article("m1").focus());
+    expect(press(article("m1"), "Enter", { shiftKey: true })).toBe(false);
+    deliverLayout();
+    expect(latest()).toBeNull();
+  });
+  it("latestIgnoresComposition", async () => {
+    await setup({ latest: "Alt+k" });
+    for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
+      expect(press(article("m1"), "k", { altKey: true, ...composition })).toBe(
+        true,
+      );
+      stays();
+      expect(document.activeElement).toBe(article("m1"));
+    }
+  });
+  it("latestRequiresOwnedEventAndFocus", async () => {
+    await setup(
+      { global: true, latest: "Alt+k" },
+      createPortal(<button>Portalled target</button>, document.body),
+    );
+    const own = article("m1");
+    const portal = screen.getByRole("button", { name: "Portalled target" });
+    const host = document.createElement("button");
+    document.body.append(host);
+    try {
+      act(() => host.focus());
+      expect(press(own, "k", { altKey: true })).toBe(true);
+      stays();
+      act(() => own.focus());
+      expect(press(host, "k", { altKey: true })).toBe(true);
+      expect(press(portal, "k", { altKey: true })).toBe(true);
+      stays();
+      expect(document.activeElement).toBe(own);
+      const other = createWaypointClient(config());
+      await other.ready;
+      const view = render(<WaypointChat client={other} />);
+      const otherComposer = view
+        .getAllByRole("textbox", { name: "Message" })
+        .at(-1)!;
+      act(() => otherComposer.focus());
+      expect(press(own, "k", { altKey: true })).toBe(true);
+      stays();
+      expect(document.activeElement).toBe(otherComposer);
+    } finally {
+      host.remove();
+    }
+  });
+  it("latestLeavesEditableFieldsAndWidgetsAlone", async () => {
+    await setup({ latest: "Alt+k" });
+    const root = document.querySelector<HTMLElement>(".waypoint")!;
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    const fields: HTMLElement[] = [composer];
+    for (const tag of ["input", "textarea", "select", "div", "span"]) {
+      const element = document.createElement(tag);
+      element.tabIndex = 0;
+      if (tag === "div") element.setAttribute("contenteditable", "true");
+      if (tag === "span") element.setAttribute("role", "grid");
+      root.append(element);
+      fields.push(element);
+    }
+    for (const field of fields) {
+      act(() => field.focus());
+      expect(press(field, "k", { altKey: true })).toBe(true);
+      stays();
+      expect(document.activeElement).toBe(field);
+      expect(hint()!.hidden).toBe(true);
+    }
+  });
+  it("latestRespectsModalDrawer", async () => {
+    await unpinnedAtTop({
+      shortcuts: { latest: "Alt+k" },
+      conversations: [{ id: "a", title: "First" }],
+    });
+    const root = document.querySelector<HTMLElement>(".waypoint")!;
+    Object.defineProperty(root, "getBoundingClientRect", {
+      configurable: true,
+      value: () => DOMRect.fromRect({ width: 300, height: 600 }),
+    });
+    act(() => notifyResize());
+    act(() => article("m1").focus());
+    fireEvent.click(screen.getByRole("button", { name: english["chat.rail"] }));
+    deliverLayout();
+    const dialog = document.querySelector('[aria-modal="true"]')!;
+    const inside = document.activeElement!;
+    expect(dialog.contains(inside)).toBe(true);
+    expect(press(inside, "k", { altKey: true })).toBe(true);
+    expect(press(article("m1"), "k", { altKey: true })).toBe(true);
+    stays();
+    expect(document.activeElement).toBe(inside);
+  });
+  it("latestDisablesInvalidBindingAndHint", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      for (const production of [false, true]) {
+        vi.stubEnv("NODE_ENV", production ? "production" : "test");
+        for (const binding of ["Cmd+k", "Alt+"]) {
+          warn.mockClear();
+          await setup({ latest: binding });
+          expect(press(article("m1"), "k", { altKey: true })).toBe(true);
+          stays();
+          expect(latest()!.hasAttribute("aria-keyshortcuts")).toBe(false);
+          expect(hint()).toBeNull();
+          if (production) expect(warn).not.toHaveBeenCalled();
+          else
+            expect(
+              warn.mock.calls.some(([text]) =>
+                String(text).includes("shortcuts.latest"),
+              ),
+            ).toBe(true);
+          fireEvent.click(latest()!);
+          deliverLayout();
+          expect(latest()).toBeNull();
+          cleanup();
+        }
+      }
+    } finally {
+      warn.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+  it("latestHonorsDisabledBindingWithoutDisablingButton", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await setup({ latest: false });
+      expect(press(article("m1"), "ArrowDown", { ctrlKey: true })).toBe(true);
+      stays();
+      expect(latest()!.hasAttribute("aria-keyshortcuts")).toBe(false);
+      expect(hint()).toBeNull();
+      expect(warn).not.toHaveBeenCalled();
+      expect(press(article("m1"), "/")).toBe(false);
+      expect(document.activeElement).toBe(
+        screen.getByRole("textbox", { name: "Message" }),
+      );
+      fireEvent.click(latest()!);
+      deliverLayout();
+      expect(latest()).toBeNull();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

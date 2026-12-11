@@ -114,6 +114,7 @@ export function defineSkinContract(
       );
       const field = view.getByRole("textbox", { name: "Message" });
       await act(async () => {
+        field.focus();
         fireEvent.change(field, { target: { value: "Keep" } });
       });
       await act(async () => {

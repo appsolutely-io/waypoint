@@ -50,6 +50,7 @@ import {
   shortcutHint,
   shortcutPlatform,
   type ShortcutPlatform,
+  type Shortcut,
 } from "./shortcut-keys";
 import { useTranscriptWindow } from "./windowing";
 import { useAnnouncements, useHeldWhileInert } from "./announcements";
@@ -1543,21 +1544,24 @@ export interface WaypointChatProps extends Partial<
   slots?: Slots;
   features?: readonly Capability[];
   layout?: "panel" | "page" | "floating" | "sheet";
+  /**
+   * Exact combinations of Mod, Ctrl, Alt, Shift or Meta and a
+   * KeyboardEvent.key value, joined by "+". Mod means Command on Apple
+   * platforms and Control elsewhere; a literal "+" cannot be bound.
+   * Extra or missing modifiers do not match. false disables one action;
+   * invalid strings bind nothing and warn outside production. Events and
+   * active focus must belong to this chat; modal drawers keep their keys.
+   */
   shortcuts?: {
+    /** Focuses the composer from outside editable fields/widgets; defaults to "/". */
     focusComposer?: string | false;
+    /** Sends from the focused composer; defaults to "Enter". Shift+Enter stays a newline. */
     send?: string | false;
     /**
-     * Goes to the latest message while the transcript is scrolled up, as
-     * Back to latest does, and is shown beside it. Modifiers and a key
-     * joined by "+": `Mod` (Command on Apple platforms, Control elsewhere),
-     * `Ctrl`, `Alt`, `Shift`, `Meta`; the `+` key itself cannot be bound.
-     * Ignored in fields, in widgets that handle their own keys (listbox,
-     * grid, slider, spinbutton, combobox), when something in the chat has
-     * already handled the key, and while a modal drawer is open. It must
-     * differ from `focusComposer`, which wins when both match. Defaults to
-     * `"Mod+ArrowDown"`; `false` binds nothing, and so does a binding that
-     * does not parse, which is named in a console warning outside
-     * production builds.
+     * Goes to the latest message while scrolled up and shows the binding
+     * beside Back to latest. Defaults to "Mod+ArrowDown". Editable fields,
+     * key-owning widgets and handled keys keep their keys. focusComposer
+     * wins when both bindings match.
      */
     latest?: string | false;
     /**
@@ -1594,6 +1598,21 @@ const OWN_KEYS =
 // the feed's keys leave the key to it.
 const keepsKeys = (target: EventTarget | null) =>
   !!(target as Element | null)?.closest?.(OWN_KEYS);
+function useShortcut(
+  name: keyof NonNullable<WaypointChatProps["shortcuts"]>,
+  binding: string | false,
+  platform: ShortcutPlatform,
+): Shortcut | undefined {
+  const keys = binding === false ? undefined : parseShortcut(binding, platform);
+  const invalid = binding !== false && !keys ? binding : undefined;
+  useEffect(() => {
+    if (invalid !== undefined && !production())
+      console.warn(
+        `waypoint: shortcuts.${name} "${invalid}" is not a key binding, so it has none.`,
+      );
+  }, [name, invalid]);
+  return keys;
+}
 // Shown in the place of the excerpt while formatting, then split around.
 const EXCERPT_SLOT = "\u{E000}";
 // How long the outline's filter waits for typing to pause.
@@ -2347,20 +2366,17 @@ function ChatBody({
   // and the first client render agree on the Control form.
   const [platform, setPlatform] = useState<ShortcutPlatform>("other");
   useLayoutEffect(() => setPlatform(shortcutPlatform()), []);
-  const latestBinding = shortcuts?.latest ?? "Mod+ArrowDown";
-  const latestKeys =
-    latestBinding === false
-      ? undefined
-      : parseShortcut(latestBinding, platform);
-  // A binding that does not parse binds nothing, and the host is told.
-  const unreadableBinding =
-    latestBinding !== false && !latestKeys ? latestBinding : undefined;
-  useEffect(() => {
-    if (unreadableBinding !== undefined && !production())
-      console.warn(
-        `waypoint: shortcuts.latest "${unreadableBinding}" is not a key binding, so Back to latest has none.`,
-      );
-  }, [unreadableBinding]);
+  const composerKeys = useShortcut(
+    "focusComposer",
+    shortcuts?.focusComposer ?? "/",
+    platform,
+  );
+  const sendKeys = useShortcut("send", shortcuts?.send ?? "Enter", platform);
+  const latestKeys = useShortcut(
+    "latest",
+    shortcuts?.latest ?? "Mod+ArrowDown",
+    platform,
+  );
   // Focus is where the key does nothing, so its hint is not shown.
   const [keysHeld, setKeysHeld] = useState(false);
   const messageIds = useMemo(
@@ -3523,14 +3539,19 @@ function ChatBody({
             setKeysHeld(false);
         }}
         onKeyDown={(event) => {
+          if (
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            keepsKeys(deepTarget(event.nativeEvent)) ||
+            keepsKeys(deepActiveElement(event.currentTarget.ownerDocument))
+          )
+            return;
           const composerKey =
-            shortcuts?.focusComposer !== false &&
-            event.key === (shortcuts?.focusComposer ?? "/");
+            !!composerKeys && matchesShortcut(composerKeys, event.nativeEvent);
           const latestKey =
             !!latestKeys &&
             !position.pinned &&
-            !event.defaultPrevented &&
-            !keepsKeys(deepTarget(event.nativeEvent)) &&
             matchesShortcut(latestKeys, event.nativeEvent);
           // Only a key pressed inside this chat's own DOM, with focus resting
           // here and not in a field, is a shortcut.
@@ -4294,12 +4315,22 @@ function ChatBody({
                   ].join(" ") || undefined
                 }
                 onKeyDown={(event) => {
-                  if (shortcuts?.send === false) return;
+                  const chat = root.current;
                   if (
-                    event.key === (shortcuts?.send ?? "Enter") &&
-                    !event.shiftKey &&
+                    chat &&
+                    sendKeys &&
+                    matchesShortcut(sendKeys, event.nativeEvent) &&
+                    !(event.key === "Enter" && event.shiftKey) &&
+                    !event.defaultPrevented &&
                     !event.nativeEvent.isComposing &&
-                    event.keyCode !== 229
+                    event.keyCode !== 229 &&
+                    deepActiveElement(event.currentTarget.ownerDocument) ===
+                      event.currentTarget &&
+                    composedContains(
+                      chat,
+                      deepTarget(event.nativeEvent) as Node | null,
+                    ) &&
+                    !chat.querySelector(MODAL_SELECTOR)
                   ) {
                     event.preventDefault();
                     send();

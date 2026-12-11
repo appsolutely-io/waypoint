@@ -224,6 +224,21 @@ describe("the stock renderer while its chunk is not there", () => {
     expect(readPage).toHaveBeenCalledOnce();
     client.dispose();
   });
+  it("after the chunk failed to load, the filter lists the matches and says how many", async () => {
+    chunk.fail = 1;
+    await chat([
+      reply(marked),
+      reply("Also failed", "m-2"),
+      reply("Failed too", "m-3"),
+    ]);
+    await waitFor(() => expect(unavailable()).toHaveLength(1));
+    openAndFilter("failed");
+    await waitFor(() => expect(filterStatus()).toBe("2 messages match"));
+    expect(matches()).toEqual(["m-2", "m-3"]);
+    expect(chunk.fail).toBe(0);
+    // The load is still failed: nothing asked for the chunk again.
+    expect(unavailable()).toHaveLength(1);
+  });
   it("while a Retry loads, the filter searches the stored text the bodies show", async () => {
     chunk.fail = 1;
     await chat([reply(marked), reply("Also failed", "m-2")]);

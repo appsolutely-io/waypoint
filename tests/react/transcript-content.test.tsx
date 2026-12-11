@@ -51,6 +51,7 @@ async function chat(
   messages: Message[],
   props: object = {},
   conversationId = "conversation-a",
+  elsewhere: Message[] = [],
 ) {
   const base = config();
   let shown = messages;
@@ -64,7 +65,7 @@ async function chat(
           protocol: "1.0",
           id,
           title: id,
-          messages: id === conversationId ? shown : [],
+          messages: id === conversationId ? shown : elsewhere,
         }) as Conversation,
     },
   });
@@ -159,22 +160,34 @@ describe.each(skins)("the outline (%s)", (_, skin) => {
     expect(outlineToggle()).toBeNull();
   });
   it("an expanded outline stays expanded while the conversation is shown, and collapses on a switch", async () => {
-    const { client, set } = await chat([message("One")], skin);
+    const { client, set } = await chat(
+      [message("One")],
+      skin,
+      "conversation-a",
+      [message("Other one"), message("Other two")],
+    );
     openOutline();
     await set([message("One"), message("Two")]);
     expect(outlineToggle()!.getAttribute("aria-expanded")).toBe("true");
     await act(async () => {
-      await client.switchConversation("conversation-a");
-    });
-    await act(async () => {
       await client.switchConversation("conversation-b");
     });
+    // The other conversation has messages, so it has an outline of its own,
+    // and that starts collapsed.
+    await waitFor(() => expect(outlineToggle()).not.toBeNull());
+    expect(client.getSnapshot().conversation?.id).toBe("conversation-b");
+    expect(outlineToggle()!.getAttribute("aria-expanded")).toBe("false");
+    openOutline();
+    expect(outlineToggle()!.getAttribute("aria-expanded")).toBe("true");
+    expect(linkLabels()).toHaveLength(2);
     await act(async () => {
       await client.switchConversation("conversation-a");
     });
-    expect(outlineToggle()?.getAttribute("aria-expanded") ?? "false").toBe(
-      "false",
+    await waitFor(() =>
+      expect(client.getSnapshot().conversation?.id).toBe("conversation-a"),
     );
+    expect(outlineToggle()).not.toBeNull();
+    expect(outlineToggle()!.getAttribute("aria-expanded")).toBe("false");
   });
 });
 

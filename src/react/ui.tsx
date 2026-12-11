@@ -1593,10 +1593,10 @@ export function WaypointChat(props: WaypointChatProps) {
       </WaypointProvider>
     );
   if (inherited) return <ChatBody {...props} />;
-  return (
-    <section className="waypoint" dir={props.dir ?? "ltr"}>
-      <p>{createFormatter(props.locale)("chat.empty")}</p>
-    </section>
+  // A chat without a client is an integration mistake: an empty
+  // conversation would pass for a working one.
+  throw new Error(
+    "A client is required: pass the client prop or render inside WaypointProvider",
   );
 }
 // What keeps its own Page Up, Page Down, Home and End inside a message.

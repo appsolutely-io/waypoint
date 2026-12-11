@@ -84,6 +84,11 @@ describe("the chat", () => {
     expect(ownUsed).toHaveBeenCalled();
     expect(providedUsed).not.toHaveBeenCalled();
   });
+  it("a chat with no client and no provider throws instead of looking empty", () => {
+    quiet(() =>
+      expect(() => render(<WaypointChat />)).toThrow(/A client is required/),
+    );
+  });
   it("a chat under a provider with no client throws", () => {
     quiet(() =>
       expect(() =>
@@ -242,5 +247,10 @@ describe("a server render", () => {
       </WaypointProvider>,
     );
     expect(html).toContain('data-part="transcript"');
+  });
+  it("a server render with no client throws", () => {
+    expect(() => renderToString(<WaypointChat />)).toThrow(
+      /A client is required/,
+    );
   });
 });

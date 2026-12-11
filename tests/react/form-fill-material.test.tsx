@@ -19,6 +19,7 @@ import {
   createWaypointClient,
   ConversationReadError,
   type TransportEvent,
+  type WaypointClient,
 } from "../../src/core/client";
 import { createFormSession } from "../../src/core/form-session";
 import type { FormMaterial } from "../../src/core/form-fill";
@@ -74,6 +75,7 @@ async function host(
     initial?: Promise<void>;
     strict?: boolean;
     primitives?: Partial<PrimitiveComponents>;
+    wrapClient?(client: WaypointClient): WaypointClient;
   } = {},
 ) {
   const cfg = config();
@@ -114,6 +116,7 @@ async function host(
   const client = createWaypointClient(cfg);
   if (!options.initial) await client.ready;
   const form = session();
+  const shownClient = options.wrapClient?.(client) ?? client;
   let props: FormFillPopupProps = {
     session: form,
     open: true,
@@ -121,7 +124,7 @@ async function host(
   };
   const ui = () => {
     const popup = (
-      <WaypointProvider client={client} primitives={options.primitives}>
+      <WaypointProvider client={shownClient} primitives={options.primitives}>
         <FormFillPopup {...props} />
       </WaypointProvider>
     );
@@ -881,6 +884,81 @@ it.each([{ parentConversationId: "wrong" }, { mode: undefined }])(
     expect(links().value).toBe("");
   },
 );
+it.each([{ parentConversationId: "wrong" }, { mode: undefined }])(
+  "streamed-message-cannot-confirm-rejected-child",
+  async (wrong) => {
+    const h = await host();
+    const adapter = await attach(h);
+    type();
+    h.reads["child-title"] = wrong;
+    await h.show({ field: "title", source: childSource(h) });
+    fireEvent.click(generate());
+    await waitFor(() => expect(message().value).toBe(""));
+    type("provisional");
+    const previous = h.client.getSnapshot().conversation;
+    const read = vi.spyOn(h.cfg.transport, "read");
+    await act(async () =>
+      h.emit({
+        type: "frame",
+        frame: {
+          protocol: "1.1",
+          sequence: 1,
+          type: "message.start",
+          messageId: "streamed-not-read",
+          role: "assistant",
+        },
+      }),
+    );
+    expect(read).not.toHaveBeenCalled();
+    expect(h.client.getSnapshot().conversation).not.toBe(previous);
+    expect(message().value).toBe("provisional");
+    expect(links().value).toBe("provisional-link");
+    paste();
+    fireEvent.click(generate());
+    expect(adapter.upload).toHaveBeenCalledTimes(1);
+    expect(h.requests).toHaveLength(0);
+    h.reads["child-title"] = {};
+    await act(() => h.client.refresh());
+    expect(message().value).toBe("");
+    expect(links().value).toBe("");
+    type("recovered");
+    fireEvent.click(generate());
+    await waitFor(() => expect(h.requests).toHaveLength(1));
+    expect(h.requests[0]?.text).toBe("recovered");
+  },
+);
+it("unregistered-client-stays-unbound-after-rejection", async () => {
+  const h = await host({ wrapClient: (client) => ({ ...client }) });
+  const adapter = await attach(h);
+  type();
+  h.reads["child-title"] = { mode: undefined };
+  await h.show({ field: "title", source: childSource(h) });
+  fireEvent.click(generate());
+  await waitFor(() => expect(message().value).toBe(""));
+  type("provisional");
+  h.reads["child-title"] = {};
+  await act(() => h.client.refresh());
+  expect(message().value).toBe("provisional");
+  expect(links().value).toBe("provisional-link");
+  await act(async () =>
+    h.emit({
+      type: "frame",
+      frame: {
+        protocol: "1.1",
+        sequence: 1,
+        type: "message.start",
+        messageId: "unregistered-stream",
+        role: "assistant",
+      },
+    }),
+  );
+  expect(message().value).toBe("provisional");
+  expect(links().value).toBe("provisional-link");
+  paste();
+  fireEvent.click(generate());
+  expect(adapter.upload).toHaveBeenCalledTimes(1);
+  expect(h.requests).toHaveLength(0);
+});
 it("failed-own-child-breaks-continuity", async () => {
   const h = await host();
   type();

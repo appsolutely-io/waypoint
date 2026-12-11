@@ -1,6 +1,6 @@
 import type { FormSession } from "../core/form-fill";
 import type { WaypointClient } from "../core/client";
-import type { Conversation } from "../protocol/generated";
+import { readConfirmation } from "../core/read-confirmation";
 import type { PrivateAttachmentPort } from "./form-fill";
 
 export interface PrivateImage {
@@ -32,7 +32,7 @@ export function createPopupMaterial(retire: () => void) {
   let subject: string | null = null;
   let continuity: string | undefined;
   // Ordinary publications cannot confirm a rejected child result.
-  let rejected: Conversation | undefined;
+  let rejected: { read: ReturnType<typeof readConfirmation> } | undefined;
   let switching:
     { target: string; revision: number; valid(): boolean } | undefined;
   const listeners = new Set<() => void>();
@@ -42,9 +42,7 @@ export function createPopupMaterial(retire: () => void) {
   };
   const clear = (rejectLoaded = false) => {
     const files = state.files;
-    rejected = rejectLoaded
-      ? (client?.getSnapshot().conversation ?? undefined)
-      : undefined;
+    rejected = rejectLoaded ? { read: readConfirmation(client) } : undefined;
     bound = false;
     continuity = undefined;
     switching = undefined;
@@ -65,6 +63,7 @@ export function createPopupMaterial(retire: () => void) {
   const check = () => {
     if (!client) return;
     const at = client.getSnapshot();
+    const confirmed = readConfirmation(client);
     const previous = cursor;
     cursor = at.conversationId;
     if (
@@ -79,7 +78,12 @@ export function createPopupMaterial(retire: () => void) {
       if (state.ready) publish({ ready: false });
     } else if (
       at.conversation?.id === at.conversationId &&
-      at.conversation !== rejected
+      (!rejected ||
+        (confirmed?.kind === "loaded" &&
+          confirmed.conversationId === at.conversationId &&
+          confirmed.conversation.subject?.key ===
+            at.conversation.subject?.key &&
+          confirmed !== rejected.read))
     ) {
       const value = at.conversation.subject?.key ?? null;
       if (!bound || value !== subject) clear();

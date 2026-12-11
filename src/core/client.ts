@@ -1,5 +1,6 @@
 import type { FormSession } from "./form-fill";
 import { confirmationOf } from "./confirmation";
+import { registerReadConfirmation } from "./read-confirmation";
 import { loadReadHandlers, STREAM_READS_UNAVAILABLE } from "./reads";
 import { load as loadReads, loaded as readCode } from "./reads-load";
 import { createPlanRunner, PlanReadRefused, type RunnerPorts } from "./runner";
@@ -4174,6 +4175,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       observers.clear();
     },
   };
+  registerReadConfirmation(client, () => appliedRead?.result);
   const endedReply = () => {
     const last = conversationTail(state.conversation?.messages ?? []);
     return last?.role === "assistant" &&

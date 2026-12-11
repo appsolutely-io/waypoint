@@ -15,7 +15,11 @@ import {
   within,
 } from "@testing-library/react";
 import { english } from "../../src/react/i18n";
-import type { Conversation, Message } from "../../src/protocol/generated";
+import type {
+  Conversation,
+  ConversationPage,
+  Message,
+} from "../../src/protocol/generated";
 import type { WaypointChatProps } from "../../src/react/index";
 import { config } from "../support/client";
 
@@ -156,6 +160,92 @@ describe("the stock renderer while its chunk is not there", () => {
     within(unavailable()[0] as HTMLElement).getByRole("button", {
       name: english["chat.retry"],
     });
+  const openAndFilter = (value: string) => {
+    fireEvent.click(toggle());
+    fireEvent.change(
+      screen.getByRole("searchbox", { name: english["chat.outlineFilter"] }),
+      { target: { value } },
+    );
+  };
+  const matches = () =>
+    [...document.querySelectorAll("[data-outline-link]")].map((link) =>
+      link.getAttribute("data-outline-link"),
+    );
+  const filterStatus = () =>
+    document.querySelector("nav[data-outline] [role=status]")?.textContent;
+  it("while loading, the filter already matches messages not loaded yet", async () => {
+    let release!: () => void;
+    chunk.hold = new Promise<void>((resolve) => (release = resolve));
+    const { WaypointChat } = await import("../../src/react/index");
+    const { createWaypointClient } = await import("../../src/core/client");
+    const entry = (id: string, text: string) => ({
+      id,
+      role: "assistant" as const,
+      text,
+      revision: "1",
+    });
+    const readPage = vi.fn(async (id: string): Promise<ConversationPage> => ({
+      conversation: {
+        protocol: "1.0",
+        id,
+        title: id,
+        messages: [reply("Latest **shipping** reply", "latest")],
+      },
+      snapshotId: "snapshot",
+      outline: [
+        entry("old", "Earlier shipping question"),
+        entry("other", "Something else"),
+        entry("latest", "Latest shipping reply"),
+      ],
+      olderCursor: "older",
+      heldClientMessageIds: [],
+    }));
+    const base = config();
+    const client = createWaypointClient({
+      ...base,
+      transport: { ...base.transport, readPage },
+    });
+    await client.ready;
+    render(<WaypointChat client={client} />);
+    await waitFor(() =>
+      expect(screen.getByText(english["chat.messageLoading"])).toBeTruthy(),
+    );
+    openAndFilter("shipping");
+    await waitFor(() => expect(matches()).toEqual(["old"]));
+    // The loaded message's text still waits for the renderer.
+    expect(filterStatus()).toBe(english["chat.outlineSearching"]);
+    await act(async () => {
+      release();
+      await chunk.hold;
+    });
+    chunk.hold = undefined;
+    await waitFor(() => expect(filterStatus()).toBe("2 messages match"));
+    expect(matches()).toEqual(["old", "latest"]);
+    expect(readPage).toHaveBeenCalledOnce();
+    client.dispose();
+  });
+  it("while a Retry loads, the filter searches the stored text the bodies show", async () => {
+    chunk.fail = 1;
+    await chat([reply(marked), reply("Also failed", "m-2")]);
+    await waitFor(() => expect(unavailable()).toHaveLength(1));
+    let release!: () => void;
+    chunk.hold = new Promise<void>((resolve) => (release = resolve));
+    await act(async () => {
+      fireEvent.click(retry());
+    });
+    // Opened only now, so no text was made while the load had failed.
+    openAndFilter("hidden-comment");
+    await waitFor(() => expect(filterStatus()).toBe("1 message matches"));
+    expect(matches()).toEqual(["m-1"]);
+    await act(async () => {
+      release();
+      await chunk.hold;
+    });
+    chunk.hold = undefined;
+    // Rendered, the comment is not shown, so it no longer matches.
+    await waitFor(() => expect(filterStatus()).toBe("No messages match"));
+    expect(matches()).toEqual([]);
+  });
   it("an empty body draws the empty markdown wrapper while the chunk loads and after it failed, and reports no failure", async () => {
     let release!: () => void;
     chunk.hold = new Promise<void>((resolve) => (release = resolve));

@@ -44,6 +44,8 @@ interface Shown<M> {
   id: string;
   source: unknown;
   message: M;
+  // Its text cannot be made yet: what it will show is not known.
+  waits?: boolean;
 }
 
 // How long one slice runs when the browser gives no idle deadline.
@@ -58,8 +60,10 @@ export class SearchIndex<M> {
   private texts = new ShownCache<string>();
   private shown: readonly Shown<M>[] = [];
   private make: (message: M) => string = () => "";
-  // Where the next slice looks for a text still to make.
+  // The first message that may have no text: every one before it has one.
   private cursor = 0;
+  // Where the next slice looks for a text it can make, past those waiting.
+  private ahead = 0;
   private pending: (() => void) | undefined;
   private version = 0;
   private listeners = new Set<() => void>();
@@ -80,7 +84,7 @@ export class SearchIndex<M> {
     make: (message: M) => string,
   ): void {
     const dropped = this.texts.begin(owner, policy, shown);
-    if (dropped || shown !== this.shown) this.cursor = 0;
+    if (dropped || shown !== this.shown) this.cursor = this.ahead = 0;
     this.shown = shown;
     this.make = make;
   }
@@ -99,9 +103,19 @@ export class SearchIndex<M> {
     return true;
   }
 
-  /** Makes texts in idle slices until every message shown has one. */
+  // The next message whose text can be made now.
+  private next(): Shown<M> | undefined {
+    for (; this.ahead < this.shown.length; this.ahead++) {
+      const entry = this.shown[this.ahead]!;
+      if (!entry.waits && this.texts.peek(entry.id, entry.source) === undefined)
+        return entry;
+    }
+    return undefined;
+  }
+
+  /** Makes texts in idle slices until none can be made that is missing. */
   start(): void {
-    if (this.pending || this.complete()) return;
+    if (this.pending || !this.next()) return;
     const run = (deadline?: IdleDeadline) => {
       this.pending = undefined;
       const until = performance.now() + SLICE_MS;
@@ -111,9 +125,9 @@ export class SearchIndex<M> {
       let made = false;
       // At least one text a slice, so a busy page still gets there.
       do {
-        if (this.complete()) break;
-        const { id, source, message } = this.shown[this.cursor]!;
-        this.texts.get(id, source, () => this.make(message));
+        const entry = this.next();
+        if (!entry) break;
+        this.texts.get(entry.id, entry.source, () => this.make(entry.message));
         made = true;
       } while (room());
       if (made) {

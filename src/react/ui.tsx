@@ -170,17 +170,17 @@ function ReportFailure({ id }: { id: string }) {
   return null;
 }
 /**
- * The stock renderer's module once its chunk has loaded, and whether the
- * chunk is still on its way (not loaded and not failed).
+ * The stock renderer's module once its chunk has loaded, and whether message
+ * bodies still wait for it: its first load has neither finished nor failed.
+ * While a failed load is retried, they show their stored text.
  */
-function useMarkdownModule(): {
-  module?: MarkdownModule;
-  pending: boolean;
-} {
+function useMarkdownModule(): { module?: MarkdownModule; pending: boolean } {
   const load = useChunk(markdownChunk);
-  return load.status === "ready"
-    ? { module: load.module, pending: false }
-    : { pending: load.status !== "failed" };
+  if (load.status === "ready") return { module: load.module, pending: false };
+  return {
+    pending:
+      load.status === "idle" || (load.status === "loading" && !load.retrying),
+  };
 }
 // An id for an element of this component, usable in id references.
 const useDomId = (name: string) =>
@@ -3045,6 +3045,11 @@ function ChatBody({
       : visibilityUnknown
         ? message
         : message.content;
+  // The raw source is not what a loaded message shows while the parser is on
+  // its way, so that text waits rather than list the message for markup the
+  // parser hides. The host's own text, and the plain text of a message not
+  // loaded yet, need no parser.
+  const searchWaits = markdownPending && !visibilityUnknown;
   const searched = useMemo(
     () =>
       outlineMessages.map((message) => ({
@@ -3056,8 +3061,9 @@ function ChatBody({
               ? message
               : message.content,
         message,
+        waits: searchWaits && !("revision" in message),
       })),
-    [outlineMessages, visibilityUnknown],
+    [outlineMessages, visibilityUnknown, searchWaits],
   );
   // Its inputs: each message's version (its source), the chat's language,
   // the parser being ready and what it is told. The host's excerpt is read
@@ -3088,14 +3094,10 @@ function ChatBody({
         provider.lang,
       ),
   );
-  // The raw source is not what a message shows until the parser has failed
-  // to arrive, so the texts wait for the parser rather than list a message
-  // for markup it hides. The host's own text needs no parser.
-  const searchWaits = markdownPending && !visibilityUnknown;
   useEffect(() => {
     if (!outlineOpen) return;
     if (searchWaits) markdownChunk.request();
-    else search.start();
+    search.start();
   });
   useEffect(
     () => (outlineOpen ? () => search.stop() : undefined),

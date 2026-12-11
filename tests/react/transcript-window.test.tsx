@@ -674,7 +674,7 @@ describe("the address fragment", () => {
       .querySelector(`[data-outline-link="${id}"]`)!
       .getAttribute("href")!;
   };
-  const settle = () => {
+  const flushScroll = () => {
     deliverScrollTask();
     readWindowFrame();
     deliverScrollTask();
@@ -692,7 +692,7 @@ describe("the address fragment", () => {
         history.replaceState(null, "", fragment);
         window.dispatchEvent(new HashChangeEvent("hashchange"));
       });
-      settle();
+      flushScroll();
     }
   }
   const prepare = (event: Event, number = 1) =>
@@ -823,7 +823,7 @@ describe("the address fragment", () => {
         history.replaceState(null, "", href);
         window.dispatchEvent(new HashChangeEvent("hashchange"));
       });
-      settle();
+      flushScroll();
       expect(mountedIn(container!)).toContain("m5");
       expect(errors).toEqual([]);
     },

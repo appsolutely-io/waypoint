@@ -3,19 +3,14 @@
 // until then the filter says "Searching…", never "No messages match", and
 // when the texts are made it says how many match.
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import { WaypointChat } from "../../src/react/index";
+import { act, cleanup, waitFor } from "@testing-library/react";
 import { english } from "../../src/react/i18n";
-import { createWaypointClient } from "../../src/core/client";
-import type { Conversation, Message } from "../../src/protocol/generated";
-import { config } from "../support/client";
+import {
+  filterOutline,
+  outlineIds,
+  outlineStatus,
+  showOutline,
+} from "../support/outline";
 
 // The parser's chunk arrives only when the test lets it.
 const gate = vi.hoisted(() => {
@@ -32,51 +27,23 @@ vi.mock("../../src/react/markdown", async (original) => {
 
 afterEach(() => cleanup());
 
-const status = () =>
-  document.querySelector("nav[data-outline] [role=status]")?.textContent ?? "";
-const links = () => document.querySelectorAll("[data-outline-link]").length;
-
-it("rebuilds the index when the parser becomes ready", async () => {
+it("makes the search texts once the parser is ready", async () => {
   await vi.importActual("../../src/react/markdown");
-  const messages = ["About **apples**", "About pears", "More **apples**"].map(
-    (content, index) =>
-      ({
-        id: `m${index + 1}`,
-        role: index % 2 ? "assistant" : "user",
-        content,
-        blocks: [],
-        createdAt: index,
-        status: "completed",
-      }) as Message,
-  );
-  const base = config();
-  const client = createWaypointClient({
-    ...base,
-    conversationId: "a",
-    transport: {
-      ...base.transport,
-      read: async (id) =>
-        ({ protocol: "1.0", id, title: id, messages }) as Conversation,
-    },
-  });
-  await client.ready;
-  render(<WaypointChat client={client} />);
-  await act(async () => {
-    screen.getByRole("button", { name: english["chat.outline"] }).click();
-  });
-  await waitFor(() => expect(links()).toBe(3));
-  fireEvent.change(
-    screen.getByRole("searchbox", { name: english["chat.outlineFilter"] }),
-    { target: { value: "apples" } },
-  );
-  await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+  const client = await showOutline([
+    "About **apples**",
+    "About pears",
+    "More **apples**",
+  ]);
+  await filterOutline("apples");
   // The raw source is not what the messages show, so no text is made, and
   // nothing is listed, until the parser is there.
-  await waitFor(() => expect(status()).toBe(english["chat.outlineSearching"]));
-  expect(links()).toBe(0);
+  await waitFor(() =>
+    expect(outlineStatus()).toBe(english["chat.outlineSearching"]),
+  );
+  expect(outlineIds()).toEqual([]);
   expect(document.querySelectorAll(".wp-markdown")).toHaveLength(0);
   const seen: string[] = [];
-  const observer = new MutationObserver(() => seen.push(status()));
+  const observer = new MutationObserver(() => seen.push(outlineStatus()));
   observer.observe(document.querySelector("nav[data-outline]")!, {
     subtree: true,
     childList: true,
@@ -88,9 +55,9 @@ it("rebuilds the index when the parser becomes ready", async () => {
   await waitFor(() =>
     expect(document.querySelectorAll(".wp-markdown")).toHaveLength(3),
   );
-  await waitFor(() => expect(status()).toBe("2 messages match"));
+  await waitFor(() => expect(outlineStatus()).toBe("2 messages match"));
   observer.disconnect();
-  expect(links()).toBe(2);
+  expect(outlineIds()).toEqual(["m1", "m3"]);
   expect(seen).not.toContain("No messages match");
   client.dispose();
 });

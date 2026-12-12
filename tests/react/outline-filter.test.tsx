@@ -606,6 +606,68 @@ describe("the search index is rebuilt on every input it depends on", () => {
     },
   );
 
+  it("a replacement client searches its own projection of shared message objects", async () => {
+    const messages = conversation(["A shared message"]);
+    const base = config();
+    const make = () =>
+      createWaypointClient({
+        ...base,
+        conversationId: "a",
+        transport: {
+          ...base.transport,
+          read: async (id) => ({ protocol: "1.0", id, title: id, messages }),
+        },
+      });
+    const first = make();
+    const second = make();
+    try {
+      await Promise.all([first.ready, second.ready]);
+      const shared = first.getSnapshot().conversation!.messages;
+      const next = second.getSnapshot();
+      vi.spyOn(second, "getSnapshot").mockReturnValue({
+        ...next,
+        conversation: { ...next.conversation!, messages: shared },
+      });
+      expect(first.getSnapshot().conversation!.messages[0]).toBe(shared[0]);
+      expect(second.getSnapshot().conversation!.messages[0]).toBe(shared[0]);
+      let keyword = "orchard";
+      const Plain = () => <p>{keyword}</p>;
+      const renderers = { markdown: Plain };
+      const messageExcerpt = () => keyword;
+      const host = (client: typeof first) => (
+        <WaypointChat
+          client={client}
+          renderers={renderers}
+          messageExcerpt={messageExcerpt}
+        />
+      );
+      const view = render(host(first));
+      await act(async () => {
+        screen.getByRole("button", { name: english["chat.outline"] }).click();
+        await vi.dynamicImportSettled();
+      });
+      await type("orchard");
+      expect(status()).toBe("1 message matches");
+      expect(links()).toEqual(["m1"]);
+
+      keyword = "harbor";
+      view.rerender(host(second));
+      await act(async () => {
+        screen.getByRole("button", { name: english["chat.outline"] }).click();
+        await vi.dynamicImportSettled();
+      });
+      await type("orchard");
+      expect(status()).toBe("No messages match");
+      expect(links()).toEqual([]);
+      await type("harbor");
+      expect(status()).toBe("1 message matches");
+      expect(links()).toEqual(["m1"]);
+    } finally {
+      first.dispose();
+      second.dispose();
+    }
+  });
+
   it("a host's excerpt function made anew on each render", async () => {
     const messages = conversation(twelve);
     const base = config();

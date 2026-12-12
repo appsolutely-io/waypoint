@@ -88,29 +88,33 @@ export function PlanSteps({
                           {planLabels?.field?.(step.resource, field) ||
                             t("chat.fieldName", { index: at + 1 })}
                         </dt>
-                        <dd>
-                          <Value
-                            value={
-                              (
-                                step.before as
-                                  Record<string, unknown> | undefined
-                              )?.[field]
-                            }
-                            t={t}
-                          />{" "}
+                        <dd dir="ltr">
+                          <bdi>
+                            <Value
+                              value={
+                                (
+                                  step.before as
+                                    Record<string, unknown> | undefined
+                                )?.[field]
+                              }
+                              t={t}
+                            />
+                          </bdi>{" "}
                           <span aria-hidden="true">→</span>
                           <span className="wp-sr-only">
                             {t("chat.changesTo")}
                           </span>{" "}
-                          <Value
-                            value={
-                              (
-                                step.after as
-                                  Record<string, unknown> | undefined
-                              )?.[field]
-                            }
-                            t={t}
-                          />
+                          <bdi>
+                            <Value
+                              value={
+                                (
+                                  step.after as
+                                    Record<string, unknown> | undefined
+                                )?.[field]
+                              }
+                              t={t}
+                            />
+                          </bdi>
                         </dd>
                       </div>
                     ))}

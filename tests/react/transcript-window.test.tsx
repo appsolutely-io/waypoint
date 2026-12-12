@@ -528,6 +528,9 @@ it("the outline reaches a message the window has not mounted, and focuses it", a
   act(() => {
     screen.getByRole("button", { name: english["chat.outline"] }).click();
   });
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
   const link = document.querySelector<HTMLElement>('[data-outline-link="m3"]')!;
   // A pointer press on a link focuses it in Chromium and Firefox.
   link.focus();
@@ -565,6 +568,9 @@ it("a link to a message's anchor mounts it and shows it", async () => {
   // The anchor the outline links m5 by.
   act(() => {
     screen.getByRole("button", { name: english["chat.outline"] }).click();
+  });
+  await act(async () => {
+    await vi.dynamicImportSettled();
   });
   const href = document
     .querySelector('[data-outline-link="m5"]')!

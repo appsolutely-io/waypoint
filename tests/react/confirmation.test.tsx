@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { it, expect, afterEach } from "vitest";
+import { it, expect, afterEach, vi } from "vitest";
 import {
+  act,
   render,
   screen,
   fireEvent,
@@ -81,6 +82,9 @@ it("a timed plan without the host's confirmation record has no Confirm and says 
     },
   });
   render(<WaypointChat client={client} />);
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
   await waitFor(() =>
     expect(
       screen.getByText(

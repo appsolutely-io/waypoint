@@ -845,9 +845,11 @@ describe.each(skins)(
     it.each(["resolves", "rejects"] as const)(
       "a startup Retry is busy and inert while its refresh runs, and free again when it %s",
       async (outcome) => {
+        const manual = createManualClock();
         const base = config();
         const client = createWaypointClient({
           ...base,
+          platform: { ...base.platform, clock: manual.clock },
           transport: {
             ...base.transport,
             negotiate: async () => {
@@ -856,6 +858,9 @@ describe.each(skins)(
           },
         });
         render(<WaypointChat client={client} {...skin} />);
+        await act(async () => {
+          await client.ready;
+        });
         const alert = screen.getByRole("alert");
         const retry = () =>
           within(alert).getByRole("button", { name: t("chat.retry") });

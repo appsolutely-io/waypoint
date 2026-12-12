@@ -75,6 +75,9 @@ async function chat(
   });
   await client.ready;
   const view = render(<WaypointChat client={client} />);
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
   await screen
     .findByRole("button", { name: flows[0]?.title ?? "x" })
     .catch(() => undefined);
@@ -1577,10 +1580,9 @@ describe("a replaced client", () => {
     expect(b.run).not.toHaveBeenCalled();
     expect(forgetA).toHaveBeenCalledWith();
     expect(forgetB).not.toHaveBeenCalled();
-    expect([
-      screen.queryByRole("button", { name: "Rename" }),
-      screen.getByRole("tabpanel"),
-    ]).toContain(document.activeElement);
+    expect(document.activeElement).toBe(
+      view.container.querySelector(".wp-transcript"),
+    );
     a.client.dispose();
     b.client.dispose();
   });

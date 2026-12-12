@@ -145,10 +145,19 @@ it("cancelling an edit keeps the message and returns focus to Edit", async () =>
   const client = await chat({
     versions: { regenerate: async () => {}, edit, select: async () => {} },
   });
+  const editMessage = vi.spyOn(client, "editMessage");
   const own = within(actionsOf("u1"));
   await userEvent.click(await own.findByRole("button", { name: "Edit" }));
+  await userEvent.clear(own.getByRole("textbox", { name: "Edit message" }));
+  await userEvent.type(
+    own.getByRole("textbox", { name: "Edit message" }),
+    "Discard this edit",
+  );
   await userEvent.click(own.getByRole("button", { name: "Cancel" }));
+  expect(editMessage).not.toHaveBeenCalled();
   expect(edit).not.toHaveBeenCalled();
+  expect(screen.getByText("Hello there").textContent).toBe("Hello there");
+  expect(screen.queryByText("Discard this edit")).toBeNull();
   expect(document.activeElement).toBe(
     own.getByRole("button", { name: "Edit" }),
   );
@@ -650,3 +659,54 @@ for (const kind of ["edit", "select", "regenerate", "feedback"] as const)
         }
       },
     );
+
+it("Previous selects the earlier middle version and reads its authoritative text", async () => {
+  const base = config();
+  let index = 2;
+  const select = vi.fn(async (input: { index: number }) => {
+    index = input.index;
+  });
+  const client = createWaypointClient({
+    ...base,
+    versions: { edit: async () => {}, regenerate: async () => {}, select },
+    transport: {
+      ...base.transport,
+      read: async (id) => ({
+        protocol: "1.0",
+        id,
+        title: "Chat",
+        messages: [
+          messages[0]!,
+          {
+            ...messages[1]!,
+            content: `Reply version ${index}`,
+            versionIndex: index,
+            versionCount: 3,
+          },
+        ],
+      }),
+    },
+  });
+  await client.ready;
+  try {
+    render(<WaypointChat client={client} />);
+    const previous = await within(actionsOf("a1")).findByRole("button", {
+      name: "Previous version",
+    });
+    fireEvent.click(previous);
+    await waitFor(() =>
+      expect(select).toHaveBeenCalledWith(
+        expect.objectContaining({ messageId: "a1", index: 1 }),
+      ),
+    );
+    expect(await screen.findByText("Reply version 1")).toBeTruthy();
+    expect(screen.queryByText("Reply version 2")).toBeNull();
+    expect(
+      within(actionsOf("a1"))
+        .getByRole("button", { name: "Previous version" })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
+  } finally {
+    client.dispose();
+  }
+});

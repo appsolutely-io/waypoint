@@ -79,9 +79,38 @@ test("sources are cited inline and listed under the answer", async ({
   page,
 }) => {
   await page.goto("/?state=sources");
-  await expect(
-    reply(page).getByRole("link", { name: "Source 1: Order 1042" }),
-  ).toHaveAttribute("href", "https://example.test/orders/1042");
+  await expect(reply(page)).not.toHaveAttribute("aria-busy", "true");
+  await page.context().route("https://example.test/**", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<!doctype html><title>Source</title><p>Source document</p>",
+    }),
+  );
+  const inline = reply(page).getByRole("link", {
+    name: "Source 1: Order 1042",
+  });
+  await expect(inline).toHaveAttribute(
+    "href",
+    "https://example.test/orders/1042",
+  );
+  await reply(page).locator("[data-sources] summary").click();
+  const listed = reply(page)
+    .locator("[data-sources]")
+    .getByRole("link", { name: "Order 1042", exact: true });
+  for (const link of [inline, listed]) {
+    const opened = page.waitForEvent("popup");
+    await link.click();
+    const popup = await opened;
+    await popup.waitForLoadState("domcontentloaded");
+    expect(popup.url()).toBe("https://example.test/orders/1042");
+    expect(await popup.evaluate(() => window.opener === null)).toBe(true);
+    await popup.close();
+    await expect(link).toHaveAttribute("target", "_blank");
+    expect((await link.getAttribute("rel"))?.split(/\s+/).sort()).toEqual([
+      "noopener",
+      "noreferrer",
+    ]);
+  }
   await expect(reply(page).locator("[data-sources] summary")).toHaveText(
     "Sources (2)",
   );

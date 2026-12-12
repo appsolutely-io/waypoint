@@ -405,6 +405,7 @@ export function FlowDrawer({
         {failed ? (
           <LoadFailure
             retrying={failed === "retrying"}
+            unavailable={snapshot.conversationUnavailable}
             onRetry={() => {
               setFailed("retrying");
               setAttempt((value) => value + 1);

@@ -2,6 +2,7 @@
 // What the transcript says while a conversation is loading, empty, holding
 // only a message that waits to send, not readable, or gone.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
 import {
   act,
   cleanup,
@@ -302,25 +303,48 @@ describe("saved requests while the conversation is gone", () => {
     expect(h.run).toHaveBeenCalledTimes(1);
     h.client.dispose();
   });
-  it("a drawer whose load failed does not run after Retry once the conversation is missing", async () => {
-    const load = vi
-      .fn<NonNullable<FlowSource["load"]>>()
-      .mockRejectedValueOnce(new Error("offline"))
-      .mockResolvedValue(flowDocument([]));
-    const h = await flowChat({ load });
-    fireEvent.click(h.row);
-    const dialog = await screen.findByRole("dialog", { name: "Rename" });
-    const alert = await within(dialog).findByRole("alert");
-    await h.vanish();
-    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
-    await settle();
-    expect(load).toHaveBeenCalledTimes(2);
-    expect(h.run).not.toHaveBeenCalled();
-    const run = runButton(dialog);
-    expect(run.getAttribute("aria-disabled")).toBe("true");
-    expect(describedBy(run)).toMatch(unavailableText);
-    h.client.dispose();
-  });
+  it.each(["click", "Enter", "Space"])(
+    "a drawer whose load failed keeps Retry inert on %s while the conversation is missing, and works after Reload",
+    async (activation) => {
+      const user = userEvent.setup();
+      const load = vi
+        .fn<NonNullable<FlowSource["load"]>>()
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockResolvedValue(flowDocument([]));
+      const h = await flowChat({ load });
+      fireEvent.click(h.row);
+      const dialog = await screen.findByRole("dialog", { name: "Rename" });
+      const alert = await within(dialog).findByRole("alert");
+      const retry = within(alert).getByRole("button", { name: "Retry" });
+      const press = async () => {
+        retry.focus();
+        expect(document.activeElement).toBe(retry);
+        if (activation === "click") await user.click(retry);
+        else await user.keyboard(activation === "Enter" ? "{Enter}" : " ");
+      };
+      await h.vanish();
+      const reason = within(dialog).getByText(unavailableText);
+      expect(
+        reason.closest(".wp-sr, .wp-sr-only, [hidden], [aria-hidden='true']"),
+      ).toBeNull();
+      expect(retry.getAttribute("aria-disabled")).toBe("true");
+      expect((retry as HTMLButtonElement).disabled).toBe(false);
+      expect(retry.tabIndex).toBe(0);
+      expect(describedBy(retry)).toBe(english["chat.conversationUnavailable"]);
+      await press();
+      await settle();
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(h.run).not.toHaveBeenCalled();
+      await h.reload();
+      expect(retry.getAttribute("aria-disabled")).toBeNull();
+      expect(retry.getAttribute("aria-describedby")).toBeNull();
+      expect(within(dialog).queryByText(unavailableText)).toBeNull();
+      await press();
+      await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(h.run).toHaveBeenCalledTimes(1));
+      h.client.dispose();
+    },
+  );
   it("pressing a saved request while the conversation is missing keeps a failed run's Retry", async () => {
     // A host's button that presses even when it is marked disabled.
     const pressing: Partial<PrimitiveComponents> = {

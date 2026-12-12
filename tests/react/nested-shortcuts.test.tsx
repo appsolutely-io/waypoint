@@ -486,30 +486,57 @@ it("send refuses an outer composer portalled into the inner chat", async () => {
   expect(h.inner.send).not.toHaveBeenCalled();
   expect(h.outer.client.getSnapshot().draft).toBe("outer draft");
 });
-it("a portal menu and modal keep their keys without ancestor fallback", async () => {
-  const h = await pair();
-  const outside = document.body.appendChild(document.createElement("div"));
-  try {
+it.each(bindings)(
+  "%s leaves an owned portal widget's key to the widget",
+  async (binding) => {
+    const h = await pair();
+    const destination = h.root("inner").querySelector("[data-destination]")!;
     h.update(
-      { outer: undefined, inner: { focusComposer: false } },
+      { outer: enabled(binding, true), inner: enabled(binding, true) },
       {
         inner: createPortal(
-          <div role="dialog" aria-modal="true">
+          <>
+            <button>Shortcut control</button>
             <div role="grid" tabIndex={0}>
               Portal widget
             </div>
-          </div>,
-          outside,
+          </>,
+          destination,
         ),
       },
     );
-    const widget = outside.querySelector<HTMLElement>("[role=grid]")!;
-    check(h, "focusComposer", widget, widget);
-    check(h, "focusComposer", h.control("inner"), widget);
-  } finally {
-    outside.remove();
-  }
-});
+    const control = destination.querySelector<HTMLButtonElement>("button")!;
+    const widget = destination.querySelector<HTMLElement>("[role=grid]")!;
+    check(h, binding, control, control, "inner");
+    check(h, binding, widget, widget);
+  },
+);
+it.each(bindings)(
+  "%s leaves an owned portal modal button's key to the modal",
+  async (binding) => {
+    const h = await pair();
+    const destination = h.root("inner").querySelector("[data-destination]")!;
+    const shortcuts = {
+      outer: enabled(binding, true),
+      inner: enabled(binding, true),
+    };
+    h.update(shortcuts, {
+      inner: createPortal(<button>Shortcut control</button>, destination),
+    });
+    const control = destination.querySelector<HTMLButtonElement>("button")!;
+    check(h, binding, control, control, "inner");
+    h.update(shortcuts, {
+      inner: createPortal(
+        <div role="dialog" aria-modal="true">
+          <button>Modal target</button>
+        </div>,
+        destination,
+      ),
+    });
+    const modalButton = destination.querySelector<HTMLButtonElement>("button")!;
+    check(h, binding, modalButton, modalButton);
+  },
+);
 it("a newly mounted single chat owns shortcuts before passive effects and after remount", async () => {
   const cfg = config();
   const client = createWaypointClient(cfg);

@@ -166,9 +166,7 @@ it.each(
         { name: applyName },
         { timeout: 10000 },
       );
-      await waitFor(() =>
-        expect(apply.getAttribute("aria-disabled")).toBeNull(),
-      );
+      expect(apply.getAttribute("aria-disabled")).toBeNull();
       fireEvent.click(apply);
       expect(confirm).toHaveBeenCalledTimes(1);
       await act(async () => {
@@ -221,13 +219,11 @@ it.each(["steps", "confirmation"] as const)(
     await waitFor(() =>
       expect(panel().queryByRole("button", { name: "Retry" })).toBeNull(),
     );
-    await waitFor(() =>
-      expect(
-        view.container
-          .querySelector("[data-plan]")
-          ?.contains(document.activeElement),
-      ).toBe(true),
-    );
+    expect(
+      view.container
+        .querySelector("[data-plan]")
+        ?.contains(document.activeElement),
+    ).toBe(true);
     await waitFor(() =>
       expect(
         panel()
@@ -298,9 +294,7 @@ it.each(["slot", "part"] as const)(
         { name: applyName },
         { timeout: 10000 },
       );
-      await waitFor(() =>
-        expect(apply.getAttribute("aria-disabled")).toBeNull(),
-      );
+      expect(apply.getAttribute("aria-disabled")).toBeNull();
       fireEvent.click(apply);
       expect(confirm).toHaveBeenCalledTimes(1);
       await act(async () => {
@@ -540,11 +534,9 @@ it("a complete confirmation arriving and failing keeps the focused step link", a
       await vi.dynamicImportSettled();
     });
     expect(document.activeElement).toBe(link[0]);
-    await waitFor(() =>
-      expect(
-        view.container.querySelector("[data-plan-values]")!.textContent,
-      ).not.toContain(titles[0][0]),
-    );
+    expect(
+      view.container.querySelector("[data-plan-values]")!.textContent,
+    ).not.toContain(titles[0][0]);
     modules.confirmation.broken = true;
     view.rerender(<WaypointChat client={client} />);
     await panel().findByRole("button", { name: "Retry" });

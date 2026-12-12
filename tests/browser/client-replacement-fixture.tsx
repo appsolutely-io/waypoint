@@ -31,6 +31,8 @@ import "../../src/react/blocks";
 import "../../src/react/styles.css";
 
 const kind = new URLSearchParams(location.search).get("kind");
+const outlineCount =
+  new URLSearchParams(location.search).get("messages") === "40" ? 40 : 2;
 type Replacement = "loaded" | "loading" | "failed";
 const releases = new Map<string, () => void>();
 let finishEdit: (() => void) | undefined;
@@ -94,6 +96,15 @@ function make(label: string, held = false, failed = false) {
               content: `${label} history ${index} ${"Long content ".repeat(80)}`,
               blocks: [],
               createdAt: index + 3,
+            });
+        if (kind === "outline")
+          for (let index = messages.length; index < outlineCount; index++)
+            messages.push({
+              id: `history-${index}`,
+              role: "assistant",
+              content: `${label} history ${index + 1}`,
+              blocks: [],
+              createdAt: index + 1,
             });
         return {
           protocol: "1.0",

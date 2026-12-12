@@ -1689,7 +1689,7 @@ export function TranscriptOutline(
       >
         {t("chat.outline")}
       </primitives.button>
-      <div id={listId} hidden={!props.open} data-outline-body="">
+      <div id={listId} hidden={!props.open}>
         <RenderBoundary resetKey={`${props.owner}:${retry}`} fallback={failure}>
           {load.status === "ready" ? (
             <load.module.default {...props} />

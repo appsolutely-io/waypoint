@@ -1,7 +1,35 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 const fixture = "/tests/browser/client-replacement.html?kind=outline";
 const chunk = /\/src\/react\/transcript-outline\.tsx(?:\?.*)?$/;
+async function outlineLayout(page: Page) {
+  return page.locator("[data-outline]").evaluate((outline) => {
+    const box = outline.getBoundingClientRect();
+    const list = outline.querySelector("ol")?.getBoundingClientRect();
+    const transcript = document.querySelector<HTMLElement>(".wp-transcript")!;
+    const message = transcript
+      .querySelector('[data-message-id="user"]')!
+      .getBoundingClientRect();
+    const control = document.getElementById(
+      outline.querySelector("[aria-controls]")!.getAttribute("aria-controls")!,
+    )!;
+    return {
+      height: box.height,
+      listTop: list ? list.top - box.top : null,
+      scrollers: [...outline.querySelectorAll("*")].filter((element) =>
+        /^(auto|scroll)$/.test(getComputedStyle(element).overflowY),
+      ).length,
+      bodyHeight: control.getBoundingClientRect().height,
+      transcriptTop: transcript.getBoundingClientRect().top,
+      messageTop: message.top,
+      scrollTop: transcript.scrollTop,
+      bottomGap:
+        transcript.scrollHeight -
+        transcript.clientHeight -
+        transcript.scrollTop,
+    };
+  });
+}
 
 for (const state of [
   "closed",
@@ -195,13 +223,30 @@ test("the outline loads only on opening, retains its button, and reopens immedia
     true,
   );
   await expect.poll(() => requests).toBe(1);
-  const pending = await page.locator(".wp-transcript").boundingBox();
+  const pending = await outlineLayout(page);
+  expect(pending.bodyHeight).toBe(0);
   await expect(page.locator("[data-outline] [role=status]")).toHaveCount(0);
   release();
   const filter = page.getByRole("searchbox", { name: "Filter messages" });
   await expect(filter).toBeVisible();
   await expect(button).toBeFocused();
-  expect(await page.locator(".wp-transcript").boundingBox()).toEqual(pending);
+  const ready = await outlineLayout(page);
+  expect(ready.scrollers).toBe(1);
+  const added = ready.height - pending.height;
+  expect(added).toBeGreaterThan(0);
+  expect(ready.messageTop - ready.transcriptTop).toBeCloseTo(
+    pending.messageTop - pending.transcriptTop,
+    0,
+  );
+  expect(
+    Math.min(
+      Math.abs(ready.messageTop - pending.messageTop),
+      Math.abs(ready.messageTop - pending.messageTop - added),
+    ),
+  ).toBeLessThanOrEqual(1);
+  await expect
+    .poll(async () => (await outlineLayout(page)).bottomGap)
+    .toBeLessThanOrEqual(1);
   await filter.fill("Earlier");
   await expect(page.locator("[data-outline-link]")).toHaveCount(1);
   await button.click();
@@ -211,6 +256,73 @@ test("the outline loads only on opening, retains its button, and reopens immedia
   await page.locator("[data-outline-link]").click();
   await expect(page.locator('[data-message-id="user"]')).toBeFocused();
 });
+
+for (const width of [390, 1440])
+  for (const count of [2, 40]) {
+    test(`natural outline height preserves the reader at ${width} with ${count} messages`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 1000 });
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(chunk, async (route) => {
+        await held;
+        await route.continue();
+      });
+      await page.goto(fixture + "&messages=" + count);
+      await expect(page.locator("article[data-message-id]")).toHaveCount(count);
+      if (count === 40) {
+        await page.locator(".wp-transcript").hover();
+        await page.mouse.wheel(0, -100000);
+        await expect(
+          page.getByRole("button", { name: "Back to latest", exact: true }),
+        ).toBeVisible();
+        await expect
+          .poll(() =>
+            page
+              .locator(".wp-transcript")
+              .evaluate((element) => element.scrollTop),
+          )
+          .toBe(0);
+      }
+      const button = page.getByRole("button", {
+        name: "Message outline",
+        exact: true,
+      });
+      await button.click();
+      const pending = await outlineLayout(page);
+      expect(pending.bodyHeight).toBe(0);
+      release();
+      await expect(page.locator("[data-outline-link]")).toHaveCount(count);
+      const ready = await outlineLayout(page);
+      expect(ready.scrollers).toBe(1);
+      expect(ready.scrollTop).toBeCloseTo(pending.scrollTop, 0);
+      expect(ready.messageTop - ready.transcriptTop).toBeCloseTo(
+        pending.messageTop - pending.transcriptTop,
+        0,
+      );
+      const added = ready.height - pending.height;
+      expect(
+        Math.min(
+          Math.abs(ready.messageTop - pending.messageTop),
+          Math.abs(ready.messageTop - pending.messageTop - added),
+        ),
+      ).toBeLessThanOrEqual(1);
+      await expect(button).toBeFocused();
+      await page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          ),
+      );
+      const settled = await outlineLayout(page);
+      expect(settled.height).toBe(ready.height);
+      expect(settled.messageTop).toBeCloseTo(ready.messageTop, 0);
+      expect(settled.scrollTop).toBeCloseTo(ready.scrollTop, 0);
+    });
+  }
 
 for (const action of ["close", "replace", "switch", "unmount"] as const) {
   test(`a late outline load stays inert after ${action}`, async ({ page }) => {

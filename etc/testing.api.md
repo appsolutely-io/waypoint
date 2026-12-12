@@ -921,6 +921,8 @@ export const english: {
     readonly "chat.formFilesRemoved": "This conversation takes a form; the files were removed.";
     readonly "chat.pendingFailed": "Not sent";
     readonly "chat.planUnavailable": "The plan's steps could not be loaded.";
+    readonly "chat.confirmationUnavailable": "The confirmation could not be loaded.";
+    readonly "chat.confirmation.valuesUnavailable": "Wait until the proposed changes are shown before applying them.";
     readonly "chat.arrival": "New reply";
     readonly "chat.arrivalExcerpt": "New reply: {excerpt}";
     readonly "chat.arrivalFailed": "A reply could not be completed.";

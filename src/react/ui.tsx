@@ -16,8 +16,6 @@ import {
   useState,
   useId,
   useSyncExternalStore,
-  lazy,
-  Suspense,
   Component,
   type ReactNode,
   type ComponentType,
@@ -188,7 +186,7 @@ const useDomId = (name: string) =>
 // The recovery panel: loaded when a protected plan is shown, and asked for
 // again by a Retry after a failure.
 const recoveryChunk = lazyChunk(() => import("./recovery-panel"));
-const LazyConfirmation = lazy(() => import("./confirmation-view"));
+const confirmationChunk = lazyChunk(() => import("./confirmation-view"));
 // The interactive and structured transcript blocks and the plan's steps,
 // loaded when the first is shown (most chats never show one), and asked
 // for again by a Retry after a failure.
@@ -1495,54 +1493,74 @@ export function Widget(props: WidgetProps) {
   const Renderer = registration.render;
   return <Renderer {...props} />;
 }
-/** The steps of a plan record (rendered by the blocks chunk). */
-export function PlanDiagram(props: PlanDiagramProps) {
+function PlanChunk<Module>({
+  chunk,
+  message,
+  resetKey,
+  children,
+}: {
+  chunk: ReturnType<typeof lazyChunk<Module>>;
+  message: MessageKey;
+  resetKey: string;
+  children(module: Module): ReactNode;
+}) {
   const { format: t, primitives } = context();
-  const blocks = useBlocks();
-  const B = primitives.button;
+  const load = useChunk(chunk);
+  useEffect(() => chunk.request(), [chunk]);
+  const [attempt, retry] = useState(0);
   const box = useRef<HTMLDivElement>(null);
-  // Each Retry renders the steps afresh, after a failed chunk or render.
-  const [attempt, setAttempt] = useState(0);
-  // Focus left on the pressed Retry, once it is gone, goes to the box
-  // around the steps rather than to the page. The box has no name of its
-  // own: it sits in the named plan aside. (The first call starts watching
-  // focus.)
-  const pressed = useRef<Element | null>(null);
-  useLayoutEffect(() => {
-    const root = box.current!;
-    moveFocus(root, { root, owner: "", removed: pressed.current });
-  });
-  // Never blank: when the steps cannot be shown, it says so, with a Retry.
+  const handoff = useHandoff(() => [
+    box.current?.querySelector("h3, button"),
+    box.current,
+  ]);
+  const busy = retryingLoad(load);
   const unavailable = (
-    <p role="alert">
-      {t("chat.planUnavailable")}
-      <B
+    <p role="alert" onFocus={handoff}>
+      {t(message)}
+      <primitives.button
+        aria-disabled={busy || undefined}
+        aria-busy={busy || undefined}
         onPress={() => {
-          pressed.current = document.activeElement;
-          setAttempt(attempt + 1);
-          blocksChunk.request(true);
+          if (busy) return;
+          retry(attempt + 1);
+          chunk.request(true);
         }}
       >
         {t("chat.retry")}
-      </B>
+      </primitives.button>
     </p>
   );
-  const Steps = blocks.status === "ready" && blocks.module.PlanSteps;
   return (
     <div ref={box} tabIndex={-1}>
-      {Steps ? (
+      {load.status === "ready" ? (
         <RenderBoundary
-          resetKey={`${props.record.id}:${attempt}`}
+          resetKey={`${resetKey}:${attempt}`}
           fallback={unavailable}
         >
-          <Steps {...props} />
+          {children(load.module)}
         </RenderBoundary>
-      ) : blocks.status === "failed" ? (
+      ) : load.status === "failed" || busy ? (
         unavailable
       ) : (
-        <p>{t("chat.messageLoading")}</p>
+        <p>{t("chat.loading")}</p>
       )}
     </div>
+  );
+}
+/** The steps of a plan record (rendered by the blocks chunk). */
+export function PlanDiagram(props: PlanDiagramProps) {
+  return (
+    <PlanChunk
+      chunk={blocksChunk}
+      message="chat.planUnavailable"
+      resetKey={props.record.id}
+    >
+      {({ PlanSteps }) => (
+        <div data-plan-values="">
+          <PlanSteps {...props} />
+        </div>
+      )}
+    </PlanChunk>
   );
 }
 export interface PlanDiagramProps {
@@ -3406,7 +3424,11 @@ function ChatBody({
     );
   const planPanel =
     enabled("plans") && plan ? (
-      <PlanRegion aria-label={t("chat.plan")} data-plan="">
+      <PlanRegion
+        key={chatFocus.value.owner() + plan.id}
+        aria-label={t("chat.plan")}
+        data-plan=""
+      >
         <PlanDiagram
           record={plan}
           slots={slots}
@@ -3435,22 +3457,40 @@ function ChatBody({
               slots={slots}
               data={record && { confirmation: record }}
             >
-              <Suspense fallback={null}>
-                <LazyConfirmation
-                  record={record}
-                  planId={plan.id}
-                  entry={
-                    confirmEntry &&
-                    (confirming
-                      ? { ...confirmEntry, available: false, busy: true }
-                      : confirmEntry)
-                  }
-                  onConfirm={() => record && confirmShown(record.token)}
-                  refusal={refusal}
-                  override={provider.problemText && problem}
-                  replaced={replaced}
-                />
-              </Suspense>
+              <PlanChunk
+                chunk={confirmationChunk}
+                message="chat.confirmationUnavailable"
+                resetKey={`${plan.id}:${record?.token}`}
+              >
+                {({ default: Confirmation }) => (
+                  <Confirmation
+                    record={record}
+                    planId={plan.id}
+                    entry={
+                      confirmEntry &&
+                      (confirming
+                        ? { ...confirmEntry, available: false, busy: true }
+                        : confirmEntry)
+                    }
+                    onConfirm={() => record && confirmShown(record.token)}
+                    refusal={refusal}
+                    override={provider.problemText && problem}
+                    replaced={replaced}
+                    hostValues={
+                      !!(
+                        slots?.stepRow ||
+                        slots?.planNode ||
+                        slots?.confirmation ||
+                        slots?.confirmBar ||
+                        provider.parts?.stepRow ||
+                        provider.parts?.planNode ||
+                        provider.parts?.confirmation ||
+                        provider.parts?.confirmBar
+                      )
+                    }
+                  />
+                )}
+              </PlanChunk>
             </Part>
           ) : null}
           {!planView?.status && stopEntry ? (

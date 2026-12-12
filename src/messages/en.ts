@@ -42,6 +42,9 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
     "This conversation takes a form; the files were removed.",
   "chat.pendingFailed": "Not sent",
   "chat.planUnavailable": "The plan's steps could not be loaded.",
+  "chat.confirmationUnavailable": "The confirmation could not be loaded.",
+  "chat.confirmation.valuesUnavailable":
+    "Wait until the proposed changes are shown before applying them.",
   "chat.arrival": "New reply",
   "chat.arrivalExcerpt": "New reply: {excerpt}",
   "chat.arrivalFailed": "A reply could not be completed.",

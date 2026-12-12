@@ -38,6 +38,8 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.formFilesRemoved": "此对话以表单进行，已移除文件。",
   "chat.pendingFailed": "未发送",
   "chat.planUnavailable": "无法加载此计划的步骤。",
+  "chat.confirmationUnavailable": "无法加载确认内容。",
+  "chat.confirmation.valuesUnavailable": "请等待拟议修改显示后再应用。",
   "chat.arrival": "收到新回复",
   "chat.arrivalExcerpt": "收到新回复：{excerpt}",
   "chat.arrivalFailed": "有一条回复未能完成。",

@@ -514,12 +514,7 @@ export function createOnDemand(context: OnDemandContext) {
     ): Promise<string | void> {
       const live = () => !run.signal.aborted && !origin.aborted;
       await context.ready;
-      if (
-        context.restricted() ||
-        context.state().conversationUnavailable ||
-        !live()
-      )
-        return;
+      if (context.restricted() || !live()) return;
       const runId = options.runId ?? config.platform.ids();
       const kept = prepared?.id === id && !prepared.scope.aborted;
       let loaded;

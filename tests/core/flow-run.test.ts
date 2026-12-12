@@ -634,6 +634,8 @@ describe("a conversation that is not available", () => {
         await h.client.runFlow("flow-a", { title: "New" }),
       ).toBeUndefined();
       expect(h.run).not.toHaveBeenCalled();
+      // Refused before the document is even asked for.
+      expect(h.load).not.toHaveBeenCalled();
       h.client.dispose();
     },
   );

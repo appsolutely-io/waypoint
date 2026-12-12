@@ -77,6 +77,7 @@ function harness(
       negotiate: async () => ({
         protocol: "1.0",
         capabilities,
+        ...(capabilities.includes("reply-stop") && { agreementId: "binding" }),
       }),
       read,
       ...(paged
@@ -912,7 +913,7 @@ it("an older read does not restore the previous version's blocks under a restart
 it.each(["end", "stale", "open", "reconnecting"] as const)(
   "end stale and reconnect keep their existing refresh paths (%s)",
   async (event) => {
-    const h = harness({ messages: [user, writer] });
+    const h = harness({ messages: [user, writer] }, false, []);
     await h.client.ready;
     const release = h.hold();
     const previous = h.client.refresh();
@@ -929,7 +930,7 @@ it.each(["end", "stale", "open", "reconnecting"] as const)(
 );
 
 it("a reconnect read superseding another preserves newer frame overlays", async () => {
-  const h = harness({ messages: [user, writer] });
+  const h = harness({ messages: [user, writer] }, false, []);
   await h.client.ready;
   const releaseFirst = h.hold();
   const first = h.client.refresh();

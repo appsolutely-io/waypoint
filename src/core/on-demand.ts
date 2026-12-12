@@ -123,6 +123,7 @@ export interface OnDemandContext {
     owner: ScopeSignal | undefined,
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
+    valid?: () => boolean,
   ): Promise<boolean>;
   // Records the digest a confirmation was accepted for.
   confirmed(planId: string, digest: string): void;
@@ -188,10 +189,11 @@ export function createOnDemand(context: OnDemandContext) {
       scope: ScopeSignal,
       request: RecoveryRequest,
       version: string | number,
-      hooks?: RecoverHooks,
+      hooks: RecoverHooks | undefined,
+      current: () => boolean,
     ): Promise<RecoverOutcome> {
       await context.ready;
-      if (!context.live() || context.formMode() || scope.aborted)
+      if (!context.live() || context.formMode() || scope.aborted || !current())
         return "not-sent";
       const state = context.state();
       const key = JSON.stringify([
@@ -220,6 +222,7 @@ export function createOnDemand(context: OnDemandContext) {
         replyId: clientReplyId,
       });
       hooks?.onDispatch?.();
+      if (scope.aborted || !current()) return "not-sent";
       try {
         const result =
           request.episode !== undefined && config.replies
@@ -291,16 +294,23 @@ export function createOnDemand(context: OnDemandContext) {
     // replay and the stop of a later version is a new request. Naming the
     // version keeps a stop that arrives late off the version after it.
     async stopReply(
+      scope: ScopeSignal,
       messageId: string,
       clientReplyId: string,
       versionIndex: number | undefined,
+      valid: () => boolean,
     ) {
-      await context.sendReply(undefined, {
-        kind: "stop",
-        clientReplyId,
-        messageId,
-        ...(versionIndex !== undefined && { versionIndex }),
-      });
+      await context.sendReply(
+        scope,
+        {
+          kind: "stop",
+          clientReplyId,
+          messageId,
+          ...(versionIndex !== undefined && { versionIndex }),
+        },
+        undefined,
+        valid,
+      );
     },
     // Edits or selects a message version, once per identical
     // request while it is in flight. A regenerate reaches here only when the

@@ -10,7 +10,7 @@ import type { Message, Reply } from "../../src/protocol/generated";
 import { config } from "../support/client";
 afterEach(cleanup);
 
-async function chat(capabilities: string[], locale?: string) {
+async function chat(capabilities: string[], locale?: string, agreed = true) {
   const sent: Reply[] = [];
   let status: Message["status"] = "writing";
   const base = config();
@@ -18,7 +18,11 @@ async function chat(capabilities: string[], locale?: string) {
     ...base,
     transport: {
       ...base.transport,
-      negotiate: async () => ({ protocol: "1.0", capabilities }),
+      negotiate: async () => ({
+        protocol: "1.0",
+        capabilities,
+        ...(agreed && { agreementId: "binding" }),
+      }),
       read: async () => ({
         protocol: "1.0",
         id: "conversation-a",
@@ -82,6 +86,19 @@ it("says Stop and Stopped in Simplified Chinese", async () => {
     ),
   );
   client.dispose();
+});
+
+it("offers no Stop when the capability has no agreement", async () => {
+  const { client, sent } = await chat(["reply-stop"], undefined, false);
+  try {
+    await screen.findByText("The first order shipped");
+    expect(client.getSnapshot().replyState).toBe("writing");
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    await client.stopReply();
+    expect(sent).toEqual([]);
+  } finally {
+    client.dispose();
+  }
 });
 
 it("offers no Stop when the host cannot stop a reply", async () => {

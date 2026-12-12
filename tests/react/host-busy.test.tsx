@@ -74,6 +74,7 @@ async function host(
       negotiate: async () => ({
         protocol: "1.0",
         capabilities,
+        agreementId: "binding",
       }),
     },
   });

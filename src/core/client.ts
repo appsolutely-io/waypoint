@@ -1913,6 +1913,20 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     started.has(message.id)
       ? started.get(message.id)
       : (message.versionIndex ?? 1);
+  const currentReply = (
+    id: string,
+    version: number | undefined,
+    generation: number,
+  ) => {
+    const message = state.conversation?.messages.find(
+      (message) => message.id === id,
+    );
+    return (
+      !!message &&
+      versionOf(message) === version &&
+      (startGenerations.get(id) ?? 0) === generation
+    );
+  };
   // A stop that still holds: for the version being written now.
   const stopOf = (id: string) => {
     const stop = stopped.get(id);
@@ -2513,6 +2527,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       "messageId" in frame &&
       state.conversation?.messages.find((m) => m.id === frame.messageId);
     if (frame.type === "message.start" && frame.role === "assistant") {
+      const stop = stopped.get(frame.messageId);
+      if (
+        stop?.version !== undefined &&
+        frame.versionIndex !== undefined &&
+        frame.versionIndex <= stop.version
+      )
+        return;
       if (
         shown &&
         (shown.role !== "assistant" ||
@@ -3378,26 +3399,20 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       release();
       canceled();
     });
+    const current = () => currentReply(request.messageId, version, generation);
     entry.done = Promise.race([
       // Only the request waits at the gate, so the attempt is shared from
       // the press on. The wait may outlast the message or the version the
       // user pressed on: then nothing is asked for.
       gated(() => {
-        const now = state.conversation?.messages.find(
-          (message) => message.id === request.messageId,
-        );
-        if (
-          !now ||
-          versionOf(now) !== version ||
-          (startGenerations.get(now.id) ?? 0) !== generation
-        )
-          return Promise.resolve<RecoverOutcome>("not-sent");
+        if (!current()) return Promise.resolve<RecoverOutcome>("not-sent");
         return later<RecoverOutcome>((actions) =>
           actions.recover(
             owner.signal,
             request,
             version === undefined ? `start:${generation}` : version,
             hooks,
+            current,
           ),
         );
       }, "not-sent")
@@ -4135,18 +4150,22 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         ? !!recoveryRequest(state, config)
         : !endedReply() || !!config.versions;
     },
-    canStopReply: () =>
-      !!stoppable() && state.capabilities.includes("reply-stop"),
+    canStopReply: () => stopAllowed() && !!stoppable(),
     // Marked at once, before the host is asked.
     stopReply() {
       const message = stoppable();
       if (!message || !client.canStopReply()) return Promise.resolve();
+      const scope = conversationScope.signal;
       const replyId = config.platform.ids();
       const version = versionOf(message);
-      stopped.set(message.id, { replyId, content: message.content, version });
+      const generation = startGenerations.get(message.id) ?? 0;
+      const attempt = { replyId, content: message.content, version };
+      stopped.set(message.id, attempt);
       setStatus(message.id, "stopped");
       return later((actions) =>
-        actions.stopReply(message.id, replyId, version),
+        actions.stopReply(scope, message.id, replyId, version, () =>
+          currentReply(message.id, version, generation),
+        ),
       );
     },
     prepareFlow(id) {
@@ -4200,33 +4219,43 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       ? last
       : undefined;
   };
+  const stopAllowed = () =>
+    negotiated &&
+    !isDisposed() &&
+    !rebinding &&
+    !bindingStalled &&
+    !!agreement &&
+    state.capabilities.includes("reply-stop");
   // A reply owned by a connection (a tool or planning result) is dropped, and
   // its side effects skipped, once that connection has closed.
   const sendReply = async (
     owner: ScopeSignal | undefined,
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
+    valid?: () => boolean,
   ): Promise<boolean> =>
-    (await sendReplyOutcome(owner, reply, delivered)).accepted;
+    (await sendReplyOutcome(owner, reply, delivered, valid)).accepted;
   const sendReplyOutcome = (
     owner: ScopeSignal | undefined,
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
+    valid?: () => boolean,
   ): Promise<ReplyOutcome> =>
     // A message asks for a new reply and waits its turn; an answer to
     // something already in the conversation never waits: the host may need
     // it to finish the reply in progress.
     reply.kind === "message"
       ? ready.then(() =>
-          gated(() => deliverReply(owner, reply, delivered), {
+          gated(() => deliverReply(owner, reply, delivered, valid), {
             accepted: false,
           }),
         )
-      : deliverReply(owner, reply, delivered);
+      : deliverReply(owner, reply, delivered, valid);
   const deliverReply = (
     owner: ScopeSignal | undefined,
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
+    valid?: () => boolean,
   ): Promise<ReplyOutcome> => {
     const notSent = { accepted: false } as const;
     const conversationId = state.conversationId;
@@ -4235,10 +4264,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       !isDisposed() &&
       !scope.aborted &&
       !owner?.aborted &&
+      (valid?.() ?? true) &&
       conversationId === state.conversationId;
     const operation = async (): Promise<ReplyOutcome> => {
       await ready;
-      if (!negotiated || state.conversationUnavailable || !current())
+      if (
+        !negotiated ||
+        state.conversationUnavailable ||
+        !current() ||
+        (reply.kind === "stop" && !stopAllowed())
+      )
         return notSent;
       if (restricted() && reply.kind !== "form-fill") return notSent;
       // Only a message under client-message-ids holds the reply gate.
@@ -4264,6 +4299,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         conversationId,
         replyId: reply.clientReplyId,
       });
+      if (!current() || (reply.kind === "stop" && !stopAllowed()))
+        return notSent;
       const bound = agreement;
       try {
         const delivery = await config.transport.send(

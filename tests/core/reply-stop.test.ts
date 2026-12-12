@@ -1,6 +1,6 @@
 // Stop ends the reply being written: what it has written stays, marked as
 // stopped, and the host is asked once to stop writing it.
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
 import {
   createWaypointClient,
   type TransportEvent,
@@ -21,7 +21,12 @@ const writing: Message = {
   status: "writing",
 };
 
-async function setup(capabilities: string[], host: Partial<Message> = {}) {
+async function setup(
+  capabilities: string[],
+  host: Partial<Message> = {},
+  agreementId: string | null = "binding",
+  protocol = "1.0",
+) {
   const sent: Reply[] = [];
   let listener: ((event: TransportEvent) => void) | undefined;
   let stored: Message = { ...writing };
@@ -30,9 +35,13 @@ async function setup(capabilities: string[], host: Partial<Message> = {}) {
     ...base,
     transport: {
       ...base.transport,
-      negotiate: async () => ({ protocol: "1.0", capabilities }),
+      negotiate: async () => ({
+        protocol,
+        capabilities,
+        ...(agreementId !== null && { agreementId }),
+      }),
       read: async (): Promise<Conversation> => ({
-        protocol: "1.0",
+        protocol,
         id: "conversation-a",
         title: "Chat",
         messages: [
@@ -63,7 +72,7 @@ async function setup(capabilities: string[], host: Partial<Message> = {}) {
       type: "frame",
       frame: {
         type: "text.delta",
-        protocol: "1.0",
+        protocol,
         sequence: ++sequence,
         messageId: "a",
         text,
@@ -76,7 +85,7 @@ async function setup(capabilities: string[], host: Partial<Message> = {}) {
     listener!({
       type: "frame",
       frame: {
-        protocol: "1.0",
+        protocol,
         sequence: ++sequence,
         messageId: "a",
         ...value,
@@ -86,8 +95,478 @@ async function setup(capabilities: string[], host: Partial<Message> = {}) {
   const hold = (value: Partial<Message>) => {
     stored = { ...stored, ...value };
   };
-  return { client, sent, delta, shown, frame, hold };
+  return {
+    client,
+    sent,
+    delta,
+    shown,
+    frame,
+    hold,
+    status: (status: "open" | "reconnecting") =>
+      listener!({ type: "status", status }),
+  };
 }
+
+it("requires an agreement before offering or sending Stop", async () => {
+  const { client, sent, shown } = await setup(["reply-stop"], {}, null);
+  try {
+    expect(client.canStopReply()).toBe(false);
+    await client.stopReply();
+    expect(sent).toEqual([]);
+    expect(shown().status).toBe("writing");
+    expect(
+      await client.reply({
+        kind: "stop",
+        clientReplyId: "direct",
+        messageId: "a",
+      }),
+    ).toBe(false);
+    expect(sent).toEqual([]);
+  } finally {
+    client.dispose();
+  }
+});
+
+it("does not send a direct Stop without the capability", async () => {
+  const { client, sent } = await setup([]);
+  const replies: string[] = [];
+  client.on((event) => {
+    if (event.type === "reply") replies.push(event.replyId);
+  });
+  try {
+    expect(
+      await client.reply({
+        kind: "stop",
+        clientReplyId: "direct",
+        messageId: "a",
+      }),
+    ).toBe(false);
+    expect(sent).toEqual([]);
+    expect(replies).toEqual([]);
+  } finally {
+    client.dispose();
+  }
+});
+
+it.each([1, 2])(
+  "preserves the entire stopped reply on a start of version %s",
+  async (versionIndex) => {
+    const { client, frame, hold, delta, shown } = await setup(
+      ["reply-stop"],
+      {},
+      "binding",
+      "1.2",
+    );
+    try {
+      hold({
+        versionIndex: 2,
+        versionCount: 2,
+        blocks: [
+          {
+            id: "detail",
+            type: "text",
+            body: { text: "Kept detail" },
+            fallback: "Kept detail",
+          },
+        ],
+        steps: [{ id: "lookup", label: "Reading", status: "done" }],
+      });
+      await client.refresh();
+      await client.stopReply();
+      const before = structuredClone(shown());
+      frame({ type: "message.start", role: "assistant", versionIndex });
+      expect(shown()).toEqual(before);
+      delta(" must be dropped");
+      expect(shown()).toEqual(before);
+      expect(client.canStopReply()).toBe(false);
+    } finally {
+      client.dispose();
+    }
+  },
+);
+
+it("starts a newer numbered version normally after Stop", async () => {
+  const { client, frame, shown, sent } = await setup(["reply-stop"]);
+  try {
+    await client.stopReply();
+    frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+    expect(shown()).toMatchObject({
+      status: "writing",
+      content: "",
+      blocks: [],
+      versionIndex: 2,
+    });
+    await client.stopReply();
+    expect(
+      sent.map((reply) => reply.kind === "stop" && reply.versionIndex),
+    ).toEqual([1, 2]);
+    expect(sent[0]!.clientReplyId).not.toBe(sent[1]!.clientReplyId);
+  } finally {
+    client.dispose();
+  }
+});
+
+it.each(["completed", "failed", "unavailable", "stopped"] as const)(
+  "keeps a local Stop through a %s end and a writing read",
+  async (status) => {
+    const { client, frame, shown } = await setup(["reply-stop"]);
+    try {
+      await client.stopReply();
+      frame({ type: "message.end", status });
+      await flush();
+      expect(shown()).toMatchObject({
+        status: "stopped",
+        content: writing.content,
+      });
+    } finally {
+      client.dispose();
+    }
+  },
+);
+
+it.each(["completed", "failed", "unavailable", "stopped", undefined] as const)(
+  "accepts the authoritative %s read after Stop",
+  async (status) => {
+    const { client, hold, shown } = await setup(["reply-stop"]);
+    try {
+      await client.stopReply();
+      hold({ status });
+      await client.refresh();
+      expect(shown().status).toBe(status);
+      expect(shown().content).toBe(writing.content);
+    } finally {
+      client.dispose();
+    }
+  },
+);
+
+it("keeps a stopped reply through reconnect and does not replay the request", async () => {
+  const { client, sent, shown, status } = await setup(["reply-stop"]);
+  try {
+    await client.stopReply();
+    status("reconnecting");
+    status("open");
+    await flush();
+    expect(shown()).toMatchObject({
+      status: "stopped",
+      content: writing.content,
+    });
+    expect(sent).toHaveLength(1);
+  } finally {
+    client.dispose();
+  }
+});
+
+it.each(["failed", "unavailable"] as const)(
+  "offers recovery but no Stop when a partial writer's conversation is %s",
+  async (replyStatus) => {
+    const base = config();
+    let unavailable = false;
+    const send = vi.fn(base.transport.send);
+    const client = createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        negotiate: async () => ({
+          protocol: "1.0",
+          capabilities: ["reply-stop"],
+          agreementId: "binding",
+        }),
+        send,
+        read: async (id) => ({
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages: [writing],
+          ...(unavailable && { replyStatus }),
+        }),
+      },
+    });
+    try {
+      await client.ready;
+      expect(client.canStopReply()).toBe(true);
+      unavailable = true;
+      await client.refresh();
+      expect(client.getSnapshot().conversation?.messages[0]?.status).toBe(
+        "writing",
+      );
+      expect(client.canRetryReply()).toBe(true);
+      expect(client.canStopReply()).toBe(false);
+      await client.stopReply();
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      client.dispose();
+    }
+  },
+);
+
+it.each(["dispose", "newer start"] as const)(
+  "rechecks Stop after a reply observer performs %s",
+  async (operation) => {
+    const { client, sent, frame } = await setup(["reply-stop"]);
+    try {
+      client.on((event) => {
+        if (event.type !== "reply") return;
+        if (operation === "dispose") client.dispose();
+        else
+          frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+      });
+      await client.stopReply();
+      expect(sent).toEqual([]);
+    } finally {
+      client.dispose();
+    }
+  },
+);
+
+it("offers no Stop after disposal", async () => {
+  const { client, sent, shown } = await setup(["reply-stop"]);
+  client.dispose();
+  expect(client.canStopReply()).toBe(false);
+  await client.stopReply();
+  expect(sent).toEqual([]);
+  expect(shown().status).toBe("writing");
+});
+
+it("sends only one Stop while the transport has not answered", async () => {
+  const base = config();
+  let release!: () => void;
+  const answer = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const send = vi.fn(async () => {
+    await answer;
+    return { id: "stop" };
+  });
+  const client = createWaypointClient({
+    ...base,
+    transport: {
+      ...base.transport,
+      negotiate: async () => ({
+        protocol: "1.0",
+        capabilities: ["reply-stop"],
+        agreementId: "binding",
+      }),
+      read: async (id) => ({
+        protocol: "1.0",
+        id,
+        title: "Chat",
+        messages: [writing],
+      }),
+      send,
+    },
+  });
+  try {
+    await client.ready;
+    const stopping = client.stopReply();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    await client.stopReply();
+    expect(send).toHaveBeenCalledOnce();
+    expect(client.getSnapshot().conversation?.messages[0]).toMatchObject({
+      status: "stopped",
+      content: writing.content,
+    });
+    release();
+    await stopping;
+    expect(send).toHaveBeenCalledOnce();
+  } finally {
+    release();
+    client.dispose();
+  }
+});
+
+it.each(["switch", "revisit", "dispose"] as const)(
+  "ignores a Stop response after %s even when the transport ignores cancellation",
+  async (operation) => {
+    for (const fails of [false, true]) {
+      const base = config();
+      let release!: () => void;
+      const answer = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const send = vi.fn(async () => {
+        await answer;
+        if (fails) throw new Error("late stop failure");
+        return { id: "stop" };
+      });
+      const client = createWaypointClient({
+        ...base,
+        transport: {
+          ...base.transport,
+          negotiate: async () => ({
+            protocol: "1.0",
+            capabilities: ["reply-stop"],
+            agreementId: "binding",
+          }),
+          read: async (id) => ({
+            protocol: "1.0",
+            id,
+            title: "Chat",
+            messages: [writing],
+          }),
+          send,
+        },
+      });
+      try {
+        await client.ready;
+        const stopping = client.stopReply();
+        await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+        if (operation === "dispose") client.dispose();
+        else {
+          await client.switchConversation("other");
+          if (operation === "revisit")
+            await client.switchConversation("conversation-a");
+        }
+        await stopping;
+        const before = client.getSnapshot();
+        release();
+        await flush();
+        expect(client.getSnapshot()).toBe(before);
+        expect(client.getSnapshot().problem).toBeNull();
+        expect(send).toHaveBeenCalledOnce();
+      } finally {
+        release();
+        client.dispose();
+      }
+    }
+  },
+);
+
+it.each(["switch", "revisit", "dispose"] as const)(
+  "ignores a post-Stop read released after %s",
+  async (operation) => {
+    const base = config();
+    let hold = false;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const read = vi.fn(async (id: string) => {
+      const result: Conversation = {
+        protocol: "1.0",
+        id,
+        title: "Chat",
+        messages: [{ ...writing }],
+      };
+      if (hold) {
+        hold = false;
+        await gate;
+      }
+      return result;
+    });
+    const client = createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        negotiate: async () => ({
+          protocol: "1.0",
+          capabilities: ["reply-stop"],
+          agreementId: "binding",
+        }),
+        read,
+      },
+    });
+    try {
+      await client.ready;
+      hold = true;
+      const stopping = client.stopReply();
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      if (operation === "dispose") client.dispose();
+      else {
+        await client.switchConversation("other");
+        if (operation === "revisit")
+          await client.switchConversation("conversation-a");
+      }
+      await stopping;
+      const before = client.getSnapshot();
+      release();
+      await flush();
+      expect(client.getSnapshot()).toBe(before);
+    } finally {
+      release();
+      client.dispose();
+    }
+  },
+);
+
+it.each([false, true])(
+  "keeps unnumbered starts compatible with versions port %s",
+  async (withVersions) => {
+    const base = config();
+    let receive!: (event: TransportEvent) => void;
+    const send = vi.fn(base.transport.send);
+    const client = createWaypointClient({
+      ...base,
+      ...(withVersions && {
+        versions: {
+          regenerate: async () => {},
+          edit: async () => {},
+          select: async () => {},
+        },
+      }),
+      transport: {
+        ...base.transport,
+        negotiate: async () => ({
+          protocol: "1.0",
+          capabilities: ["reply-stop"],
+          agreementId: "binding",
+        }),
+        read: async (id) => ({
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages: [writing],
+        }),
+        send,
+        subscribe: (_id, listener) => {
+          receive = listener;
+          return () => {};
+        },
+      },
+    });
+    try {
+      await client.ready;
+      await client.stopReply();
+      receive({
+        type: "frame",
+        frame: {
+          type: "message.start",
+          protocol: "1.0",
+          sequence: 1,
+          messageId: "a",
+          role: "assistant",
+        },
+      });
+      expect(client.getSnapshot().conversation?.messages[0]).toMatchObject({
+        status: "writing",
+        content: "",
+      });
+      await client.stopReply();
+      const stop = send.mock.calls.at(-1)?.[0];
+      expect(stop?.kind).toBe("stop");
+      if (withVersions) expect(stop).toHaveProperty("versionIndex", 2);
+      else expect(stop).not.toHaveProperty("versionIndex");
+      receive({
+        type: "frame",
+        frame: {
+          type: "message.start",
+          protocol: "1.0",
+          sequence: 2,
+          messageId: "a",
+          role: "assistant",
+          versionIndex: 3,
+        },
+      });
+      await client.stopReply();
+      expect(send.mock.calls.at(-1)?.[0]).toMatchObject({
+        kind: "stop",
+        versionIndex: 3,
+      });
+    } finally {
+      client.dispose();
+    }
+  },
+);
 
 it("keeps the partial text, marks it stopped at once and asks the host once", async () => {
   const { client, sent, shown } = await setup(["reply-stop"], {
@@ -154,14 +633,8 @@ it("can stop only while a reply is being written", async () => {
 it("the scripted host ends a reply being written as stopped and keeps its text", async () => {
   const { createScriptedTransport, createTestPlatform } =
     await import("../../src/testing/transport");
-  const host = createScriptedTransport(() => 5);
-  const transport = {
-    ...host.transport,
-    negotiate: async () => ({
-      protocol: "1.0",
-      capabilities: ["reply-stop"],
-    }),
-  };
+  const host = createScriptedTransport(() => 5, { profile: "negotiated" });
+  const transport = host.transport;
   host.enqueue({ content: "Half an answer", writing: true });
   await transport.send(
     {
@@ -226,6 +699,7 @@ async function versioned(startsOnStream: boolean) {
       negotiate: async () => ({
         protocol: "1.0",
         capabilities: ["reply-stop"],
+        agreementId: "binding",
       }),
       read: async (): Promise<Conversation> => ({
         protocol: "1.0",
@@ -356,6 +830,7 @@ async function regenerating(options: {
       negotiate: async () => ({
         protocol: "1.0",
         capabilities: ["reply-stop"],
+        agreementId: "binding",
       }),
       read: async (): Promise<Conversation> => ({
         protocol: "1.0",

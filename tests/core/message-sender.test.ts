@@ -70,6 +70,7 @@ function harness(messages: Message[] = [], fields: Partial<Conversation> = {}) {
       negotiate: async () => ({
         protocol: "1.0",
         capabilities: ["reply-stop", "notice-messages"],
+        agreementId: "binding",
       }),
       read: async () => structuredClone(current),
       subscribe: (_id, listener) => {

@@ -72,7 +72,9 @@ A `form` block asks the user for details inline. Each field MAY carry `value`, w
 
 ## Stopping a reply
 
-A client offers the `reply-stop` capability; a host that implements stopping echoes it in its negotiation answer. Only then does the chat show Stop while a reply is written.
+A client offers the `reply-stop` capability; a host that implements stopping echoes it in its negotiation answer and issues an agreement. The chat shows Stop while a reply is written only when both are present. The client checks both again before sending, using its current agreement; a refused agreement does not authorize a Stop while its replacement is unavailable.
+
+A Stop belongs to the conversation visit and reply attempt shown when it was pressed. If that visit ends (including switching away and back, reopening the same conversation or disposing the client), or another attempt supersedes it before dispatch, the client sends nothing. Loading optional client actions does not transfer a Stop to the conversation or version shown after the load. A late explicitly numbered `message.start` for the same or an older stopped version leaves the stopped message's status, text, blocks and steps unchanged; a newer version starts normally. Unnumbered starts retain their existing version inference described below.
 
 Stop is an ordinary reply, `{ "kind": "stop", "clientReplyId": "…", "messageId": "…", "versionIndex": 1 }`, sent to the conversation's replies route (`ReplyStop` in the schema). The client marks the reply `stopped` at once and drops any text that still arrives for it: on the stream, and in a read that still says the host is writing it, which shows the text the reply had when it was stopped.
 

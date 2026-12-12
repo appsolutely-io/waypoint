@@ -5,7 +5,7 @@ import type {
   WaypointClient,
 } from "../../src/core/client";
 import type { Conversation } from "../../src/protocol/generated";
-import { config, createManualClock } from "../support/client";
+import { config, createManualClock, flush } from "../support/client";
 
 const chunk: {
   loads: number;
@@ -108,6 +108,125 @@ it("pending observer preparation leaves the previous conversation atomic", async
   await read;
   expect(client.getSnapshot().conversation?.replyStatus).toBe("failed");
 });
+it("Regenerate sends nothing when its target disappears during the action import", async () => {
+  const base = config();
+  const original: Conversation = {
+    ...ordinary(),
+    messages: [
+      ...ordinary().messages,
+      {
+        id: "assistant",
+        role: "assistant",
+        content: "Partial",
+        blocks: [],
+        createdAt: 1,
+        status: "failed",
+      },
+    ],
+  };
+  let current = original;
+  const regenerate = vi.fn(async () => {});
+  const ids = vi.fn(base.platform.ids);
+  const client = await load({
+    platform: { ...base.platform, ids },
+    transport: { ...base.transport, read: async () => current },
+    versions: { regenerate, edit: async () => {}, select: async () => {} },
+  });
+  await client.ready;
+  expect(chunk.loads).toBe(0);
+  expect(client.canRegenerate?.("assistant")).toBe(true);
+  chunk.wait = new Promise<void>((resolve) => {
+    chunk.release = resolve;
+  });
+  const events: string[] = [];
+  client.on((event) => events.push(event.type));
+  ids.mockClear();
+  const press = client.regenerate("assistant");
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  expect(regenerate).not.toHaveBeenCalled();
+  current = ordinary();
+  await client.refresh();
+  expect(client.canRegenerate?.("assistant")).toBe(false);
+  chunk.release!();
+  await press;
+  expect(regenerate).not.toHaveBeenCalled();
+  expect(ids).not.toHaveBeenCalled();
+  expect(events).not.toContain("reply");
+  expect(events).not.toContain("problem");
+  expect(client.getSnapshot().problem).toBeNull();
+  current = original;
+  await client.refresh();
+  await client.regenerate("assistant");
+  expect(regenerate).toHaveBeenCalledOnce();
+});
+
+it.each([false, true])(
+  "Retry rechecks an explicit offer after readiness settles (message ids: %s)",
+  async (capability) => {
+    const base = config();
+    const manual = createManualClock();
+    let release!: (value: null) => void;
+    const stored = new Promise<null>((resolve) => {
+      release = resolve;
+    });
+    const recover = vi.fn(async () => {});
+    const ids = vi.fn(base.platform.ids);
+    let current = refused();
+    const client = await load({
+      platform: { ...base.platform, clock: manual.clock, ids },
+      storage: { get: () => stored, set: () => {}, remove: () => {} },
+      transport: {
+        ...base.transport,
+        negotiate: async () => ({
+          protocol: "1.0",
+          agreementId: "agreement",
+          capabilities: capability ? ["client-message-ids"] : [],
+        }),
+        read: async () => current,
+      },
+      replies: { recover },
+    });
+    let ready = false;
+    void client.ready.then(() => {
+      ready = true;
+    });
+    await vi.waitFor(() => expect(client.getSnapshot().protocol).toBe("1.0"));
+    const initialRead = client.refresh();
+    await vi.waitFor(() =>
+      expect(client.getSnapshot().replyFailures).toMatchObject([
+        { active: true, failure: { id: "episode" } },
+      ]),
+    );
+    expect(client.canRetryReply()).toBe(true);
+    expect(ready).toBe(false);
+    const events: string[] = [];
+    client.on((event) => events.push(event.type));
+    ids.mockClear();
+    const press = client.retryReply();
+    await flush();
+    expect(recover).not.toHaveBeenCalled();
+    current = {
+      ...current,
+      replyFailure: { ...current.replyFailure!, recovery: { kind: "none" } },
+    };
+    const withdrawnRead = client.refresh();
+    await vi.waitFor(() => expect(client.canRetryReply()).toBe(false));
+    expect(ready).toBe(false);
+    release(null);
+    await client.ready;
+    await Promise.all([initialRead, withdrawnRead, press]);
+    expect(recover).not.toHaveBeenCalled();
+    expect(ids).not.toHaveBeenCalled();
+    expect(events).not.toContain("reply");
+    expect(events).not.toContain("problem");
+    expect(client.getSnapshot().problem).toBeNull();
+    current = refused();
+    await client.refresh();
+    await client.retryReply();
+    expect(recover).toHaveBeenCalledOnce();
+  },
+);
+
 it("an observer import rejection keeps the previous conversation and reports its read failure", async () => {
   const base = config();
   let next = ordinary();

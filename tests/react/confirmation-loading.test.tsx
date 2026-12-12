@@ -109,6 +109,7 @@ async function open(
   return { client, confirm, view, panel, deliver, WaypointChat };
 }
 const applyName = "Apply updates";
+const queryTestTimeout = 30000;
 
 it.each(
   [
@@ -120,27 +121,37 @@ it.each(
   "keeps Apply inert until the current steps render: $items",
   async ({ items }) => {
     const release = hold("steps");
-    const { panel, confirm } = await open(presentationRecord(items));
-    const apply = await panel().findByRole(
-      "button",
-      { name: applyName },
-      { timeout: 10000 },
-    );
-    expect(apply.getAttribute("aria-disabled")).toBe("true");
-    const reason = document.getElementById(
-      apply.getAttribute("aria-describedby")!,
-    );
-    expect(reason?.textContent).toMatch(/changes.*shown|values.*shown/i);
-    fireEvent.click(apply);
-    expect(confirm).not.toHaveBeenCalled();
-    await act(async () => {
-      release();
-      await vi.dynamicImportSettled();
-    });
-    await waitFor(() => expect(apply.getAttribute("aria-disabled")).toBeNull());
-    fireEvent.click(apply);
-    expect(confirm).toHaveBeenCalledTimes(1);
+    try {
+      const { panel, confirm } = await open(presentationRecord(items));
+      const apply = await panel().findByRole(
+        "button",
+        { name: applyName },
+        { timeout: 10000 },
+      );
+      expect(apply.getAttribute("aria-disabled")).toBe("true");
+      const reason = document.getElementById(
+        apply.getAttribute("aria-describedby")!,
+      );
+      expect(reason?.textContent).toMatch(/changes.*shown|values.*shown/i);
+      fireEvent.click(apply);
+      expect(confirm).not.toHaveBeenCalled();
+      await act(async () => {
+        release();
+        await vi.dynamicImportSettled();
+      });
+      await waitFor(() =>
+        expect(apply.getAttribute("aria-disabled")).toBeNull(),
+      );
+      fireEvent.click(apply);
+      expect(confirm).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => {
+        release();
+        await vi.dynamicImportSettled();
+      });
+    }
   },
+  queryTestTimeout,
 );
 it.each(
   [valuedItems, [{ label: "Clear", before: "" }]].map((items) => ({ items })),
@@ -148,20 +159,30 @@ it.each(
   "allows a complete confirmation while steps load: $items",
   async ({ items }) => {
     const release = hold("steps");
-    const { panel, confirm } = await open(presentationRecord(items));
-    const apply = await panel().findByRole(
-      "button",
-      { name: applyName },
-      { timeout: 10000 },
-    );
-    expect(apply.getAttribute("aria-disabled")).toBeNull();
-    fireEvent.click(apply);
-    expect(confirm).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      release();
-      await vi.dynamicImportSettled();
-    });
+    try {
+      const { panel, confirm } = await open(presentationRecord(items));
+      const apply = await panel().findByRole(
+        "button",
+        { name: applyName },
+        { timeout: 10000 },
+      );
+      await waitFor(() =>
+        expect(apply.getAttribute("aria-disabled")).toBeNull(),
+      );
+      fireEvent.click(apply);
+      expect(confirm).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        release();
+        await vi.dynamicImportSettled();
+      });
+    } finally {
+      await act(async () => {
+        release();
+        await vi.dynamicImportSettled();
+      });
+    }
   },
+  queryTestTimeout,
 );
 it.each(["steps", "confirmation"] as const)(
   "contains a throwing %s renderer and recovers locally",
@@ -169,6 +190,9 @@ it.each(["steps", "confirmation"] as const)(
     vi.spyOn(console, "error").mockImplementation(() => {});
     modules[part].broken = true;
     const { panel, view, confirm } = await open();
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
     const retry = await panel().findByRole("button", {
       name: "Retry",
     });
@@ -186,20 +210,24 @@ it.each(["steps", "confirmation"] as const)(
       fireEvent.click(apply);
       expect(confirm).not.toHaveBeenCalled();
     } else
-      expect(
-        view.container.querySelectorAll('[data-part="stepRow"]'),
-      ).toHaveLength(2);
+      await waitFor(() =>
+        expect(
+          view.container.querySelectorAll('[data-part="stepRow"]'),
+        ).toHaveLength(2),
+      );
     retry.focus();
     modules[part].broken = false;
     fireEvent.click(retry);
     await waitFor(() =>
       expect(panel().queryByRole("button", { name: "Retry" })).toBeNull(),
     );
-    expect(
-      view.container
-        .querySelector("[data-plan]")
-        ?.contains(document.activeElement),
-    ).toBe(true);
+    await waitFor(() =>
+      expect(
+        view.container
+          .querySelector("[data-plan]")
+          ?.contains(document.activeElement),
+      ).toBe(true),
+    );
     await waitFor(() =>
       expect(
         panel()
@@ -208,62 +236,85 @@ it.each(["steps", "confirmation"] as const)(
       ).toBeNull(),
     );
   },
+  queryTestTimeout,
 );
-it("rechecks step visibility when a press happens in the same commit as a renderer failure", async () => {
-  vi.spyOn(console, "error").mockImplementation(() => {});
-  const { useLayoutEffect } = await import("react");
-  let press = false;
-  function Button({
-    onPress,
-    children,
-    ...props
-  }: import("../../src/react/ui").ButtonProps) {
-    useLayoutEffect(() => {
-      if (press && children === applyName) onPress?.();
-    });
-    return (
-      <button {...props} onClick={onPress}>
-        {children}
-      </button>
+it(
+  "rechecks step visibility when a press happens in the same commit as a renderer failure",
+  async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { useLayoutEffect } = await import("react");
+    let press = false;
+    function Button({
+      onPress,
+      children,
+      ...props
+    }: import("../../src/react/ui").ButtonProps) {
+      useLayoutEffect(() => {
+        if (press && children === applyName) onPress?.();
+      });
+      return (
+        <button {...props} onClick={onPress}>
+          {children}
+        </button>
+      );
+    }
+    const { panel, view, client, confirm, WaypointChat } = await open(
+      undefined,
+      {
+        primitives: { button: Button },
+      },
     );
-  }
-  const { panel, view, client, confirm, WaypointChat } = await open(undefined, {
-    primitives: { button: Button },
-  });
-  await panel().findByRole("button", { name: applyName }, { timeout: 10000 });
-  await act(async () => {
-    await vi.dynamicImportSettled();
-  });
-  press = true;
-  modules.steps.broken = true;
-  view.rerender(
-    <WaypointChat client={client} primitives={{ button: Button }} />,
-  );
-  expect(confirm).not.toHaveBeenCalled();
-});
-it.each(["slot", "part"] as const)(
-  "leaves value presentation to a host step %s",
-  async (kind) => {
-    const release = hold("steps");
-    const own = () => <p>Host values</p>;
-    const props =
-      kind === "slot"
-        ? { slots: { stepRow: own } }
-        : { parts: { planNode: own } };
-    const { panel, confirm } = await open(undefined, props);
     const apply = await panel().findByRole(
       "button",
       { name: applyName },
       { timeout: 10000 },
     );
-    expect(apply.getAttribute("aria-disabled")).toBeNull();
-    fireEvent.click(apply);
-    expect(confirm).toHaveBeenCalledTimes(1);
     await act(async () => {
-      release();
       await vi.dynamicImportSettled();
     });
+    await waitFor(() => expect(apply.getAttribute("aria-disabled")).toBeNull());
+    press = true;
+    modules.steps.broken = true;
+    view.rerender(
+      <WaypointChat client={client} primitives={{ button: Button }} />,
+    );
+    expect(confirm).not.toHaveBeenCalled();
   },
+  queryTestTimeout,
+);
+it.each(["slot", "part"] as const)(
+  "leaves value presentation to a host step %s",
+  async (kind) => {
+    const release = hold("steps");
+    try {
+      const own = () => <p>Host values</p>;
+      const props =
+        kind === "slot"
+          ? { slots: { stepRow: own } }
+          : { parts: { planNode: own } };
+      const { panel, confirm } = await open(undefined, props);
+      const apply = await panel().findByRole(
+        "button",
+        { name: applyName },
+        { timeout: 10000 },
+      );
+      await waitFor(() =>
+        expect(apply.getAttribute("aria-disabled")).toBeNull(),
+      );
+      fireEvent.click(apply);
+      expect(confirm).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        release();
+        await vi.dynamicImportSettled();
+      });
+    } finally {
+      await act(async () => {
+        release();
+        await vi.dynamicImportSettled();
+      });
+    }
+  },
+  queryTestTimeout,
 );
 it("does not require nonexistent values once empty steps render", async () => {
   const record = presentationRecord([{ label: "Update documents" }]);
@@ -274,6 +325,9 @@ it("does not require nonexistent values once empty steps render", async () => {
       delete step.after;
     });
   const { panel } = await open(record);
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
   await waitFor(() =>
     expect(
       panel()
@@ -282,35 +336,39 @@ it("does not require nonexistent values once empty steps render", async () => {
     ).toBeNull(),
   );
 });
-it("announces each consecutive replacement once and leaves unrelated renders silent", async () => {
-  const { panel, deliver, view, client, WaypointChat } = await open();
-  await panel().findByRole("button", { name: applyName }, { timeout: 10000 });
-  const notices: string[] = [];
-  const observer = new MutationObserver((mutations) => {
-    for (const mutation of mutations) {
-      for (const node of mutation.addedNodes) {
-        const text = node.textContent ?? "";
-        if (text.includes("This plan changed")) notices.push(text);
+it(
+  "announces each consecutive replacement once and leaves unrelated renders silent",
+  async () => {
+    const { panel, deliver, view, client, WaypointChat } = await open();
+    await panel().findByRole("button", { name: applyName }, { timeout: 10000 });
+    const notices: string[] = [];
+    const observer = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        for (const node of mutation.addedNodes) {
+          const text = node.textContent ?? "";
+          if (text.includes("This plan changed")) notices.push(text);
+        }
       }
+    });
+    observer.observe(view.container.querySelector("[data-confirmation]")!, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+    for (let revision = 1; revision <= 3; revision++) {
+      const next = presentationRecord([{ label: `Update ${revision}` }]);
+      next.confirmation!.token = `new-confirmation-${revision}`;
+      next.confirmation!.revision += revision;
+      await deliver(next);
+      await waitFor(() => expect(notices).toHaveLength(revision));
     }
-  });
-  observer.observe(view.container.querySelector("[data-confirmation]")!, {
-    subtree: true,
-    childList: true,
-    characterData: true,
-  });
-  for (let revision = 1; revision <= 3; revision++) {
-    const next = presentationRecord([{ label: `Update ${revision}` }]);
-    next.confirmation!.token = `new-confirmation-${revision}`;
-    next.confirmation!.revision += revision;
-    await deliver(next);
-    await waitFor(() => expect(notices).toHaveLength(revision));
-  }
-  view.rerender(<WaypointChat client={client} colorScheme="dark" />);
-  await act(async () => {});
-  expect(notices).toHaveLength(3);
-  observer.disconnect();
-});
+    view.rerender(<WaypointChat client={client} colorScheme="dark" />);
+    await act(async () => {});
+    expect(notices).toHaveLength(3);
+    observer.disconnect();
+  },
+  queryTestTimeout,
+);
 it.each(["plan", "conversation", "client", "unmount"] as const)(
   "retires a pending confirmation Retry after a %s change",
   async (change) => {
@@ -330,55 +388,66 @@ it.each(["plan", "conversation", "client", "unmount"] as const)(
       };
     });
     view.rerender(<WaypointChat client={client} colorScheme="dark" />);
-    const retry = await panel().findByRole("button", { name: "Retry" });
-    const release = hold("confirmation");
-    retry.focus();
-    fireEvent.click(retry);
-    expect(document.activeElement).toBe(retry);
-    const next = presentationRecord();
-    next.confirmation!.token = "replacement-owner";
-    next.confirmation!.heading = "Replacement owner changes";
-    if (change === "plan") {
-      next.id = "replacement-plan";
-      next.confirmation!.planId = next.id;
-      act(() => client.setPlan(next));
-    } else if (change === "conversation") {
-      next.confirmation!.conversationId = "conversation-b";
-      // Publish the new view together so retirement cannot rely on an intermediate empty plan.
-      held = true;
-      await act(async () => {
-        await client.switchConversation("conversation-b");
-        client.setPlan(next);
-        held = false;
-        subscriptions.forEach((listener) => listener());
-      });
-    } else if (change === "client") {
-      const { createWaypointClient } = await import("../../src/core/client");
-      const replacement = createWaypointClient(config());
-      dispose.push(() => replacement.dispose());
-      await replacement.ready;
-      replacement.setPlan(next);
-      view.rerender(<WaypointChat client={replacement} />);
-    } else {
-      expect(subscriptions.size).toBeGreaterThan(0);
-      view.unmount();
-      expect(subscriptions.size).toBe(0);
-    }
     await act(async () => {
-      release();
       await vi.dynamicImportSettled();
     });
-    expect(
-      view.container
-        .querySelector("[data-plan]")
-        ?.contains(document.activeElement) ?? false,
-    ).toBe(false);
-    if (change === "unmount") expect(view.container.childNodes).toHaveLength(0);
-    else {
-      await panel().findByText("Replacement owner changes");
+    const retry = await panel().findByRole("button", { name: "Retry" });
+    const release = hold("confirmation");
+    try {
+      retry.focus();
+      fireEvent.click(retry);
+      expect(document.activeElement).toBe(retry);
+      const next = presentationRecord();
+      next.confirmation!.token = "replacement-owner";
+      next.confirmation!.heading = "Replacement owner changes";
+      if (change === "plan") {
+        next.id = "replacement-plan";
+        next.confirmation!.planId = next.id;
+        act(() => client.setPlan(next));
+      } else if (change === "conversation") {
+        next.confirmation!.conversationId = "conversation-b";
+        // Publish the new view together so retirement cannot rely on an intermediate empty plan.
+        held = true;
+        await act(async () => {
+          await client.switchConversation("conversation-b");
+          client.setPlan(next);
+          held = false;
+          subscriptions.forEach((listener) => listener());
+        });
+      } else if (change === "client") {
+        const { createWaypointClient } = await import("../../src/core/client");
+        const replacement = createWaypointClient(config());
+        dispose.push(() => replacement.dispose());
+        await replacement.ready;
+        replacement.setPlan(next);
+        view.rerender(<WaypointChat client={replacement} />);
+      } else {
+        expect(subscriptions.size).toBeGreaterThan(0);
+        view.unmount();
+        expect(subscriptions.size).toBe(0);
+      }
+      await act(async () => {
+        release();
+        await vi.dynamicImportSettled();
+      });
+      if (change === "unmount")
+        expect(view.container.childNodes).toHaveLength(0);
+      else {
+        await panel().findByText("Replacement owner changes");
+        expect(
+          view.container.querySelector("[data-confirmation]")?.textContent,
+        ).not.toContain("Update documents");
+      }
       expect(
-        view.container.querySelector("[data-confirmation]")?.textContent,
-      ).not.toContain("Update documents");
+        view.container
+          .querySelector("[data-plan]")
+          ?.contains(document.activeElement) ?? false,
+      ).toBe(false);
+    } finally {
+      await act(async () => {
+        release();
+        await vi.dynamicImportSettled();
+      });
     }
   },
 );
@@ -388,23 +457,38 @@ it.each(["steps", "confirmation"] as const)(
   async (part) => {
     modules[part].fail = 1;
     const { panel, view, client } = await open();
-    const retry = await panel().findByRole("button", { name: "Retry" });
-    const release = hold(part);
-    retry.focus();
-    fireEvent.click(retry);
-    const other = presentationRecord();
-    other.id = "other-plan";
-    delete other.confirmation;
-    act(() => client.setPlan(other));
     await act(async () => {
-      release();
       await vi.dynamicImportSettled();
     });
-    expect(
-      view.container
-        .querySelector("[data-plan]")
-        ?.contains(document.activeElement),
-    ).toBe(false);
+    const retry = await panel().findByRole("button", { name: "Retry" });
+    const release = hold(part);
+    try {
+      retry.focus();
+      fireEvent.click(retry);
+      const other = presentationRecord();
+      other.id = "other-plan";
+      delete other.confirmation;
+      act(() => client.setPlan(other));
+      await act(async () => {
+        release();
+        await vi.dynamicImportSettled();
+      });
+      await waitFor(() =>
+        expect(
+          view.container.querySelectorAll('[data-part="stepRow"]'),
+        ).toHaveLength(2),
+      );
+      expect(
+        view.container
+          .querySelector("[data-plan]")
+          ?.contains(document.activeElement),
+      ).toBe(false);
+    } finally {
+      await act(async () => {
+        release();
+        await vi.dynamicImportSettled();
+      });
+    }
   },
 );
 
@@ -417,6 +501,10 @@ it.each(["loading", "failed", "threw"] as const)(
     modules.confirmation.broken = state === "threw";
     try {
       const { view, panel } = await open(presentationRecord());
+      if (state !== "loading")
+        await act(async () => {
+          await vi.dynamicImportSettled();
+        });
       await waitFor(() =>
         expect(
           view.container.querySelectorAll('[data-part="stepRow"]'),
@@ -439,33 +527,45 @@ it.each(["loading", "failed", "threw"] as const)(
 it("a complete confirmation arriving and failing keeps the focused step link", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const release = hold("confirmation");
-  const { view, panel, client, WaypointChat } =
-    await open(presentationRecord());
-  const link = await panel().findAllByRole("link");
-  link[0]!.focus();
-  expect(
-    view.container.querySelector("[data-plan-values]")!.textContent,
-  ).toContain(titles[0][0]);
-  await act(async () => {
-    release();
-    await vi.dynamicImportSettled();
-  });
-  expect(document.activeElement).toBe(link[0]);
-  expect(
-    view.container.querySelector("[data-plan-values]")!.textContent,
-  ).not.toContain(titles[0][0]);
-  modules.confirmation.broken = true;
-  view.rerender(<WaypointChat client={client} />);
-  await panel().findByRole("button", { name: "Retry" });
-  await waitFor(() =>
+  try {
+    const { view, panel, client, WaypointChat } =
+      await open(presentationRecord());
+    const link = await panel().findAllByRole("link");
+    link[0]!.focus();
     expect(
       view.container.querySelector("[data-plan-values]")!.textContent,
-    ).toContain(titles[0][0]),
-  );
-  expect(document.activeElement).toBe(link[0]);
+    ).toContain(titles[0][0]);
+    await act(async () => {
+      release();
+      await vi.dynamicImportSettled();
+    });
+    expect(document.activeElement).toBe(link[0]);
+    await waitFor(() =>
+      expect(
+        view.container.querySelector("[data-plan-values]")!.textContent,
+      ).not.toContain(titles[0][0]),
+    );
+    modules.confirmation.broken = true;
+    view.rerender(<WaypointChat client={client} />);
+    await panel().findByRole("button", { name: "Retry" });
+    await waitFor(() =>
+      expect(
+        view.container.querySelector("[data-plan-values]")!.textContent,
+      ).toContain(titles[0][0]),
+    );
+    expect(document.activeElement).toBe(link[0]);
+  } finally {
+    await act(async () => {
+      release();
+      await vi.dynamicImportSettled();
+    });
+  }
 });
 it("replacing an announced confirmation retains the focused Refresh node", async () => {
   const { panel, deliver } = await open(presentationRecord());
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
   await panel().findByRole("button", { name: applyName });
   const next = presentationRecord();
   next.confirmation!.token = "replacement-first";

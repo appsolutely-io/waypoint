@@ -667,6 +667,56 @@ it.each(["loading", "failed", "shown"] as const)(
   queryTestTimeout,
 );
 
+it(
+  "direct client replacement retires a failed renderer with the same plan and token",
+  async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    modules.confirmation.broken = true;
+    const earlier = presentationRecord();
+    const { client, view, panel, confirm, WaypointChat } = await open(earlier);
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    expect(panel().getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(view.container.querySelector("[data-confirmation]")).toBeNull();
+    const { createWaypointClient } = await import("../../src/core/client");
+    const current = structuredClone(earlier);
+    current.confirmation!.heading = "Current renderer works";
+    const replacement = createWaypointClient(
+      config({
+        plans: {
+          read: async () => structuredClone(current),
+          request: async () => {},
+          heartbeat: async () => {},
+        },
+      }),
+    );
+    dispose.push(() => replacement.dispose());
+    await replacement.ready;
+    await replacement.readPlan(current.id);
+    expect(replacement.getSnapshot().plan!.id).toBe(
+      client.getSnapshot().plan!.id,
+    );
+    expect(replacement.getSnapshot().plan!.confirmation!.token).toBe(
+      client.getSnapshot().plan!.confirmation!.token,
+    );
+    const currentConfirm = vi
+      .spyOn(replacement, "confirmPlan")
+      .mockResolvedValue();
+    modules.confirmation.broken = false;
+    view.rerender(<WaypointChat client={replacement} />);
+    expect(view.container.querySelector("[data-plan]")).not.toBeNull();
+    const apply = panel().getByRole("button", { name: applyName });
+    expect(panel().getByText("Current renderer works")).toBeTruthy();
+    expect(apply.getAttribute("aria-disabled")).toBeNull();
+    expect(panel().queryByRole("button", { name: "Retry" })).toBeNull();
+    fireEvent.click(apply);
+    expect(currentConfirm).toHaveBeenCalledTimes(1);
+    expect(confirm).not.toHaveBeenCalled();
+  },
+  queryTestTimeout,
+);
+
 it.each(["slot", "part"] as const)(
   "keeps host confirmation %s suppression behavior",
   async (kind) => {

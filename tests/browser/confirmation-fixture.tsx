@@ -38,6 +38,18 @@ if (params.has("long")) {
     record.plan.steps[0]!.after = { "internal-field": after };
   }
 }
+const comparison = params.get("comparison");
+if (comparison && record.plan.kind === "immediate") {
+  const pairs: Record<string, [string, string]> = {
+    rtl: ["قديم", "جديد"],
+    ltr: ["Old value", "New value"],
+    mixed: ["قديم", "New value"],
+  };
+  const [before, after] = pairs[comparison]!;
+  record.plan.steps = [record.plan.steps[0]!];
+  record.plan.steps[0]!.before = { "internal-field": before };
+  record.plan.steps[0]!.after = { "internal-field": after };
+}
 const scheme = params.get("scheme") === "dark" ? "dark" : "light";
 const client = createWaypointClient(
   config({

@@ -36,6 +36,8 @@ export default function ConfirmationRecordView({
   override,
   replaced,
   hostValues,
+  complete,
+  onShown,
 }: {
   // Absent when the host issued no confirmation for this plan, this
   // conversation and this revision.
@@ -49,6 +51,8 @@ export default function ConfirmationRecordView({
   override?: { text: string; action?: ReactNode } | null;
   replaced: boolean;
   hostValues?: boolean;
+  complete?: boolean;
+  onShown?(record?: ConfirmationRecord): void;
 }) {
   const { format: t, primitives, locale, client } = context();
   // The refusal's Refresh reads the conversation and the plan again, one
@@ -92,14 +96,11 @@ export default function ConfirmationRecordView({
       removed: was.element,
     });
   });
-  const needsSteps =
-    !hostValues &&
-    !(
-      record?.items.length &&
-      record.items.every(
-        (item) => item.before !== undefined || item.after !== undefined,
-      )
-    );
+  useLayoutEffect(() => {
+    onShown?.(record);
+    return () => onShown?.();
+  }, [record, onShown]);
+  const needsSteps = !hostValues && !complete;
   const readable = () =>
     !needsSteps ||
     !!heading.current
@@ -248,30 +249,28 @@ export default function ConfirmationRecordView({
         />
       ) : null}
       <p role="status">
-        <span key={shown.revision}>
-          {notice && refusal && !replaced && override ? (
-            <>
-              {override.text}
-              {override.action}
-            </>
-          ) : notice ? (
-            <>
-              {t(notice)}
-              {notice !== "chat.confirmation.expired" &&
-              notice !== "chat.problem.refused" ? (
-                <B
-                  onPress={refresh.press}
-                  aria-busy={refresh.busy || undefined}
-                  aria-disabled={refresh.busy || undefined}
-                >
-                  {t("chat.confirmation.refresh")}
-                </B>
-              ) : null}
-            </>
-          ) : expired ? (
-            <span className="wp-sr">{t("chat.confirmation.expired")}</span>
-          ) : null}
-        </span>
+        {notice && refusal && !replaced && override ? (
+          <>
+            <span key={shown.revision}>{override.text}</span>
+            {override.action}
+          </>
+        ) : notice ? (
+          <>
+            <span key={shown.revision}>{t(notice)}</span>
+            {notice !== "chat.confirmation.expired" &&
+            notice !== "chat.problem.refused" ? (
+              <B
+                onPress={refresh.press}
+                aria-busy={refresh.busy || undefined}
+                aria-disabled={refresh.busy || undefined}
+              >
+                {t("chat.confirmation.refresh")}
+              </B>
+            ) : null}
+          </>
+        ) : expired ? (
+          <span className="wp-sr">{t("chat.confirmation.expired")}</span>
+        ) : null}
       </p>
     </>,
     `${id}-summary ${id}-dates`,

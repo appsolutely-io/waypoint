@@ -11,7 +11,11 @@ import {
 import type { WaypointChatProps } from "../../src/react/index";
 import type { PlanRecord } from "../../src/protocol/generated";
 import { config } from "../support/client";
-import { presentationRecord, valuedItems } from "../support/plan-presentation";
+import {
+  presentationRecord,
+  valuedItems,
+  titles,
+} from "../support/plan-presentation";
 
 const modules = {
   steps: {
@@ -308,34 +312,74 @@ it("announces each consecutive replacement once and leaves unrelated renders sil
   observer.disconnect();
 });
 it.each(["plan", "conversation", "client", "unmount"] as const)(
-  "ignores a confirmation load completing after a %s change",
+  "retires a pending confirmation Retry after a %s change",
   async (change) => {
+    modules.confirmation.fail = 1;
+    const { view, client, panel, WaypointChat } = await open();
+    const subscriptions = new Set<() => void>();
+    let held = false;
+    const subscribe = client.subscribe;
+    vi.spyOn(client, "subscribe").mockImplementation((listener) => {
+      subscriptions.add(listener);
+      const off = subscribe(() => {
+        if (!held) listener();
+      });
+      return () => {
+        subscriptions.delete(listener);
+        off();
+      };
+    });
+    view.rerender(<WaypointChat client={client} colorScheme="dark" />);
+    const retry = await panel().findByRole("button", { name: "Retry" });
     const release = hold("confirmation");
-    const { view, client, deliver, WaypointChat } = await open();
+    retry.focus();
+    fireEvent.click(retry);
+    expect(document.activeElement).toBe(retry);
+    const next = presentationRecord();
+    next.confirmation!.token = "replacement-owner";
+    next.confirmation!.heading = "Replacement owner changes";
     if (change === "plan") {
-      const next = presentationRecord();
-      next.state = "completed";
-      await deliver(next);
+      next.id = "replacement-plan";
+      next.confirmation!.planId = next.id;
+      act(() => client.setPlan(next));
     } else if (change === "conversation") {
+      next.confirmation!.conversationId = "conversation-b";
+      // Publish the new view together so retirement cannot rely on an intermediate empty plan.
+      held = true;
       await act(async () => {
         await client.switchConversation("conversation-b");
+        client.setPlan(next);
+        held = false;
+        subscriptions.forEach((listener) => listener());
       });
     } else if (change === "client") {
-      const other = await open(presentationRecord());
-      other.view.unmount();
-      view.rerender(<WaypointChat client={other.client} />);
-    } else view.unmount();
-    const outside = document.createElement("button");
-    document.body.append(outside);
-    outside.focus();
+      const { createWaypointClient } = await import("../../src/core/client");
+      const replacement = createWaypointClient(config());
+      dispose.push(() => replacement.dispose());
+      await replacement.ready;
+      replacement.setPlan(next);
+      view.rerender(<WaypointChat client={replacement} />);
+    } else {
+      expect(subscriptions.size).toBeGreaterThan(0);
+      view.unmount();
+      expect(subscriptions.size).toBe(0);
+    }
     await act(async () => {
       release();
       await vi.dynamicImportSettled();
     });
-    expect(document.activeElement).toBe(outside);
-    if (change !== "client")
-      expect(view.container.querySelector("[data-confirmation]")).toBeNull();
-    outside.remove();
+    expect(
+      view.container
+        .querySelector("[data-plan]")
+        ?.contains(document.activeElement) ?? false,
+    ).toBe(false);
+    if (change === "unmount") expect(view.container.childNodes).toHaveLength(0);
+    else {
+      await panel().findByText("Replacement owner changes");
+      expect(
+        view.container.querySelector("[data-confirmation]")?.textContent,
+      ).not.toContain("Update documents");
+    }
   },
 );
 
@@ -361,5 +405,95 @@ it.each(["steps", "confirmation"] as const)(
         .querySelector("[data-plan]")
         ?.contains(document.activeElement),
     ).toBe(false);
+  },
+);
+
+it.each(["loading", "failed", "threw"] as const)(
+  "keeps step values while a complete confirmation is %s",
+  async (state) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const release = state === "loading" ? hold("confirmation") : () => {};
+    modules.confirmation.fail = state === "failed" ? 1 : 0;
+    modules.confirmation.broken = state === "threw";
+    try {
+      const { view, panel } = await open(presentationRecord());
+      await waitFor(() =>
+        expect(
+          view.container.querySelectorAll('[data-part="stepRow"]'),
+        ).toHaveLength(2),
+      );
+      if (state !== "loading")
+        await panel().findByRole("button", { name: "Retry" });
+      const steps = view.container.querySelector("[data-plan-values]")!;
+      for (const pair of titles)
+        for (const value of pair) expect(steps.textContent).toContain(value);
+      expect(view.container.querySelector("[data-confirmation]")).toBeNull();
+    } finally {
+      await act(async () => {
+        release();
+        await vi.dynamicImportSettled();
+      });
+    }
+  },
+);
+it("a complete confirmation arriving and failing keeps the focused step link", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const release = hold("confirmation");
+  const { view, panel, client, WaypointChat } =
+    await open(presentationRecord());
+  const link = await panel().findAllByRole("link");
+  link[0]!.focus();
+  expect(
+    view.container.querySelector("[data-plan-values]")!.textContent,
+  ).toContain(titles[0][0]);
+  await act(async () => {
+    release();
+    await vi.dynamicImportSettled();
+  });
+  expect(document.activeElement).toBe(link[0]);
+  expect(
+    view.container.querySelector("[data-plan-values]")!.textContent,
+  ).not.toContain(titles[0][0]);
+  modules.confirmation.broken = true;
+  view.rerender(<WaypointChat client={client} />);
+  await panel().findByRole("button", { name: "Retry" });
+  await waitFor(() =>
+    expect(
+      view.container.querySelector("[data-plan-values]")!.textContent,
+    ).toContain(titles[0][0]),
+  );
+  expect(document.activeElement).toBe(link[0]);
+});
+it("replacing an announced confirmation retains the focused Refresh node", async () => {
+  const { panel, deliver } = await open(presentationRecord());
+  await panel().findByRole("button", { name: applyName });
+  const next = presentationRecord();
+  next.confirmation!.token = "replacement-first";
+  await deliver(next);
+  const refresh = await panel().findByRole("button", { name: "Refresh" });
+  refresh.focus();
+  next.confirmation!.token = "replacement-second";
+  await deliver(next);
+  expect(panel().getByRole("button", { name: "Refresh" })).toBe(refresh);
+  expect(document.activeElement).toBe(refresh);
+});
+it.each(["slot", "part"] as const)(
+  "keeps host confirmation %s suppression behavior",
+  async (kind) => {
+    const own = () => <p>Host confirmation values</p>;
+    const props =
+      kind === "slot"
+        ? { slots: { confirmation: own } }
+        : { parts: { confirmation: own } };
+    const { view, panel } = await open(presentationRecord(), props);
+    await panel().findByText("Host confirmation values");
+    await waitFor(() =>
+      expect(
+        view.container.querySelectorAll('[data-part="stepRow"]'),
+      ).toHaveLength(2),
+    );
+    expect(
+      view.container.querySelector("[data-plan-values]")!.textContent,
+    ).not.toContain(titles[0][0]);
   },
 );

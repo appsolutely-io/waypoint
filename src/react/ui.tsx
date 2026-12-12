@@ -1074,6 +1074,7 @@ export function LoadFailure(props: {
   onRetry(): void;
   onFocus?(event: { target: EventTarget }): void;
   unavailable?: boolean;
+  message?: MessageKey;
 }) {
   const { format: t, primitives } = context();
   const busy = props.retrying || undefined;
@@ -1086,7 +1087,7 @@ export function LoadFailure(props: {
   return (
     <>
       <p role="alert" onFocus={props.onFocus}>
-        {t("chat.failure")}{" "}
+        {t(props.message ?? "chat.failure")}{" "}
         <primitives.button
           aria-disabled={blocked || undefined}
           aria-busy={busy}
@@ -1504,7 +1505,7 @@ function PlanChunk<Module>({
   resetKey: string;
   children(module: Module): ReactNode;
 }) {
-  const { format: t, primitives } = context();
+  const { format: t } = context();
   const load = useChunk(chunk);
   useEffect(() => chunk.request(), [chunk]);
   const [attempt, retry] = useState(0);
@@ -1515,20 +1516,15 @@ function PlanChunk<Module>({
   ]);
   const busy = retryingLoad(load);
   const unavailable = (
-    <p role="alert" onFocus={handoff}>
-      {t(message)}
-      <primitives.button
-        aria-disabled={busy || undefined}
-        aria-busy={busy || undefined}
-        onPress={() => {
-          if (busy) return;
-          retry(attempt + 1);
-          chunk.request(true);
-        }}
-      >
-        {t("chat.retry")}
-      </primitives.button>
-    </p>
+    <LoadFailure
+      message={message}
+      retrying={busy}
+      onFocus={handoff}
+      onRetry={() => {
+        retry(attempt + 1);
+        chunk.request(true);
+      }}
+    />
   );
   return (
     <div ref={box} tabIndex={-1}>
@@ -2293,6 +2289,7 @@ function ChatBody({
   const checking = useRef(new Set<string>());
   const [settledCards, settleCard] = useState(0);
   const [confirming, setConfirming] = useState(false);
+  const [shownConfirmation, showConfirmation] = useState<ConfirmationRecord>();
   // The token this window found replaced at its press.
   const [changed, setChanged] = useState<string>();
   const reload = useRefresh(() => client.refresh());
@@ -3414,14 +3411,22 @@ function ChatBody({
   // is read where it is decided: after the messages, before the composer,
   // as a region of the conversation rather than a top-level aside.
   const PlanRegion = narrow ? "section" : "aside";
-  // Only a confirmation with values for every item replaces the step values.
-  const changesShown =
-    plan?.state === "awaiting-confirmation" &&
-    !planView?.readOnly &&
+  const complete =
     !!record?.items.length &&
     record.items.every(
       (item) => item.before !== undefined || item.after !== undefined,
     );
+  const hostConfirmation = !!(
+    slots?.confirmation ||
+    slots?.confirmBar ||
+    provider.parts?.confirmation ||
+    provider.parts?.confirmBar
+  );
+  const changesShown =
+    plan?.state === "awaiting-confirmation" &&
+    !planView?.readOnly &&
+    complete &&
+    (hostConfirmation || shownConfirmation === record);
   const planPanel =
     enabled("plans") && plan ? (
       <PlanRegion
@@ -3476,16 +3481,15 @@ function ChatBody({
                     refusal={refusal}
                     override={provider.problemText && problem}
                     replaced={replaced}
+                    complete={complete}
+                    onShown={showConfirmation}
                     hostValues={
                       !!(
                         slots?.stepRow ||
                         slots?.planNode ||
-                        slots?.confirmation ||
-                        slots?.confirmBar ||
                         provider.parts?.stepRow ||
                         provider.parts?.planNode ||
-                        provider.parts?.confirmation ||
-                        provider.parts?.confirmBar
+                        hostConfirmation
                       )
                     }
                   />

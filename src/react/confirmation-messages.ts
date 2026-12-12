@@ -6,6 +6,7 @@ export type ConfirmationMessageKey =
   | "chat.confirmation.applyCount"
   | "chat.confirmation.scheduleCount"
   | "chat.confirmation.unavailable"
+  | "chat.confirmation.valuesUnavailable"
   | "chat.confirmation.expired"
   | "chat.confirmation.used"
   | "chat.confirmation.changed"
@@ -22,6 +23,8 @@ export type ConfirmationCatalogue = Readonly<
 >;
 export const confirmationEnglish: ConfirmationCatalogue = {
   "chat.confirmation.heading": "Review these changes",
+  "chat.confirmation.valuesUnavailable":
+    "Wait until the proposed changes are shown before applying them.",
   "chat.confirmation.apply": "Apply these changes",
   "chat.confirmation.schedule": "Schedule these changes",
   "chat.confirmation.applyCount":
@@ -49,6 +52,7 @@ export const confirmationEnglish: ConfirmationCatalogue = {
 };
 export const confirmationSimplifiedChinese: ConfirmationCatalogue = {
   "chat.confirmation.heading": "请核对以下修改",
+  "chat.confirmation.valuesUnavailable": "请等待拟议修改显示后再应用。",
   "chat.confirmation.apply": "应用这些修改",
   "chat.confirmation.schedule": "安排执行这些修改",
   "chat.confirmation.applyCount":

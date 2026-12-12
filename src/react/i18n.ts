@@ -52,8 +52,6 @@ export const english = {
   "chat.pendingFailed": "Not sent",
   "chat.planUnavailable": "The plan's steps could not be loaded.",
   "chat.confirmationUnavailable": "The confirmation could not be loaded.",
-  "chat.confirmation.valuesUnavailable":
-    "Wait until the proposed changes are shown before applying them.",
   "chat.arrival": "New reply",
   "chat.arrivalExcerpt": "New reply: {excerpt}",
   "chat.arrivalFailed": "A reply could not be completed.",
@@ -246,7 +244,6 @@ export const simplifiedChinese: Record<keyof typeof english, string> = {
   "chat.pendingFailed": "未发送",
   "chat.planUnavailable": "无法加载此计划的步骤。",
   "chat.confirmationUnavailable": "无法加载确认内容。",
-  "chat.confirmation.valuesUnavailable": "请等待拟议修改显示后再应用。",
   "chat.arrival": "收到新回复",
   "chat.arrivalExcerpt": "收到新回复：{excerpt}",
   "chat.arrivalFailed": "有一条回复未能完成。",

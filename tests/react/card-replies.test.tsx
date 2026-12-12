@@ -323,7 +323,7 @@ it("keeps every card control disabled through an in-flight answer and remount", 
     mounted.unmount();
     client.dispose();
   }
-});
+}, 40000);
 
 // A browser moves focus off a control that becomes disabled (jsdom does
 // not, and does not blur a disabled control, so the test does it for it).

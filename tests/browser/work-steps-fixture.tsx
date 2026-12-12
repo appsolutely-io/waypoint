@@ -8,12 +8,17 @@ import {
   createTestPlatform,
 } from "../../src/testing/transport";
 import { WaypointChat } from "../../src/react/index";
+import { antdSkin } from "../../src/skin-antd/index";
 import type { ReplyStep } from "../../src/protocol/generated";
 import "../../src/react/styles.css";
 
 const params = new URLSearchParams(location.search);
 const chinese = params.get("lang") === "zh-CN";
-const label = chinese ? "查询库存" : "Checking stock";
+const label = params.has("long")
+  ? "x".repeat(120)
+  : chinese
+    ? "查询库存"
+    : "Checking stock";
 const { transport } = createScriptedTransport();
 let receive!: (event: TransportEvent) => void;
 const client = createWaypointClient({
@@ -83,6 +88,7 @@ createRoot(document.getElementById("root")!).render(
     </nav>
     <WaypointChat
       client={client}
+      {...(params.get("skin") === "antd" ? antdSkin : {})}
       locale={chinese ? "zh-CN" : "en"}
       layout="page"
       colorScheme={params.get("scheme") === "dark" ? "dark" : "light"}

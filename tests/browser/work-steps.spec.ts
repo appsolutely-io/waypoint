@@ -1,5 +1,28 @@
 import { expect, test } from "@playwright/test";
 
+for (const skin of ["default", "antd"])
+  for (const open of [false, true])
+    test(`long work-step names wrap: ${skin}-${open ? "opened" : "closed"}`, async ({
+      page,
+    }, info) => {
+      await page.setViewportSize({ width: 390, height: 900 });
+      await page.goto(`/tests/browser/work-steps.html?skin=${skin}&long`);
+      await page.getByRole("button", { name: "Add step", exact: true }).click();
+      await page.getByRole("button", { name: "running", exact: true }).click();
+      const steps = page.locator("[data-tool-steps]");
+      if (open) await steps.getByRole("button").click();
+      const line = steps.locator(open ? "li" : "p").last();
+      await expect(line).toHaveText(`${"x".repeat(120)} · Running`);
+      await page.evaluate(() => document.fonts.ready);
+      const widths = await page.evaluate(() => ({
+        scroll: document.documentElement.scrollWidth,
+        client: document.documentElement.clientWidth,
+      }));
+      expect(widths.scroll).toBe(widths.client);
+      await expect(line.locator("span").last()).toBeVisible();
+      await page.screenshot({ path: info.outputPath("long-name.png") });
+    });
+
 for (const width of [390, 1440])
   for (const scheme of ["light", "dark"])
     for (const lang of ["en", "zh-CN"]) {

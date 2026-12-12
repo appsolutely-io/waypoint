@@ -39,7 +39,6 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.pendingFailed": "未发送",
   "chat.planUnavailable": "无法加载此计划的步骤。",
   "chat.confirmationUnavailable": "无法加载确认内容。",
-  "chat.confirmation.valuesUnavailable": "请等待拟议修改显示后再应用。",
   "chat.arrival": "收到新回复",
   "chat.arrivalExcerpt": "收到新回复：{excerpt}",
   "chat.arrivalFailed": "有一条回复未能完成。",
@@ -294,6 +293,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.recovery.stepStatusChanged": "步骤状态已更新。",
   "chat.recovery.stepNotKnownYet": "暂未获知",
   "chat.confirmation.heading": "请核对以下修改",
+  "chat.confirmation.valuesUnavailable": "请等待拟议修改显示后再应用。",
   "chat.confirmation.apply": "应用这些修改",
   "chat.confirmation.schedule": "安排执行这些修改",
   "chat.confirmation.applyCount":

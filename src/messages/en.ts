@@ -43,8 +43,6 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.pendingFailed": "Not sent",
   "chat.planUnavailable": "The plan's steps could not be loaded.",
   "chat.confirmationUnavailable": "The confirmation could not be loaded.",
-  "chat.confirmation.valuesUnavailable":
-    "Wait until the proposed changes are shown before applying them.",
   "chat.arrival": "New reply",
   "chat.arrivalExcerpt": "New reply: {excerpt}",
   "chat.arrivalFailed": "A reply could not be completed.",
@@ -333,6 +331,8 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.recovery.stepStatusChanged": "Step status updated.",
   "chat.recovery.stepNotKnownYet": "Not known yet",
   "chat.confirmation.heading": "Review these changes",
+  "chat.confirmation.valuesUnavailable":
+    "Wait until the proposed changes are shown before applying them.",
   "chat.confirmation.apply": "Apply these changes",
   "chat.confirmation.schedule": "Schedule these changes",
   "chat.confirmation.applyCount":

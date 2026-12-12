@@ -1,4 +1,5 @@
 import { negotiate } from "../../src/protocol/index";
+import { canonicalJson } from "../../src/core/same-json";
 import { createFormFixture, type FormFault } from "./form-fill";
 import { createPlanFixture } from "./plans";
 import { createProtectedFixture } from "./protected";
@@ -667,7 +668,7 @@ export async function createFixtureServer(options: {
         });
       }
       replies.set(key, {
-        body: JSON.stringify(body),
+        body: canonicalJson(body),
         result: { id: `reply-${++next}` },
       });
       send(200, replies.get(key)!.result);
@@ -679,7 +680,7 @@ export async function createFixtureServer(options: {
       // same id with another body, or another answer to an answered card,
       // is refused and changes nothing.
       const key = JSON.stringify([conversation.id, body.clientReplyId]);
-      const text = JSON.stringify(body);
+      const text = canonicalJson(body);
       const seen = replies.get(key);
       const card = conversation.messages
         .flatMap((message) => message.blocks)

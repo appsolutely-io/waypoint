@@ -25,6 +25,31 @@ if (chinese) {
   record.confirmation!.actionLabel = "应用更新";
   record.confirmation!.undo = "可以恢复原来的内容。";
 }
+if (params.has("long")) {
+  const before = "A".repeat(2048);
+  const after = "ب".repeat(2048);
+  record.confirmation!.items = [
+    { label: "Long values", before, after },
+    { label: "More changes" },
+  ];
+  if (record.plan.kind === "immediate") {
+    record.plan.steps = [record.plan.steps[0]!];
+    record.plan.steps[0]!.before = { "internal-field": before };
+    record.plan.steps[0]!.after = { "internal-field": after };
+  }
+}
+const comparison = params.get("comparison");
+if (comparison && record.plan.kind === "immediate") {
+  const pairs: Record<string, [string, string]> = {
+    rtl: ["قديم", "جديد"],
+    ltr: ["Old value", "New value"],
+    mixed: ["قديم", "New value"],
+  };
+  const [before, after] = pairs[comparison]!;
+  record.plan.steps = [record.plan.steps[0]!];
+  record.plan.steps[0]!.before = { "internal-field": before };
+  record.plan.steps[0]!.after = { "internal-field": after };
+}
 const scheme = params.get("scheme") === "dark" ? "dark" : "light";
 const client = createWaypointClient(
   config({
@@ -40,6 +65,7 @@ createRoot(document.getElementById("root")!).render(
   <WaypointChat
     client={client}
     locale={locale}
+    dir={params.get("dir") === "rtl" ? "rtl" : "ltr"}
     colorScheme={scheme}
     planLabels={
       chinese

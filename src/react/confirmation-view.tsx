@@ -35,6 +35,9 @@ export default function ConfirmationRecordView({
   refusal,
   override,
   replaced,
+  hostValues,
+  complete,
+  onShown,
 }: {
   // Absent when the host issued no confirmation for this plan, this
   // conversation and this revision.
@@ -47,6 +50,9 @@ export default function ConfirmationRecordView({
   // The host's own text and action for the refusal, which win over ours.
   override?: { text: string; action?: ReactNode } | null;
   replaced: boolean;
+  hostValues?: boolean;
+  complete?: boolean;
+  onShown?(record?: ConfirmationRecord): void;
 }) {
   const { format: t, primitives, locale, client } = context();
   // The refusal's Refresh reads the conversation and the plan again, one
@@ -62,10 +68,10 @@ export default function ConfirmationRecordView({
   // that belongs to another client or conversation is not a replacement.
   const token = record?.token;
   const owner = useChatFocus()?.owner();
-  const [shown, setShown] = useState({ token, owner });
+  const [shown, setShown] = useState({ token, owner, revision: 0 });
   const [swapped, setSwapped] = useState(false);
   if (shown.token !== token || shown.owner !== owner) {
-    setShown({ token, owner });
+    setShown({ token, owner, revision: shown.revision + 1 });
     setSwapped(shown.owner === owner);
   }
   // The control that had focus inside the confirmation, with the plan and
@@ -90,6 +96,27 @@ export default function ConfirmationRecordView({
       removed: was.element,
     });
   });
+  useLayoutEffect(() => {
+    onShown?.(record);
+    return () => onShown?.();
+  }, [record, onShown]);
+  const needsSteps = !hostValues && !complete;
+  const readable = () =>
+    !needsSteps ||
+    !!heading.current
+      ?.closest("[data-plan]")
+      ?.querySelector("[data-plan-values]");
+  const [stepsReady, setStepsReady] = useState(false);
+  useLayoutEffect(() => {
+    const root = heading.current?.closest("[data-plan]");
+    if (!root) return;
+    const update = () =>
+      setStepsReady(!!root.querySelector("[data-plan-values]"));
+    update();
+    const observer = new MutationObserver(update);
+    observer.observe(root, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [record]);
   const title = (
     <h3 id={`${id}-heading`} ref={heading} tabIndex={-1}>
       {t("chat.confirmation.heading")}
@@ -112,7 +139,11 @@ export default function ConfirmationRecordView({
       {children}
     </section>
   );
-  const status = (children: ReactNode) => <p role="status">{children}</p>;
+  const status = (children: ReactNode) => (
+    <p role="status">
+      <span key={shown.revision}>{children}</span>
+    </p>
+  );
   if (!record)
     return region(
       <>
@@ -200,9 +231,18 @@ export default function ConfirmationRecordView({
       </p>
       {entry ? (
         <ActionButton
-          action={entry}
+          action={
+            entry.available && needsSteps && !stepsReady
+              ? {
+                  ...entry,
+                  available: false,
+                  reasonKey: "chat.confirmation.valuesUnavailable",
+                }
+              : entry
+          }
           label={record.actionLabel}
           onPress={() => {
+            if (!readable()) return;
             setSwapped(false);
             onConfirm();
           }}
@@ -211,12 +251,12 @@ export default function ConfirmationRecordView({
       <p role="status">
         {notice && refusal && !replaced && override ? (
           <>
-            {override.text}
+            <span key={shown.revision}>{override.text}</span>
             {override.action}
           </>
         ) : notice ? (
           <>
-            {t(notice)}
+            <span key={shown.revision}>{t(notice)}</span>
             {notice !== "chat.confirmation.expired" &&
             notice !== "chat.problem.refused" ? (
               <B

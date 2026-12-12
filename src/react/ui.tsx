@@ -3396,11 +3396,14 @@ function ChatBody({
   // is read where it is decided: after the messages, before the composer,
   // as a region of the conversation rather than a top-level aside.
   const PlanRegion = narrow ? "section" : "aside";
-  // The host's confirmation lists the changes; the steps then do not.
+  // Only a confirmation with values for every item replaces the step values.
   const changesShown =
     plan?.state === "awaiting-confirmation" &&
     !planView?.readOnly &&
-    record !== undefined;
+    !!record?.items.length &&
+    record.items.every(
+      (item) => item.before !== undefined || item.after !== undefined,
+    );
   const planPanel =
     enabled("plans") && plan ? (
       <PlanRegion aria-label={t("chat.plan")} data-plan="">

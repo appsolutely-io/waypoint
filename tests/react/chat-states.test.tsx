@@ -19,6 +19,7 @@ import {
   ConversationReadError,
   createWaypointClient,
   type ClientConfig,
+  type AttachmentPort,
   type FlowSource,
   type WaypointClient,
 } from "../../src/core/client";
@@ -430,4 +431,104 @@ describe("a conversation that was read and then went missing", () => {
       client.dispose();
     },
   );
+});
+
+// A failed send, then a read that says the conversation is gone.
+async function failedSendThenGone(
+  options: { attachments?: AttachmentPort } = {},
+) {
+  let missing = false;
+  const base = config();
+  const send = vi.fn(async () => {
+    throw { code: "retryable", id: "send" };
+  });
+  const client = createWaypointClient({
+    ...base,
+    ...options,
+    transport: {
+      ...base.transport,
+      read: async (id) => {
+        if (missing) throw new ConversationReadError(id, 404);
+        return empty(id);
+      },
+      send,
+    },
+  });
+  await client.ready;
+  await client.setDraft("Queued text");
+  await client.send();
+  await flush();
+  const view = render(<WaypointChat client={client} />);
+  await screen.findByRole("button", { name: "Withdraw" });
+  missing = true;
+  await act(async () => {
+    await client.refresh();
+  });
+  await screen.findByText(unavailableText);
+  expect(send).toHaveBeenCalledTimes(1);
+  return { client, send, view };
+}
+
+describe("the local controls of a gone conversation", () => {
+  it("the file picker is disabled while the conversation is missing", async () => {
+    const attachments: AttachmentPort = {
+      upload: async () => ({ id: "file-a" }),
+    };
+    const base = config();
+    const client = createWaypointClient({
+      ...base,
+      attachments,
+      transport: {
+        ...base.transport,
+        read: async (id) => {
+          throw new ConversationReadError(id, 404);
+        },
+      },
+    });
+    render(<WaypointChat client={client} />);
+    await screen.findByText(unavailableText);
+    // The picker is a lazy chunk of its own.
+    const pick = await screen.findByRole("button", { name: "Attach files" });
+    expect((pick as HTMLButtonElement).disabled).toBe(true);
+    client.dispose();
+  });
+  it("Withdraw takes back a failed message while the conversation is missing, sending nothing", async () => {
+    const h = await failedSendThenGone();
+    const withdraw = screen.getByRole("button", {
+      name: "Withdraw",
+    }) as HTMLButtonElement;
+    expect(withdraw.disabled).toBe(false);
+    fireEvent.click(withdraw);
+    const restored = await screen.findByRole("region", {
+      name: "Withdrawn messages",
+    });
+    expect(within(restored).getByText("Queued text")).toBeTruthy();
+    const edit = within(restored).getByRole("button", {
+      name: "Edit",
+    }) as HTMLButtonElement;
+    const discard = within(restored).getByRole("button", {
+      name: "Discard",
+    }) as HTMLButtonElement;
+    expect(edit.disabled).toBe(false);
+    expect(discard.disabled).toBe(false);
+    expect(h.client.getSnapshot().pending).toEqual([]);
+    fireEvent.click(discard);
+    await waitFor(() => expect(h.client.getSnapshot().restored).toEqual([]));
+    expect(h.send).toHaveBeenCalledTimes(1);
+    h.client.dispose();
+  });
+  it("Dismiss removes a failed message while the conversation is missing, sending nothing", async () => {
+    const h = await failedSendThenGone();
+    const dismiss = screen.getByRole("button", {
+      name: "Dismiss",
+    }) as HTMLButtonElement;
+    expect(dismiss.disabled).toBe(false);
+    fireEvent.click(dismiss);
+    await waitFor(() => expect(h.client.getSnapshot().pending).toEqual([]));
+    expect(
+      h.view.container.querySelector("article[data-pending-id]"),
+    ).toBeNull();
+    expect(h.send).toHaveBeenCalledTimes(1);
+    h.client.dispose();
+  });
 });

@@ -20,7 +20,7 @@ for (const width of [390, 1440])
         ]) {
           await page.getByRole("button", { name: status, exact: true }).click();
           await expect(line).toHaveText(
-            `${chinese ? "查询库存" : "Checking stock"} ${text}`,
+            `${chinese ? "查询库存" : "Checking stock"} · ${text}`,
           );
           await expect(steps.getByRole("button")).toHaveCount(0);
           expect(
@@ -36,12 +36,19 @@ for (const width of [390, 1440])
           .getByRole("button", { name: "Add step", exact: true })
           .click();
         await expect(line).toHaveText(
-          chinese ? "读取订单 进行中" : "Reading orders Running",
+          chinese ? "读取订单 · 进行中" : "Reading orders · Running",
         );
         await expect(steps.getByRole("button")).toHaveAttribute(
           "aria-expanded",
           "false",
         );
         await page.screenshot({ path: info.outputPath("several.png") });
+        await steps.getByRole("button").click();
+        await expect(steps.getByRole("listitem")).toHaveText(
+          chinese
+            ? ["查询库存 · 失败", "读取订单 · 进行中"]
+            : ["Checking stock · Failed", "Reading orders · Running"],
+        );
+        await page.screenshot({ path: info.outputPath("opened.png") });
       });
     }

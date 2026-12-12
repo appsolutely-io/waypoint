@@ -8,20 +8,21 @@ import {
   flush,
   user,
   type AwaitedHost,
+  type HostOptions,
 } from "../support/awaited";
 
 const hosts: AwaitedHost[] = [];
 afterEach(() => hosts.splice(0).forEach((h) => h.client.dispose()));
-function host() {
-  const h = awaitedHost();
+function host(options: HostOptions = {}) {
+  const h = awaitedHost(options);
   hosts.push(h);
   return h;
 }
 const newest = (h: AwaitedHost) => h.snapshot().awaitedReplies?.at(-1);
 const temporary = { code: "availability", qualifier: "temporary" } as const;
 // A failed reply the host would regenerate.
-async function failedReply() {
-  const h = host();
+async function failedReply(options: HostOptions = {}) {
+  const h = host({ store: false, ...options });
   h.push(user("u0", "Earlier", "earlier"), {
     ...assistant("a0", "Partial", "failed", 1),
     versionIndex: 1,
@@ -45,8 +46,8 @@ async function gateHeld(h: AwaitedHost) {
   const reply = h.client.reply({
     kind: "message",
     clientReplyId: "reply-held",
-    clientMessageId: "held",
-    content: "Via reply",
+    clientMessageId: "earlier",
+    content: "Earlier",
   });
   await flush();
   expect(h.snapshot().replying).toBe(true);
@@ -142,6 +143,102 @@ it("a row re-added under the same id between two Retry presses waits behind the 
   await flush();
   expect(h.recover).toHaveBeenCalledOnce();
   expect(h.log.sends).toHaveLength(2);
+});
+
+it.each(["withdrawal", "later turn", "replacement episode"] as const)(
+  "a queued Regenerate checks the current offer after %s",
+  async (change) => {
+    const h = await failedReply();
+    const original = h.host();
+    const { reply } = await gateHeld(h);
+    const events: string[] = [];
+    h.client.on((event) => events.push(event.type));
+    const press = h.client.regenerate("a0");
+    expect(h.client.regenerate("a0")).toBe(press);
+    await flush();
+    expect(h.recover).not.toHaveBeenCalled();
+    if (change === "withdrawal")
+      h.set({
+        replyFailure: {
+          ...original.replyFailure!,
+          recovery: { kind: "none" },
+        },
+      });
+    else if (change === "later turn") h.push(user("u1", "Another question"));
+    else
+      h.set({ replyFailure: { ...original.replyFailure!, id: "failure-2" } });
+    await h.client.refresh();
+    expect(h.client.canRegenerate?.("a0")).toBe(
+      change === "replacement episode",
+    );
+    h.releaseSend();
+    await reply;
+    await press;
+    expect(h.recover).not.toHaveBeenCalled();
+    expect(h.log.regenerates).toEqual([]);
+    expect(events).not.toContain("reply");
+    expect(events).not.toContain("problem");
+    expect(h.snapshot().problem).toBeNull();
+
+    h.set({
+      messages: original.messages,
+      replyFailure: { ...original.replyFailure!, id: "failure-3" },
+    });
+    await h.client.refresh();
+    expect(h.client.canRegenerate?.("a0")).toBe(true);
+    const fresh = h.client.regenerate("a0");
+    expect(h.client.regenerate("a0")).toBe(fresh);
+    await fresh;
+    expect(h.recover).toHaveBeenCalledOnce();
+    expect(events.filter((type) => type === "reply")).toHaveLength(1);
+    expect(h.snapshot().problem).toBeNull();
+  },
+);
+
+it("a queued Regenerate with only versions does not send a withdrawn offer", async () => {
+  const h = await failedReply({ replies: false });
+  const original = h.host();
+  const { reply } = await gateHeld(h);
+  const events: string[] = [];
+  h.client.on((event) => events.push(event.type));
+  const press = h.client.regenerate("a0");
+  h.set({
+    replyFailure: { ...original.replyFailure!, recovery: { kind: "none" } },
+  });
+  await h.client.refresh();
+  expect(h.client.canRegenerate?.("a0")).toBe(false);
+  h.releaseSend();
+  await reply;
+  await press;
+  expect(h.log.regenerates).toEqual([]);
+  expect(events).not.toContain("reply");
+  expect(events).not.toContain("problem");
+  expect(h.snapshot().problem).toBeNull();
+  h.set({ replyFailure: { ...original.replyFailure!, id: "failure-2" } });
+  await h.client.refresh();
+  await h.client.regenerate("a0");
+  expect(h.log.regenerates).toHaveLength(1);
+});
+
+it("an unchanged queued offer keeps the replay id of its earlier unknown outcome", async () => {
+  const h = await failedReply();
+  h.setRecover(() => {
+    throw new Error("Outcome unknown");
+  });
+  await h.client.regenerate("a0");
+  const original = h.recover.mock.calls[0]![0];
+  const { reply } = await gateHeld(h);
+  const press = h.client.regenerate("a0");
+  expect(h.client.regenerate("a0")).toBe(press);
+  await flush();
+  expect(h.recover).toHaveBeenCalledOnce();
+  h.releaseSend();
+  await reply;
+  await press;
+  expect(h.recover).toHaveBeenCalledTimes(2);
+  expect(h.recover.mock.calls[1]![0]).toMatchObject({
+    clientReplyId: (original as { clientReplyId: string }).clientReplyId,
+  });
 });
 
 it("a press held at the gate while its message starts a new version asks for nothing", async () => {

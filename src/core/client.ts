@@ -3348,9 +3348,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     return request?.kind === "regenerate" ? request : undefined;
   };
   const recoverReply = (
-    request: RecoveryRequest,
+    offered: () => RecoveryRequest | undefined,
     hooks?: RecoverHooks,
-  ): Promise<void> => {
+  ): Promise<void> | undefined => {
+    const request = offered();
+    if (!request) return undefined;
     const message = state.conversation?.messages.find(
       (message) => message.id === request.messageId,
     );
@@ -3396,6 +3398,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           actions.recover(
             owner.signal,
             request,
+            offered,
             version === undefined ? `start:${generation}` : version,
             hooks,
           ),
@@ -3444,8 +3447,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           negotiated ? client.regenerate(id) : undefined,
         );
       if (isDisposed()) return Promise.resolve();
-      const request = regeneration(id);
-      if (request) return recoverReply(request);
+      const attempt = recoverReply(() => regeneration(id));
+      if (attempt) return attempt;
       // Refused where edit and select are refused, under the same checks.
       const scope = conversationScope.signal;
       return later((actions) => actions.version(scope, "regenerate", id));
@@ -4073,23 +4076,29 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         const recovery = entryRead?.recovery;
         if (recovery === "none") return Promise.resolve();
         if (recovery !== undefined) {
-          const request = recoveryRequest(state, config, about.entry.messageId);
-          if (request?.kind !== "resend") return Promise.resolve();
           const entry = about.entry;
           const live = () => entries.includes(entry);
-          return recoverReply(request, {
-            onDispatch: () => {
-              if (!live()) return;
-              entry.inFlight = true;
-              update({});
+          const attempt = recoverReply(
+            () => {
+              const request = recoveryRequest(state, config, entry.messageId);
+              return request?.kind === "resend" ? request : undefined;
             },
-            onAccepted: () => {
-              if (!live()) return;
-              entry.inFlight = false;
-              entry.acceptedAt = config.platform.clock.now();
-              update({});
+            {
+              onDispatch: () => {
+                if (!live()) return;
+                entry.inFlight = true;
+                update({});
+              },
+              onAccepted: () => {
+                if (!live()) return;
+                entry.inFlight = false;
+                entry.acceptedAt = config.platform.clock.now();
+                update({});
+              },
             },
-          }).then(() => {
+          );
+          if (!attempt) return Promise.resolve();
+          return attempt.then(() => {
             if (live() && entry.inFlight) {
               entry.inFlight = false;
               update({});
@@ -4099,10 +4108,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         return client.refresh().then(() => {});
       }
       const current = state.replyFailures?.find((failure) => failure.active);
-      if (current?.failure.recovery !== undefined) {
-        const request = recoveryRequest(state, config);
-        return request ? recoverReply(request) : Promise.resolve();
-      }
+      if (current?.failure.recovery !== undefined)
+        return (
+          recoverReply(() => recoveryRequest(state, config)) ??
+          Promise.resolve()
+        );
       const last = conversationTail(state.conversation?.messages ?? []);
       const ended = endedReply();
       if (
@@ -4113,8 +4123,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (config.versions) {
           // Retry asks again only where a regenerate exists; unlike a direct
           // regenerate it never reports a refusal of its own.
-          const request = regeneration((ended ?? last)!.id);
-          return request ? recoverReply(request) : Promise.resolve();
+          return (
+            recoverReply(() => regeneration((ended ?? last)!.id)) ??
+            Promise.resolve()
+          );
         } else if (ended) return Promise.resolve();
       client.keepWaiting();
       return client.refresh().then(() => {});

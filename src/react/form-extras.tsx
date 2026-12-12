@@ -39,7 +39,7 @@ interface ChildCreationAttempt {
   field: string;
   subject: FormSubject;
   conversationId?: string;
-  inFlight: number;
+  busy: number;
 }
 const MAX_CREATION_ATTEMPTS = 100;
 const creationAttempts = new WeakMap<
@@ -57,7 +57,7 @@ function creationsFor(client: WaypointClient) {
 function pruneCreations(attempts: Map<string, ChildCreationAttempt>) {
   for (const [key, attempt] of attempts) {
     if (attempts.size <= MAX_CREATION_ATTEMPTS) break;
-    if (attempt.inFlight === 0) attempts.delete(key);
+    if (attempt.busy === 0) attempts.delete(key);
   }
 }
 
@@ -494,7 +494,7 @@ export function PopupBody({
         creationKey?: string;
         creationAttempt?: ChildCreationAttempt;
         failed?: boolean;
-        inFlight?: boolean;
+        busy?: boolean;
       }
     | undefined
   >(undefined);
@@ -522,7 +522,7 @@ export function PopupBody({
     sessionAt = session.getSnapshot(),
   ): boolean =>
     !!record?.failed &&
-    !record.inFlight &&
+    !record.busy &&
     belongsHere(record, at) &&
     isCurrent(record.request.requestId, sessionAt);
   useLayoutEffect(() => {
@@ -582,7 +582,7 @@ export function PopupBody({
       setStatus("");
     }
     const record = retry.current;
-    if (record?.failed && !record.inFlight && !belongsHere(record)) {
+    if (record?.failed && !record.busy && !belongsHere(record)) {
       retry.current = undefined;
       if (isCurrent(record.request.requestId))
         session.failRequest(record.request.requestId);
@@ -622,7 +622,7 @@ export function PopupBody({
     const record = retryFailed ? retry.current : undefined;
     if (retryFailed && !retryable(record)) return;
     // Marked only once the press is taken; cleared on every way out.
-    if (record) record.inFlight = true;
+    if (record) record.busy = true;
     active.current = true;
     setSending(true);
     setProblem(false);
@@ -675,7 +675,7 @@ export function PopupBody({
       if (retryFailed) {
         creationAttempt = record?.creationAttempt;
         if (creationAttempt) {
-          creationAttempt.inFlight++;
+          creationAttempt.busy++;
           pruneCreations(creation);
         }
       }
@@ -693,12 +693,12 @@ export function PopupBody({
             parent,
             field,
             subject,
-            inFlight: 0,
+            busy: 0,
           });
         }
         const attempt = creation.get(key)!;
         creationAttempt = attempt;
-        attempt.inFlight++;
+        attempt.busy++;
         pruneCreations(creation);
         if (!attempt.conversationId) {
           const child = await source.create({
@@ -844,13 +844,13 @@ export function PopupBody({
     } catch {
       if (token === scope.current) setProblem(true);
     } finally {
-      if (record) record.inFlight = false;
+      if (record) record.busy = false;
       if (saying.current?.token === token) {
         saying.current = undefined;
         setStatus("");
       }
       if (creationAttempt) {
-        creationAttempt.inFlight--;
+        creationAttempt.busy--;
         pruneCreations(creation);
       }
       if (token === scope.current) {

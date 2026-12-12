@@ -13,3 +13,4 @@ With a host that answers with `client-message-ids`, the transcript draws the rep
 - A stored message's body with no text now draws an empty `.wp-markdown` instead of "Loading" or the failure notice.
 - `PartPending` gains `status` (`"sending" | "uploading" | "failed" | "sent"`); code that builds `PartPending` by hand must add it. A Sent message has the new message key `chat.pendingSent` and `data-pending-status="sent"`; a catalogue of its own must add the key.
 - A reply in progress is drawn once, at the end of the transcript after any pending message, until a read holds it ended or a read issued after its start drops it.
+- The new `writingIndicator` part receives `data.phase: "writing" | "waiting" | "expected"`; a replacement must handle all three because it can receive the awaited reply before a writer exists. This part was absent from `0.2.0-next.0`.

@@ -30,7 +30,6 @@ import type {
   Flow,
   Message,
   MessageAttachment,
-  OutlineMessage,
   Problem,
   ReplyFailure,
   PlanRecord,
@@ -38,7 +37,6 @@ import type {
 } from "../protocol/generated";
 import { excerpt } from "./excerpt";
 import { ExcerptCache, ShownCache } from "./excerpt-cache";
-import { foldForSearch, SearchIndex } from "./outline-search";
 import { useTranscriptPosition } from "./transcript";
 import { useClockDeadline } from "./clock";
 import { createRetryWait } from "../core/retry-wait";
@@ -1642,139 +1640,64 @@ function useShortcut(
   }, [name, invalid]);
   return keys;
 }
-// Shown in the place of the excerpt while formatting, then split around.
-const EXCERPT_SLOT = "\u{E000}";
-// How long the outline's filter waits for typing to pause.
-const FILTER_DELAY_MS = 150;
-const noSubscription = () => () => {};
-const noVersion = () => 0;
-type TranscriptEntry = Message | OutlineMessage;
-function TranscriptOutline({
-  messages,
-  excerpts,
-  anchor,
-  open,
-  onToggle,
-  onNavigate,
-  query,
-  onQuery,
-  search,
-  sourceOf,
-  lang,
-}: {
-  messages: readonly TranscriptEntry[];
-  excerpts: readonly (string | undefined)[];
-  anchor: (messageId: string) => string;
-  open: boolean;
-  onToggle: () => void;
-  onNavigate: (messageId: string) => void;
-  // What the filter holds, and each message's folded text to match it in.
-  query: string;
-  onQuery: (query: string) => void;
-  search: SearchIndex<TranscriptEntry>;
-  sourceOf: (message: TranscriptEntry) => unknown;
-  lang?: string;
-}) {
+type TranscriptEntry = import("./transcript-outline").TranscriptEntry;
+const outlineChunk = lazyChunk(() => import("./transcript-outline"));
+export function TranscriptOutline(
+  props: import("./transcript-outline").OutlineContentProps & {
+    onToggle(): void;
+  },
+) {
   const { format: t, primitives } = context();
-  const B = primitives.button;
-  const Field = primitives.input;
+  const load = useChunk(outlineChunk);
   const listId = useDomId("outline");
-  const statusId = useDomId("outline-status");
-  // The filter applies once typing pauses; clearing it applies at once.
-  const [applied, apply] = useState(query);
-  useEffect(() => {
-    const timer = setTimeout(() => apply(query), FILTER_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [query]);
-  const folded =
-    open && query.trim() && applied.trim() ? foldForSearch(applied, lang) : "";
-  // While filtering, each slice of texts made shows the matches it adds.
-  useSyncExternalStore(
-    folded ? search.subscribe : noSubscription,
-    folded ? search.snapshot : noVersion,
-    noVersion,
+  const box = useRef<HTMLElement>(null);
+  const [retry, setRetry] = useState(0);
+  const handoff = useHandoff(
+    () =>
+      props.open
+        ? [
+            box.current?.querySelector('input[type="search"]'),
+            box.current?.querySelector("[aria-expanded]"),
+          ]
+        : [],
+    () => !props.open,
   );
-  const shown = open
-    ? messages.flatMap((message, index) =>
-        !folded ||
-        search.textOf(message.id, sourceOf(message))?.includes(folded)
-          ? [{ message, index }]
-          : [],
-      )
-    : [];
-  const searching = Boolean(folded) && !search.complete();
+  useEffect(() => {
+    if (props.open) outlineChunk.request();
+  }, [props.open]);
+  const failure = props.open ? (
+    <LoadFailure
+      retrying={retryingLoad(load)}
+      onFocus={handoff}
+      onRetry={() => {
+        outlineChunk.request(true);
+        setRetry((value) => value + 1);
+      }}
+    />
+  ) : null;
   return (
-    <nav aria-label={t("chat.outline")} data-outline="" className="wp-outline">
-      <B aria-expanded={open} aria-controls={listId} onPress={onToggle}>
+    <nav
+      ref={box}
+      aria-label={t("chat.outline")}
+      data-outline=""
+      className="wp-outline"
+    >
+      <primitives.button
+        aria-expanded={props.open}
+        aria-controls={listId}
+        onPress={props.onToggle}
+      >
         {t("chat.outline")}
-      </B>
-      {open ? (
-        <div data-outline-filter="">
-          <Field
-            type="search"
-            label={t("chat.outlineFilter")}
-            value={query}
-            onChange={onQuery}
-            describedBy={statusId}
-          />
-          {/* How many match, said as the filter changes. */}
-          <p id={statusId} role="status">
-            {!folded
-              ? null
-              : searching
-                ? t("chat.outlineSearching")
-                : t("chat.outlineMatches", { count: shown.length })}
-          </p>
-        </div>
-      ) : null}
-      {/* No markers: each label says its position. The role keeps the list
-          a list where list-style none would drop it. */}
-      <ol id={listId} hidden={!open} role="list">
-        {open
-          ? shown.map(({ message, index }) => {
-              const values = {
-                role: senderName(message, t),
-                position: index + 1,
-              };
-              const text = excerpts[index];
-              const parts =
-                text === undefined
-                  ? undefined
-                  : t("chat.outlineItem", {
-                      ...values,
-                      excerpt: EXCERPT_SLOT,
-                    }).split(EXCERPT_SLOT);
-              return (
-                <li key={message.id}>
-                  <a
-                    href={`#${anchor(message.id)}`}
-                    data-outline-link={message.id}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      onNavigate(message.id);
-                    }}
-                  >
-                    {!parts ? (
-                      t("chat.outlineItemPlain", values)
-                    ) : parts.length === 2 ? (
-                      <>
-                        {parts[0]}
-                        <bdi>{text}</bdi>
-                        {parts[1]}
-                      </>
-                    ) : (
-                      // A host format that dropped or repeated the excerpt
-                      // still keeps it isolated.
-                      <bdi>
-                        {t("chat.outlineItem", { ...values, excerpt: text! })}
-                      </bdi>
-                    )}
-                  </a>
-                </li>
-              );
-            })
-          : null}
-      </ol>
+      </primitives.button>
+      <div id={listId} hidden={!props.open} data-outline-body="">
+        <RenderBoundary resetKey={`${props.owner}:${retry}`} fallback={failure}>
+          {load.status === "ready" ? (
+            <load.module.default {...props} />
+          ) : load.status === "failed" || retryingLoad(load) ? (
+            failure
+          ) : null}
+        </RenderBoundary>
+      </div>
     </nav>
   );
 }
@@ -3104,73 +3027,6 @@ function ChatBody({
         "revision" in message ? excerpt(message.text) : excerptOf(message),
       )
     : [];
-  // The filter reads each message's whole visible text, folded once per
-  // source in idle slices while the outline is open.
-  const search = useMemo(() => new SearchIndex<TranscriptEntry>(), [visit]);
-  const searchSourceOf = (message: TranscriptEntry): unknown =>
-    "revision" in message
-      ? message.text
-      : visibilityUnknown
-        ? message
-        : message.content;
-  // The raw source is not what a loaded message shows while the parser is on
-  // its way, so that text waits rather than list the message for markup the
-  // parser hides. The host's own text, and the plain text of a message not
-  // loaded yet, need no parser.
-  const searchWaits = markdownPending && !visibilityUnknown;
-  const searched = useMemo(
-    () =>
-      outlineMessages.map((message) => ({
-        id: message.id,
-        source:
-          "revision" in message
-            ? message.text
-            : visibilityUnknown
-              ? message
-              : message.content,
-        message,
-        waits: searchWaits && !("revision" in message),
-      })),
-    [outlineMessages, visibilityUnknown, searchWaits],
-  );
-  // Its inputs: each message's version (its source), the chat's language,
-  // the parser being ready and what it is told. The host's excerpt is read
-  // once per message object, not per function identity, so an inline
-  // function does not rebuild the index on every render.
-  search.sync(
-    visitOwner,
-    [
-      visibilityUnknown,
-      Boolean(provider.messageExcerpt),
-      markdownModule,
-      provider.markdownImages?.origin,
-      imagePolicyKey,
-      Boolean(provider.markdownImages?.allow),
-      provider.extraUrlSchemes?.join(" "),
-      provider.lang,
-    ],
-    searched,
-    (message) =>
-      foldForSearch(
-        "revision" in message
-          ? message.text
-          : visibilityUnknown
-            ? (provider.messageExcerpt?.(message) ?? "")
-            : markdownModule
-              ? visibleOf(message, markdownModule)
-              : message.content,
-        provider.lang,
-      ),
-  );
-  useEffect(() => {
-    if (!outlineOpen) return;
-    if (searchWaits) markdownChunk.request();
-    search.start();
-  });
-  useEffect(
-    () => (outlineOpen ? () => search.stop() : undefined),
-    [outlineOpen, search],
-  );
   const failurePresentations = useMemo(
     () =>
       (state.replyFailures ?? []).map((record): FailurePresentation => ({
@@ -3751,9 +3607,12 @@ function ChatBody({
                     onQuery={(query) =>
                       setOutline({ conversationId: shownId, open: true, query })
                     }
-                    search={search}
-                    sourceOf={searchSourceOf}
-                    lang={provider.lang}
+                    owner={visitOwner}
+                    visibilityUnknown={visibilityUnknown}
+                    markdownModule={markdownModule}
+                    markdownPending={markdownPending}
+                    visibleOf={visibleOf}
+                    requestMarkdown={() => markdownChunk.request()}
                     onNavigate={(messageId) => {
                       const origin = chatFocus.value.originFor("outline");
                       const owner = chatFocus.value.owner();

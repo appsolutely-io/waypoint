@@ -2,7 +2,11 @@ import { StrictMode, useRef, useState } from "react";
 import { pendingHandoffs, useHandoff } from "../../src/react/focus";
 import { presentationRecord } from "../support/plan-presentation";
 import { ModalDrawer, useDrawerFocus } from "../../src/react/chat-focus";
-import { defaults } from "../../src/react/ui";
+import {
+  defaults,
+  TranscriptOutline,
+  type InputProps,
+} from "../../src/react/ui";
 import { createRoot } from "react-dom/client";
 import { createPortal, flushSync } from "react-dom";
 import type { DrawerProps } from "../../src/react/ui";
@@ -154,6 +158,12 @@ const failedSource: ConversationSource = {
     throw new Error("List unavailable");
   },
 };
+let outlineBroken = true;
+function OutlineInput(props: InputProps) {
+  if (outlineBroken && props.type === "search")
+    throw new Error("Outline field unavailable");
+  return <defaults.input {...props} />;
+}
 function PortalDrawer(props: DrawerProps) {
   return createPortal(<defaults.drawer {...props} />, document.body);
 }
@@ -208,14 +218,45 @@ function App() {
       ),
     );
   const left = (
-    <div data-testid="left" style={{ width: kind === "drawer" ? 350 : 900 }}>
-      {kind === "standalone" ? (
+    <div
+      data-testid="left"
+      style={{
+        width: kind === "drawer" ? 350 : kind === "outline" ? "100%" : 900,
+      }}
+    >
+      {kind === "outline-initial" ? (
+        <WaypointProvider client={client}>
+          <TranscriptOutline
+            messages={[]}
+            excerpts={[]}
+            anchor={(id) => id}
+            open
+            onToggle={() => {}}
+            onNavigate={() => {}}
+            query=""
+            onQuery={() => {}}
+            owner="initial"
+            visibilityUnknown={false}
+            markdownPending={false}
+            visibleOf={() => ""}
+            requestMarkdown={() => {}}
+          />
+        </WaypointProvider>
+      ) : kind === "standalone" ? (
         <WaypointProvider client={client}>
           <ConversationRail conversations={[]} source={source} />
         </WaypointProvider>
       ) : (
         <WaypointChat
           client={client}
+          primitives={
+            kind === "outline-throws" ? { input: OutlineInput } : undefined
+          }
+          colorScheme={
+            new URLSearchParams(location.search).get("scheme") === "dark"
+              ? "dark"
+              : "light"
+          }
           widgets={
             kind === "dialog" || kind === "portal"
               ? [{ type: "form", render: DialogWidget }]
@@ -243,7 +284,8 @@ function App() {
 }
 const host = document.getElementById("root")!;
 const mount = kind === "shadow" ? host.attachShadow({ mode: "open" }) : host;
-createRoot(mount).render(
+const root = createRoot(mount);
+root.render(
   <StrictMode>
     <App />
   </StrictMode>,
@@ -262,6 +304,8 @@ declare global {
       removeConfirmation(): void;
       handoff(state: "removed" | "target" | "unmounted"): void;
       pending(): number;
+      unmount(): void;
+      repairOutline(): void;
     };
   }
 }
@@ -284,4 +328,8 @@ window.replacementFixture = {
   handoff: (state) =>
     state === "unmounted" ? showHandoff(false) : changeHandoff(state),
   pending: () => pendingHandoffs(document),
+  unmount: () => root.unmount(),
+  repairOutline: () => {
+    outlineBroken = false;
+  },
 };

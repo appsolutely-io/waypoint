@@ -2,7 +2,7 @@
 "@appsolutely-io/waypoint": minor
 ---
 
-`WaypointChat` with no `client` prop and no `WaypointProvider` above it now throws `A client is required` instead of drawing the empty-conversation text, so a missing client is seen at once and no longer passes for an empty conversation. The headless hooks already threw in this case.
+`WaypointChat` with no `client` prop and no `WaypointProvider` above it now throws `A client is required: pass the client prop or render inside WaypointProvider` instead of drawing the empty-conversation text, so a missing client is seen at once and no longer passes for an empty conversation. The headless hooks throw `A client is required`.
 
 ### Upgrading
 

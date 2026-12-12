@@ -20,6 +20,9 @@ import type {
   Source,
   ToolCall,
 } from "../../src/protocol/generated";
+const replyBody = (body: Record<string, unknown>): string =>
+  canonicalJson({ ...body, protocol: undefined });
+
 export interface FixtureTurn {
   content?: string;
   blocks?: Block[];
@@ -668,7 +671,7 @@ export async function createFixtureServer(options: {
         });
       }
       replies.set(key, {
-        body: canonicalJson(body),
+        body: replyBody(body),
         result: { id: `reply-${++next}` },
       });
       send(200, replies.get(key)!.result);
@@ -680,7 +683,7 @@ export async function createFixtureServer(options: {
       // same id with another body, or another answer to an answered card,
       // is refused and changes nothing.
       const key = JSON.stringify([conversation.id, body.clientReplyId]);
-      const text = canonicalJson(body);
+      const text = replyBody(body);
       const seen = replies.get(key);
       const card = conversation.messages
         .flatMap((message) => message.blocks)

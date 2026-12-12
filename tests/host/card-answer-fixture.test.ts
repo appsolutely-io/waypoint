@@ -119,6 +119,51 @@ it.each([undefined, "changed-422"] as const)(
   },
 );
 
+for (const kind of ["form", "message"] as const) {
+  const body = {
+    protocol: "1.0",
+    kind,
+    clientReplyId: "protocol-replay",
+    ...(kind === "form"
+      ? { blockId: "question", values: { note: "Ready" } }
+      : { clientMessageId: "reply-user", content: "Ready" }),
+    metadata: { protocol: "nested" },
+  };
+  it.each(["changed", "omitted"] as const)(
+    `replays a ${kind} reply with %s top-level protocol`,
+    async (protocol) => {
+      const host = await cardHost();
+      try {
+        const first = await host.answer(body);
+        expect(first.status).toBe(200);
+        expect(
+          await host.answer({
+            ...body,
+            protocol: protocol === "changed" ? "1.2" : undefined,
+          }),
+        ).toEqual(first);
+      } finally {
+        await host.close();
+      }
+    },
+  );
+  it(`refuses a ${kind} reply with changed nested protocol`, async () => {
+    const host = await cardHost();
+    try {
+      expect((await host.answer(body)).status).toBe(200);
+      const changed = await host.answer({
+        ...body,
+        metadata: { protocol: "different" },
+      });
+      expect(changed.status).toBe(409);
+      expect(changed.body.code).toBe("refused");
+      expect(await host.answer(body)).toMatchObject({ status: 200 });
+    } finally {
+      await host.close();
+    }
+  });
+}
+
 it("distinguishes a stored null from a missing answer key", async () => {
   const host = await cardHost();
   try {

@@ -514,7 +514,16 @@ export function createOnDemand(context: OnDemandContext) {
     ): Promise<string | void> {
       const live = () => !run.signal.aborted && !origin.aborted;
       await context.ready;
-      if (context.restricted() || !live()) return;
+      // The client's entry check and this one are not the same moment: the
+      // action module is loaded, and ready is awaited, in between. A read can
+      // report the conversation missing in that window, and the document must
+      // not be asked for then.
+      if (
+        context.restricted() ||
+        context.state().conversationUnavailable ||
+        !live()
+      )
+        return;
       const runId = options.runId ?? config.platform.ids();
       const kept = prepared?.id === id && !prepared.scope.aborted;
       let loaded;

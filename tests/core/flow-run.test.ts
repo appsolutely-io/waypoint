@@ -658,4 +658,55 @@ describe("a conversation that is not available", () => {
     expect(h.run).not.toHaveBeenCalled();
     h.client.dispose();
   });
+  it("runFlow does not ask for the document when the conversation turns unavailable before the runner starts", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.resetModules();
+    vi.doMock("../../src/core/on-demand", async (importOriginal) => {
+      await held;
+      return importOriginal<typeof import("../../src/core/on-demand")>();
+    });
+    try {
+      const { createWaypointClient: create, ConversationReadError: Missing } =
+        await import("../../src/core/client");
+      let missing = false;
+      const base = config();
+      const load = vi.fn(async () => structuredClone(flowA));
+      const run = vi.fn(async () => ({ conversationId: "conversation-a" }));
+      const client = create({
+        ...config(),
+        transport: {
+          ...base.transport,
+          read: async (id) => {
+            if (missing) throw new Missing(id, 404);
+            return { protocol: "1.0", id, title: "Chat", messages: [] };
+          },
+        },
+        flowSource: {
+          list: () => [],
+          setFavourite: () => {},
+          load,
+          run,
+        },
+      });
+      await client.ready;
+      const running = client.runFlow("flow-a", { title: "New" });
+      await tick();
+      expect(load).not.toHaveBeenCalled();
+      missing = true;
+      await client.refresh();
+      expect(client.getSnapshot().conversationUnavailable).toBe(true);
+      release();
+      expect(await running).toBeUndefined();
+      expect(load).not.toHaveBeenCalled();
+      expect(run).not.toHaveBeenCalled();
+      client.dispose();
+    } finally {
+      release();
+      vi.doUnmock("../../src/core/on-demand");
+      vi.resetModules();
+    }
+  });
 });

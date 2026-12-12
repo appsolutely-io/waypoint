@@ -1075,9 +1075,14 @@ export function LoadFailure(props: {
   retrying?: boolean;
   onRetry(): void;
   onFocus?(event: { target: EventTarget }): void;
+  unavailable?: boolean;
 }) {
   const { format: t, primitives } = context();
   const busy = props.retrying || undefined;
+  const reasonId = useId();
+  // An unavailable conversation blocks Retry as a busy one does, and says why
+  // inside the dialog the alert is read in.
+  const blocked = busy || props.unavailable;
   // The busy status is its own region beside the alert: a live region
   // inside another may be read twice.
   return (
@@ -1085,15 +1090,20 @@ export function LoadFailure(props: {
       <p role="alert" onFocus={props.onFocus}>
         {t("chat.failure")}{" "}
         <primitives.button
-          aria-disabled={busy}
+          aria-disabled={blocked || undefined}
           aria-busy={busy}
+          aria-describedby={props.unavailable ? reasonId : undefined}
           onPress={() => {
-            if (!busy) props.onRetry();
+            // Enter and Space activate a button through this click.
+            if (!blocked) props.onRetry();
           }}
         >
           {t("chat.retry")}
         </primitives.button>
       </p>
+      {props.unavailable ? (
+        <span id={reasonId}>{t("chat.conversationUnavailable")}</span>
+      ) : null}
       <span role="status">{busy ? t("chat.loading") : ""}</span>
     </>
   );
@@ -1593,10 +1603,10 @@ export function WaypointChat(props: WaypointChatProps) {
       </WaypointProvider>
     );
   if (inherited) return <ChatBody {...props} />;
-  return (
-    <section className="waypoint" dir={props.dir ?? "ltr"}>
-      <p>{createFormatter(props.locale)("chat.empty")}</p>
-    </section>
+  // A chat without a client is an integration mistake: an empty
+  // conversation would pass for a working one.
+  throw new Error(
+    "A client is required: pass the client prop or render inside WaypointProvider",
   );
 }
 // What keeps its own Page Up, Page Down, Home and End inside a message.
@@ -2283,6 +2293,7 @@ function ChatBody({
   const pickerStatusId = useDomId("picker-status");
   const pickerReasonId = useDomId("picker-reason");
   const requiredFilesId = useDomId("required-files");
+  const suggestionReasonId = useDomId("suggestion-reason");
   const enabled = (capability: Capability) =>
     (state.conversation?.mode !== "form-fill" ||
       capability === "form-fill" ||
@@ -3216,6 +3227,9 @@ function ChatBody({
     reviewed?: Flow,
     runId = client.flowRunId(),
   ) => {
+    // The client refuses a run while the conversation is gone; pressing
+    // must not also drop the failed run's Retry.
+    if (client.getSnapshot().conversationUnavailable) return;
     // The run belongs to the client it was pressed on; a replacement
     // client owns none of it.
     const pressed = client;
@@ -3743,7 +3757,7 @@ function ChatBody({
                       !state.conversationUnavailable &&
                       !state.problem ? (
                         <p>{t("chat.startupLoading")}</p>
-                      ) : !feedCount ? (
+                      ) : state.conversation && !feedCount && !tail.length ? (
                         <Part name="emptyState" slots={slots}>
                           <p>{t("chat.empty")}</p>
                         </Part>
@@ -4187,6 +4201,7 @@ function ChatBody({
                     ))}
                   </div>
                   {failedFlow &&
+                  !state.conversationUnavailable &&
                   failedFlow.owner === chatFocus.value.owner() ? (
                     <LoadFailure
                       onFocus={(event) => {
@@ -4394,10 +4409,23 @@ function ChatBody({
               ))}
             </Part>
             <Part name="actionBar" slots={slots}>
+              {state.conversationUnavailable && suggestions.length ? (
+                <span id={suggestionReasonId} className="wp-sr">
+                  {t("chat.conversationUnavailable")}
+                </span>
+              ) : null}
               {suggestions.map((suggestion) => (
                 <B
                   key={suggestion}
+                  aria-disabled={state.conversationUnavailable || undefined}
+                  aria-describedby={
+                    state.conversationUnavailable
+                      ? suggestionReasonId
+                      : undefined
+                  }
                   onPress={() => {
+                    // Enter and Space activate a button through this click.
+                    if (state.conversationUnavailable) return;
                     void client.setDraft(suggestion);
                   }}
                 >

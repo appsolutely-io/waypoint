@@ -4,6 +4,7 @@
 // older run's outcome never changes what a newer run kept.
 import { describe, expect, it, vi } from "vitest";
 import {
+  ConversationReadError,
   createWaypointClient,
   type ClientConfig,
   type FlowSource,
@@ -598,5 +599,114 @@ describe("the values a run sends", () => {
     expect(reads).toBe(1);
     expect(h.run.mock.calls[0]![1]).toStrictEqual({ title: "A", count: 2 });
     h.client.dispose();
+  });
+});
+
+describe("a conversation that is not available", () => {
+  // A transport whose reads can be switched to a missing conversation.
+  function gone(extra: Partial<FlowSource> = {}) {
+    let missing = false;
+    const base = config();
+    const h = setup(extra, {
+      transport: {
+        ...base.transport,
+        read: async (id) => {
+          if (missing) throw new ConversationReadError(id, 404);
+          return { protocol: "1.0", id, title: "Chat", messages: [] };
+        },
+      },
+    });
+    return { ...h, vanish: () => (missing = true) };
+  }
+  it.each(["on the first read", "after a read"])(
+    "runFlow does nothing while the conversation is unavailable (%s)",
+    async (when) => {
+      const h = gone();
+      if (when === "on the first read") h.vanish();
+      await h.client.ready;
+      if (when === "after a read") {
+        h.vanish();
+        await h.client.refresh();
+      }
+      await tick();
+      expect(h.client.getSnapshot().conversationUnavailable).toBe(true);
+      expect(
+        await h.client.runFlow("flow-a", { title: "New" }),
+      ).toBeUndefined();
+      expect(h.run).not.toHaveBeenCalled();
+      // Refused before the document is even asked for.
+      expect(h.load).not.toHaveBeenCalled();
+      h.client.dispose();
+    },
+  );
+  it("runFlow stops before the host when the conversation turns unavailable during the document load", async () => {
+    const hold = deferred<void>();
+    const h = gone({
+      load: async () => {
+        await hold.promise;
+        return structuredClone(flowA);
+      },
+    });
+    await h.client.ready;
+    const running = h.client.runFlow("flow-a", { title: "New" });
+    await tick();
+    h.vanish();
+    await h.client.refresh();
+    expect(h.client.getSnapshot().conversationUnavailable).toBe(true);
+    hold.resolve();
+    expect(await running).toBeUndefined();
+    expect(h.run).not.toHaveBeenCalled();
+    h.client.dispose();
+  });
+  it("runFlow does not ask for the document when the conversation turns unavailable before the runner starts", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.resetModules();
+    vi.doMock("../../src/core/on-demand", async (importOriginal) => {
+      await held;
+      return importOriginal<typeof import("../../src/core/on-demand")>();
+    });
+    try {
+      const { createWaypointClient: create, ConversationReadError: Missing } =
+        await import("../../src/core/client");
+      let missing = false;
+      const base = config();
+      const load = vi.fn(async () => structuredClone(flowA));
+      const run = vi.fn(async () => ({ conversationId: "conversation-a" }));
+      const client = create({
+        ...config(),
+        transport: {
+          ...base.transport,
+          read: async (id) => {
+            if (missing) throw new Missing(id, 404);
+            return { protocol: "1.0", id, title: "Chat", messages: [] };
+          },
+        },
+        flowSource: {
+          list: () => [],
+          setFavourite: () => {},
+          load,
+          run,
+        },
+      });
+      await client.ready;
+      const running = client.runFlow("flow-a", { title: "New" });
+      await tick();
+      expect(load).not.toHaveBeenCalled();
+      missing = true;
+      await client.refresh();
+      expect(client.getSnapshot().conversationUnavailable).toBe(true);
+      release();
+      expect(await running).toBeUndefined();
+      expect(load).not.toHaveBeenCalled();
+      expect(run).not.toHaveBeenCalled();
+      client.dispose();
+    } finally {
+      release();
+      vi.doUnmock("../../src/core/on-demand");
+      vi.resetModules();
+    }
   });
 });

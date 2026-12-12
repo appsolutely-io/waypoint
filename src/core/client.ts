@@ -2212,7 +2212,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           status: error.status,
         };
         appliedRead = { scope, token, result };
-        update({ conversation: null, conversationUnavailable: true });
+        update({
+          conversation: null,
+          history: undefined,
+          conversationUnavailable: true,
+        });
         report({ code: "unavailable", id: "conversation-read" });
         return result;
       }
@@ -2306,7 +2310,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           owner?.aborted ||
           isDisposed() ||
           token !== readGeneration ||
-          bound !== agreement
+          bound !== agreement ||
+          state.conversationUnavailable
         )
           return false;
         const conversation = withMarks(
@@ -2337,7 +2342,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               history: { ...state.history, loading: false, failed: true },
             });
           if (isAgreementRefusal(error)) void bindingRefused(bound);
-          else report(readProblem(error, "conversation-read"));
+          // A page that fails after the conversation read as gone keeps the
+          // unavailable problem; a retryable one must not speak over it.
+          else if (!state.conversationUnavailable)
+            report(readProblem(error, "conversation-read"));
         }
         return false;
       }
@@ -3817,7 +3825,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       try {
         const limit = (state.history?.outline.length ?? 0) + 1;
         for (let count = 0; count < limit; count++) {
-          if (scope.aborted || isDisposed()) return false;
+          if (scope.aborted || isDisposed() || state.conversationUnavailable)
+            return false;
           if (state.conversation?.messages.some((message) => message.id === id))
             return true;
           if (
@@ -4145,7 +4154,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       return later((actions) => actions.prepareFlow(scope, id));
     },
     runFlow(id, values, options = {}) {
-      if (restricted()) return sendsNothing;
+      if (restricted() || state.conversationUnavailable) return sendsNothing;
       // A flow run owns a scope: a newer flow run or dispose aborts it, and a
       // navigation away from the conversation it started in retires it.
       flowRun?.abort();

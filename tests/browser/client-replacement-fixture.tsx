@@ -1,0 +1,242 @@
+import { StrictMode, useState } from "react";
+import { ModalDrawer, useDrawerFocus } from "../../src/react/chat-focus";
+import { defaults } from "../../src/react/ui";
+import { createRoot } from "react-dom/client";
+import { createPortal, flushSync } from "react-dom";
+import type { DrawerProps } from "../../src/react/ui";
+import {
+  createWaypointClient,
+  ConversationReadError,
+} from "../../src/core/client";
+import type { Conversation, Message } from "../../src/protocol/generated";
+import type {
+  ConversationSource,
+  ConversationSummary,
+} from "../../src/core/form-fill";
+import { createTestPlatform } from "../../src/testing/transport";
+import {
+  WaypointChat,
+  WaypointProvider,
+  ConversationRail,
+} from "../../src/react/index";
+import "../../src/react/markdown";
+import "../../src/react/message-actions";
+import "../../src/react/blocks";
+import "../../src/react/styles.css";
+
+const kind = new URLSearchParams(location.search).get("kind");
+type Replacement = "loaded" | "loading" | "failed";
+const releases = new Map<string, () => void>();
+let finishEdit: (() => void) | undefined;
+let earlierReads = 0;
+function make(label: string, held = false, failed = false) {
+  return createWaypointClient({
+    accountId: label,
+    conversationId: "same",
+    platform: createTestPlatform(),
+    versions: {
+      edit: async () => {
+        if (kind === "late" && label === "Earlier")
+          await new Promise<void>((resolve) => {
+            finishEdit = resolve;
+          });
+      },
+      regenerate: async () => {},
+      select: async () => {},
+    },
+    attachments: { upload: async () => ({ id: "attachment" }) },
+    transport: {
+      negotiate: async () => ({ protocol: "1.0", capabilities: [] }),
+      read: async (id): Promise<Conversation> => {
+        if (label === "Earlier") earlierReads++;
+        if (held)
+          await new Promise<void>((resolve) => releases.set(label, resolve));
+        if (failed) throw new ConversationReadError(id, 404);
+        const messages: Message[] = [
+          {
+            id: "user",
+            role: "user",
+            content: label + " message",
+            blocks: [],
+            createdAt: 1,
+          },
+          {
+            id: "reply",
+            role: "assistant",
+            content: "A [reference](https://example.test/).",
+            createdAt: 2,
+            blocks: [
+              {
+                id: "field",
+                type: "form",
+                fallback: "Form",
+                body: {
+                  fields: [{ name: "name", label: "Name", value: label }],
+                },
+              },
+            ],
+          },
+        ];
+        return {
+          protocol: "1.0",
+          id,
+          title: label + " conversation",
+          messages,
+        };
+      },
+      send: async (reply) => ({ id: reply.clientReplyId }),
+      subscribe: () => () => {},
+    },
+  });
+}
+const first = make("Earlier");
+const loaded = make("Current");
+const loading = make("Waiting", true);
+const failed = make("Unavailable", true, true);
+await Promise.all([first.ready, loaded.ready]);
+const clients = { loaded, loading, failed };
+function rows(label: string): ConversationSummary[] {
+  return [
+    {
+      id: "same",
+      title: label + " first",
+      subject: {
+        key: label,
+        resource: "items",
+        label: label + " topic",
+        state: "bound",
+        route: "/",
+      },
+    },
+    { id: "another", title: label + " second" },
+  ];
+}
+const oldRows = rows("Earlier");
+const currentRows = rows("Current");
+if (kind === "nearest") currentRows[0]!.subject!.route = "";
+if (kind === "reordered") currentRows.reverse();
+const create = async (): Promise<Conversation> => {
+  throw new Error("Creation unavailable");
+};
+const oldSource: ConversationSource = { list: async () => oldRows, create };
+const newSource: ConversationSource = { list: async () => currentRows, create };
+let releaseSource: (() => void) | undefined;
+const waitingSource: ConversationSource = {
+  create,
+  list: () =>
+    new Promise<ConversationSummary[]>((resolve) => {
+      releaseSource = () => resolve(currentRows);
+    }),
+};
+const failedSource: ConversationSource = {
+  create,
+  list: async () => {
+    throw new Error("List unavailable");
+  },
+};
+function PortalDrawer(props: DrawerProps) {
+  return createPortal(<defaults.drawer {...props} />, document.body);
+}
+function DialogWidget() {
+  const [open, setOpen] = useState(false);
+  const focus = useDrawerFocus("details");
+  return (
+    <>
+      <button onClick={() => setOpen(true)}>Open details</button>
+      <ModalDrawer
+        as={kind === "portal" ? PortalDrawer : defaults.drawer}
+        open={open}
+        label="Details"
+        onClose={() => setOpen(false)}
+        {...focus}
+      >
+        <button>Dialog action</button>
+      </ModalDrawer>
+    </>
+  );
+}
+let swap: (state: Replacement) => void;
+let swapSource: (state: Replacement) => void;
+function App() {
+  const [client, setClient] = useState(first);
+  const [source, setSource] = useState(oldSource);
+  swap = (state) => flushSync(() => setClient(clients[state]));
+  swapSource = (state) =>
+    flushSync(() =>
+      setSource(
+        state === "loaded"
+          ? newSource
+          : state === "loading"
+            ? waitingSource
+            : failedSource,
+      ),
+    );
+  const left = (
+    <div data-testid="left" style={{ width: kind === "drawer" ? 350 : 900 }}>
+      {kind === "standalone" ? (
+        <WaypointProvider client={client}>
+          <ConversationRail conversations={[]} source={source} />
+        </WaypointProvider>
+      ) : (
+        <WaypointChat
+          client={client}
+          widgets={
+            kind === "dialog" || kind === "portal"
+              ? [{ type: "form", render: DialogWidget }]
+              : undefined
+          }
+          slots={kind === "no-composer" ? { composer: () => null } : undefined}
+          conversations={client === first ? oldRows : currentRows}
+        />
+      )}
+      <button data-testid="after-list">After list</button>
+    </div>
+  );
+  return (
+    <>
+      <button data-testid="outside">Outside</button>
+      {kind === "nested" ? <WaypointChat client={loaded} quota={left} /> : left}
+      {kind === "dual" ? (
+        <div data-testid="right">
+          <WaypointChat client={first} conversations={oldRows} />
+        </div>
+      ) : null}
+    </>
+  );
+}
+const host = document.getElementById("root")!;
+const mount = kind === "shadow" ? host.attachShadow({ mode: "open" }) : host;
+createRoot(mount).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+);
+declare global {
+  interface Window {
+    replacementFixture: {
+      swap(state: Replacement): void;
+      source(state: Replacement): void;
+      release(): Promise<void>;
+      editPending(): ReturnType<typeof Boolean>;
+      finishEdit(): void;
+      readCount(): number;
+      revisit(): Promise<unknown>;
+      switchConversation(): Promise<unknown>;
+    };
+  }
+}
+window.replacementFixture = {
+  swap: (state) => swap(state),
+  source: (state) => swapSource(state),
+  editPending: () => finishEdit !== undefined,
+  finishEdit: () => finishEdit?.(),
+  readCount: () => earlierReads,
+  async release() {
+    for (const release of releases.values()) release();
+    releases.clear();
+    releaseSource?.();
+    await Promise.all([loading.ready, failed.ready]);
+  },
+  revisit: () => first.switchConversation("same"),
+  switchConversation: () => first.switchConversation("another"),
+};

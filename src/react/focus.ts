@@ -367,9 +367,11 @@ export function pendingHandoffs(document: Document): number {
  * still there takes focus.
  */
 export function useHandoff(
-  targets: () => (Element | null | undefined)[],
+  targets: (removed: Element) => (Element | null | undefined)[],
   onNone?: (removed: Element) => boolean,
+  scope?: object | string,
 ) {
+  const previous = useRef(scope);
   const last = useRef<Element | null>(null);
   const self = useRef({});
   // The guard sees focus from the start, so a later removal can be judged.
@@ -381,9 +383,15 @@ export function useHandoff(
   }, []);
   useLayoutEffect(() => {
     const waiting = waitingHandoffs(document);
+    const changed = previous.current !== scope;
+    previous.current = scope;
     const removed = last.current;
     if (!removed || removed.isConnected)
       return void waiting.delete(self.current);
+    if (scope !== undefined && !changed) {
+      last.current = null;
+      return void waiting.delete(self.current);
+    }
     // Once focus went elsewhere the guard can never allow this handoff
     // again: stop waiting for a destination.
     if (!handoff(removed, document)) {
@@ -394,7 +402,7 @@ export function useHandoff(
     // it takes is recorded again by the region's own focus listener.
     last.current = null;
     const landed =
-      targets().some(
+      targets(removed).some(
         (target) =>
           target !== undefined &&
           focusable(target) &&

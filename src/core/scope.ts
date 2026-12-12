@@ -34,6 +34,7 @@ export const SCOPE_PARENTS = {
   client: [],
   conversation: ["client"],
   "reply-recovery": ["conversation"],
+  "reply-stop": ["conversation"],
   "conversation-page": ["conversation"],
   // One stream binding: the conversation's stream under one agreement, with
   // its connections and recovery episodes.

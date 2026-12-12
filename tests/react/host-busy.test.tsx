@@ -80,6 +80,9 @@ async function host(
   });
   clients.push(client);
   await client.ready;
+  // Keep lazy-chunk transformation outside the interaction's deadline.
+  await import("../../src/react/reply-controls");
+  await import("../../src/core/on-demand");
   return {
     client,
     send,

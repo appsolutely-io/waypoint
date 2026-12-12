@@ -15,6 +15,7 @@ async function outlineLayout(page: Page) {
     )!;
     return {
       height: box.height,
+      gapAfter: transcript.getBoundingClientRect().top - box.bottom,
       listTop: list ? list.top - box.top : null,
       scrollers: [...outline.querySelectorAll("*")].filter((element) =>
         /^(auto|scroll)$/.test(getComputedStyle(element).overflowY),
@@ -223,16 +224,24 @@ test("the outline loads only on opening, retains its button, and reopens immedia
     true,
   );
   await expect.poll(() => requests).toBe(1);
+  const loading = page
+    .locator("[data-outline]")
+    .getByText("Loading", { exact: true });
+  await expect(loading).toBeVisible();
+  await expect(button).toBeFocused();
   const pending = await outlineLayout(page);
-  expect(pending.bodyHeight).toBe(0);
+  expect(pending.bodyHeight).toBeGreaterThan(0);
   await expect(page.locator("[data-outline] [role=status]")).toHaveCount(0);
+  await expect(page.locator("[data-outline] [aria-live]")).toHaveCount(0);
   release();
   const filter = page.getByRole("searchbox", { name: "Filter messages" });
   await expect(filter).toBeVisible();
+  await expect(loading).toHaveCount(0);
   await expect(button).toBeFocused();
   const ready = await outlineLayout(page);
   expect(ready.scrollers).toBe(1);
-  const added = ready.height - pending.height;
+  const added =
+    ready.height + ready.gapAfter - pending.height - pending.gapAfter;
   expect(added).toBeGreaterThan(0);
   expect(ready.messageTop - ready.transcriptTop).toBeCloseTo(
     pending.messageTop - pending.transcriptTop,
@@ -293,7 +302,7 @@ for (const width of [390, 1440])
       });
       await button.click();
       const pending = await outlineLayout(page);
-      expect(pending.bodyHeight).toBe(0);
+      expect(pending.bodyHeight).toBeGreaterThan(0);
       release();
       await expect(page.locator("[data-outline-link]")).toHaveCount(count);
       const ready = await outlineLayout(page);
@@ -303,7 +312,8 @@ for (const width of [390, 1440])
         pending.messageTop - pending.transcriptTop,
         0,
       );
-      const added = ready.height - pending.height;
+      const added =
+        ready.height + ready.gapAfter - pending.height - pending.gapAfter;
       expect(
         Math.min(
           Math.abs(ready.messageTop - pending.messageTop),

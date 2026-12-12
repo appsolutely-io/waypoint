@@ -1695,7 +1695,9 @@ export function TranscriptOutline(
             <load.module.default {...props} />
           ) : load.status === "failed" || retryingLoad(load) ? (
             failure
-          ) : null}
+          ) : (
+            <p>{t("chat.loading")}</p>
+          )}
         </RenderBoundary>
       </div>
     </nav>

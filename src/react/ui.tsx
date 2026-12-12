@@ -75,7 +75,7 @@ import {
 import {
   ChatFocusContext,
   focusFor,
-  focusRestsIn,
+  ownsShortcut,
   ModalDrawer,
   useChatFocus,
   ownerKey,
@@ -3552,7 +3552,6 @@ function ChatBody({
   return (
     <ChatFocusContext.Provider value={chatFocus.value}>
       <section
-        ref={root}
         className="waypoint"
         dir={provider.dir ?? "ltr"}
         lang={provider.lang}
@@ -3590,15 +3589,9 @@ function ChatBody({
             !!latestKeys &&
             !position.pinned &&
             matchesShortcut(latestKeys, event.nativeEvent);
-          // Only a key pressed inside this chat's own DOM, with focus resting
-          // here and not in a field, is a shortcut.
           if (
             !(composerKey || latestKey) ||
-            !composedContains(
-              event.currentTarget,
-              deepTarget(event.nativeEvent) as Node | null,
-            ) ||
-            !focusRestsIn(event.currentTarget) ||
+            !ownsShortcut(event.currentTarget, event.nativeEvent) ||
             // An open modal drawer keeps the keyboard to itself.
             event.currentTarget.querySelector(MODAL_SELECTOR)
           )
@@ -4364,10 +4357,7 @@ function ChatBody({
                     event.keyCode !== 229 &&
                     deepActiveElement(event.currentTarget.ownerDocument) ===
                       event.currentTarget &&
-                    composedContains(
-                      chat,
-                      deepTarget(event.nativeEvent) as Node | null,
-                    ) &&
+                    ownsShortcut(chat, event.nativeEvent) &&
                     !chat.querySelector(MODAL_SELECTOR)
                   ) {
                     event.preventDefault();

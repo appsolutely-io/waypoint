@@ -109,6 +109,96 @@ async function chat(locale?: string, initial?: Message["steps"]) {
 }
 const steps = () => document.querySelector<HTMLElement>("[data-tool-steps]");
 
+it.each([
+  ["en", "Checking stock", "Reading orders", "Running", "Failed"],
+  ["zh-CN", "查询库存", "读取订单", "进行中", "失败"],
+])(
+  "separates each expanded step's name and localized status (%s)",
+  async (locale, stock, orders, running, failed) => {
+    const { client, host } = await chat(locale, []);
+    try {
+      host({ id: "stock", label: stock, status: "running" });
+      host({ id: "orders", label: orders, status: "failed" });
+      const toggle = await waitFor(() => within(steps()!).getByRole("button"));
+      await userEvent.click(toggle);
+      expect(
+        within(steps()!)
+          .getAllByRole("listitem")
+          .map((item) => item.textContent),
+      ).toEqual([`${stock} · ${running}`, `${orders} · ${failed}`]);
+      expect(steps()?.querySelector("p")).toBeNull();
+    } finally {
+      client.dispose();
+    }
+  },
+);
+
+it.each([
+  ["en", "running", "Running"],
+  ["en", "done", "Done"],
+  ["en", "failed", "Failed"],
+  ["zh-CN", "running", "进行中"],
+  ["zh-CN", "done", "已完成"],
+  ["zh-CN", "failed", "失败"],
+] as const)(
+  "shows a single step's localized status from a frame (%s, %s)",
+  async (locale, status, text) => {
+    const { client, host } = await chat(locale, []);
+    try {
+      const live = document.querySelector("[data-reply-state]")!;
+      const before = live.textContent;
+      expect(before).toBe(locale === "en" ? "Writing" : "正在回复");
+      host({ id: "checking", label: "<b>Checking stock</b>", status });
+      await waitFor(() =>
+        expect(within(steps()!).getByText(text)).toBeTruthy(),
+      );
+      expect(steps()?.querySelector("p")?.textContent).toBe(
+        `<b>Checking stock</b> · ${text}`,
+      );
+      expect(steps()?.querySelector("b")).toBeNull();
+      expect(within(steps()!).queryByRole("button")).toBeNull();
+      expect(steps()?.closest('[role="status"], [aria-live]')).toBeNull();
+      expect(live.textContent).toBe(before);
+      expect(document.querySelector("[data-announcements]")?.textContent).toBe(
+        "",
+      );
+      expect(document.querySelector("[data-announcement]")?.textContent).toBe(
+        "",
+      );
+    } finally {
+      client.dispose();
+    }
+  },
+);
+
+it.each([
+  ["en", "Running", "Show all 2 steps", "Hide the steps"],
+  ["zh-CN", "进行中", "显示全部 2 个步骤", "隐藏步骤"],
+])(
+  "keeps the latest status visible with several steps (%s)",
+  async (locale, status, show, hide) => {
+    const { client, host } = await chat(locale, []);
+    try {
+      host({ id: "one", label: "Read orders", status: "done" });
+      host({ id: "two", label: "Check stock", status: "running" });
+      const toggle = await screen.findByRole("button", { name: show });
+      expect(steps()?.querySelector("p")?.textContent).toBe(
+        `Check stock · ${status}`,
+      );
+      expect(within(steps()!).queryByText("Read orders")).toBeNull();
+      await userEvent.click(toggle);
+      expect(steps()?.querySelector("p")).toBeNull();
+      expect(within(steps()!).getAllByText(status)).toHaveLength(1);
+      await userEvent.click(screen.getByRole("button", { name: hide }));
+      expect(steps()?.querySelector("p")?.textContent).toBe(
+        `Check stock · ${status}`,
+      );
+    } finally {
+      client.dispose();
+    }
+  },
+);
+
 it.each([1, 2, 5, 12])(
   "shows %s read-restored host steps using the existing disclosure",
   async (count) => {
@@ -132,10 +222,12 @@ it.each([1, 2, 5, 12])(
         expect(within(steps()!).getAllByRole("listitem")).toHaveLength(count),
       );
       expect(within(steps()!).getAllByRole("listitem")[0]!.textContent).toBe(
-        "<b>Updated</b>Failed",
+        "<b>Updated</b> · Failed",
       );
     } else
-      await waitFor(() => expect(steps()?.textContent).toBe("<b>Updated</b>"));
+      await waitFor(() =>
+        expect(steps()?.textContent).toBe("<b>Updated</b> · Failed"),
+      );
     expect(steps()?.querySelector("b")).toBeNull();
     client.dispose();
   },
@@ -169,7 +261,7 @@ it("shows mixed host and client steps without duplicate ids", async () => {
       within(steps()!)
         .getAllByRole("listitem")
         .map((li) => li.textContent),
-    ).toEqual(["Host workDone", "More workRunning"]),
+    ).toEqual(["Host work · Done", "More work · Running"]),
   );
   client.dispose();
 });
@@ -194,8 +286,8 @@ it("shows the latest step on one line and expands to all of them", async () => {
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
   const items = within(steps()!).getAllByRole("listitem");
   expect(items.map((item) => item.textContent)).toEqual([
-    "Reading 3 orders…Done",
-    "Checking stock…Running",
+    "Reading 3 orders… · Done",
+    "Checking stock… · Running",
   ]);
   client.dispose();
 });

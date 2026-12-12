@@ -1,4 +1,10 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+async function expectReadable(root: Locator) {
+  expect((await root.ariaSnapshot()).match(/\bLoading\b/g) ?? []).toHaveLength(
+    1,
+  );
+}
 import {
   loadingModules,
   loadingParts,
@@ -48,6 +54,12 @@ for (const part of loadingParts) {
       expect(await page.evaluate(() => window.waitingAudit.insideAlert())).toBe(
         false,
       );
+      if (outcome === "several") {
+        const plans = root.locator(":scope > div");
+        await expect(plans).toHaveCount(3);
+        for (const plan of await plans.all()) await expectReadable(plan);
+        await expectLoadingCount(page, 3);
+      } else await expectReadable(root);
       const focused = await page.evaluate(
         () => document.activeElement?.textContent,
       );
@@ -91,6 +103,11 @@ for (const part of loadingParts) {
           .poll(() => page.evaluate(() => window.waitingAudit.filled()))
           .toBe(1);
         await expect(retry).toBeFocused();
+        if (outcome === "several") {
+          for (const plan of await root.locator(":scope > div").all())
+            await expectReadable(plan);
+          await expectLoadingCount(page, 3);
+        } else await expectReadable(root);
         expect(
           await page.evaluate(() => window.waitingAudit.insideAlert()),
         ).toBe(false);
@@ -126,6 +143,175 @@ for (const part of loadingParts) {
       );
       expect(size.font).toBe("16px");
       expect(size.margin).toBe("16px");
+    });
+  }
+}
+
+declare global {
+  interface Window {
+    flushWaitingTimers(): void;
+  }
+}
+
+async function expectLoadingCount(page: Page, count: number) {
+  const session = await page.context().newCDPSession(page);
+  try {
+    const { nodes } = await session.send("Accessibility.getFullAXTree");
+    expect(
+      nodes.filter(
+        (node) =>
+          !node.ignored &&
+          node.role?.value === "StaticText" &&
+          node.name?.value === "Loading",
+      ),
+    ).toHaveLength(count);
+  } finally {
+    await session.detach();
+  }
+}
+
+async function openShared(page: Page, visibility = "visible", paused = false) {
+  if (paused)
+    await page.addInitScript(() => {
+      const timers: WindowOrWorkerGlobalScope = window;
+      const schedule = timers.setTimeout.bind(window);
+      const cancel = timers.clearTimeout.bind(window);
+      const pending = new Map<number, () => void>();
+      let held = true;
+      timers.setTimeout = (callback, delay, ...args) => {
+        if (!held || delay !== 0 || typeof callback !== "function")
+          return schedule(callback, delay, ...args);
+        const id = schedule(() => {}, 60_000);
+        pending.set(id, () => callback(...args));
+        return id;
+      };
+      timers.clearTimeout = (id) => {
+        if (id !== undefined) pending.delete(id);
+        cancel(id);
+      };
+      window.flushWaitingTimers = () => {
+        held = false;
+        for (const [id, run] of pending) {
+          cancel(id);
+          schedule(run, 0);
+        }
+        pending.clear();
+      };
+    });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/src/react/recovery-panel.tsx*", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const query = new URLSearchParams({
+    part: "recovery",
+    shared: "1",
+    visibility,
+  });
+  await page.goto(`/tests/browser/loading-status.html?${query}`);
+  const first = page.locator('[data-waiter="first"]');
+  const second = page.locator('[data-waiter="second"]');
+  await expect(first.locator("p").filter({ hasText: /^Loading$/ })).toHaveCount(
+    1,
+  );
+  await expect(
+    second.locator("p").filter({ hasText: /^Loading$/ }),
+  ).toHaveCount(1);
+  return { first, second, release };
+}
+
+for (const visibility of [
+  "hidden",
+  "inert",
+  "aria-hidden",
+  "css-hidden",
+  "css-invisible",
+]) {
+  test(`a first ${visibility} recovery leaves a shared wait readable and announceable`, async ({
+    page,
+  }) => {
+    const h = await openShared(page, visibility);
+    try {
+      await expect
+        .poll(() => page.evaluate(() => window.waitingAudit.events))
+        .toEqual([{ mountedWithText: false }]);
+      await expect(
+        h.first.getByRole("status", { includeHidden: true }),
+      ).toHaveText("");
+      await expect(h.second.getByRole("status")).toHaveText("Loading");
+      await expectReadable(h.second);
+      await expectLoadingCount(page, 1);
+      await page
+        .getByRole("button", { name: "Reveal first", exact: true })
+        .click();
+      await expectReadable(h.first);
+      await expectReadable(h.second);
+      expect(await page.evaluate(() => window.waitingAudit.events)).toEqual([
+        { mountedWithText: false },
+      ]);
+    } finally {
+      h.release();
+    }
+    await expect(h.second.locator('span[role="status"]')).toHaveText("");
+  });
+}
+
+for (const timing of ["before", "after"] as const) {
+  for (const action of timing === "before"
+    ? ["unmount", "replace"]
+    : ["unmount", "replace", "hide", "inert"]) {
+    test(`a recovery speaker can ${action} ${timing} announcing without silencing its survivor`, async ({
+      page,
+    }) => {
+      const h = await openShared(page, "visible", timing === "before");
+      try {
+        if (timing === "before") {
+          expect(await page.evaluate(() => window.waitingAudit.events)).toEqual(
+            [],
+          );
+          await expectReadable(h.first);
+          await expectReadable(h.second);
+          await expectLoadingCount(page, 2);
+        } else {
+          await expect(h.first.getByRole("status")).toHaveText("Loading");
+          await expectReadable(h.first);
+          await expectReadable(h.second);
+        }
+        const name =
+          action === "unmount"
+            ? "Toggle part"
+            : action === "replace"
+              ? "Replace client"
+              : action === "hide"
+                ? "Hide first"
+                : "Make first inert";
+        await page.getByRole("button", { name, exact: true }).click();
+        if (timing === "before")
+          await page.evaluate(() => window.flushWaitingTimers());
+        await expect
+          .poll(() => page.evaluate(() => window.waitingAudit.events))
+          .toEqual([{ mountedWithText: false }]);
+        await expectReadable(h.second);
+        if (action === "unmount")
+          await page
+            .getByRole("button", { name: "Toggle part", exact: true })
+            .click();
+        if (action === "hide" || action === "inert")
+          await page
+            .getByRole("button", { name: "Reveal first", exact: true })
+            .click();
+        await expectReadable(h.first);
+        await expectReadable(h.second);
+        expect(await page.evaluate(() => window.waitingAudit.events)).toEqual([
+          { mountedWithText: false },
+        ]);
+      } finally {
+        h.release();
+      }
+      await expect(h.second.locator('span[role="status"]')).toHaveText("");
     });
   }
 }

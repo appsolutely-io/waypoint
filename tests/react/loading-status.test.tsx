@@ -22,6 +22,7 @@ const stops: (() => void)[] = [];
 afterEach(async () => {
   cleanup();
   stops.splice(0).forEach((stop) => stop());
+  vi.useRealTimers();
   await act(async () => {
     await vi.dynamicImportSettled();
   });
@@ -29,7 +30,13 @@ afterEach(async () => {
     vi.doUnmock(`../../src/react/${module}`);
   vi.restoreAllMocks();
 });
-async function open(part: LoadingPart, count = 1) {
+async function open(
+  part: LoadingPart,
+  count = 1,
+  shared = false,
+  paused = false,
+  initialVisibility = "visible",
+) {
   vi.resetModules();
   let finish!: () => void;
   let failed = false;
@@ -52,13 +59,26 @@ async function open(part: LoadingPart, count = 1) {
   );
   const audit = observeLoading(loadingRegions[part]);
   stops.push(audit.stop);
-  const tree = (client = h.first, shown = true) => (
+  const tree = (client = h.first, shown = true, visibility = "visible") => (
     <StrictMode>
       <button>Keep focus</button>
-      {shown && <h.Part client={client} />}
+      <div
+        data-waiter="first"
+        hidden={visibility === "hidden"}
+        inert={visibility === "inert"}
+        aria-hidden={visibility === "aria-hidden" || undefined}
+      >
+        {shown && <h.Part client={client} />}
+      </div>
+      {shared && (
+        <div data-waiter="second">
+          <h.Part client={h.first} />
+        </div>
+      )}
     </StrictMode>
   );
-  const view = render(tree());
+  if (paused) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const view = render(tree(h.first, true, initialVisibility));
   const focused =
     part === "outline"
       ? screen.getByRole("button", { name: "Message outline" })
@@ -147,6 +167,93 @@ for (const part of loadingParts) {
   }, 30000);
 }
 
+function expectReadable(root: HTMLElement) {
+  expect(
+    within(root)
+      .getAllByText("Loading")
+      .filter(
+        (node) => !node.closest('[hidden], [inert], [aria-hidden="true"]'),
+      ),
+  ).toHaveLength(1);
+}
+
+it.each(["hidden", "inert", "aria-hidden"])(
+  "an initially %s part leaves the shared announcement to a readable part",
+  async (visibility) => {
+    const h = await open("recovery", 1, true, true, visibility);
+    const first = document.querySelector<HTMLElement>('[data-waiter="first"]')!;
+    const second = document.querySelector<HTMLElement>(
+      '[data-waiter="second"]',
+    )!;
+    expect(h.audit.events).toHaveLength(0);
+    expectReadable(second);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(first.querySelector('[role="status"]')?.textContent).toBe("");
+    expect(second.querySelector('[role="status"]')?.textContent).toBe(
+      "Loading",
+    );
+    expectReadable(second);
+    h.view.rerender(h.tree());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expectReadable(first);
+    expectReadable(second);
+    expect(h.audit.events).toEqual([{ mountedWithText: false }]);
+    await h.settle();
+    expect(h.audit.filled()).toBe(0);
+  },
+  30000,
+);
+
+for (const timing of ["before", "after"] as const) {
+  it.each(["unmount", "replace"] as const)(
+    `the speaker can %s ${timing} its announcement without silencing its survivor`,
+    async (action) => {
+      const h = await open("recovery", 1, true, true);
+      const first = document.querySelector<HTMLElement>(
+        '[data-waiter="first"]',
+      )!;
+      const second = document.querySelector<HTMLElement>(
+        '[data-waiter="second"]',
+      )!;
+      expectReadable(first);
+      expectReadable(second);
+      expect(h.audit.events).toHaveLength(0);
+      if (timing === "after") {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        expect(first.querySelector('[role="status"]')?.textContent).toBe(
+          "Loading",
+        );
+      }
+      h.view.rerender(
+        h.tree(action === "replace" ? h.next : h.first, action !== "unmount"),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expectReadable(second);
+      expect(h.audit.events).toEqual([{ mountedWithText: false }]);
+      if (action === "unmount") {
+        h.view.rerender(h.tree(h.next));
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+        });
+      }
+      expectReadable(first);
+      expectReadable(second);
+      expect(h.audit.events).toEqual([{ mountedWithText: false }]);
+      await h.settle();
+      expect(h.audit.filled()).toBe(0);
+    },
+    30000,
+  );
+}
+
 it("several plans announce one shared download and one shared Retry", async () => {
   const h = await open("steps", 3);
   await waitFor(() =>
@@ -158,6 +265,7 @@ it("several plans announce one shared download and one shared Retry", async () =
     ),
   ).toHaveLength(3);
   expect(h.audit.filled()).toBe(1);
+  for (const plan of h.root().children) expectReadable(plan as HTMLElement);
   h.fail();
   await h.settle();
   expect(h.audit.filled()).toBe(0);
@@ -169,6 +277,7 @@ it("several plans announce one shared download and one shared Retry", async () =
   fireEvent.click(retries[0]!);
   await waitFor(() => expect(h.audit.events).toHaveLength(2));
   expect(h.audit.filled()).toBe(1);
+  for (const plan of h.root().children) expectReadable(plan as HTMLElement);
   expect(h.audit.events.every((event) => !event.mountedWithText)).toBe(true);
   await h.settle();
   expect(h.audit.filled()).toBe(0);

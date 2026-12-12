@@ -1081,11 +1081,17 @@ function LoadingStatus({
 }) {
   const { client, format: t } = context();
   const [said, announce] = useOwnedState<object | undefined>(client, undefined);
+  const region = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!wait) return;
     // A separate task lets the empty region enter the accessibility tree first.
     const timer = setTimeout(() => {
-      if (!announcedWaits.has(wait)) {
+      if (
+        !announcedWaits.has(wait) &&
+        region.current &&
+        !region.current.closest('[hidden], [inert], [aria-hidden="true"]') &&
+        region.current.checkVisibility?.({ visibilityProperty: true }) !== false
+      ) {
         announcedWaits.add(wait);
         announce(wait);
       }
@@ -1093,17 +1099,18 @@ function LoadingStatus({
     return () => clearTimeout(timer);
   }, [wait, announce]);
   const text = t("chat.loading");
+  const speaking = !!wait && said === wait;
   return (
     <>
       {children(
         inline ? (
-          <span aria-hidden="true">{text}</span>
+          <span aria-hidden={speaking || undefined}>{text}</span>
         ) : (
-          <p aria-hidden="true">{text}</p>
+          <p aria-hidden={speaking || undefined}>{text}</p>
         ),
       )}
-      <span role="status" className="wp-sr-only">
-        {wait && said === wait ? text : ""}
+      <span ref={region} role="status" className="wp-sr-only">
+        {speaking ? text : ""}
       </span>
     </>
   );

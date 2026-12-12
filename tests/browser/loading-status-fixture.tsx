@@ -22,12 +22,35 @@ window.waitingAudit = audit;
 function Fixture() {
   const [client, replace] = useState(h.first);
   const [shown, show] = useState(true);
+  const [visibility, reveal] = useState(params.get("visibility") ?? "visible");
   return (
     <>
       <button onClick={() => replace(h.next)}>Replace client</button>
       <button onClick={() => show(!shown)}>Toggle part</button>
+      <button onClick={() => reveal("visible")}>Reveal first</button>
+      <button onClick={() => reveal("hidden")}>Hide first</button>
+      <button onClick={() => reveal("inert")}>Make first inert</button>
       <button>Keep focus</button>
-      {shown && <h.Part client={client} />}
+      <div
+        data-waiter="first"
+        hidden={visibility === "hidden"}
+        inert={visibility === "inert"}
+        aria-hidden={visibility === "aria-hidden" || undefined}
+        style={
+          visibility === "css-hidden"
+            ? { display: "none" }
+            : visibility === "css-invisible"
+              ? { visibility: "hidden" }
+              : undefined
+        }
+      >
+        {shown && <h.Part client={client} />}
+      </div>
+      {params.has("shared") && (
+        <div data-waiter="second">
+          <h.Part client={h.first} />
+        </div>
+      )}
     </>
   );
 }

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { it, expect, afterEach } from "vitest";
+import { it, expect, afterEach, vi } from "vitest";
 import {
   act,
   render,
@@ -187,6 +187,144 @@ it("nested replies name the actual form block while one answer disables the whol
   );
   client.dispose();
 });
+it("keeps every card control disabled through an in-flight answer and remount", async () => {
+  const base = config();
+  let release!: (value: { id: string }) => void;
+  const send = vi.fn(
+    () =>
+      new Promise<{ id: string }>((resolve) => {
+        release = resolve;
+      }),
+  );
+  const client = createWaypointClient({
+    ...base,
+    transport: {
+      ...base.transport,
+      send,
+      read: async () => ({
+        protocol: "1.0",
+        id: "conversation-a",
+        title: "Chat",
+        messages: [
+          {
+            id: "assistant-a",
+            role: "assistant",
+            content: "",
+            createdAt: 0,
+            blocks: [
+              {
+                type: "card",
+                id: "card-a",
+                fallback: "Question",
+                body: {
+                  title: "Question",
+                  blocks: [
+                    {
+                      type: "buttons",
+                      id: "buttons-a",
+                      fallback: "Answer",
+                      body: {
+                        actions: [
+                          { id: "yes", label: "Yes" },
+                          { id: "no", label: "No" },
+                        ],
+                      },
+                    },
+                    {
+                      type: "form",
+                      id: "form-a",
+                      fallback: "Details",
+                      body: {
+                        fields: [{ name: "note", label: "Note" }],
+                      },
+                    },
+                    {
+                      type: "choice",
+                      id: "choice-a",
+                      fallback: "Pick one",
+                      body: {
+                        mode: "single",
+                        options: ["First", "Second"],
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    },
+  });
+  await client.ready;
+  let mounted = render(<WaypointChat client={client} />);
+  const waiting = { timeout: 5000 };
+  const waitForControls = async () => {
+    await Promise.all([
+      screen.findByRole("button", { name: "Yes" }, waiting),
+      screen.findByRole("button", { name: "No" }, waiting),
+      screen.findByRole("textbox", { name: "Note" }, waiting),
+      screen.findByRole("radio", { name: "First" }, waiting),
+      screen.findByRole("radio", { name: "Second" }, waiting),
+    ]);
+    await waitFor(
+      () =>
+        expect(screen.getAllByRole("button", { name: "Submit" })).toHaveLength(
+          2,
+        ),
+      waiting,
+    );
+  };
+  try {
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Yes" }, waiting),
+    );
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+    const check = () => {
+      for (const name of ["Yes", "No"])
+        expect(
+          (screen.getByRole("button", { name }) as HTMLButtonElement).disabled,
+        ).toBe(true);
+      expect(
+        (screen.getByRole("textbox", { name: "Note" }) as HTMLInputElement)
+          .disabled,
+      ).toBe(true);
+      for (const radio of screen.getAllByRole("radio"))
+        expect((radio as HTMLInputElement).disabled).toBe(true);
+      for (const submit of screen.getAllByRole("button", { name: "Submit" }))
+        expect((submit as HTMLButtonElement).disabled).toBe(true);
+    };
+    await waitForControls();
+    await waitFor(check, waiting);
+    expect(
+      client.getSnapshot().conversation?.messages[0]?.blocks[0]?.answered,
+    ).not.toBe(true);
+    mounted.unmount();
+    mounted = render(<WaypointChat client={client} />);
+    await waitForControls();
+    check();
+    fireEvent.click(screen.getByRole("button", { name: "No" }));
+    for (const submit of screen.getAllByRole("button", { name: "Submit" }))
+      fireEvent.click(submit);
+    fireEvent.submit(
+      screen.getByRole("textbox", { name: "Note" }).closest("form")!,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(send).toHaveBeenCalledOnce();
+    expect(
+      client.getSnapshot().conversation?.messages[0]?.blocks[0]?.answered,
+    ).not.toBe(true);
+  } finally {
+    await act(async () => {
+      release?.({ id: "stored" });
+    });
+    mounted.unmount();
+    client.dispose();
+  }
+}, 40000);
+
 // A browser moves focus off a control that becomes disabled (jsdom does
 // not, and does not blur a disabled control, so the test does it for it).
 const pressAndLoseFocus = async (name: string) => {

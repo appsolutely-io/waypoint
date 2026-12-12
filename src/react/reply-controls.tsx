@@ -26,11 +26,17 @@ function ToolSteps({ steps }: { steps: readonly ToolStep[] }) {
   const B = primitives.button;
   const [open, setOpen] = useState(false);
   const list = `wp${useId().replace(/[^\w-]/g, "")}-steps`;
-  const name = (step: ToolStep) => step.label ?? t("chat.tool.working");
+  const summary = (step: ToolStep) => (
+    <>
+      <span>{step.label ?? t("chat.tool.working")}</span>
+      {" · "}
+      <span>{t(STATUS[step.status])}</span>
+    </>
+  );
   const latest = steps.at(-1)!;
   return (
     <div data-tool-steps="" data-status={latest.status}>
-      {open ? null : <p>{name(latest)}</p>}
+      {open ? null : <p>{summary(latest)}</p>}
       {steps.length > 1 ? (
         <B
           aria-expanded={open}
@@ -46,8 +52,7 @@ function ToolSteps({ steps }: { steps: readonly ToolStep[] }) {
         <ol id={list}>
           {steps.map((step) => (
             <li key={step.id} data-status={step.status}>
-              <span>{name(step)}</span>
-              <span>{t(STATUS[step.status])}</span>
+              {summary(step)}
             </li>
           ))}
         </ol>

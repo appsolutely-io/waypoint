@@ -187,6 +187,7 @@ export function createOnDemand(context: OnDemandContext) {
     async recover(
       scope: ScopeSignal,
       request: RecoveryRequest,
+      offered: () => RecoveryRequest | undefined,
       version: string | number,
       hooks?: RecoverHooks,
     ): Promise<RecoverOutcome> {
@@ -194,6 +195,14 @@ export function createOnDemand(context: OnDemandContext) {
       if (!context.live() || context.formMode() || scope.aborted)
         return "not-sent";
       const state = context.state();
+      const current = offered();
+      if (
+        !current ||
+        current.episode !== request.episode ||
+        current.kind !== request.kind ||
+        current.messageId !== request.messageId
+      )
+        return "not-sent";
       const key = JSON.stringify([
         state.conversationId,
         request.episode,

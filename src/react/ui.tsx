@@ -2745,6 +2745,7 @@ function ChatBody({
       }
     | undefined
   >(undefined);
+  // replacementFocus keeps removal ownership; neighbor ids stay visit-local.
   if (transcriptFocus.current?.visit !== visit)
     transcriptFocus.current = undefined;
   const recordTranscriptFocus = (event: { target: EventTarget }) => {

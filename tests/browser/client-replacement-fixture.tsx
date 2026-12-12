@@ -1,4 +1,6 @@
-import { StrictMode, useState } from "react";
+import { StrictMode, useRef, useState } from "react";
+import { pendingHandoffs, useHandoff } from "../../src/react/focus";
+import { presentationRecord } from "../support/plan-presentation";
 import { ModalDrawer, useDrawerFocus } from "../../src/react/chat-focus";
 import { defaults } from "../../src/react/ui";
 import { createRoot } from "react-dom/client";
@@ -46,7 +48,10 @@ function make(label: string, held = false, failed = false) {
     },
     attachments: { upload: async () => ({ id: "attachment" }) },
     transport: {
-      negotiate: async () => ({ protocol: "1.0", capabilities: [] }),
+      negotiate: async () => ({
+        protocol: "1.0",
+        capabilities: kind === "confirmation" ? ["plans"] : [],
+      }),
       read: async (id): Promise<Conversation> => {
         if (label === "Earlier") earlierReads++;
         if (held)
@@ -77,6 +82,15 @@ function make(label: string, held = false, failed = false) {
             ],
           },
         ];
+        if (kind === "backlog")
+          for (let index = 0; index < 45; index++)
+            messages.push({
+              id: `history-${index}`,
+              role: "assistant",
+              content: `${label} history ${index} ${"Long content ".repeat(80)}`,
+              blocks: [],
+              createdAt: index + 3,
+            });
         return {
           protocol: "1.0",
           id,
@@ -95,6 +109,12 @@ const loading = make("Waiting", true);
 const failed = make("Unavailable", true, true);
 await Promise.all([first.ready, loaded.ready]);
 const clients = { loaded, loading, failed };
+const confirmation = presentationRecord();
+confirmation.id = "open-record";
+confirmation.plan.id = confirmation.id;
+confirmation.confirmation!.planId = confirmation.id;
+confirmation.confirmation!.conversationId = "same";
+if (kind === "confirmation") first.setPlan(confirmation);
 function rows(label: string): ConversationSummary[] {
   return [
     {
@@ -155,11 +175,27 @@ function DialogWidget() {
     </>
   );
 }
+let changeHandoff: (state: "removed" | "target") => void;
+let showHandoff: (shown: ReturnType<typeof Boolean>) => void;
+function WaitingRegion() {
+  const [state, setState] = useState("initial");
+  const target = useRef<HTMLButtonElement>(null);
+  const handoff = useHandoff(() => [target.current]);
+  changeHandoff = (next) => flushSync(() => setState(next));
+  return (
+    <div onFocus={handoff}>
+      {state === "initial" ? <button>Temporary control</button> : null}
+      {state === "target" ? <button ref={target}>Later target</button> : null}
+    </div>
+  );
+}
 let swap: (state: Replacement) => void;
 let swapSource: (state: Replacement) => void;
 function App() {
   const [client, setClient] = useState(first);
   const [source, setSource] = useState(oldSource);
+  const [handoffShown, setHandoffShown] = useState(true);
+  showHandoff = (shown) => flushSync(() => setHandoffShown(shown));
   swap = (state) => flushSync(() => setClient(clients[state]));
   swapSource = (state) =>
     flushSync(() =>
@@ -190,6 +226,7 @@ function App() {
         />
       )}
       <button data-testid="after-list">After list</button>
+      {kind === "waiting" && handoffShown ? <WaitingRegion /> : null}
     </div>
   );
   return (
@@ -222,6 +259,9 @@ declare global {
       readCount(): number;
       revisit(): Promise<unknown>;
       switchConversation(): Promise<unknown>;
+      removeConfirmation(): void;
+      handoff(state: "removed" | "target" | "unmounted"): void;
+      pending(): number;
     };
   }
 }
@@ -239,4 +279,9 @@ window.replacementFixture = {
   },
   revisit: () => first.switchConversation("same"),
   switchConversation: () => first.switchConversation("another"),
+  removeConfirmation: () =>
+    first.setPlan({ ...confirmation, confirmation: undefined }),
+  handoff: (state) =>
+    state === "unmounted" ? showHandoff(false) : changeHandoff(state),
+  pending: () => pendingHandoffs(document),
 };

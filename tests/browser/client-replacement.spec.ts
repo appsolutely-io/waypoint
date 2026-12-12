@@ -4,7 +4,11 @@ const path = "/tests/browser/client-replacement.html";
 async function open(page: Page, kind = "") {
   await page.goto(path + (kind ? "?kind=" + kind : ""));
   const left = page.getByTestId("left");
-  await expect(left.getByRole("combobox")).toBeVisible();
+  await expect(
+    kind === "drawer"
+      ? left.getByRole("button", { name: "Conversations", exact: true })
+      : left.getByRole("combobox"),
+  ).toBeVisible();
   return left;
 }
 async function swap(page: Page, state: "loaded" | "loading" | "failed") {
@@ -331,6 +335,143 @@ test("a removed outline filter uses the transcript handoff", async ({
       .locator('article[data-message-id="user"]')
       .getByRole("button", { name: "Copy", exact: true }),
   ).toBeFocused();
+});
+test("a latest control removed after the replacement commit hands focus to the transcript", async ({
+  page,
+}) => {
+  const left = await open(page, "backlog");
+  await left.locator(".wp-transcript").hover();
+  await page.mouse.wheel(0, -10000);
+  const latest = left.getByRole("button", {
+    name: "Back to latest",
+    exact: true,
+  });
+  await expect(latest).toBeVisible();
+  await latest.focus();
+  await page.evaluate(() => window.replacementFixture.swap("loaded"));
+  await expect(latest).toHaveCount(0);
+  await expect(left.locator(".wp-transcript")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(
+    left
+      .locator('[data-message-id="user"]')
+      .getByRole("button", { name: "Copy", exact: true }),
+  ).toBeFocused();
+});
+test("a same-client host revisit keeps the existing editor removal behavior", async ({
+  page,
+}) => {
+  const left = await open(page);
+  await left
+    .locator('[data-message-id="user"]')
+    .getByRole("button", { name: "Edit", exact: true })
+    .click();
+  await left
+    .getByRole("textbox", { name: "Edit message" })
+    .fill("Revisited note");
+  await expect(
+    left.getByRole("textbox", { name: "Edit message" }),
+  ).toBeFocused();
+  await page.evaluate(() => window.replacementFixture.revisit());
+  await expect(left.getByRole("textbox", { name: "Edit message" })).toHaveCount(
+    0,
+  );
+  await expect(page.locator("body")).toBeFocused();
+});
+test("filtering away a focused row leaves focus in the conversation list", async ({
+  page,
+}) => {
+  const left = await open(page);
+  const row = left.getByRole("button", { name: "Earlier second", exact: true });
+  await row.focus();
+  await left.getByRole("combobox").focus();
+  await left.getByRole("combobox").selectOption("Earlier");
+  await expect(row).toHaveCount(0);
+  expect(
+    await left
+      .getByRole("navigation", { name: "Conversations", exact: true })
+      .evaluate((nav) => nav.contains(document.activeElement)),
+  ).toBe(true);
+});
+test("an ordinary editor close returns focus to Edit", async ({ page }) => {
+  const left = await open(page);
+  const row = left.locator('[data-message-id="user"]');
+  await row.getByRole("button", { name: "Edit", exact: true }).click();
+  await left
+    .getByRole("textbox", { name: "Edit message" })
+    .fill("Discarded note");
+  await row.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(
+    row.getByRole("button", { name: "Edit", exact: true }),
+  ).toBeFocused();
+});
+for (const kind of ["dialog", "portal", "drawer"]) {
+  test(`an ordinary ${kind} close preserves its established destination`, async ({
+    page,
+  }) => {
+    const left = await open(page, kind);
+    const opener = left.getByRole("button", {
+      name: kind === "drawer" ? "Conversations" : "Open details",
+      exact: true,
+    });
+    await opener.click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      kind === "portal" ? page.locator("body") : opener,
+    ).toBeFocused();
+  });
+}
+test("ordinary confirmation removal keeps its heading handoff", async ({
+  page,
+}) => {
+  const left = await open(page, "confirmation");
+  const apply = left.getByRole("button", {
+    name: "Apply updates",
+    exact: true,
+  });
+  await expect(apply).toBeVisible();
+  await apply.focus();
+  await page.evaluate(() => window.replacementFixture.removeConfirmation());
+  await expect(apply).toHaveCount(0);
+  await expect(left.locator("[data-confirmation] h3")).toBeFocused();
+});
+test("a removal handoff ends when focus moves outside without another render", async ({
+  page,
+}) => {
+  await open(page, "waiting");
+  await page
+    .getByRole("button", { name: "Temporary control", exact: true })
+    .focus();
+  await page.evaluate(() => window.replacementFixture.handoff("removed"));
+  expect(await page.evaluate(() => window.replacementFixture.pending())).toBe(
+    1,
+  );
+  const outside = page.getByTestId("outside");
+  await outside.focus();
+  expect(await page.evaluate(() => window.replacementFixture.pending())).toBe(
+    0,
+  );
+  await page.evaluate(() => window.replacementFixture.handoff("target"));
+  await expect(outside).toBeFocused();
+});
+test("a waiting removal handoff ends when its region unmounts", async ({
+  page,
+}) => {
+  await open(page, "waiting");
+  await page
+    .getByRole("button", { name: "Temporary control", exact: true })
+    .focus();
+  await page.evaluate(() => window.replacementFixture.handoff("removed"));
+  expect(await page.evaluate(() => window.replacementFixture.pending())).toBe(
+    1,
+  );
+  await page.evaluate(() => window.replacementFixture.handoff("unmounted"));
+  expect(await page.evaluate(() => window.replacementFixture.pending())).toBe(
+    0,
+  );
 });
 test("ordinary conversation selection keeps its established composer handoff", async ({
   page,

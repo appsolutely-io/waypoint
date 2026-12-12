@@ -91,6 +91,13 @@ async function load(extra: Partial<ClientConfig> = {}) {
   return client;
 }
 
+async function releaseChunk(): Promise<void> {
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  chunk.release?.();
+  await chunk.finished;
+  await flush();
+}
+
 async function lazyWriter(extra: Partial<ClientConfig> = {}) {
   const base = config(extra);
   const manual = createManualClock(1000);
@@ -301,9 +308,7 @@ it.each(
       expect(h.client.canStopReply()).toBe(true);
       stopping = h.client.stopReply();
     }
-    chunk.release?.();
-    await chunk.finished;
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await releaseChunk();
     expect(h.sent).not.toHaveBeenCalled();
     expect(h.shown().status).toBe("stopped");
     if (outcome === "timeout") await h.manual.advance(10000);
@@ -735,8 +740,8 @@ it("accepted regeneration retires a Stop still waiting for negotiation", async (
     done = true;
   });
   try {
-    await vi.waitFor(() => expect(chunk.loads).toBe(1));
-    await flush();
+    await releaseChunk();
+    expect(h.sent).not.toHaveBeenCalled();
     expect(done).toBe(false);
     expect(h.client.canRegenerate?.("assistant")).toBe(true);
     await h.client.regenerate("assistant");
@@ -744,6 +749,7 @@ it("accepted regeneration retires a Stop still waiting for negotiation", async (
     await vi.waitFor(() => expect(done).toBe(true));
     release();
     await stopping;
+    await flush();
     expect(h.sent).not.toHaveBeenCalled();
   } finally {
     release();
@@ -837,8 +843,8 @@ it.each([
       if (operation === "newer" || operation === "unnumbered")
         expect(h.shown().content).toBe("");
       expect(h.sent).not.toHaveBeenCalled();
-      chunk.release!();
       release();
+      await releaseChunk();
       await stopping;
       expect(h.sent).not.toHaveBeenCalled();
     } finally {
@@ -857,7 +863,7 @@ it.each(["completed", "failed", "unavailable", "stopped"] as const)(
     await vi.waitFor(() => expect(chunk.loads).toBe(1));
     await h.renew([], false);
     h.end(status);
-    chunk.release!();
+    await releaseChunk();
     await stopping;
     expect(h.sent).not.toHaveBeenCalled();
     expect(h.shown().status).toBe(status);
@@ -927,9 +933,8 @@ it("withdraws a queued Stop at a negotiation failure while actions still load", 
     expect(h.client.getSnapshot().problem?.id).toBe("agreement");
     expect(h.sent).not.toHaveBeenCalled();
     await h.retry();
-    chunk.release!();
+    await releaseChunk();
     await stopping;
-    await chunk.finished;
     expect(h.sent).not.toHaveBeenCalled();
   } finally {
     chunk.release!();
@@ -989,7 +994,7 @@ it.each(["switch", "revisit", "same visit", "dispose"] as const)(
       if (operation === "revisit")
         await h.client.switchConversation("conversation-a");
     }
-    chunk.release!();
+    await releaseChunk();
     await stopping;
     expect(h.sent).not.toHaveBeenCalled();
     if (operation !== "dispose") expect(h.shown().status).toBe("writing");
@@ -1004,7 +1009,7 @@ it.each([1, 2, 3, undefined])(
     const stopping = h.client.stopReply();
     await vi.waitFor(() => expect(chunk.loads).toBe(1));
     h.start(version);
-    chunk.release!();
+    await releaseChunk();
     await stopping;
     if (version === 1 || version === 2) {
       expect(h.sent).toHaveBeenCalledOnce();
@@ -1024,7 +1029,7 @@ it("drops a lazy Stop when a read advances the reply version", async () => {
   await vi.waitFor(() => expect(chunk.loads).toBe(1));
   h.set({ versionIndex: 3, content: "New partial" });
   await h.client.refresh();
-  chunk.release!();
+  await releaseChunk();
   await stopping;
   expect(h.sent).not.toHaveBeenCalled();
   expect(h.shown()).toMatchObject({
@@ -1046,8 +1051,7 @@ it("keeps a queued Stop until negotiation succeeds and sends under the replaceme
   );
   try {
     await h.beginRenew();
-    chunk.release!();
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await releaseChunk();
     expect(h.sent).not.toHaveBeenCalled();
     release();
     await stopping;
@@ -1069,7 +1073,7 @@ it.each(["retained", "withdrawn", "refused"] as const)(
       binding === "withdrawn" ? [] : ["reply-stop"],
       binding === "refused",
     );
-    chunk.release!();
+    await releaseChunk();
     await stopping;
     if (binding === "retained") {
       expect(h.sent).toHaveBeenCalledOnce();

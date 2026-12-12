@@ -2,6 +2,7 @@
 // while it waits at the gate or while it runs, share it; one that waited
 // past its message or version asks for nothing.
 import { afterEach, expect, it, vi } from "vitest";
+import { config } from "../support/client";
 import {
   assistant,
   awaitedHost,
@@ -144,6 +145,79 @@ it("a row re-added under the same id between two Retry presses waits behind the 
   expect(h.recover).toHaveBeenCalledOnce();
   expect(h.log.sends).toHaveLength(2);
 });
+
+it.each(["kind", "target"] as const)(
+  "a queued Retry sends nothing when the recovery %s changes",
+  async (change) => {
+    const base = config();
+    const ids = vi.fn(base.platform.ids);
+    const h = await failedReply({
+      config: { platform: { ...base.platform, ids } },
+    });
+    const original = h.host();
+    h.holdReads();
+    const edit = h.client.editMessage("u0", "Earlier");
+    await vi.waitFor(() => expect(h.heldReadCount()).toBe(1));
+    expect(h.snapshot().replying).toBe(true);
+    expect(h.client.canRetryReply()).toBe(true);
+    const events: string[] = [];
+    h.client.on((event) => events.push(event.type));
+    ids.mockClear();
+    const press = h.client.retryReply();
+    await flush();
+    expect(h.recover).not.toHaveBeenCalled();
+
+    const kind = change === "kind" ? "resend" : "regenerate";
+    const messageId = change === "kind" ? "a0" : "a1";
+    if (change === "kind")
+      h.set({
+        messages: original.messages.map((message) =>
+          message.id === "a0" ? { ...message, role: "user" as const } : message,
+        ),
+      });
+    else
+      h.push({
+        ...assistant("a1", "Another partial reply", "failed", 2),
+        versionIndex: 1,
+      });
+    h.set({
+      replyFailure: {
+        ...original.replyFailure!,
+        recovery: { kind, messageId },
+      },
+    });
+    await h.client.refresh();
+    expect(h.snapshot().replyFailures).toMatchObject([
+      {
+        active: true,
+        failure: { id: "failure-1", recovery: { kind, messageId } },
+      },
+    ]);
+    expect(h.client.canRetryReply()).toBe(true);
+    h.releaseRead();
+    await edit;
+    await press;
+    expect(h.recover).not.toHaveBeenCalled();
+    expect(events).not.toContain("reply");
+    expect(ids).not.toHaveBeenCalled();
+    expect(events).not.toContain("problem");
+    expect(h.snapshot().problem).toBeNull();
+    expect(h.snapshot().replying).toBe(false);
+
+    const fresh = h.client.retryReply();
+    expect(h.client.retryReply()).toBe(fresh);
+    await fresh;
+    expect(h.recover).toHaveBeenCalledOnce();
+    expect(h.recover).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind, messageId }),
+    );
+    expect(ids).toHaveBeenCalledOnce();
+    expect(events.filter((type) => type === "reply")).toHaveLength(1);
+    expect(events).not.toContain("problem");
+    expect(h.snapshot().problem).toBeNull();
+    expect(h.snapshot().replying).toBe(false);
+  },
+);
 
 it.each(["withdrawal", "later turn", "replacement episode"] as const)(
   "a queued Regenerate checks the current offer after %s",

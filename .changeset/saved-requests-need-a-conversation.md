@@ -2,7 +2,7 @@
 "@appsolutely-io/waypoint": minor
 ---
 
-While the conversation is unavailable, saved requests can no longer be run. `client.runFlow` and `useFlows().run` resolve with nothing and do not call the host's `flowSource.run`, both when the conversation was already reported missing and when it turns missing while a request's document loads. In the chat, a saved request's button is disabled, the parameter form's Run says the conversation is unavailable and does nothing on Enter, a request without parameters no longer runs by itself once the conversation is gone, and a failed run's Retry is hidden until the conversation reads again.
+While the conversation is unavailable, saved requests can no longer be run. `client.runFlow` and `useFlows().run` resolve with nothing and do not call the host's `flowSource.run`, both when the conversation was already reported missing and when it turns missing while a request's document loads. In the chat, a saved request's button stays focusable, says the conversation is unavailable and does nothing when pressed, the parameter form's Run says the conversation is unavailable and does nothing on Enter, a request without parameters no longer runs by itself once the conversation is gone, and a failed run's Retry is hidden until the conversation reads again.
 
 ### Upgrading
 

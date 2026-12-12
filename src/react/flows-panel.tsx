@@ -163,6 +163,7 @@ export function FlowPanel({
     ];
   });
   const favouriteId = useRef<string | undefined>(undefined);
+  const unavailableReasonId = useId();
   const favouriteHandoff = useHandoff(() => [
     [...(panel.current?.querySelectorAll("li[data-flow]") ?? [])]
       .find(
@@ -221,12 +222,22 @@ export function FlowPanel({
               />
             </div>
           ) : null}
+          {conversationUnavailable ? (
+            <span id={unavailableReasonId} className="wp-sr">
+              {t("chat.conversationUnavailable")}
+            </span>
+          ) : null}
           <ul>
             {flows.map((flow) => (
               <li key={flow.id} data-flow={flow.id}>
                 <B
-                  disabled={conversationUnavailable}
+                  aria-disabled={conversationUnavailable || undefined}
+                  aria-describedby={
+                    conversationUnavailable ? unavailableReasonId : undefined
+                  }
                   onPress={() => {
+                    // Enter and Space activate a button through this click.
+                    if (conversationUnavailable) return;
                     if (!client.canPrepareFlow()) return onRunFlow(flow.id);
                     prepared.current = true;
                     setDrawer({ flow, client });

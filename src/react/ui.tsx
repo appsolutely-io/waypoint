@@ -2283,6 +2283,7 @@ function ChatBody({
   const pickerStatusId = useDomId("picker-status");
   const pickerReasonId = useDomId("picker-reason");
   const requiredFilesId = useDomId("required-files");
+  const suggestionReasonId = useDomId("suggestion-reason");
   const enabled = (capability: Capability) =>
     (state.conversation?.mode !== "form-fill" ||
       capability === "form-fill" ||
@@ -4398,11 +4399,23 @@ function ChatBody({
               ))}
             </Part>
             <Part name="actionBar" slots={slots}>
+              {state.conversationUnavailable && suggestions.length ? (
+                <span id={suggestionReasonId} className="wp-sr">
+                  {t("chat.conversationUnavailable")}
+                </span>
+              ) : null}
               {suggestions.map((suggestion) => (
                 <B
                   key={suggestion}
-                  disabled={state.conversationUnavailable}
+                  aria-disabled={state.conversationUnavailable || undefined}
+                  aria-describedby={
+                    state.conversationUnavailable
+                      ? suggestionReasonId
+                      : undefined
+                  }
                   onPress={() => {
+                    // Enter and Space activate a button through this click.
+                    if (state.conversationUnavailable) return;
                     void client.setDraft(suggestion);
                   }}
                 >

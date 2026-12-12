@@ -129,8 +129,12 @@ describe("controls of a conversation that is gone", () => {
     });
     expect(client.getSnapshot().conversationUnavailable).toBe(true);
     const shown = screen.getByRole("button", { name: "Ask about prices" });
-    expect((shown as HTMLButtonElement).disabled).toBe(true);
+    expect((shown as HTMLButtonElement).disabled).toBe(false);
+    expect(shown.getAttribute("aria-disabled")).toBe("true");
+    expect(describedBy(shown)).toBe(english["chat.conversationUnavailable"]);
     fireEvent.click(shown);
+    fireEvent.keyDown(shown, { key: "Enter" });
+    fireEvent.keyDown(shown, { key: " " });
     expect(client.getSnapshot().draft).toBe("");
     client.dispose();
   });
@@ -231,9 +235,14 @@ describe("saved requests while the conversation is gone", () => {
         gone: when === "on the first read",
       });
       if (when === "after a read") await h.vanish();
-      await screen.findByText(unavailableText);
-      expect((h.row as HTMLButtonElement).disabled).toBe(true);
+      await screen.findByRole("alert");
+      expect(screen.getByRole("alert").textContent).toMatch(unavailableText);
+      expect((h.row as HTMLButtonElement).disabled).toBe(false);
+      expect(h.row.getAttribute("aria-disabled")).toBe("true");
+      expect(describedBy(h.row)).toBe(english["chat.conversationUnavailable"]);
       fireEvent.click(h.row);
+      fireEvent.keyDown(h.row, { key: "Enter" });
+      fireEvent.keyDown(h.row, { key: " " });
       await settle();
       expect(h.run).not.toHaveBeenCalled();
     },

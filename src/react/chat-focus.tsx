@@ -3,6 +3,7 @@
 // handler can record the origin a later focus move needs.
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -16,6 +17,7 @@ import type { DrawerProps } from "./ui";
 import {
   composedContains,
   deepActiveElement,
+  deepTarget,
   focusable,
   forgetRoot,
   moveFocus,
@@ -44,6 +46,7 @@ export interface ChatFocus {
 }
 export const ChatFocusContext = createContext<ChatFocus | null>(null);
 export const useChatFocus = () => useContext(ChatFocusContext);
+const chatRoots = new WeakSet<Node>();
 
 // Each client instance gets its own tag, so two clients that show the
 // same conversation id still own their actions apart.
@@ -64,6 +67,14 @@ export function useChatFocusRoot(
   transcript: RefObject<HTMLElement | null>,
   ownerOf: (conversationId: string) => string = (id) => id,
 ) {
+  const attach = useCallback(
+    (element: HTMLElement | null) => {
+      if (root.current) chatRoots.delete(root.current);
+      root.current = element;
+      if (element) chatRoots.add(element);
+    },
+    [root],
+  );
   const interaction = useRef<Event | null>(null);
   const shown = useRef(owner);
   shown.current = owner;
@@ -108,6 +119,7 @@ export function useChatFocusRoot(
   return {
     value,
     captureProps: {
+      ref: attach,
       onClickCapture: capture,
       onKeyDownCapture: capture,
       onPointerDownCapture: capture,
@@ -148,11 +160,17 @@ export function isEditable(element: Element | null): boolean {
     ),
   );
 }
-/** Deep focus is inside `element` and not where the user is typing. */
-export function focusRestsIn(element: Element | null): boolean {
-  if (!element) return false;
-  const active = deepActiveElement(element.ownerDocument);
-  return composedContains(element, active) && !isEditable(active);
+function nearestChat(node: Node | null): Node | null {
+  while (node && !chatRoots.has(node))
+    node = node.parentNode ?? (node instanceof ShadowRoot ? node.host : null);
+  return node;
+}
+/** DOM ownership also applies when React bubbles an event through a portal. */
+export function ownsShortcut(root: Element, event: Event): boolean {
+  return (
+    nearestChat(deepTarget(event) as Node | null) === root &&
+    nearestChat(deepActiveElement(root.ownerDocument)) === root
+  );
 }
 export interface FocusForOptions {
   // The press or key action this move answers, if any.

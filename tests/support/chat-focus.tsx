@@ -16,7 +16,7 @@ export function TestChat({
   const focus = useChatFocusRoot(root, conversationId, composer, transcript);
   return (
     <ChatFocusContext.Provider value={focus.value}>
-      <section ref={root} {...focus.captureProps} data-testid="chat">
+      <section {...focus.captureProps} data-testid="chat">
         <div ref={transcript} tabIndex={-1} data-testid="transcript" />
         {children}
       </section>

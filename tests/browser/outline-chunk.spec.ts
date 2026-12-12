@@ -225,14 +225,15 @@ test("the outline loads only on opening, retains its button, and reopens immedia
   );
   await expect.poll(() => requests).toBe(1);
   const loading = page
-    .locator("[data-outline]")
-    .getByText("Loading", { exact: true });
+    .locator("[data-outline] p")
+    .filter({ hasText: /^Loading$/ });
   await expect(loading).toBeVisible();
   await expect(button).toBeFocused();
   const pending = await outlineLayout(page);
   expect(pending.bodyHeight).toBeGreaterThan(0);
-  await expect(page.locator("[data-outline] [role=status]")).toHaveCount(0);
-  await expect(page.locator("[data-outline] [aria-live]")).toHaveCount(0);
+  await expect(page.locator("[data-outline] span[role=status]")).toHaveText(
+    "Loading",
+  );
   release();
   const filter = page.getByRole("searchbox", { name: "Filter messages" });
   await expect(filter).toBeVisible();

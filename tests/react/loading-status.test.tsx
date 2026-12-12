@@ -1,0 +1,175 @@
+// @vitest-environment jsdom
+import { StrictMode } from "react";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import {
+  loadingParts,
+  loadingModules,
+  loadingRegions,
+  observeLoading,
+  type LoadingPart,
+} from "../support/loading-parts";
+
+const stops: (() => void)[] = [];
+afterEach(async () => {
+  cleanup();
+  stops.splice(0).forEach((stop) => stop());
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
+  for (const module of Object.values(loadingModules))
+    vi.doUnmock(`../../src/react/${module}`);
+  vi.restoreAllMocks();
+});
+async function open(part: LoadingPart, count = 1) {
+  vi.resetModules();
+  let finish!: () => void;
+  let failed = false;
+  let gate: Promise<void>;
+  const hold = (failure = false) => {
+    failed = failure;
+    gate = new Promise<void>((resolve) => (finish = resolve));
+  };
+  hold();
+  vi.doMock(`../../src/react/${loadingModules[part]}`, async (original) => {
+    await gate;
+    if (failed) throw new Error("Code download failed");
+    return original();
+  });
+  const { waitingFixture } = await import("../support/loading-parts");
+  const h = await waitingFixture(part, count);
+  stops.push(
+    () => h.first.dispose(),
+    () => h.next.dispose(),
+  );
+  const audit = observeLoading(loadingRegions[part]);
+  stops.push(audit.stop);
+  const tree = (client = h.first, shown = true) => (
+    <StrictMode>
+      <button>Keep focus</button>
+      {shown && <h.Part client={client} />}
+    </StrictMode>
+  );
+  const view = render(tree());
+  const focused =
+    part === "outline"
+      ? screen.getByRole("button", { name: "Message outline" })
+      : screen.getByRole("button", { name: "Keep focus" });
+  focused.focus();
+  if (part === "outline") fireEvent.click(focused);
+  const settle = () =>
+    act(async () => {
+      finish();
+      await vi.dynamicImportSettled();
+    });
+  stops.push(finish);
+  return {
+    ...h,
+    audit,
+    view,
+    tree,
+    focused,
+    hold,
+    settle,
+    fail: () => {
+      failed = true;
+    },
+    root: () => document.querySelector<HTMLElement>(loadingRegions[part])!,
+  };
+}
+
+for (const part of loadingParts) {
+  it.each(["success", "failure"] as const)(
+    `${part} announces an initial wait and clears it on %s`,
+    async (outcome) => {
+      const h = await open(part);
+      await waitFor(() =>
+        expect(h.audit.events).toEqual([{ mountedWithText: false }]),
+      );
+      expect(h.audit.filled()).toBe(1);
+      expect(h.audit.insideAlert()).toBe(false);
+      expect(document.activeElement).toBe(h.focused);
+      h.view.rerender(h.tree());
+      expect(h.audit.events).toHaveLength(1);
+      if (outcome === "failure") h.fail();
+      await h.settle();
+      await waitFor(() => expect(h.audit.filled()).toBe(0));
+      if (outcome === "failure") {
+        const retry = within(h.root()).getByRole("button", {
+          name: "Retry",
+        });
+        h.hold();
+        retry.focus();
+        fireEvent.click(retry);
+        await waitFor(() => expect(h.audit.events).toHaveLength(2));
+        expect(h.audit.events.every((event) => !event.mountedWithText)).toBe(
+          true,
+        );
+        expect(h.audit.filled()).toBe(1);
+        expect(h.audit.insideAlert()).toBe(false);
+        expect(document.activeElement).toBe(retry);
+        await h.settle();
+        await waitFor(() => expect(h.audit.filled()).toBe(0));
+        expect(h.root().querySelector('p[role="alert"]')).toBeNull();
+      }
+      const announcements = h.audit.events.length;
+      h.view.rerender(h.tree(h.first, false));
+      h.view.rerender(h.tree());
+      if (part === "outline")
+        fireEvent.click(
+          screen.getByRole("button", { name: "Message outline" }),
+        );
+      await act(async () => {
+        await vi.dynamicImportSettled();
+      });
+      expect(h.audit.filled()).toBe(0);
+      expect(h.audit.events).toHaveLength(announcements);
+    },
+    30000,
+  );
+
+  it(`${part} does not carry an earlier client's waiting announcement to its replacement`, async () => {
+    const h = await open(part);
+    await waitFor(() => expect(h.audit.events).toHaveLength(1));
+    h.view.rerender(h.tree(h.next));
+    await waitFor(() => expect(h.audit.filled()).toBe(0));
+    await h.settle();
+    expect(h.audit.filled()).toBe(0);
+    expect(h.audit.events).toHaveLength(1);
+  }, 30000);
+}
+
+it("several plans announce one shared download and one shared Retry", async () => {
+  const h = await open("steps", 3);
+  await waitFor(() =>
+    expect(h.audit.events).toEqual([{ mountedWithText: false }]),
+  );
+  expect(
+    [...h.root().querySelectorAll("p")].filter(
+      (node) => node.textContent === "Loading",
+    ),
+  ).toHaveLength(3);
+  expect(h.audit.filled()).toBe(1);
+  h.fail();
+  await h.settle();
+  expect(h.audit.filled()).toBe(0);
+  const retries = within(h.root()).getAllByRole("button", {
+    name: "Retry",
+  });
+  expect(retries).toHaveLength(3);
+  h.hold();
+  fireEvent.click(retries[0]!);
+  await waitFor(() => expect(h.audit.events).toHaveLength(2));
+  expect(h.audit.filled()).toBe(1);
+  expect(h.audit.events.every((event) => !event.mountedWithText)).toBe(true);
+  await h.settle();
+  expect(h.audit.filled()).toBe(0);
+}, 30000);

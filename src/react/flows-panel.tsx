@@ -63,6 +63,7 @@ export function FlowPanel({
   onReconfirmed,
 }: FlowPanelProps) {
   const { client, format: t, primitives } = context();
+  const { conversationUnavailable } = useWaypointSnapshot();
   const B = primitives.button;
   const panel = useRef<HTMLDivElement>(null);
   // The flow whose parameter drawer is open (opened by the press on its
@@ -224,6 +225,7 @@ export function FlowPanel({
             {flows.map((flow) => (
               <li key={flow.id} data-flow={flow.id}>
                 <B
+                  disabled={conversationUnavailable}
                   onPress={() => {
                     if (!client.canPrepareFlow()) return onRunFlow(flow.id);
                     prepared.current = true;
@@ -312,18 +314,15 @@ export function FlowDrawer({
   changed,
   root,
 }: FlowDrawerProps) {
-  const { format: t, primitives } = context();
+  const { client, format: t, primitives } = context();
+  const snapshot = useWaypointSnapshot();
   const drawerFocus = useDrawerFocus("flow-parameters", undefined, panel);
   const notice = useId();
   const enter = drawerFocus.focusInto;
   const cancel = useRef(onCancel);
   cancel.current = onCancel;
   // A switch of conversation closes it, as every chat drawer.
-  const retired = useRetiredOnSwitch(
-    true,
-    useWaypointSnapshot().conversationId,
-    onCancel,
-  );
+  const retired = useRetiredOnSwitch(true, snapshot.conversationId, onCancel);
   const [document, setDocument] = useState<Flow | undefined>(undefined);
   // A failed load keeps its Retry, busy, while the next attempt runs.
   const [failed, setFailed] = useState<"failed" | "retrying" | undefined>();
@@ -347,8 +346,15 @@ export function FlowDrawer({
         // this one could not be, never that it asks for nothing.
         if (!prepared) return setFailed("failed");
         setFailed(undefined);
-        // A document with nothing to ask runs at once, unless it changed.
-        if (!prepared.parameters.length && !changed) run.current({}, prepared);
+        // A document with nothing to ask runs at once, unless it changed or
+        // the conversation turned unavailable while it loaded; this closure
+        // is older than that, so the client is asked now.
+        if (
+          !prepared.parameters.length &&
+          !changed &&
+          !client.getSnapshot().conversationUnavailable
+        )
+          run.current({}, prepared);
         else setDocument(prepared);
       },
       (error: unknown) => {
@@ -397,6 +403,7 @@ export function FlowDrawer({
           <FlowForm
             parameters={document.parameters}
             initial={initial}
+            unavailable={snapshot.conversationUnavailable}
             onRun={(values) => onRun(values, document)}
             onCancel={onCancel}
           />
@@ -422,11 +429,14 @@ const own = (values: Record<string, unknown> | undefined, name: string) =>
 function FlowForm({
   parameters,
   initial,
+  unavailable,
   onRun,
   onCancel,
 }: {
   parameters: readonly FlowParameter[];
   initial?: Record<string, unknown>;
+  // The conversation is gone: Run says so, and Enter does nothing.
+  unavailable: boolean;
   onRun(values: Record<string, unknown>): void;
   onCancel(): void;
 }) {
@@ -449,7 +459,7 @@ function FlowForm({
       parameter.required && !present(parameter, own(values, parameter.name)),
   );
   const send = () => {
-    if (!missing) onRun(values);
+    if (!missing && !unavailable) onRun(values);
   };
   const set = (name: string, value: unknown) =>
     setValues((old) => ({ ...old, [name]: value }));
@@ -498,8 +508,12 @@ function FlowForm({
       <div className="wp-actions">
         <Submit
           disabled={false}
-          blocked={missing}
-          reason={t("chat.block.runMissing")}
+          blocked={missing || unavailable}
+          reason={t(
+            unavailable
+              ? "chat.conversationUnavailable"
+              : "chat.block.runMissing",
+          )}
           label={t("chat.block.run")}
           onPress={send}
         />

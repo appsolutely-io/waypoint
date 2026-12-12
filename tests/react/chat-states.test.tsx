@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // What the transcript says while a conversation is loading, empty, holding
 // only a message that waits to send, not readable, or gone.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   act,
   cleanup,
@@ -9,16 +9,19 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { WaypointChat } from "../../src/react/index";
 import { english } from "../../src/react/i18n";
+import { blockEnglish } from "../../src/react/block-messages";
 import {
   ConversationReadError,
   createWaypointClient,
   type ClientConfig,
+  type FlowSource,
   type WaypointClient,
 } from "../../src/core/client";
-import type { Conversation } from "../../src/protocol/generated";
+import type { Conversation, Flow } from "../../src/protocol/generated";
 import { config, flush } from "../support/client";
 
 afterEach(cleanup);
@@ -125,5 +128,202 @@ describe("controls of a conversation that is gone", () => {
     fireEvent.click(shown);
     expect(client.getSnapshot().draft).toBe("");
     client.dispose();
+  });
+});
+
+const flowDocument = (parameters: Flow["parameters"]): Flow => ({
+  format: "1.0",
+  id: "flow-a",
+  title: "Rename",
+  kind: "prompt",
+  parameters,
+  tags: [],
+  body: "Rename",
+});
+const titled: Flow["parameters"] = [
+  { name: "title", type: "string", required: true, label: "Title" },
+];
+const unavailableText = /This conversation is unavailable/;
+// A chat with one saved request, whose conversation can be made missing and
+// read again; `run` is the host's own call.
+async function flowChat(
+  options: {
+    // No loader: the host owns the document and a press runs at once.
+    load?: FlowSource["load"] | null;
+    run?: FlowSource["run"];
+    // The first read already reports the conversation gone.
+    gone?: boolean;
+  } = {},
+) {
+  const base = config();
+  let missing = options.gone ?? false;
+  const run = vi.fn<NonNullable<FlowSource["run"]>>(
+    options.run ?? (async () => ({ conversationId: "conversation-a" })),
+  );
+  const client = createWaypointClient({
+    ...base,
+    tabs: ["presets"],
+    transport: {
+      ...base.transport,
+      read: async (id) => {
+        if (missing) throw new ConversationReadError(id, 404);
+        return empty(id);
+      },
+    },
+    flowSource: {
+      list: () => [{ id: "flow-a", title: "Rename" }],
+      setFavourite: () => {},
+      run: run as FlowSource["run"],
+      ...(options.load !== null && {
+        load: options.load ?? (async () => flowDocument(titled)),
+      }),
+    },
+  });
+  await client.ready;
+  render(<WaypointChat client={client} />);
+  const row = await screen.findByRole("button", { name: "Rename" });
+  return {
+    client,
+    run,
+    row,
+    // The conversation is gone, as a read now reports.
+    vanish: async () => {
+      missing = true;
+      await act(async () => {
+        await client.refresh();
+      });
+      expect(client.getSnapshot().conversationUnavailable).toBe(true);
+    },
+    // The conversation reads again, as after Reload.
+    reload: async () => {
+      missing = false;
+      await act(async () => {
+        await client.refresh();
+      });
+      expect(client.getSnapshot().conversationUnavailable).toBe(false);
+    },
+  };
+}
+const settle = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+const runButton = (dialog: HTMLElement) =>
+  within(dialog).getByRole("button", { name: "Run" });
+const describedBy = (button: HTMLElement) =>
+  (button.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .map((id) => document.getElementById(id)?.textContent ?? "")
+    .join(" ");
+
+describe("saved requests while the conversation is gone", () => {
+  it.each(["on the first read", "after a read"])(
+    "a saved request cannot run while the conversation is missing (%s)",
+    async (when) => {
+      const h = await flowChat({
+        load: null,
+        gone: when === "on the first read",
+      });
+      if (when === "after a read") await h.vanish();
+      await screen.findByText(unavailableText);
+      expect((h.row as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(h.row);
+      await settle();
+      expect(h.run).not.toHaveBeenCalled();
+    },
+  );
+  it("an open parameter form cannot run once the conversation is missing", async () => {
+    const h = await flowChat();
+    fireEvent.click(h.row);
+    const dialog = await screen.findByRole("dialog", { name: "Rename" });
+    const title = await within(dialog).findByRole("textbox", {
+      name: "Title (required)",
+    });
+    fireEvent.change(title, { target: { value: "New" } });
+    expect(runButton(dialog).getAttribute("aria-disabled")).toBeNull();
+    await h.vanish();
+    const run = runButton(dialog);
+    expect(run.getAttribute("aria-disabled")).toBe("true");
+    expect(describedBy(run)).toMatch(unavailableText);
+    fireEvent.click(run);
+    fireEvent.submit(title.closest("form")!);
+    await settle();
+    expect(h.run).not.toHaveBeenCalled();
+    // Unavailable wins over a missing required field.
+    fireEvent.change(title, { target: { value: "" } });
+    expect(describedBy(runButton(dialog))).toMatch(unavailableText);
+    expect(describedBy(runButton(dialog))).not.toContain(
+      blockEnglish["chat.block.runMissing"],
+    );
+    fireEvent.change(title, { target: { value: "New" } });
+    await h.reload();
+    expect(runButton(dialog).getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(runButton(dialog));
+    await settle();
+    expect(h.run).toHaveBeenCalledTimes(1);
+    h.client.dispose();
+  });
+  it("a parameterless saved request does not run when the conversation turns missing while its document loads", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const h = await flowChat({
+      load: async () => {
+        await held;
+        return flowDocument([]);
+      },
+    });
+    fireEvent.click(h.row);
+    const dialog = await screen.findByRole("dialog", { name: "Rename" });
+    await h.vanish();
+    await act(async () => release());
+    await settle();
+    expect(h.run).not.toHaveBeenCalled();
+    const run = runButton(dialog);
+    expect(run.getAttribute("aria-disabled")).toBe("true");
+    expect(describedBy(run)).toMatch(unavailableText);
+    await h.reload();
+    fireEvent.click(runButton(dialog));
+    await settle();
+    expect(h.run).toHaveBeenCalledTimes(1);
+    h.client.dispose();
+  });
+  it("a drawer whose load failed does not run after Retry once the conversation is missing", async () => {
+    const load = vi
+      .fn<NonNullable<FlowSource["load"]>>()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(flowDocument([]));
+    const h = await flowChat({ load });
+    fireEvent.click(h.row);
+    const dialog = await screen.findByRole("dialog", { name: "Rename" });
+    const alert = await within(dialog).findByRole("alert");
+    await h.vanish();
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await settle();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(h.run).not.toHaveBeenCalled();
+    const run = runButton(dialog);
+    expect(run.getAttribute("aria-disabled")).toBe("true");
+    expect(describedBy(run)).toMatch(unavailableText);
+    h.client.dispose();
+  });
+  it("a failed run's Retry is withheld while the conversation is missing and returns after Reload", async () => {
+    const h = await flowChat({
+      load: async () => flowDocument([]),
+      run: vi
+        .fn<NonNullable<FlowSource["run"]>>()
+        .mockRejectedValueOnce(new Error("busy"))
+        .mockResolvedValue({ conversationId: "conversation-a" }),
+    });
+    fireEvent.click(h.row);
+    const nav = screen.getByRole("navigation", { name: "Saved requests" });
+    await within(nav).findByRole("alert");
+    expect(within(nav).getByRole("button", { name: "Retry" })).toBeTruthy();
+    await h.vanish();
+    expect(within(nav).queryByRole("button", { name: "Retry" })).toBeNull();
+    await h.reload();
+    fireEvent.click(within(nav).getByRole("button", { name: "Retry" }));
+    await settle();
+    expect(h.run).toHaveBeenCalledTimes(2);
+    h.client.dispose();
   });
 });

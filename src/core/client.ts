@@ -4145,7 +4145,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       return later((actions) => actions.prepareFlow(scope, id));
     },
     runFlow(id, values, options = {}) {
-      if (restricted()) return sendsNothing;
+      if (restricted() || state.conversationUnavailable) return sendsNothing;
       // A flow run owns a scope: a newer flow run or dispose aborts it, and a
       // navigation away from the conversation it started in retires it.
       flowRun?.abort();

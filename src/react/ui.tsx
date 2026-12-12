@@ -3216,6 +3216,9 @@ function ChatBody({
     reviewed?: Flow,
     runId = client.flowRunId(),
   ) => {
+    // The client refuses a run while the conversation is gone; pressing
+    // must not also drop the failed run's Retry.
+    if (client.getSnapshot().conversationUnavailable) return;
     // The run belongs to the client it was pressed on; a replacement
     // client owns none of it.
     const pressed = client;
@@ -4187,6 +4190,7 @@ function ChatBody({
                     ))}
                   </div>
                   {failedFlow &&
+                  !state.conversationUnavailable &&
                   failedFlow.owner === chatFocus.value.owner() ? (
                     <LoadFailure
                       onFocus={(event) => {

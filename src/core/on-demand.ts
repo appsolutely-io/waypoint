@@ -514,7 +514,12 @@ export function createOnDemand(context: OnDemandContext) {
     ): Promise<string | void> {
       const live = () => !run.signal.aborted && !origin.aborted;
       await context.ready;
-      if (context.restricted() || !live()) return;
+      if (
+        context.restricted() ||
+        context.state().conversationUnavailable ||
+        !live()
+      )
+        return;
       const runId = options.runId ?? config.platform.ids();
       const kept = prepared?.id === id && !prepared.scope.aborted;
       let loaded;
@@ -527,6 +532,8 @@ export function createOnDemand(context: OnDemandContext) {
         throw error;
       }
       if (!live()) return;
+      // The conversation may have turned unavailable while the document loaded.
+      if (context.state().conversationUnavailable) return;
       // With a loader every run has a document, even when it loaded nothing.
       const taken = kept
         ? prepared!

@@ -258,8 +258,27 @@ it("keeps every card control disabled through an in-flight answer and remount", 
   });
   await client.ready;
   let mounted = render(<WaypointChat client={client} />);
+  const waiting = { timeout: 5000 };
+  const waitForControls = async () => {
+    await Promise.all([
+      screen.findByRole("button", { name: "Yes" }, waiting),
+      screen.findByRole("button", { name: "No" }, waiting),
+      screen.findByRole("textbox", { name: "Note" }, waiting),
+      screen.findByRole("radio", { name: "First" }, waiting),
+      screen.findByRole("radio", { name: "Second" }, waiting),
+    ]);
+    await waitFor(
+      () =>
+        expect(screen.getAllByRole("button", { name: "Submit" })).toHaveLength(
+          2,
+        ),
+      waiting,
+    );
+  };
   try {
-    fireEvent.click(await screen.findByRole("button", { name: "Yes" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Yes" }, waiting),
+    );
     await waitFor(() => expect(send).toHaveBeenCalledOnce());
     const check = () => {
       for (const name of ["Yes", "No"])
@@ -275,13 +294,14 @@ it("keeps every card control disabled through an in-flight answer and remount", 
       for (const submit of screen.getAllByRole("button", { name: "Submit" }))
         expect((submit as HTMLButtonElement).disabled).toBe(true);
     };
-    await waitFor(check);
+    await waitForControls();
+    await waitFor(check, waiting);
     expect(
       client.getSnapshot().conversation?.messages[0]?.blocks[0]?.answered,
     ).not.toBe(true);
     mounted.unmount();
     mounted = render(<WaypointChat client={client} />);
-    await screen.findByRole("button", { name: "No" });
+    await waitForControls();
     check();
     fireEvent.click(screen.getByRole("button", { name: "No" }));
     for (const submit of screen.getAllByRole("button", { name: "Submit" }))

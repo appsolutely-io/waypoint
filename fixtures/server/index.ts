@@ -627,104 +627,98 @@ export async function createFixtureServer(options: {
       send(200, message);
       return;
     }
-    if (match?.[2] === "replies" && body.kind === "stop") {
-      // A stop ends the reply being written as stopped and keeps its text;
-      // a replay, a stop of a reply that already ended, or a stop of
-      // another version of it, changes nothing.
+    if (match?.[2] === "replies") {
       const key = JSON.stringify([conversation.id, body.clientReplyId]);
+      const text = replyBody(body);
       const seen = replies.get(key);
       if (seen) {
-        send(200, seen.result);
+        if (seen.body !== text) {
+          const invalid = options.fault === "changed-422";
+          send(invalid ? 422 : 409, {
+            id: String(body.clientReplyId),
+            code: invalid ? "invalid" : "refused",
+          });
+        } else send(200, seen.result);
         return;
       }
-      if (
-        options.fault === "stops-once-per-message" &&
-        stoppedMessages.has(String(body.messageId))
-      ) {
-        send(409, { id: String(body.clientReplyId), code: "refused" });
-        return;
-      }
-      stoppedMessages.add(String(body.messageId));
-      const message = conversation.messages.find(
-        (item) => item.id === body.messageId && item.role === "assistant",
-      );
-      if (!message || options.fault === "no-stop") {
-        send(409, { id: String(body.clientReplyId), code: "refused" });
-        return;
-      }
-      const named =
-        body.versionIndex === undefined ||
-        body.versionIndex === (message.versionIndex ?? 1) ||
-        options.fault === "stops-any-version";
-      if (
-        message.status === "writing" &&
-        named &&
-        options.fault !== "ignores-stop"
-      ) {
-        writing.get(message.id)?.();
-        message.status = "stopped";
-        if (options.fault === "loses-stopped-text") message.content = "";
-        publish(conversation.id, {
-          type: "message.end",
-          messageId: message.id,
-          status: "stopped",
+      if (body.kind === "stop") {
+        // A stop ends the reply being written as stopped and keeps its text;
+        // a replay, a stop of a reply that already ended, or a stop of
+        // another version of it, changes nothing.
+        if (
+          options.fault === "stops-once-per-message" &&
+          stoppedMessages.has(String(body.messageId))
+        ) {
+          send(409, { id: String(body.clientReplyId), code: "refused" });
+          return;
+        }
+        stoppedMessages.add(String(body.messageId));
+        const message = conversation.messages.find(
+          (item) => item.id === body.messageId && item.role === "assistant",
+        );
+        if (!message || options.fault === "no-stop") {
+          send(409, { id: String(body.clientReplyId), code: "refused" });
+          return;
+        }
+        const named =
+          body.versionIndex === undefined ||
+          body.versionIndex === (message.versionIndex ?? 1) ||
+          options.fault === "stops-any-version";
+        if (
+          message.status === "writing" &&
+          named &&
+          options.fault !== "ignores-stop"
+        ) {
+          writing.get(message.id)?.();
+          message.status = "stopped";
+          if (options.fault === "loses-stopped-text") message.content = "";
+          publish(conversation.id, {
+            type: "message.end",
+            messageId: message.id,
+            status: "stopped",
+          });
+        }
+        replies.set(key, {
+          body: text,
+          result: { id: `reply-${++next}` },
         });
+        send(200, replies.get(key)!.result);
+        return;
       }
-      replies.set(key, {
-        body: replyBody(body),
-        result: { id: `reply-${++next}` },
-      });
-      send(200, replies.get(key)!.result);
-      return;
-    }
-    if (match?.[2] === "replies") {
       // One answer per card, a message's block with the blocks nested in
       // it: a replay of the applied request gets its first response; the
       // same id with another body, or another answer to an answered card,
       // is refused and changes nothing.
-      const key = JSON.stringify([conversation.id, body.clientReplyId]);
-      const text = replyBody(body);
-      const seen = replies.get(key);
       const card = conversation.messages
         .flatMap((message) => message.blocks)
         .find((block) => holds(block, String(body.blockId)));
-      if (seen && seen.body !== text && options.fault === "changed-422") {
-        send(422, { id: String(body.clientReplyId), code: "invalid" });
-        return;
-      }
-      if (
-        seen
-          ? seen.body !== text
-          : card?.answered && options.fault !== "second-answer"
-      ) {
+      if (card?.answered && options.fault !== "second-answer") {
         send(409, { id: String(body.clientReplyId), code: "refused" });
         return;
       }
-      if (!seen) {
-        if (card) {
-          const answer = { ...body };
-          delete answer.protocol;
-          // Every reader sees `answer`: a form's values stay out of it.
-          delete answer.values;
-          card.answered = true;
-          const faults: Record<string, unknown> = {
-            "wrong-answer": { ...answer, actionId: "other" },
-            "malformed-answer": "accept",
-            "null-answer": null,
-            "reordered-answer": Object.fromEntries(
-              Object.entries(answer).reverse(),
-            ),
-            "extended-answer": { ...answer, appliedAt: 1 },
-          };
-          // A fault's answer may be null, so it is looked up by key.
-          card.answer = (
-            options.fault && options.fault in faults
-              ? faults[options.fault]
-              : answer
-          ) as Block["answer"];
-        }
-        replies.set(key, { body: text, result: { id: `reply-${++next}` } });
+      if (card) {
+        const answer = { ...body };
+        delete answer.protocol;
+        // Every reader sees `answer`: a form's values stay out of it.
+        delete answer.values;
+        card.answered = true;
+        const faults: Record<string, unknown> = {
+          "wrong-answer": { ...answer, actionId: "other" },
+          "malformed-answer": "accept",
+          "null-answer": null,
+          "reordered-answer": Object.fromEntries(
+            Object.entries(answer).reverse(),
+          ),
+          "extended-answer": { ...answer, appliedAt: 1 },
+        };
+        // A fault's answer may be null, so it is looked up by key.
+        card.answer = (
+          options.fault && options.fault in faults
+            ? faults[options.fault]
+            : answer
+        ) as Block["answer"];
       }
+      replies.set(key, { body: text, result: { id: `reply-${++next}` } });
       send(200, replies.get(key)!.result);
       return;
     }

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { createFixtureServer } from "../../fixtures/server/index";
 
-async function cardHost(fault?: "changed-422") {
+async function cardHost(fault?: "changed-422", held = false) {
   const host = await createFixtureServer({ testMode: true, fault });
   try {
     const session = (await fetch(host.url + "/__conformance/session", {
@@ -28,20 +28,19 @@ async function cardHost(fault?: "changed-422") {
     };
     await post("/__conformance/script", {
       protocol: "1.0",
-      turns: [
-        {
-          blocks: [
-            {
-              type: "form",
-              id: "question",
-              fallback: "Answer",
-              body: {
-                fields: [{ name: "note", label: "Note" }],
-              },
+      turns: Array.from({ length: held ? 2 : 1 }, () => ({
+        blocks: [
+          {
+            type: "form",
+            id: "question",
+            fallback: "Answer",
+            body: {
+              fields: [{ name: "note", label: "Note" }],
             },
-          ],
-        },
-      ],
+          },
+        ],
+        ...(held ? { chunks: [], ending: "held" } : {}),
+      })),
     });
     const made = await post("/conversations", {
       protocol: "1.0",
@@ -49,17 +48,16 @@ async function cardHost(fault?: "changed-422") {
     });
     expect(made.status).toBe(201);
     const route = `/conversations/${made.body.id}`;
-    expect(
-      (
-        await post(route + "/messages", {
-          protocol: "1.0",
-          clientMessageId: "question-user",
-          content: "Choose",
-        })
-      ).status,
-    ).toBe(200);
+    const sendMessage = (clientMessageId: string) =>
+      post(route + "/messages", {
+        protocol: "1.0",
+        clientMessageId,
+        content: "Choose",
+      });
+    expect((await sendMessage("question-user")).status).toBe(200);
     return {
       close: host.close,
+      sendMessage,
       answer: (body: object) => post(route + "/replies", body),
       read: async () =>
         fetch(host.url + route, { headers }).then((response) =>
@@ -214,3 +212,102 @@ it("applies concurrent identical HTTP card answers only once", async () => {
     await host.close();
   }
 });
+
+for (const fault of [undefined, "changed-422"] as const) {
+  it(`replays identical stops across protocols (${fault})`, async () => {
+    const host = await cardHost(fault, true);
+    try {
+      const initial = await host.read();
+      expect(initial.messages[1].status).toBe("writing");
+      const stop = {
+        kind: "stop",
+        protocol: "1.0",
+        clientReplyId: "same-stop",
+        messageId: initial.messages[1].id,
+      };
+      const first = await host.answer(stop);
+      expect(first.status).toBe(200);
+      const stopped = await host.read();
+      expect(stopped.messages[1].status).toBe("stopped");
+      for (const protocol of ["1.0", "1.2", undefined])
+        expect(await host.answer({ ...stop, protocol })).toEqual(first);
+      expect(await host.read()).toEqual(stopped);
+    } finally {
+      await host.close();
+    }
+  });
+
+  it(`refuses a stored stop with another messageId (${fault})`, async () => {
+    const host = await cardHost(fault, true);
+    try {
+      expect((await host.sendMessage("second-user")).status).toBe(200);
+      const initial = await host.read();
+      expect(initial.messages[1].status).toBe("writing");
+      expect(initial.messages[3].status).toBe("writing");
+      const stop = {
+        kind: "stop",
+        protocol: "1.0",
+        clientReplyId: "same-stop",
+        messageId: initial.messages[1].id,
+      };
+      const first = await host.answer(stop);
+      expect(first.status).toBe(200);
+      const before = await host.read();
+      expect(
+        await host.answer({ ...stop, messageId: initial.messages[3].id }),
+      ).toEqual({
+        status: fault ? 422 : 409,
+        body: { id: stop.clientReplyId, code: fault ? "invalid" : "refused" },
+      });
+      expect(await host.read()).toEqual(before);
+      expect(await host.answer(stop)).toEqual(first);
+    } finally {
+      await host.close();
+    }
+  });
+
+  for (const kind of ["message", "form"] as const)
+    it.each(["reply-first", "stop-first"] as const)(
+      `refuses a stop/${kind} id collision (${fault}, %s)`,
+      async (order) => {
+        const host = await cardHost(fault, true);
+        try {
+          const initial = await host.read();
+          expect(initial.messages[1].status).toBe("writing");
+          const stop = {
+            kind: "stop",
+            protocol: "1.0",
+            clientReplyId: "shared-id",
+            messageId: initial.messages[1].id,
+          };
+          const reply = {
+            kind,
+            protocol: "1.0",
+            clientReplyId: stop.clientReplyId,
+            ...(kind === "form"
+              ? { blockId: "question", values: { note: "Ready" } }
+              : { clientMessageId: "reply-user", content: "Ready" }),
+          };
+          const [firstBody, secondBody] =
+            order === "reply-first" ? [reply, stop] : [stop, reply];
+          const first = await host.answer(firstBody);
+          expect(first.status).toBe(200);
+          const before = await host.read();
+          expect(before.messages[1].status).toBe(
+            order === "stop-first" ? "stopped" : "writing",
+          );
+          expect(await host.answer(secondBody)).toEqual({
+            status: fault ? 422 : 409,
+            body: {
+              id: stop.clientReplyId,
+              code: fault ? "invalid" : "refused",
+            },
+          });
+          expect(await host.read()).toEqual(before);
+          expect(await host.answer(firstBody)).toEqual(first);
+        } finally {
+          await host.close();
+        }
+      },
+    );
+}

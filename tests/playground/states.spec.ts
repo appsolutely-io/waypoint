@@ -316,6 +316,9 @@ test.describe("on a phone", () => {
     page,
   }) => {
     await page.goto("/?state=sources");
+    // Finishing a streamed reply replaces its Markdown nodes; resolve the
+    // citation only after that replacement, so hit testing uses a live link.
+    await expect(reply(page)).not.toHaveAttribute("aria-busy", "true");
     const cite = reply(page).locator("a[data-wp-cite]").first();
     await expect(cite).toBeVisible();
     // The link's height and the hits on it are read together: the page's

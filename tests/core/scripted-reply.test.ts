@@ -147,6 +147,95 @@ it("the scripted host compares a repeated reply by its content, not its key orde
     code: "refused",
   });
 });
+it("reconciles a repeated card answer while the first send is still applying", async () => {
+  const fixture = createScriptedTransport();
+  const { transport } = fixture;
+  fixture.enqueue({
+    blocks: [
+      {
+        type: "buttons",
+        id: "question",
+        fallback: "Choose",
+        body: {
+          actions: [{ id: "yes", label: "Yes" }],
+        },
+      },
+    ],
+  });
+  await transport.send(
+    {
+      kind: "message",
+      protocol: "1.0",
+      clientReplyId: "ask",
+      clientMessageId: "ask",
+      content: "Choose",
+    },
+    "conversation-a",
+  );
+  fixture.enqueue({
+    content: "Applied",
+    events: [
+      {
+        type: "frame",
+        frame: {
+          protocol: "1.0",
+          sequence: 1,
+          type: "stale",
+          reads: ["conversation"],
+        },
+      },
+    ],
+  });
+  fixture.enqueue({ content: "Duplicate effect" });
+  const answer = {
+    kind: "action",
+    protocol: "1.0",
+    clientReplyId: "answer",
+    blockId: "question",
+    actionId: "yes",
+  } as const;
+  let finished = false;
+  let duringApplication = false;
+  let repeated: Promise<{ id: string } | { code: string }> | undefined;
+  const unsubscribe = transport.subscribe("conversation-a", () => {
+    if (repeated) return;
+    duringApplication = !finished;
+    repeated = transport
+      .send(answer, "conversation-a")
+      .catch((error: { code: string }) => error);
+  });
+  try {
+    const first = await transport.send(answer, "conversation-a");
+    finished = true;
+    expect(duringApplication).toBe(true);
+    expect(repeated).toBeDefined();
+    const outcome = await repeated!;
+    if ("code" in outcome) expect(outcome.code).toBe("refused");
+    else expect(outcome).toEqual(first);
+    const read = await transport.read("conversation-a");
+    expect(
+      read.messages.filter((message) => message.content === "Applied"),
+    ).toHaveLength(1);
+    expect(
+      read.messages.some((message) => message.content === "Duplicate effect"),
+    ).toBe(false);
+    expect(read.messages[1]?.blocks[0]).toMatchObject({
+      answered: true,
+      answer: {
+        kind: "action",
+        clientReplyId: "answer",
+        blockId: "question",
+        actionId: "yes",
+      },
+    });
+    await expect(transport.send(answer, "conversation-a")).resolves.toEqual(
+      first,
+    );
+  } finally {
+    unsubscribe();
+  }
+});
+
 it("the scripted host's default negotiation is the legacy one", async () => {
   const { transport } = createScriptedTransport();
   const legacy = {

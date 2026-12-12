@@ -128,7 +128,7 @@ function ChatPage() {
   const focus = useChatFocusRoot(root, "stacked", composer, transcript);
   return (
     <ChatFocusContext.Provider value={focus.value}>
-      <div ref={root} {...focus.captureProps}>
+      <div {...focus.captureProps}>
         <Page />
       </div>
     </ChatFocusContext.Provider>
@@ -205,7 +205,7 @@ function FallbackPage() {
   }, [open]);
   return (
     <ChatFocusContext.Provider value={focus.value}>
-      <section ref={root} {...focus.captureProps}>
+      <section {...focus.captureProps}>
         <div
           ref={transcript}
           tabIndex={-1}

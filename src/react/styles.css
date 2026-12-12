@@ -514,6 +514,7 @@
 .waypoint .ant-drawer-inline {
   position: fixed;
 }
+.waypoint [data-tool-steps],
 .waypoint .wp-markdown {
   overflow-wrap: anywhere;
 }

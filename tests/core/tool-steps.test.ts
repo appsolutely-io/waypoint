@@ -150,6 +150,28 @@ it("drops malformed display input and ineligible targets without changing the re
   client.dispose();
 });
 
+it.each(["running", "failed"] as const)(
+  "keeps the exact step when a reply completes (%s)",
+  async (status) => {
+    const { client, frame, step } = await hostChat();
+    try {
+      const recorded = [{ id: "checking", label: "Checking stock", status }];
+      step(recorded[0]);
+      expect(client.getSnapshot().toolSteps).toEqual(recorded);
+      frame({ type: "message.end", messageId: "a", status: "completed" });
+      expect(client.getSnapshot().conversation?.messages.at(-1)?.status).toBe(
+        "completed",
+      );
+      expect(client.getSnapshot().toolSteps).toEqual(recorded);
+      expect(client.getSnapshot().conversation?.messages.at(-1)?.steps).toEqual(
+        recorded,
+      );
+    } finally {
+      client.dispose();
+    }
+  },
+);
+
 it.each([false, true])(
   "distinguishes invalid step envelopes from invalid payload ordering (%s)",
   async (badEnvelope) => {

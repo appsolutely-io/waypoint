@@ -75,6 +75,36 @@ test("tool steps are named in plain words and expand to the list", async ({
   await expect(steps.getByRole("listitem")).toHaveCount(2);
 });
 
+test("work steps open and close with Tab, Enter and Space", async ({
+  page,
+}) => {
+  await page.goto("/?state=tools");
+  const steps = page.locator("[data-tool-steps]");
+  const toggle = steps.getByRole("button");
+  await expect(toggle).toHaveText("Show all 2 steps");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  for (let at = 0; at < 40; at++) {
+    await page.keyboard.press("Tab");
+    if (await toggle.evaluate((element) => element === document.activeElement))
+      break;
+  }
+  await expect(toggle).toBeFocused();
+  for (const key of ["Enter", "Space"]) {
+    await toggle.press(key);
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const list = page.locator(
+      `[id="${await toggle.getAttribute("aria-controls")}"]`,
+    );
+    await expect(list).toBeVisible();
+    await expect(list.getByRole("listitem")).toHaveCount(2);
+    await expect(toggle).toBeFocused();
+    await toggle.press(key);
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(list).toHaveCount(0);
+    await expect(toggle).toBeFocused();
+  }
+});
+
 test("sources are cited inline and listed under the answer", async ({
   page,
 }) => {

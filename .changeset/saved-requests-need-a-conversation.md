@@ -7,4 +7,3 @@ While the conversation is unavailable, saved requests can no longer be run. `cli
 ### Upgrading
 
 - A host that ran a saved request from an unavailable conversation (a 404 or 410 read) must switch to a readable conversation first. `runFlow` now resolves with nothing for it, as `send` already does.
-- This refusal is a default the package owner can overturn: it treats running a saved request as a change a missing conversation cannot take, although a run opens another conversation.

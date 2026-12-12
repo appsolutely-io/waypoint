@@ -30,7 +30,11 @@ function ToolSteps({ steps }: { steps: readonly ToolStep[] }) {
   const latest = steps.at(-1)!;
   return (
     <div data-tool-steps="" data-status={latest.status}>
-      {open ? null : <p>{name(latest)}</p>}
+      {open ? null : (
+        <p>
+          <span>{name(latest)}</span> <span>{t(STATUS[latest.status])}</span>
+        </p>
+      )}
       {steps.length > 1 ? (
         <B
           aria-expanded={open}

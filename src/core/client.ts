@@ -2212,7 +2212,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           status: error.status,
         };
         appliedRead = { scope, token, result };
-        update({ conversation: null, conversationUnavailable: true });
+        update({
+          conversation: null,
+          history: undefined,
+          conversationUnavailable: true,
+        });
         report({ code: "unavailable", id: "conversation-read" });
         return result;
       }
@@ -2306,7 +2310,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           owner?.aborted ||
           isDisposed() ||
           token !== readGeneration ||
-          bound !== agreement
+          bound !== agreement ||
+          state.conversationUnavailable
         )
           return false;
         const conversation = withMarks(
@@ -3817,7 +3822,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       try {
         const limit = (state.history?.outline.length ?? 0) + 1;
         for (let count = 0; count < limit; count++) {
-          if (scope.aborted || isDisposed()) return false;
+          if (scope.aborted || isDisposed() || state.conversationUnavailable)
+            return false;
           if (state.conversation?.messages.some((message) => message.id === id))
             return true;
           if (

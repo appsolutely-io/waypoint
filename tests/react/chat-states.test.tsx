@@ -359,3 +359,75 @@ describe("saved requests while the conversation is gone", () => {
     h.client.dispose();
   });
 });
+
+const message = (id: string, createdAt: number) => ({
+  id,
+  role: "user" as const,
+  content: `Body ${id}`,
+  blocks: [],
+  createdAt,
+});
+describe("a conversation that was read and then went missing", () => {
+  it.each(["whole read", "paged read"])(
+    "a missing conversation leaves no message, card, reply control or history (%s)",
+    async (kind) => {
+      // Message text is drawn once the Markdown renderer has loaded.
+      await import("../../src/react/markdown");
+      let gone = false;
+      const base = config();
+      const paged = kind === "paged read";
+      const read = async (id: string): Promise<Conversation> => {
+        if (gone) throw new ConversationReadError(id, 404);
+        return { ...empty(id), messages: [message("latest", 2)] };
+      };
+      const readPage = vi.fn(async (id: string) => {
+        if (gone) throw new ConversationReadError(id, 404);
+        return {
+          conversation: { ...empty(id), messages: [message("latest", 2)] },
+          snapshotId: "snapshot",
+          outline: ["old", "latest"].map((name) => ({
+            id: name,
+            role: "user" as const,
+            text: `Body ${name}`,
+            revision: "1",
+          })),
+          olderCursor: "older",
+          heldClientMessageIds: [],
+        };
+      });
+      const client = createWaypointClient({
+        ...base,
+        transport: {
+          ...base.transport,
+          read,
+          ...(paged && { readPage }),
+        },
+      });
+      const view = render(<WaypointChat client={client} />);
+      await screen.findByText("Body latest");
+      if (paged) {
+        expect(screen.getByRole("button", { name: english["chat.outline"] }));
+        expect(screen.getByRole("button", { name: "Load older messages" }));
+      }
+      gone = true;
+      await act(async () => {
+        await client.refresh();
+      });
+      await screen.findByText(/This conversation is unavailable/);
+      expect(screen.queryByText("Body latest")).toBeNull();
+      expect(view.container.querySelector("article")).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: english["chat.outline"] }),
+      ).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Load older messages" }),
+      ).toBeNull();
+      expect(client.getSnapshot().history).toBeUndefined();
+      const reads = readPage.mock.calls.length;
+      fireEvent.keyDown(view.container, { key: "PageUp" });
+      expect(await client.loadOlder()).toBe(false);
+      expect(readPage).toHaveBeenCalledTimes(reads);
+      client.dispose();
+    },
+  );
+});

@@ -2342,7 +2342,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               history: { ...state.history, loading: false, failed: true },
             });
           if (isAgreementRefusal(error)) void bindingRefused(bound);
-          else report(readProblem(error, "conversation-read"));
+          // A page that fails after the conversation read as gone keeps the
+          // unavailable problem; a retryable one must not speak over it.
+          else if (!state.conversationUnavailable)
+            report(readProblem(error, "conversation-read"));
         }
         return false;
       }

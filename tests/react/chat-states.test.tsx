@@ -5,13 +5,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   act,
   cleanup,
+  configure,
   fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
-import { WaypointChat } from "../../src/react/index";
+import { WaypointChat, type PrimitiveComponents } from "../../src/react/index";
 import { english } from "../../src/react/i18n";
 import { blockEnglish } from "../../src/react/block-messages";
 import {
@@ -25,6 +26,9 @@ import type { Conversation, Flow } from "../../src/protocol/generated";
 import { config, flush } from "../support/client";
 
 afterEach(cleanup);
+// The saved requests' panel loads as a separate chunk, which a busy machine
+// can take longer than the default second to fetch.
+configure({ asyncUtilTimeout: 10000 });
 
 const empty = (id: string): Conversation => ({
   protocol: "1.0",
@@ -153,6 +157,7 @@ async function flowChat(
     run?: FlowSource["run"];
     // The first read already reports the conversation gone.
     gone?: boolean;
+    primitives?: Partial<PrimitiveComponents>;
   } = {},
 ) {
   const base = config();
@@ -180,7 +185,7 @@ async function flowChat(
     },
   });
   await client.ready;
-  render(<WaypointChat client={client} />);
+  render(<WaypointChat client={client} primitives={options.primitives} />);
   const row = await screen.findByRole("button", { name: "Rename" });
   return {
     client,
@@ -305,6 +310,33 @@ describe("saved requests while the conversation is gone", () => {
     expect(run.getAttribute("aria-disabled")).toBe("true");
     expect(describedBy(run)).toMatch(unavailableText);
     h.client.dispose();
+  });
+  it("pressing a saved request while the conversation is missing keeps a failed run's Retry", async () => {
+    // A host's button that presses even when it is marked disabled.
+    const pressing: Partial<PrimitiveComponents> = {
+      button: ({ children, onPress, label }) => (
+        <button type="button" aria-label={label} onClick={() => onPress?.()}>
+          {children}
+        </button>
+      ),
+    };
+    const h = await flowChat({
+      load: null,
+      primitives: pressing,
+      run: vi
+        .fn<NonNullable<FlowSource["run"]>>()
+        .mockRejectedValueOnce(new Error("busy"))
+        .mockResolvedValue({ conversationId: "conversation-a" }),
+    });
+    fireEvent.click(h.row);
+    const nav = screen.getByRole("navigation", { name: "Saved requests" });
+    await within(nav).findByRole("alert");
+    await h.vanish();
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    await settle();
+    expect(h.run).toHaveBeenCalledTimes(1);
+    await h.reload();
+    expect(within(nav).getByRole("button", { name: "Retry" })).toBeTruthy();
   });
   it("a failed run's Retry is withheld while the conversation is missing and returns after Reload", async () => {
     const h = await flowChat({

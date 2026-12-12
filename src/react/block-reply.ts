@@ -11,7 +11,7 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { ReplyInput, ReplyOutcome, WaypointClient } from "../core/client";
 import type { Block, Reply } from "../protocol/generated";
-import { clientOf, useWaypointSelector } from "./headless";
+import { clientOf, useVisit } from "./headless";
 
 /** An answer to a card, without the ids the hook fills in. */
 export type BlockAnswer = Pick<Reply, "kind"> & Record<string, unknown>;
@@ -48,30 +48,27 @@ export interface BlockReply {
   ): Promise<ReplyOutcome | void>;
 }
 
-interface Card {
-  conversationId: string;
-  blockId: string;
-}
 interface Locks {
   // The cards with an answer in flight, by a tuple key, so no id's
   // characters can make two cards one.
-  cards: Map<string, Card>;
+  visit: string;
+  cards: Map<string, string>;
   listeners: Set<() => void>;
 }
 const stores = new WeakMap<WaypointClient, Locks>();
-const locksOf = (client: WaypointClient) => {
+const locksOf = (client: WaypointClient, visit: string) => {
   let locks = stores.get(client);
-  if (!locks)
-    stores.set(client, (locks = { cards: new Map(), listeners: new Set() }));
+  if (!locks || locks.visit !== visit)
+    stores.set(
+      client,
+      (locks = { visit, cards: new Map(), listeners: new Set() }),
+    );
   return locks;
 };
 const cardKey = (conversationId: string, messageId: string, blockId: string) =>
   JSON.stringify([conversationId, messageId, blockId]);
 // The answered set handed out stays the same until a lock changes.
-const views = new WeakMap<
-  Map<string, Card>,
-  Map<string, ReadonlySet<string>>
->();
+const views = new WeakMap<Map<string, string>, ReadonlySet<string>>();
 const changed = (locks: Locks) => {
   views.delete(locks.cards);
   for (const listener of locks.listeners) listener();
@@ -129,12 +126,9 @@ export function cardReplyId(
 export function useBlockReply(client?: WaypointClient): BlockReply {
   const store = clientOf(client);
   // The lock follows the conversation shown, not each delta of a reply.
-  const conversationId = useWaypointSelector(
-    (snapshot) => snapshot.conversationId,
-    Object.is,
-    store,
-  );
-  const locks = locksOf(store);
+  const visit = useVisit(store);
+  const conversationId = store.getSnapshot().conversationId;
+  const locks = locksOf(store, visit.key);
   const subscribe = useCallback(
     (listener: () => void) => {
       locks.listeners.add(listener);
@@ -143,31 +137,23 @@ export function useBlockReply(client?: WaypointClient): BlockReply {
     [locks],
   );
   const snapshot = useCallback(() => {
-    let byConversation = views.get(locks.cards);
-    if (!byConversation) views.set(locks.cards, (byConversation = new Map()));
-    let answered = byConversation.get(conversationId);
-    if (!answered) {
-      answered = new Set(
-        [...locks.cards.values()]
-          .filter((card) => card.conversationId === conversationId)
-          .map((card) => card.blockId),
-      );
-      byConversation.set(conversationId, answered);
-    }
+    let answered = views.get(locks.cards);
+    if (!answered)
+      views.set(locks.cards, (answered = new Set(locks.cards.values())));
     return answered;
-  }, [locks, conversationId]);
+  }, [locks]);
   const answered = useSyncExternalStore(subscribe, snapshot, snapshot);
   const reply = useCallback(
     (block: Pick<Block, "id">, answer: BlockAnswer, messageId = "") => {
       const key = cardKey(conversationId, messageId, block.id);
-      if (locks.cards.has(key)) return Promise.resolve();
+      if (!visit.current() || locks.cards.has(key)) return Promise.resolve();
       // Built before the lock is taken, so nothing below it can throw.
       const sending = {
         ...answer,
         blockId: typeof answer.blockId === "string" ? answer.blockId : block.id,
         clientReplyId: cardReplyId(conversationId, messageId, block.id, answer),
       } as ReplyInput;
-      locks.cards.set(key, { conversationId, blockId: block.id });
+      locks.cards.set(key, block.id);
       changed(locks);
       const free = () => {
         locks.cards.delete(key);
@@ -178,7 +164,7 @@ export function useBlockReply(client?: WaypointClient): BlockReply {
         return outcome;
       }, free);
     },
-    [store, locks, conversationId],
+    [store, locks, conversationId, visit],
   );
   const isAnswered = useCallback(
     (block: Pick<Block, "id" | "answered">, messageId = "") =>

@@ -1,7 +1,19 @@
 // The client a renderer reads: from the argument, else from the provider.
 // React only, with nothing that needs a DOM, so the plan and card hooks
 // work under any renderer (React Native included).
-import { createContext, useContext, useRef, useSyncExternalStore } from "react";
+import {
+  createContext,
+  useContext,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import type { ClientSnapshot, WaypointClient } from "../core/client";
 import type { Message } from "../protocol/generated";
 
@@ -96,4 +108,76 @@ export function shallowEqual<T extends object>(a: T, b: T): boolean {
     keys.length === Object.keys(b).length &&
     keys.every((key) => Object.is(a[key], b[key]))
   );
+}
+
+export function visitKey(
+  snapshot: Pick<ClientSnapshot, "conversationId" | "pendingRestoration">,
+): string {
+  return JSON.stringify([
+    snapshot.conversationId,
+    snapshot.pendingRestoration?.visit,
+  ]);
+}
+
+const useCommittedEffect = "window" in globalThis ? useLayoutEffect : useEffect;
+
+export function useVisit(client: WaypointClient) {
+  const key = useWaypointSelector(visitKey, Object.is, client);
+  const latest = useRef<object>(undefined);
+  const scope = useMemo(() => {
+    const owner = {
+      active: true,
+      key,
+      current(): boolean {
+        return (
+          owner.active &&
+          latest.current === owner &&
+          visitKey(client.getSnapshot()) === key
+        );
+      },
+    };
+    return owner;
+  }, [client, key]);
+  if (latest.current === undefined) latest.current = scope;
+  useCommittedEffect(() => {
+    latest.current = scope;
+    scope.active = true;
+    return () => {
+      scope.active = false;
+    };
+  }, [scope]);
+  return scope;
+}
+
+export function useOwnedState<T>(
+  owner: object,
+  initial: T | (() => T),
+): [T, Dispatch<SetStateAction<T>>] {
+  const token = useMemo(() => ({}), [owner]);
+  const make = () => ({
+    owner: token,
+    value: typeof initial === "function" ? (initial as () => T)() : initial,
+  });
+  const [kept, setKept] = useState(make);
+  let shown = kept;
+  if (kept.owner !== token) {
+    shown = make();
+    setKept(shown);
+  }
+  const set: Dispatch<SetStateAction<T>> = useCallback(
+    (update) =>
+      setKept((current) =>
+        current.owner !== token
+          ? current
+          : {
+              owner: token,
+              value:
+                typeof update === "function"
+                  ? (update as (value: T) => T)(current.value)
+                  : update,
+            },
+      ),
+    [token],
+  );
+  return [shown.value, set];
 }

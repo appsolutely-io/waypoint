@@ -3,7 +3,9 @@
 // edit and resend, and feedback, each only where the client can do it.
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -18,6 +20,8 @@ import {
 } from "../../src/core/client";
 import type { Message } from "../../src/protocol/generated";
 import { config } from "../support/client";
+import "../../src/react/markdown";
+import "../../src/react/message-actions";
 afterEach(cleanup);
 
 const messages: Message[] = [
@@ -366,3 +370,283 @@ it("a failed reply with versions keeps the walk between them", async () => {
   expect(reply.queryByRole("button", { name: "Good response" })).toBeNull();
   client.dispose();
 });
+
+function heldAction() {
+  let resolve!: () => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<void>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
+type ActionKind = "edit" | "select" | "regenerate" | "feedback";
+async function actionClient(label: string) {
+  const base = config();
+  const pending: Record<ActionKind, ReturnType<typeof heldAction>[]> = {
+    edit: [],
+    select: [],
+    regenerate: [],
+    feedback: [],
+  };
+  const hold = (kind: ActionKind) => {
+    const next = heldAction();
+    pending[kind].push(next);
+    return next.promise;
+  };
+  const edit = vi.fn(() => hold("edit"));
+  const select = vi.fn(() => hold("select"));
+  const regenerate = vi.fn(() => hold("regenerate"));
+  const feedback = vi.fn(() => hold("feedback"));
+  const client = createWaypointClient({
+    ...base,
+    accountId: label,
+    versions: { edit, select, regenerate },
+    feedback: { send: feedback },
+    transport: {
+      ...base.transport,
+      read: async (id) => ({
+        protocol: "1.0",
+        id,
+        title: "Chat",
+        messages: messages.map((message) => ({
+          ...message,
+          content: `${label} ${message.role}`,
+          ...(message.role === "assistant" && {
+            versionIndex: 2,
+            versionCount: 3,
+          }),
+        })),
+      }),
+    },
+  });
+  await client.ready;
+  return { client, edit, select, regenerate, feedback, pending };
+}
+
+type VisitChange = "client" | "conversation" | "revisit" | "unmount";
+const visitChanges: VisitChange[] = [
+  "client",
+  "conversation",
+  "revisit",
+  "unmount",
+];
+async function actionVisit() {
+  const first = await actionClient("First");
+  const second = await actionClient("Second");
+  const view = render(<WaypointChat client={first.client} />);
+  await within(actionsOf("a1")).findByRole("button", { name: "Regenerate" });
+  let current = first;
+  const replace = async (change: VisitChange) => {
+    if (change === "client") {
+      current = second;
+      view.rerender(<WaypointChat client={second.client} />);
+    } else if (change === "unmount") {
+      view.unmount();
+      current = second;
+      render(<WaypointChat client={second.client} />);
+    } else {
+      await act(() =>
+        first.client.switchConversation(
+          change === "revisit" ? "conversation-a" : "conversation-b",
+        ),
+      );
+    }
+    await within(actionsOf("a1")).findByRole("button", { name: "Regenerate" });
+  };
+  const close = () => {
+    first.client.dispose();
+    second.client.dispose();
+  };
+  return { first, second, replace, current: () => current, close };
+}
+
+it.each(visitChanges)(
+  "retires an edited draft after a %s change",
+  async (change) => {
+    const h = await actionVisit();
+    try {
+      fireEvent.click(
+        await within(actionsOf("u1")).findByRole("button", { name: "Edit" }),
+      );
+      fireEvent.change(within(actionsOf("u1")).getByRole("textbox"), {
+        target: { value: "Text from an earlier visit" },
+      });
+      await h.replace(change);
+      expect(within(actionsOf("u1")).queryByRole("textbox")).toBeNull();
+      fireEvent.click(
+        within(actionsOf("u1")).getByRole("button", { name: "Edit" }),
+      );
+      expect(within(actionsOf("u1")).getByRole("textbox")).toHaveProperty(
+        "value",
+        `${h.current() === h.first ? "First" : "Second"} user`,
+      );
+      fireEvent.change(within(actionsOf("u1")).getByRole("textbox"), {
+        target: { value: "Current edit" },
+      });
+      fireEvent.submit(actionsOf("u1").querySelector("form")!);
+      await waitFor(() =>
+        expect(h.current().edit).toHaveBeenCalledWith(
+          expect.objectContaining({ content: "Current edit" }),
+        ),
+      );
+      expect(h.first.edit).not.toHaveBeenCalledWith(
+        expect.objectContaining({ content: "Text from an earlier visit" }),
+      );
+      await act(async () => h.current().pending.edit[0]!.resolve());
+    } finally {
+      h.close();
+    }
+  },
+);
+
+for (const change of visitChanges)
+  it.each(["success", "failure"] as const)(
+    `ignores a late copy %s after ${change} while a new copy waits`,
+    async (outcome) => {
+      const old = heldAction(),
+        next = heldAction();
+      const writeText = vi
+        .fn()
+        .mockReturnValueOnce(old.promise)
+        .mockReturnValueOnce(next.promise);
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText },
+        configurable: true,
+      });
+      const h = await actionVisit();
+      try {
+        fireEvent.click(
+          within(actionsOf("a1")).getByRole("button", { name: "Copy" }),
+        );
+        expect(writeText).toHaveBeenNthCalledWith(1, "First assistant");
+        await h.replace(change);
+        fireEvent.click(
+          within(actionsOf("a1")).getByRole("button", { name: "Copy" }),
+        );
+        expect(writeText).toHaveBeenCalledTimes(2);
+        await act(async () =>
+          outcome === "success"
+            ? old.resolve()
+            : old.reject(new Error("clipboard refused")),
+        );
+        expect(within(actionsOf("a1")).getByRole("status").textContent).toBe(
+          "",
+        );
+        await act(async () => next.resolve());
+        expect(within(actionsOf("a1")).getByRole("status").textContent).toBe(
+          "Copied",
+        );
+      } finally {
+        h.close();
+      }
+    },
+  );
+
+for (const kind of ["edit", "select", "regenerate", "feedback"] as const)
+  for (const change of visitChanges)
+    it.each(["success", "failure"] as const)(
+      `isolates ${kind} reservations and late %s after ${change}`,
+      async (outcome) => {
+        const h = await actionVisit();
+        const start = async (current = false) => {
+          const actions = within(actionsOf(kind === "edit" ? "u1" : "a1"));
+          if (kind === "edit") {
+            fireEvent.click(actions.getByRole("button", { name: "Edit" }));
+            fireEvent.change(actions.getByRole("textbox"), {
+              target: { value: current ? "Edited here" : "Earlier edit" },
+            });
+            fireEvent.submit(actionsOf("u1").querySelector("form")!);
+          } else {
+            fireEvent.click(
+              actions.getByRole("button", {
+                name:
+                  kind === "select"
+                    ? current
+                      ? "Next version"
+                      : "Previous version"
+                    : kind === "feedback"
+                      ? current
+                        ? "Bad response"
+                        : "Good response"
+                      : "Regenerate",
+              }),
+            );
+          }
+        };
+        try {
+          await start();
+          await waitFor(() => expect(h.first.pending[kind]).toHaveLength(1));
+          const old = h.first.pending[kind][0]!;
+          await h.replace(change);
+          const actions = within(actionsOf(kind === "edit" ? "u1" : "a1"));
+          if (kind === "edit")
+            expect(actions.queryByRole("textbox")).toBeNull();
+          else
+            expect(
+              actions
+                .getByRole("button", {
+                  name:
+                    kind === "select"
+                      ? "Previous version"
+                      : kind === "feedback"
+                        ? "Good response"
+                        : "Regenerate",
+                })
+                .getAttribute("aria-disabled"),
+            ).not.toBe("true");
+          await start(true);
+          const index = h.current() === h.first ? 1 : 0;
+          await waitFor(() =>
+            expect(h.current().pending[kind]).toHaveLength(index + 1),
+          );
+          const next = h.current().pending[kind][index]!;
+          await act(async () =>
+            outcome === "success"
+              ? old.resolve()
+              : old.reject(new Error("old request failed")),
+          );
+          const current = within(actionsOf(kind === "edit" ? "u1" : "a1"));
+          const busy = current.getByRole("button", {
+            name:
+              kind === "edit"
+                ? "Send"
+                : kind === "select"
+                  ? "Next version"
+                  : kind === "feedback"
+                    ? "Bad response"
+                    : "Regenerate",
+          });
+          expect(busy.getAttribute("aria-disabled")).toBe("true");
+          if (kind === "feedback")
+            expect(busy.getAttribute("aria-pressed")).toBe("false");
+          if (kind === "edit")
+            expect(current.getByRole("textbox")).toHaveProperty(
+              "value",
+              "Edited here",
+            );
+          expect(h.current().client.getSnapshot().problem).toBeNull();
+          await act(async () => next.resolve());
+          await waitFor(() => {
+            if (kind === "edit")
+              expect(within(actionsOf("u1")).queryByRole("textbox")).toBeNull();
+            else
+              expect(
+                within(actionsOf("a1"))
+                  .getByRole("button", {
+                    name:
+                      kind === "select"
+                        ? "Previous version"
+                        : kind === "feedback"
+                          ? "Good response"
+                          : "Regenerate",
+                  })
+                  .getAttribute("aria-disabled"),
+              ).not.toBe("true");
+          });
+        } finally {
+          h.close();
+        }
+      },
+    );

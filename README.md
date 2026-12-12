@@ -72,7 +72,7 @@ Set `PLAYGROUND_PORT` to an integer from 1024 to 65535 to use another local port
 
 ## Extending waypoint
 
-Every client owns its state, listeners, streams and send failures. Providers change rendering without replacing that state. These extension points are public:
+Every client owns its state, listeners, streams and send failures. Providers change rendering without replacing that state. Keep the client instance while the screen belongs to the same client; replacing it retires the previous client's local editors, action feedback and other interface state. Message actions belong to the conversation visit in which they were opened, including when the same conversation is selected again. A supplied form session remains owned by its caller. Keep conversation-list sources stable for the same access, as described in [conversation navigation](docs/form-fill-protocol.md#react-and-skins). These extension points are public:
 
 | Extension point        | Example                                                                                                                                                                                                                             |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

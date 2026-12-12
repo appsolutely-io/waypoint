@@ -1407,3 +1407,39 @@ it("first-load-cannot-adopt-provisional-text", async () => {
   expect(message().value).toBe("");
   expect(links().value).toBe("");
 });
+
+it("a replacement client clears equal-subject popup material without cancelling a host request", async () => {
+  const h = await host();
+  const adapter = await attach(h);
+  type("Earlier material");
+  let request!: ReturnType<typeof h.form.begin>;
+  act(() => {
+    request = h.form.begin({ text: "Host-owned request" });
+  });
+  const cancel = vi.spyOn(h.form, "cancel");
+  const replacement = createWaypointClient({
+    ...h.cfg,
+    accountId: "another-account",
+  });
+  await replacement.ready;
+  try {
+    h.view.rerender(
+      <WaypointProvider client={replacement}>
+        <FormFillPopup
+          session={h.form}
+          open
+          onClose={() => {}}
+          attachments={adapter}
+        />
+      </WaypointProvider>,
+    );
+    expect(message().value).toBe("");
+    expect(links().value).toBe("");
+    expect(remove()).toBeNull();
+    expect(h.form.getSnapshot().request).toBe(request.requestId);
+    expect(cancel).not.toHaveBeenCalled();
+    await waitFor(() => expect(adapter.remove).toHaveBeenCalledWith("ref-a"));
+  } finally {
+    replacement.dispose();
+  }
+});

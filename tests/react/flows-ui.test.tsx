@@ -1817,3 +1817,82 @@ describe("a list refresh while rows are shown", () => {
     client.dispose();
   });
 });
+
+it("a favourite write cannot reserve or fail a replacement client's row", async () => {
+  const first = createWaypointClient(config()),
+    second = createWaypointClient({
+      ...config(),
+      accountId: "another-account",
+    });
+  await Promise.all([first.ready, second.ready]);
+  let fail!: (error: unknown) => void;
+  let finish!: () => void;
+  const oldWrite = vi.spyOn(first, "setFavourite").mockImplementation(
+    () =>
+      new Promise<void>((_, reject) => {
+        fail = reject;
+      }),
+  );
+  const newWrite = vi.spyOn(second, "setFavourite").mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const rows = [{ id: "flow-a", title: "Rename" }];
+  const draw = (client: typeof first) => (
+    <WaypointProvider client={client}>
+      <FlowPanel
+        id="requests"
+        labelledBy="heading"
+        flows={rows}
+        all={rows}
+        list="done"
+        onRetryList={() => {}}
+        onRunFlow={() => {}}
+      />
+    </WaypointProvider>
+  );
+  try {
+    const view = render(draw(first));
+    const toggle = () =>
+      screen.getByRole("button", { name: "Favourite: Rename" });
+    fireEvent.click(toggle());
+    expect(oldWrite).toHaveBeenCalledTimes(1);
+    view.rerender(draw(second));
+    expect(toggle().getAttribute("aria-busy")).not.toBe("true");
+    fireEvent.click(toggle());
+    expect(newWrite).toHaveBeenCalledTimes(1);
+    await act(async () => fail(new Error("Earlier write failed")));
+    expect(screen.queryByRole("alert")?.textContent ?? "").toBe("");
+    expect(toggle().getAttribute("aria-busy")).toBe("true");
+    await act(async () => finish());
+    expect(toggle().getAttribute("aria-busy")).not.toBe("true");
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+});
+
+it("revisiting the same conversation retires a prepared drawer before its load finishes", async () => {
+  let finish!: (flow: Flow) => void;
+  const h = await chat({
+    load: () =>
+      new Promise<Flow>((resolve) => {
+        finish = resolve;
+      }),
+  });
+  try {
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Rename" }, { timeout: 5000 }),
+    );
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    await act(() => h.client.switchConversation("conversation-a"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => finish(flowDocument([])));
+    expect(h.run).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")?.textContent ?? "").toBe("");
+  } finally {
+    h.client.dispose();
+  }
+});

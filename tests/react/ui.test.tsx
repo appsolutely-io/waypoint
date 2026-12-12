@@ -762,3 +762,193 @@ it("portalledShortcutTargetsRequireChatOwnership", async () => {
   expect(h.client.getSnapshot().draft).toBe("Keep this draft");
   view.unmount();
 });
+
+it("a new visit owns its Reload reservation and an old completion cannot release it", async () => {
+  const base = config();
+  const client = createWaypointClient({
+    ...base,
+    transport: {
+      ...base.transport,
+      read: async (id) => {
+        throw new ConversationReadError(id, 404);
+      },
+    },
+  });
+  await client.ready;
+  const completions: (() => void)[] = [];
+  const refresh = vi.spyOn(client, "refresh").mockImplementation(
+    () =>
+      new Promise<Awaited<ReturnType<typeof client.refresh>>>((resolve) =>
+        completions.push(() =>
+          resolve({
+            kind: "missing",
+            conversationId: client.getSnapshot().conversationId,
+            status: 404,
+          }),
+        ),
+      ),
+  );
+  try {
+    render(<WaypointChat client={client} />);
+    const reload = () =>
+      screen.getByRole("button", { name: "Reload conversation" });
+    fireEvent.click(reload());
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(() => client.switchConversation("conversation-b"));
+    expect(reload().getAttribute("aria-disabled")).not.toBe("true");
+    fireEvent.click(reload());
+    expect(refresh).toHaveBeenCalledTimes(2);
+    await act(async () => completions[0]!());
+    expect(reload().getAttribute("aria-busy")).toBe("true");
+    await act(async () => completions[1]!());
+    expect(reload().getAttribute("aria-busy")).not.toBe("true");
+  } finally {
+    client.dispose();
+  }
+});
+
+it("a replacement client never inherits typed values from a same-id message form", async () => {
+  const make = async (label: string) => {
+    const base = config();
+    const client = createWaypointClient({
+      ...base,
+      accountId: label,
+      transport: {
+        ...base.transport,
+        read: async (id) => ({
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages: [
+            {
+              id: "form-message",
+              role: "assistant",
+              content: "Fill this",
+              createdAt: 1,
+              blocks: [
+                {
+                  id: "same-form",
+                  type: "form",
+                  fallback: "Form",
+                  body: {
+                    fields: [{ name: "name", label: "Name", value: label }],
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+      },
+    });
+    await client.ready;
+    return client;
+  };
+  const first = await make("First"),
+    second = await make("Second");
+  try {
+    const view = render(<WaypointChat client={first} />);
+    const field = await screen.findByRole(
+      "textbox",
+      { name: "Name" },
+      { timeout: 5000 },
+    );
+    fireEvent.change(field, { target: { value: "Earlier reader's input" } });
+    view.rerender(<WaypointChat client={second} />);
+    expect(await screen.findByRole("textbox", { name: "Name" })).toHaveProperty(
+      "value",
+      "Second",
+    );
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+});
+
+it("a standalone widget forgets typed values on a same-id revisit", async () => {
+  const { Widget } = await import("../../src/react/index");
+  await import("../../src/react/blocks");
+  const base = config();
+  const client = createWaypointClient({
+    ...base,
+    transport: {
+      ...base.transport,
+      read: async (id) => ({
+        protocol: "1.0",
+        id,
+        title: "Chat",
+        messages: [
+          {
+            id: "form-message",
+            role: "assistant",
+            content: "Fill this",
+            createdAt: 1,
+            blocks: [
+              {
+                id: "same-form",
+                type: "form",
+                fallback: "Form",
+                body: {
+                  fields: [{ name: "name", label: "Name", value: "Initial" }],
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    },
+  });
+  try {
+    await client.ready;
+    const block = client.getSnapshot().conversation!.messages[0]!.blocks[0]!;
+    render(
+      <WaypointProvider client={client}>
+        <Widget block={block} onReply={() => {}} disabled={false} />
+      </WaypointProvider>,
+    );
+    const field = await screen.findByRole("textbox", { name: "Name" });
+    fireEvent.change(field, { target: { value: "Earlier input" } });
+    await act(() => client.switchConversation("conversation-a"));
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty(
+      "value",
+      "Initial",
+    );
+  } finally {
+    client.dispose();
+  }
+});
+
+it("a standalone plan diagram retries rendering for a replacement client", async () => {
+  const { PlanDiagram, context } = await import("../../src/react/ui");
+  const blocks = await import("../../src/react/blocks");
+  const first = createWaypointClient(config());
+  const second = createWaypointClient({
+    ...config(),
+    accountId: "another-account",
+  });
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const steps = vi.spyOn(blocks, "PlanSteps").mockImplementation(() => {
+    if (context().client === first) throw new Error("Unreadable earlier plan");
+    return <p>Current plan rendering</p>;
+  });
+  const record = structuredClone(samples.PlanRecord) as Parameters<
+    typeof PlanDiagram
+  >[0]["record"];
+  const draw = (client: typeof first) => (
+    <WaypointProvider client={client}>
+      <PlanDiagram record={record} />
+    </WaypointProvider>
+  );
+  try {
+    await Promise.all([first.ready, second.ready]);
+    const view = render(draw(first));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    view.rerender(draw(second));
+    expect(await screen.findByText("Current plan rendering")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  } finally {
+    steps.mockRestore();
+    error.mockRestore();
+    first.dispose();
+    second.dispose();
+  }
+});

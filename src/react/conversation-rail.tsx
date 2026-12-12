@@ -4,7 +4,8 @@ import type {
   ConversationSource,
   ConversationSummary,
 } from "../core/form-fill";
-import { focusFor, useChatFocus } from "./chat-focus";
+import { focusFor, ownerKey, useChatFocus } from "./chat-focus";
+import { useVisit } from "./headless";
 import { context } from "./ui";
 import { isSafeUrl } from "./urls";
 export interface ConversationRailProps {
@@ -13,17 +14,23 @@ export interface ConversationRailProps {
   /** Called in the press of a choice, before its switch starts. */
   onChoose?(): void;
 }
-export function ConversationRail({
-  conversations,
-  source,
-  onChoose,
-}: ConversationRailProps) {
+export function ConversationRail(input: ConversationRailProps) {
+  const { client } = context();
+  return (
+    <Rail
+      key={ownerKey(client, input.source ? ownerKey(input.source, "") : "")}
+      {...input}
+    />
+  );
+}
+function Rail({ conversations, source, onChoose }: ConversationRailProps) {
   const { client, format: t, primitives, extraUrlSchemes } = context();
   const { conversationId } = useSyncExternalStore(
     client.subscribe,
     client.getSnapshot,
     client.getSnapshot,
   );
+  const visit = useVisit(client);
   const [filter, setFilter] = useState("");
   const [loaded, setLoaded] = useState<ConversationSummary[]>([]);
   const [failed, setFailed] = useState(false);
@@ -39,7 +46,7 @@ export function ConversationRail({
     void Promise.resolve()
       .then(() => source.list(filter || undefined))
       .then((items) => {
-        if (current) {
+        if (current && visit.current()) {
           setLoaded(items);
           setKnownTopics(
             (old) =>
@@ -53,12 +60,12 @@ export function ConversationRail({
         }
       })
       .catch(() => {
-        if (current) setFailed(true);
+        if (current && visit.current()) setFailed(true);
       });
     return () => {
       current = false;
     };
-  }, [source, filter, conversationId, attempt]);
+  }, [source, filter, visit, attempt]);
   const items = source ? loaded : conversations;
   const topics = source
     ? knownTopics

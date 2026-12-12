@@ -1,7 +1,7 @@
 // The hook every renderer uses to read the current plan's view and press
 // its actions. What is shown is computed by plan-view; every press goes
 // through the client.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo } from "react";
 import { confirmationOf } from "../core/confirmation";
 import type { KeepChangesReview, WaypointClient } from "../core/client";
 import type { IntentKind } from "../protocol/generated";
@@ -11,7 +11,13 @@ import {
   type ActionId,
   type ViewMessage,
 } from "./plan-view";
-import { clientOf, shallowEqual, useWaypointSelector } from "./headless";
+import {
+  clientOf,
+  shallowEqual,
+  useWaypointSelector,
+  useVisit,
+  useOwnedState,
+} from "./headless";
 import { useClockDeadline } from "./clock";
 import { deprecatedPress } from "./missing-message";
 
@@ -53,13 +59,14 @@ export function usePlanView(client?: WaypointClient) {
     store,
   );
   const plan = snapshot.plan;
-  const [pending, setPending] = useState<IntentKind[]>([]);
-  const [captured, setCaptured] = useState<KeepChangesReview | null>(null);
+  const visit = useVisit(store);
   const planId = plan?.id;
-  useEffect(() => {
-    setPending([]);
-    setCaptured(null);
-  }, [planId]);
+  const owner = useMemo(() => ({}), [visit, planId]);
+  const [pending, setPending] = useOwnedState<IntentKind[]>(owner, []);
+  const [captured, setCaptured] = useOwnedState<KeepChangesReview | null>(
+    owner,
+    null,
+  );
   const reportedOverlay = planId ? snapshot.intentOverlays[planId] : undefined;
   const retryWait = useMemo(
     () =>
@@ -77,6 +84,7 @@ export function usePlanView(client?: WaypointClient) {
   );
   useClockDeadline(store.clock, retryWait ?? reportedOverlay?.retryAt, {
     latchExpiry: false,
+    owner: store,
   });
   const confirmation = confirmationOf(plan, snapshot.conversationId);
   const expiresAt = confirmation?.expiresAt;
@@ -84,6 +92,7 @@ export function usePlanView(client?: WaypointClient) {
     store.clock,
     expiresAt === undefined ? undefined : Date.parse(expiresAt),
     {
+      owner: store,
       identity: JSON.stringify([snapshot.conversationId, planId]),
       version: confirmation
         ? JSON.stringify([confirmation.revision, confirmation.token])
@@ -109,19 +118,22 @@ export function usePlanView(client?: WaypointClient) {
     conversationId: snapshot.conversationId,
     readOnly: snapshot.planReadOnly,
   });
-  const hold = useCallback((kind: IntentKind, work: Promise<unknown>) => {
-    setPending((current) => [...current, kind]);
-    void work.finally(() =>
-      setPending((current) => current.filter((item) => item !== kind)),
-    );
-  }, []);
+  const hold = useCallback(
+    (kind: IntentKind, work: Promise<unknown>) => {
+      setPending((current) => [...current, kind]);
+      void work.finally(() =>
+        setPending((current) => current.filter((item) => item !== kind)),
+      );
+    },
+    [setPending],
+  );
   const press = useCallback(
     (id: ActionId | "retry") => {
       if (id === "undoSelected" || id === "continue") {
         deprecatedPress(id);
         return;
       }
-      if (!planId) return;
+      if (!planId || !visit.current()) return;
       switch (id) {
         case "confirm":
           void store.confirmPlan();
@@ -154,13 +166,14 @@ export function usePlanView(client?: WaypointClient) {
           return;
       }
     },
-    [planId, store, hold],
+    [planId, store, hold, visit, setCaptured],
   );
   const sheet: KeepSheet | null =
     captured && view
       ? {
           ...keepSheet(captured, view),
           onProceed: () => {
+            if (!visit.current()) return;
             const review = captured;
             setCaptured(null);
             hold("keep", store.keepChanges(review));

@@ -9,10 +9,12 @@ export function useClockDeadline(
   target: number | Pick<RetryWait, "deadline"> | undefined,
   {
     latchExpiry = true,
+    owner,
     identity,
     version,
   }: {
     latchExpiry?: boolean;
+    owner?: object;
     identity?: string;
     version?: string;
   } = {},
@@ -20,6 +22,7 @@ export function useClockDeadline(
   const [, rerender] = useState(0);
   const history = useRef({
     clock,
+    owner,
     latchExpiry,
     identity,
     version,
@@ -27,10 +30,11 @@ export function useClockDeadline(
   });
   const currentVersion =
     version ??
-    (history.current.identity === identity
+    (history.current.owner === owner && history.current.identity === identity
       ? history.current.version
       : undefined);
   const currentHistory =
+    history.current.owner === owner &&
     history.current.clock === clock &&
     history.current.latchExpiry === latchExpiry
       ? history.current.expired
@@ -42,6 +46,7 @@ export function useClockDeadline(
     typeof target === "object" ? target.deadline(sampled) : target;
   const observed = useRef({
     clock,
+    owner,
     deadline,
     latchExpiry,
     identity,
@@ -49,6 +54,7 @@ export function useClockDeadline(
     invalid: false,
   });
   const previous =
+    observed.current.owner === owner &&
     observed.current.clock === clock &&
     Object.is(observed.current.deadline, deadline) &&
     observed.current.latchExpiry === latchExpiry &&
@@ -84,6 +90,7 @@ export function useClockDeadline(
       (!Number.isFinite(currentDeadline) || nextInvalid || nextPassed);
     history.current = {
       clock,
+      owner,
       latchExpiry,
       identity,
       version: currentVersion,
@@ -105,6 +112,7 @@ export function useClockDeadline(
     }
     observed.current = {
       clock,
+      owner,
       deadline: currentDeadline,
       latchExpiry,
       identity,

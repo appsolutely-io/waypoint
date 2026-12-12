@@ -10,6 +10,7 @@ import { Submit } from "./submit";
 import { blockEnglish, blockSimplifiedChinese } from "./block-messages";
 import { addMessages } from "./i18n";
 import { context, LoadFailure, useWaypointSnapshot } from "./ui";
+import { useOwnedState, useVisit } from "./headless";
 // The form words (required, Run) are the blocks' own.
 addMessages(blockEnglish, blockSimplifiedChinese);
 
@@ -69,12 +70,13 @@ export function FlowPanel({
   // The flow whose parameter drawer is open (opened by the press on its
   // row), the favourite writes in flight, and the last write that failed.
   const [drawer, setDrawer] = useState<Drawer | undefined>(undefined);
-  const [favouriting, setFavouriting] = useState<ReadonlySet<string>>(
+  const [favouriting, setFavouriting] = useOwnedState<ReadonlySet<string>>(
+    client,
     new Set(),
   );
-  const [failed, setFailed] = useState<
+  const [failed, setFailed] = useOwnedState<
     { id: string; value: boolean } | undefined
-  >(undefined);
+  >(client, undefined);
   const prepared = useRef(false);
   const reopened = useRef(0);
   // The drawer's dialog, for the handoff when a replaced client removes it.
@@ -333,7 +335,8 @@ export function FlowDrawer({
   const cancel = useRef(onCancel);
   cancel.current = onCancel;
   // A switch of conversation closes it, as every chat drawer.
-  const retired = useRetiredOnSwitch(true, snapshot.conversationId, onCancel);
+  const visit = useVisit(client);
+  const retired = useRetiredOnSwitch(true, visit.key, onCancel);
   const [document, setDocument] = useState<Flow | undefined>(undefined);
   // A failed load keeps its Retry, busy, while the next attempt runs.
   const [failed, setFailed] = useState<"failed" | "retrying" | undefined>();
@@ -352,7 +355,7 @@ export function FlowDrawer({
     let open = true;
     prepare().then(
       (prepared) => {
-        if (!open) return;
+        if (!open || !visit.current()) return;
         // The drawer opens only when documents can be read: nothing means
         // this one could not be, never that it asks for nothing.
         if (!prepared) return setFailed("failed");
@@ -369,7 +372,7 @@ export function FlowDrawer({
         else setDocument(prepared);
       },
       (error: unknown) => {
-        if (!open) return;
+        if (!open || !visit.current()) return;
         // Prepared for a conversation no longer shown: nothing to ask.
         if ((error as { id?: string } | undefined)?.id === "flow-prepare")
           cancel.current();

@@ -1338,3 +1338,38 @@ describe("the confirmation inside a shadow root", () => {
     host.remove();
   });
 });
+
+it("a replacement client starts the confirmation's disclosure closed", async () => {
+  await import("../../src/react/confirmation-view");
+  const first = createWaypointClient(config());
+  const second = createWaypointClient({
+    ...config(),
+    accountId: "another-account",
+  });
+  try {
+    await Promise.all([first.ready, second.ready]);
+    const record = awaiting({
+      items: Array.from({ length: 11 }, (_, at) => ({
+        label: `Row ${at + 1}`,
+      })),
+    });
+    first.setPlan(record);
+    second.setPlan(structuredClone(record));
+    const view = render(<WaypointChat client={first} />);
+    const toggle = await screen.findByRole(
+      "button",
+      { name: t("chat.confirmation.showAll", { count: 11 }) },
+      { timeout: 5000 },
+    );
+    fireEvent.click(toggle);
+    expect(region()!.textContent).toContain("Row 11");
+    view.rerender(<WaypointChat client={second} />);
+    expect(region()!.textContent).not.toContain("Row 11");
+    expect(
+      region()!.querySelector("[aria-expanded]")!.getAttribute("aria-expanded"),
+    ).toBe("false");
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+});

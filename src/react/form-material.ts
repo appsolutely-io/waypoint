@@ -126,6 +126,7 @@ export function createPopupMaterial(retire: () => void) {
         cursor = nextClient.getSnapshot().conversationId;
       }
       if (client !== nextClient) {
+        if (client !== undefined) clear();
         switching = undefined;
         rejected = undefined;
         client = nextClient;

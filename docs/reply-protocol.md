@@ -53,7 +53,7 @@ The client checks that policy when a person picks the files, so the picker can s
 
 ## Shared storage
 
-Saving operations across runtimes is concurrent-safe only with an atomic `StoragePort.compareAndSet`, or a Web Lock shared by every cooperating writer for the same key and origin. Web Locks do not coordinate storage writers on other devices or origins. Without either applicable capability, `ClientSnapshot.storageConcurrencyUnsupported` is true. The default UI displays this persistent capability warning independently of `snapshot.problem`, including after successful sends and conversation switches; it never overwrites another problem. Single-writer storage remains usable; set-then-read-back and bounded retries are best-effort checks and cannot prevent lost concurrent edits or guarantee exclusive send claims.
+Saving operations across runtimes is concurrent-safe only with an atomic `StoragePort.compareAndSet`, or a Web Lock shared by every cooperating writer for the same key and origin. Web Locks do not coordinate storage writers on other devices or origins. With storage configured and neither `compareAndSet` nor the Web Locks API available, `ClientSnapshot.storageConcurrencyUnsupported` is true; the client cannot detect a writer that bypasses the lock. The default UI displays this persistent capability warning independently of `snapshot.problem`, including after successful sends and conversation switches; it never overwrites another problem. Single-writer storage remains usable; set-then-read-back and bounded retries are best-effort checks and cannot prevent lost concurrent edits or guarantee exclusive send claims.
 
 ## Collapsing supporting detail
 

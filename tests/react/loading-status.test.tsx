@@ -167,6 +167,36 @@ for (const part of loadingParts) {
   }, 30000);
 }
 
+it.each(["stay", "unmount", "replace"] as const)(
+  "batched shared timers announce once in StrictMode when the first part will %s",
+  async (action) => {
+    const h = await open("recovery", 1, true, true);
+    const first = document.querySelector<HTMLElement>('[data-waiter="first"]')!;
+    const second = document.querySelector<HTMLElement>(
+      '[data-waiter="second"]',
+    )!;
+    expect(h.audit.events).toEqual([]);
+    await act(async () => {
+      vi.advanceTimersByTime(0);
+      if (action !== "stay")
+        h.view.rerender(
+          h.tree(action === "replace" ? h.next : h.first, action !== "unmount"),
+        );
+    });
+    expect(h.audit.events).toEqual([{ mountedWithText: false }]);
+    expect(h.audit.filled()).toBe(1);
+    expect(
+      (action === "stay" ? first : second).querySelector('[role="status"]')
+        ?.textContent,
+    ).toBe("Loading");
+    expectReadable(second);
+    if (action !== "unmount") expectReadable(first);
+    await h.settle();
+    expect(h.audit.filled()).toBe(0);
+  },
+  30000,
+);
+
 function expectReadable(root: HTMLElement) {
   expect(
     within(root)

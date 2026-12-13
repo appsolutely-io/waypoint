@@ -1080,24 +1080,28 @@ function LoadingStatus({
   children(loading: ReactNode): ReactNode;
 }) {
   const { client, format: t } = context();
+  const [due, markDue] = useOwnedState<object | undefined>(client, undefined);
   const [said, announce] = useOwnedState<object | undefined>(client, undefined);
   const region = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!wait) return;
     // A separate task lets the empty region enter the accessibility tree first.
-    const timer = setTimeout(() => {
-      if (
-        !announcedWaits.has(wait) &&
-        region.current &&
-        !region.current.closest('[hidden], [inert], [aria-hidden="true"]') &&
-        region.current.checkVisibility?.({ visibilityProperty: true }) !== false
-      ) {
-        announcedWaits.add(wait);
-        announce(wait);
-      }
-    }, 0);
+    const timer = setTimeout(() => markDue(wait), 0);
     return () => clearTimeout(timer);
-  }, [wait, announce]);
+  }, [wait, markDue]);
+  useLayoutEffect(() => {
+    if (
+      wait &&
+      due === wait &&
+      !announcedWaits.has(wait) &&
+      region.current &&
+      !region.current.closest('[hidden], [inert], [aria-hidden="true"]') &&
+      region.current.checkVisibility?.({ visibilityProperty: true }) !== false
+    ) {
+      announcedWaits.add(wait);
+      announce(wait);
+    }
+  }, [wait, due, announce]);
   const text = t("chat.loading");
   const speaking = !!wait && said === wait;
   return (

@@ -6,4 +6,4 @@ Load the transcript outline's filter, count, list and search index only when ope
 
 ### Upgrading
 
-Deploy the generated `dist/transcript-outline-*.js` chunk alongside the package's other build outputs. Package entry points and outline props remain unchanged.
+Deploy the generated `dist/transcript-outline-*.js` chunk alongside the package's other build outputs. The filter and links appear after that file has loaded, so host tests that open the outline must wait for them before querying them. Package entry points and outline props remain unchanged.

@@ -27,6 +27,7 @@ import type {
 } from "../../src/protocol/generated";
 import samples from "../protocol/samples.json";
 import { config } from "../support/client";
+import { waitForOutline } from "../support/outline";
 
 afterEach(cleanup);
 const skins: [string, object][] = [
@@ -109,6 +110,7 @@ describe.each(skins)("the outline (%s)", (_, skin) => {
     const user = userEvent.setup();
     toggle.focus();
     await user.keyboard("{Enter}");
+    await waitForOutline();
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(outlineLinks()).toHaveLength(1);
     await user.keyboard(" ");

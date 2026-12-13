@@ -23,6 +23,7 @@ import type {
 import type { WaypointChatProps } from "../../src/react/index";
 import { config } from "../support/client";
 import { outlineIds, outlineStatus } from "../support/outline-dom";
+import { waitForOutline } from "../support/outline";
 
 // The chunk's availability, controlled per test.
 const chunk = {
@@ -136,6 +137,7 @@ describe("the stock renderer while its chunk is not there", () => {
       expect(screen.getByText(english["chat.messageLoading"])).toBeTruthy(),
     );
     fireEvent.click(toggle());
+    await waitForOutline();
     expect(document.body.textContent).not.toMatch(/HIDDEN/);
     expect(outlineText()).toBe("Assistant, message 1");
     expect(liveRegions()).not.toMatch(/HIDDEN/);
@@ -161,8 +163,9 @@ describe("the stock renderer while its chunk is not there", () => {
     within(unavailable()[0] as HTMLElement).getByRole("button", {
       name: english["chat.retry"],
     });
-  const openAndFilter = (value: string) => {
+  const openAndFilter = async (value: string) => {
     fireEvent.click(toggle());
+    await waitForOutline();
     fireEvent.change(
       screen.getByRole("searchbox", { name: english["chat.outlineFilter"] }),
       { target: { value } },
@@ -213,7 +216,7 @@ describe("the stock renderer while its chunk is not there", () => {
         2,
       ),
     );
-    openAndFilter("shipping");
+    await openAndFilter("shipping");
     await waitFor(() => expect(outlineIds()).toEqual(["old", "later"]));
     // The loaded messages' texts still wait for the renderer.
     expect(outlineStatus()).toBe(english["chat.outlineSearching"]);
@@ -240,7 +243,7 @@ describe("the stock renderer while its chunk is not there", () => {
     await waitFor(() =>
       expect(document.querySelector("article[data-message-id]")).toBeTruthy(),
     );
-    openAndFilter("host summary");
+    await openAndFilter("host summary");
     await waitFor(() => expect(outlineStatus()).toBe("1 message matches"));
     expect(outlineIds()).toEqual(["m-1"]);
     // Let the held load finish: still pending, it would take the next
@@ -259,7 +262,7 @@ describe("the stock renderer while its chunk is not there", () => {
       reply("Failed too", "m-3"),
     ]);
     await waitFor(() => expect(unavailable()).toHaveLength(1));
-    openAndFilter("failed");
+    await openAndFilter("failed");
     await waitFor(() => expect(outlineStatus()).toBe("2 messages match"));
     expect(outlineIds()).toEqual(["m-2", "m-3"]);
     expect(chunk.fail).toBe(0);
@@ -276,7 +279,7 @@ describe("the stock renderer while its chunk is not there", () => {
       fireEvent.click(retry());
     });
     // Opened only now, so no text was made while the load had failed.
-    openAndFilter("hidden-comment");
+    await openAndFilter("hidden-comment");
     await waitFor(() => expect(outlineStatus()).toBe("1 message matches"));
     expect(outlineIds()).toEqual(["m-1"]);
     await act(async () => {
@@ -406,6 +409,7 @@ describe("the stock renderer while its chunk is not there", () => {
     });
     expect(unavailable()).toHaveLength(0);
     fireEvent.click(toggle());
+    await waitForOutline();
     expect(outlineText()).not.toMatch(/HIDDEN/);
     expect(liveRegions()).not.toMatch(/HIDDEN/);
   });

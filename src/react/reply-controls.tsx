@@ -13,6 +13,7 @@ import {
 import { conversationTail } from "../core/reply-recovery";
 import { replyEnglish, replySimplifiedChinese } from "./reply-messages";
 import { context, replyInFlight } from "./ui";
+import type { useVisit } from "./headless";
 
 addMessages(replyEnglish, replySimplifiedChinese);
 const STATUS = {
@@ -62,12 +63,14 @@ function ToolSteps({ steps }: { steps: readonly ToolStep[] }) {
 }
 export function ReplyControls({
   client,
+  visit,
   row,
   expectedReplyStop,
   shownInFeed = false,
   busyId,
 }: {
   client: WaypointClient;
+  visit: ReturnType<typeof useVisit>;
   row: ReplyState;
   expectedReplyStop?: HostBusyStopControl;
   // The feed draws the awaited reply, with the host's words in its bubble:
@@ -131,24 +134,20 @@ export function ReplyControls({
   // flight, as the host stop beside it does. A failed send's Retry keeps
   // the native disabled it has while a send is in flight.
   const gated = snapshot.replying !== undefined && replyInFlight(snapshot);
-  const press = (action: ReplyRowAction) =>
-    action.id === "stop"
-      ? () => void client.stopReply()
-      : action.id === "hostStop"
-        ? () => {
-            if (!expectedReplyStop?.disabled && !expectedReplyStop?.busy)
-              void expectedReplyStop?.onPress();
-          }
-        : action.id === "retry" && gated
-          ? () => {}
-          : then(() =>
-              action.id === "retry"
-                ? client.retryReply()
-                : client.keepWaiting(),
-            );
+  const press = (action: ReplyRowAction) => () => {
+    if (!visit.current()) return;
+    if (action.id === "stop") void client.stopReply();
+    else if (action.id === "hostStop") {
+      if (!expectedReplyStop?.disabled && !expectedReplyStop?.busy)
+        void expectedReplyStop?.onPress();
+    } else if (action.id !== "retry" || !gated)
+      then(() =>
+        action.id === "retry" ? client.retryReply() : client.keepWaiting(),
+      )();
+  };
   const button = (action: ReplyRowAction) => (
     <B
-      key={action.id}
+      key={`${visit.key}:${action.id}`}
       onPress={press(action)}
       aria-disabled={
         action.id === "hostStop"
@@ -166,7 +165,7 @@ export function ReplyControls({
   );
   return (
     <>
-      {steps.length ? <ToolSteps steps={steps} /> : null}
+      {steps.length ? <ToolSteps key={visit.key} steps={steps} /> : null}
       <div
         role="group"
         aria-label={t("chat.reply.recoveryGroup")}

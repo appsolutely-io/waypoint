@@ -13,6 +13,7 @@ import type { DrawerProps } from "../../src/react/ui";
 import {
   createWaypointClient,
   ConversationReadError,
+  type TransportEvent,
 } from "../../src/core/client";
 import type { Conversation, Message } from "../../src/protocol/generated";
 import type {
@@ -37,6 +38,7 @@ type Replacement = "loaded" | "loading" | "failed";
 const releases = new Map<string, () => void>();
 let finishEdit: (() => void) | undefined;
 let earlierReads = 0;
+let replyListener: ((event: TransportEvent) => void) | undefined;
 function make(label: string, held = false, failed = false) {
   return createWaypointClient({
     accountId: label,
@@ -56,7 +58,12 @@ function make(label: string, held = false, failed = false) {
     transport: {
       negotiate: async () => ({
         protocol: "1.0",
-        capabilities: kind === "confirmation" ? ["plans"] : [],
+        capabilities:
+          kind === "confirmation"
+            ? ["plans"]
+            : kind === "reply-focus"
+              ? ["reply-stop"]
+              : [],
       }),
       read: async (id): Promise<Conversation> => {
         if (label === "Earlier") earlierReads++;
@@ -114,7 +121,10 @@ function make(label: string, held = false, failed = false) {
         };
       },
       send: async (reply) => ({ id: reply.clientReplyId }),
-      subscribe: () => () => {},
+      subscribe: (_id, on) => {
+        if (kind === "reply-focus" && label === "Earlier") replyListener = on;
+        return () => {};
+      },
     },
   });
 }
@@ -310,6 +320,7 @@ declare global {
       editPending(): ReturnType<typeof Boolean>;
       finishEdit(): void;
       readCount(): number;
+      startReply(): void;
       revisit(): Promise<unknown>;
       switchConversation(): Promise<unknown>;
       removeConfirmation(): void;
@@ -331,6 +342,19 @@ window.replacementFixture = {
     releases.clear();
     releaseSource?.();
     await Promise.all([loading.ready, failed.ready]);
+  },
+  startReply: () => {
+    if (!replyListener) throw new Error("Reply stream is not subscribed");
+    replyListener({
+      type: "frame",
+      frame: {
+        protocol: "1.0",
+        sequence: 1,
+        type: "message.start",
+        messageId: "stream",
+        role: "assistant",
+      },
+    });
   },
   revisit: () => first.switchConversation("same"),
   switchConversation: () => first.switchConversation("another"),

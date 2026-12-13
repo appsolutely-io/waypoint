@@ -213,7 +213,8 @@ function ReplyControls(props: {
   }, [active]);
   return requested && load.status === "ready" ? (
     <load.module.ReplyControls
-      key={ownerKey(props.client, visit.key)}
+      key={ownerKey(props.client, "")}
+      visit={visit}
       {...props}
     />
   ) : null;

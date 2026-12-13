@@ -1,6 +1,37 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const path = "/tests/browser/client-replacement.html";
+for (const navigation of ["another conversation", "reselection"] as const) {
+  test(`Stop keeps recovery focus through ${navigation} with the same client`, async ({
+    page,
+  }) => {
+    const left = await open(page, "reply-focus");
+    await left
+      .getByRole("textbox", { name: "Message", exact: true })
+      .fill("Hello");
+    await left.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(
+      left.getByRole("textbox", { name: "Message", exact: true }),
+    ).toHaveValue("");
+    await page.evaluate(() => window.replacementFixture.startReply());
+    await left.getByRole("button", { name: "Stop", exact: true }).click();
+    const recovery = left.getByRole("group", {
+      name: "Reply recovery",
+      exact: true,
+    });
+    await expect(recovery).toBeFocused();
+    const anchor = await recovery.elementHandle();
+    await page.evaluate(
+      (navigation) =>
+        navigation === "reselection"
+          ? window.replacementFixture.revisit()
+          : window.replacementFixture.switchConversation(),
+      navigation,
+    );
+    await expect(recovery).toBeFocused();
+    expect(await anchor!.evaluate((element) => element.isConnected)).toBe(true);
+  });
+}
 async function open(page: Page, kind = "") {
   await page.goto(path + (kind ? "?kind=" + kind : ""));
   const left = page.getByTestId("left");

@@ -109,40 +109,27 @@ export function shallowEqual<T extends object>(a: T, b: T): boolean {
   );
 }
 
-export function visitKey(
-  snapshot: Pick<ClientSnapshot, "conversationId" | "pendingRestoration">,
-): string {
-  return JSON.stringify([
-    snapshot.conversationId,
-    snapshot.pendingRestoration?.visit ?? 0,
-  ]);
-}
-
-export function useVisit(client: WaypointClient) {
-  const key = useWaypointSelector(visitKey, Object.is, client);
-  const scope = useMemo(() => {
-    const owner = {
-      active: false,
-      key,
-      current(): boolean {
-        return owner.active && visitKey(client.getSnapshot()) === key;
-      },
-    };
-    return owner;
-  }, [client, key]);
+export function useClientOwner(client: WaypointClient) {
+  const owner = useMemo(() => ({ current: false }), [client]);
   useInsertionEffect(() => {
-    scope.active = true;
+    owner.current = true;
     return () => {
-      scope.active = false;
+      owner.current = false;
     };
-  }, [scope]);
-  return scope;
+  }, [owner]);
+  return owner;
 }
 
+type OwnedState<T> = [T, Dispatch<SetStateAction<T>>];
+export function useOwnedState<T>(owner: object): OwnedState<T | undefined>;
 export function useOwnedState<T>(
   owner: object,
   initial: T | (() => T),
-): [T, Dispatch<SetStateAction<T>>] {
+): OwnedState<T>;
+export function useOwnedState<T>(
+  owner: object,
+  initial?: T | (() => T),
+): OwnedState<T | undefined> {
   const token = useMemo(() => ({}), [owner]);
   const make = () => ({
     owner: token,
@@ -154,7 +141,7 @@ export function useOwnedState<T>(
     shown = make();
     setKept(shown);
   }
-  const set: Dispatch<SetStateAction<T>> = useCallback(
+  const set: Dispatch<SetStateAction<T | undefined>> = useCallback(
     (update) =>
       setKept((current) =>
         current.owner !== token
@@ -163,7 +150,9 @@ export function useOwnedState<T>(
               owner: token,
               value:
                 typeof update === "function"
-                  ? (update as (value: T) => T)(current.value)
+                  ? (update as (value: T | undefined) => T | undefined)(
+                      current.value,
+                    )
                   : update,
             },
       ),

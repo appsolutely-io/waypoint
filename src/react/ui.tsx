@@ -110,7 +110,7 @@ import {
   clientOf,
   shallowEqual,
   useOwnedState,
-  useVisit,
+  useClientOwner,
   useWaypointMessage,
   useWaypointSelector,
   useWaypointSnapshot,
@@ -996,15 +996,16 @@ export function ActionButton({
  * released on every outcome.
  */
 export function useRefresh(run: () => Promise<unknown>) {
-  const visit = useVisit(context().client);
-  const running = useMemo(() => ({ current: false }), [visit]);
-  const [busy, setBusy] = useOwnedState(visit, false);
+  const { client } = context();
+  const clientLifetime = useClientOwner(context().client);
+  const running = useMemo(() => ({ current: false }), [client]);
+  const [busy, setBusy] = useOwnedState(client, false);
   const done = () => {
     running.current = false;
     setBusy(false);
   };
   const press = () => {
-    if (running.current || !visit.current()) return;
+    if (running.current || !clientLifetime.current) return;
     running.current = true;
     setBusy(true);
     void run().then(done, done);
@@ -1202,18 +1203,19 @@ function PendingProblemText({
   id?: string;
   className?: string;
 }) {
-  const visit = useVisit(context().client);
-  const [current, setCurrent] = useOwnedState(visit, () => ({
+  const [current, setCurrent] = useState(() => ({
     text,
     live: !restored,
+    revision: 0,
   }));
-  if (current.text !== text) setCurrent({ text, live: true });
+  if (current.text !== text)
+    setCurrent({ text, live: true, revision: current.revision + 1 });
   return text === undefined ? null : (
     <p
       role={current.live ? "alert" : undefined}
       id={id}
       className={className}
-      key={text}
+      key={`problem-${current.revision}`}
     >
       {text}
       {children}
@@ -1509,26 +1511,20 @@ function PlanChunk<Module>({
   const load = useChunk(chunk);
   useEffect(() => chunk.request(), [chunk]);
   const [attempt, retry] = useState(0);
-  const visit = useVisit(client);
-  const [waiting, setWaiting] = useOwnedState(visit, false);
+  const clientLifetime = useClientOwner(client);
   const box = useRef<HTMLDivElement>(null);
-  const handoff = useHandoff(
-    () =>
-      waiting ? [box.current?.querySelector("h3, button"), box.current] : [],
-    () => !waiting,
-  );
+  const handoff = useHandoff(() => [
+    box.current?.querySelector("h3, button"),
+    box.current,
+  ]);
   const busy = retryingLoad(load);
   const unavailable = (
     <LoadFailure
       message={message}
       retrying={busy}
-      onFocus={(event) => {
-        setWaiting(true);
-        handoff(event);
-      }}
+      onFocus={handoff}
       onRetry={() => {
-        if (!visit.current()) return;
-        setWaiting(true);
+        if (!clientLifetime.current) return;
         retry(attempt + 1);
         chunk.request(true);
       }}
@@ -1856,9 +1852,21 @@ type FeedRow =
   // is sent, or a send the host took that no read has shown yet.
   | { kind: "entry"; key: string; entry: AwaitedReply }
   | { kind: "placeholder"; key: string };
-// The keys of the awaited replies' placeholders in one conversation: a message that
+// The keys of the awaited replies' placeholders in one visit: a message that
 // takes a placeholder's element keeps its key, and the next placeholder is
 // a new element.
+interface LiveKeys {
+  visit?: string;
+  owners: Map<string, string>;
+  // The placeholder drawn at the last commit, and the messages then.
+  drawn?: string;
+  messages: readonly Message[];
+}
+const liveKeys = (visit: string | undefined): LiveKeys => ({
+  visit,
+  owners: new Map(),
+  messages: [],
+});
 const MessageRow = memo(function MessageRow({
   message,
   failure,
@@ -2091,7 +2099,7 @@ function ChatBody({
   const provider = context();
   const { client, format: t, tokens } = provider;
   const state = useWaypointSnapshot();
-  const visit = useVisit(client);
+  const clientLifetime = useClientOwner(client);
   const clientOwner = ownerKey(client, "");
   const root = useRef<HTMLElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -2107,10 +2115,7 @@ function ChatBody({
     [client],
   );
   // The conversation the files were picked in.
-  const [pickedIn, setPickedIn] = useOwnedState<string | undefined>(
-    client,
-    undefined,
-  );
+  const [pickedIn, setPickedIn] = useOwnedState<string>(client);
   const changeFiles = (
     update: (
       current: readonly AttachmentUpload[],
@@ -2130,10 +2135,7 @@ function ChatBody({
   const wasForm = useMemo(() => ({ current: false }), [client]);
   // The conversation a read started in: the files it reads belong to it,
   // and a notice about them belongs to it too.
-  const [readIn, setReadIn] = useOwnedState<string | undefined>(
-    client,
-    undefined,
-  );
+  const [readIn, setReadIn] = useOwnedState<string>(client);
   // The files belong to the conversation they were picked in.
   useEffect(() => {
     filesRef.current = [];
@@ -2207,7 +2209,7 @@ function ChatBody({
     }
     const chosen = ownFiles;
     void client.send(chosen).then((queued) => {
-      if (!queued || !visit.current()) return;
+      if (!queued || !clientLifetime.current) return;
       // Only the files this message took leave: ones picked while it was
       // on its way stay for the next message.
       changeFiles((current) =>
@@ -2220,9 +2222,9 @@ function ChatBody({
   const transcriptContent = useRef<HTMLDivElement>(null);
   // Message bodies whose stock rendering failed, said once below. Kept in
   // place, with a version to render again, so many reports stay linear.
-  const failedBodies = useMemo(() => new Set<string>(), [visit]);
-  const [, setFailureVersion] = useOwnedState(visit, 0);
-  const [renderRetry, setRenderRetry] = useOwnedState(visit, 0);
+  const failedBodies = useMemo(() => new Set<string>(), [client]);
+  const [, setFailureVersion] = useOwnedState(client, 0);
+  const [renderRetry, setRenderRetry] = useOwnedState(client, 0);
   const renderFailures = useMemo(
     () => ({
       retry: renderRetry,
@@ -2241,26 +2243,22 @@ function ChatBody({
   // when the card is open, or on to the composer when it is answered.
   const pressedAnswer = useMemo(
     () => ({ current: null as Element | null }),
-    [visit],
+    [client],
   );
   const answeredElsewhere = useMemo(
     () => ({ current: null as Problem | null }),
-    [visit],
+    [client],
   );
   // Card answers sent here, by reply id, until the read after them settles:
   // a problem one of them caused waits for that read, so the alert says
   // only what it shows.
-  const checking = useMemo(() => ({ current: new Set<string>() }), [visit]);
-  const [settledCards, settleCard] = useOwnedState(visit, 0);
-  const [confirming, setConfirming] = useOwnedState(visit, false);
-  const [shownConfirmation, showConfirmation] = useOwnedState<
-    ConfirmationRecord | undefined
-  >(visit, undefined);
+  const checking = useMemo(() => ({ current: new Set<string>() }), [client]);
+  const [settledCards, settleCard] = useOwnedState(client, 0);
+  const [confirming, setConfirming] = useOwnedState(client, false);
+  const [shownConfirmation, showConfirmation] =
+    useOwnedState<ConfirmationRecord>(client);
   // The token this window found replaced at its press.
-  const [changed, setChanged] = useOwnedState<string | undefined>(
-    visit,
-    undefined,
-  );
+  const [changed, setChanged] = useOwnedState<string>(client);
   const reload = useRefresh(() => client.refresh());
   // The problem's Retry: owned here, so a new problem keeps it reserved.
   const retrying = useRefresh(() => client.refresh());
@@ -2342,7 +2340,7 @@ function ChatBody({
     conversationId?: string;
     open: boolean;
     query: string;
-  }>(visit, { open: false, query: "" });
+  }>(client, { open: false, query: "" });
   if (outline.conversationId !== shownId)
     setOutline({ conversationId: shownId, open: false, query: "" });
   const outlineOpen = outline.conversationId === shownId && outline.open;
@@ -2352,7 +2350,7 @@ function ChatBody({
   const position = useTranscriptPosition(
     transcript,
     transcriptContent,
-    ownerKey(client, state.conversationId),
+    shownId === undefined ? undefined : ownerKey(client, shownId),
     messages.length,
     state,
   );
@@ -2414,20 +2412,14 @@ function ChatBody({
   // client render it hydrates, end at the user's message.
   const [mountedFeed, setMountedFeed] = useState(false);
   useLayoutEffect(() => setMountedFeed(true), []);
-  const live = useMemo(
-    () => ({
-      owners: new Map<string, string>(),
-      messages: [] as readonly Message[],
-      drawn: undefined as string | undefined,
-    }),
-    [client, shownId],
-  );
+  const live = useMemo(() => ({ current: liveKeys(shownId) }), [client]);
+  if (live.current.visit !== shownId) live.current = liveKeys(shownId);
   const byId = new Map(messages.map((message) => [message.id, message]));
   {
     // A placeholder drawn at the last commit becomes the reply in place:
     // the first reply that started since, or the first reply a read shows
     // after the answered send's copy, if it was not drawn yet.
-    const was = live;
+    const was = live.current;
     if (echo && was.drawn) {
       let taker = state.unreadReplies?.find((id) => !was.owners.has(id));
       const answer = newest?.answeredBy;
@@ -2446,7 +2438,7 @@ function ChatBody({
     }
   }
   const keyOf = (id: string) =>
-    live.owners.get(id) ?? `${clientOwner}:message:${id}`;
+    live.current.owners.get(id) ?? `${clientOwner}:message:${id}`;
   // Messages drawn in the second or third part are not drawn in the first.
   const drawnLater = new Set<string>();
   const tail: FeedRow[] = [];
@@ -2512,7 +2504,7 @@ function ChatBody({
     !state.unreadReplies?.some((id) => byId.has(id))
       ? {
           kind: "placeholder",
-          key: `${clientOwner}:live:${live.owners.size}`,
+          key: `${clientOwner}:live:${live.current.owners.size}`,
         }
       : undefined;
   if (placeholderRow) tail.push(placeholderRow);
@@ -2533,8 +2525,8 @@ function ChatBody({
   // the messages, as before.
   const feedCount = echo ? feedSize : messages.length;
   useLayoutEffect(() => {
-    live.drawn = placeholderRow?.key;
-    live.messages = messages;
+    live.current.drawn = placeholderRow?.key;
+    live.current.messages = messages;
   });
   const transcriptWindow = useTranscriptWindow(
     transcript,
@@ -2542,15 +2534,12 @@ function ChatBody({
     shownIds,
     position.pinned,
     position.anchorId(),
-    ownerKey(client, state.conversationId),
+    client,
   );
-  const [pageTarget, setPageTarget] = useOwnedState<
-    | {
-        id: string;
-        onReveal: () => void;
-      }
-    | undefined
-  >(visit, undefined);
+  const [pageTarget, setPageTarget] = useOwnedState<{
+    id: string;
+    onReveal: () => void;
+  }>(client);
   useEffect(() => {
     if (!pageTarget || !messageIds.includes(pageTarget.id)) return;
     transcriptWindow.reveal(pageTarget.id, pageTarget.onReveal);
@@ -2564,7 +2553,7 @@ function ChatBody({
     if (messageIds.includes(id)) transcriptWindow.reveal(id, onReveal);
     else
       void client.loadMessage(id).then((loaded) => {
-        if (!visit.current()) return;
+        if (!clientLifetime.current) return;
         if (loaded) setPageTarget({ id, onReveal });
         else onMissed?.();
       });
@@ -2854,8 +2843,14 @@ function ChatBody({
     !!slots?.rail ||
     !!provider.parts?.rail;
   const [narrow, setNarrow] = useState(false);
-  const [railOpen, setRailOpen] = useOwnedState(visit, false);
+  const [railOpen, setRailOpen] = useOwnedState(client, false);
   const railId = useDomId("rail");
+  const railRetired = useRetiredOnSwitch(
+    railOpen,
+    chatFocus.value.owner(),
+    () => setRailOpen(false),
+  );
+
   // Focus last inside the drawer, for the handoff when it closes because
   // the chat became wide.
   const railFocused = useRef<
@@ -2978,9 +2973,9 @@ function ChatBody({
   // keeps nothing of messages, conversations or clients no longer shown.
   const imagePolicyKey =
     provider.markdownImages?.cacheKey ?? provider.markdownImages?.allow;
-  const projections = useMemo(() => new ExcerptCache(), [visit]);
+  const projections = useRef(new ExcerptCache()).current;
   projections.begin(
-    clientOwner,
+    ownerKey(client, shownId ?? ""),
     [
       visibilityUnknown,
       provider.messageExcerpt,
@@ -2997,9 +2992,9 @@ function ChatBody({
   );
   // What a message visibly shows, projected once per source and policy:
   // its excerpt and the outline's search are both made from it.
-  const visibleTexts = useMemo(() => new ShownCache<string>(), [visit]);
+  const visibleTexts = useRef(new ShownCache<string>()).current;
   visibleTexts.begin(
-    clientOwner,
+    ownerKey(client, shownId ?? ""),
     [
       markdownModule,
       provider.markdownImages?.origin,
@@ -3030,7 +3025,7 @@ function ChatBody({
   // Each shown message's body is parsed once per version of what it says
   // (its text and sources); a message no longer shown takes its parse with
   // it at the next render.
-  const parses = useMemo(() => new ShownCache<ReactNode>(), [visit]);
+  const parses = useRef(new ShownCache<ReactNode>()).current;
   const bodies = useMemo(
     () =>
       messages.map((message) => ({
@@ -3040,7 +3035,7 @@ function ChatBody({
     [messages],
   );
   parses.begin(
-    clientOwner,
+    ownerKey(client, shownId ?? ""),
     [markdownModule, provider.extraUrlSchemes?.join(" "), renderRetry],
     bodies,
   );
@@ -3096,7 +3091,7 @@ function ChatBody({
   );
   const liveRegion = useRef<HTMLDivElement>(null);
   const announcement = useAnnouncements(
-    visit,
+    client,
     state.conversation,
     excerptOf,
     t,
@@ -3129,25 +3124,28 @@ function ChatBody({
   }, [showsFlows]);
   // A failed run's Retry sends the same logical run: its own copy of the
   // values, its run id, and the document they were reviewed against.
-  const [failedFlow, setFailedFlow] = useOwnedState<
-    | {
-        id: string;
-        values: Record<string, unknown>;
-        runId: string;
-        reviewed?: Flow;
-      }
-    | undefined
-  >(visit, undefined);
-  // Keep the refused values while the panel is hidden; another visit
-  // must not reopen this request's drawer.
-  const [reconfirm, setReconfirm] = useOwnedState<
-    | {
-        id: string;
-        values: Record<string, unknown>;
-        token: object;
-      }
-    | undefined
-  >(visit, undefined);
+  const [failedFlow, setFailedFlow] = useOwnedState<{
+    id: string;
+    owner: string;
+    values: Record<string, unknown>;
+    runId: string;
+    reviewed?: Flow;
+  }>(client);
+  // A Retry refused because the document changed opens the flow's drawer
+  // again with the kept values.
+  // It belongs to the client and conversation it was pressed in: shown
+  // only there, and dropped once either changes, even while the panel is
+  // hidden.
+  const [reconfirm, setReconfirm] = useOwnedState<{
+    id: string;
+    values: Record<string, unknown>;
+    token: object;
+    owner: string;
+  }>(client);
+  const currentOwner = chatFocus.value.owner();
+  useEffect(() => {
+    if (reconfirm && reconfirm.owner !== currentOwner) setReconfirm(undefined);
+  }, [reconfirm, currentOwner]);
   const runFlowPress = (
     flowId: string,
     values: Record<string, unknown> = {},
@@ -3167,6 +3165,7 @@ function ChatBody({
     const pressedValues = { ...values };
     const retry = {
       id: flowId,
+      owner: shownOwner,
       values: pressedValues,
       runId,
       reviewed,
@@ -3200,6 +3199,7 @@ function ChatBody({
             id: flowId,
             values: pressedValues,
             token: {},
+            owner: shownOwner,
           });
       },
     );
@@ -3221,7 +3221,7 @@ function ChatBody({
     (last.status === "failed" || last.status === "unavailable");
   // Held while a modal drawer makes the row inert; said once it is live.
   const replyRow = useRef<HTMLDivElement>(null);
-  const heldRow = useHeldWhileInert(row, replyRow, visit);
+  const heldRow = useHeldWhileInert(row, replyRow, client);
   const rowView = replyRowView(heldRow, {
     presentation: state.replyPresentation,
   });
@@ -3234,7 +3234,7 @@ function ChatBody({
     const owned = !checking.current.has(id);
     checking.current.add(id);
     void answerCard(block, reply, messageId).then((outcome) => {
-      if (!visit.current()) return;
+      if (!clientLifetime.current) return;
       if (owned) checking.current.delete(id);
       const now = client.getSnapshot();
       // Refused, and the read after it shows the card answered: it was
@@ -3300,7 +3300,7 @@ function ChatBody({
   // Rule: only the record shown is confirmed. The press checks, before any
   // await, that the client's current record still has the token rendered.
   const confirmShown = (token: string) => {
-    if (confirming || !visit.current()) return;
+    if (confirming || !clientLifetime.current) return;
     const now = client.getSnapshot();
     if (confirmationOf(now.plan, now.conversationId)?.token !== token) {
       setChanged(token);
@@ -3341,7 +3341,7 @@ function ChatBody({
   const planPanel =
     enabled("plans") && plan ? (
       <PlanRegion
-        key={`${clientOwner}:${plan.id}`}
+        key={chatFocus.value.owner() + plan.id}
         aria-label={t("chat.plan")}
         data-plan=""
       >
@@ -3450,11 +3450,11 @@ function ChatBody({
   const rows = useMemo<RowEvents>(
     () => ({
       respond: (block, messageId) => (reply) => {
-        if (visit.current()) respondNow.current(block, messageId)(reply);
+        if (clientLifetime.current) respondNow.current(block, messageId)(reply);
       },
       parses,
     }),
-    [parses],
+    [parses, clientLifetime],
   );
   const answeredOf = (message: Message) =>
     message.blocks
@@ -3598,7 +3598,7 @@ function ChatBody({
               ) : null}
               <h2>{state.conversation?.title || t("chat.title")}</h2>
             </Part>
-            {narrow && railOpen ? (
+            {narrow && railOpen && !railRetired ? (
               <RailDrawer
                 label={t("chat.rail")}
                 closeLabel={t("chat.close")}
@@ -3921,6 +3921,7 @@ function ChatBody({
                                 </p>
                               ) : null}
                               <PendingProblemText
+                                key={`${clientOwner}:problem-${state.pendingRestoration?.visit ?? 0}`}
                                 id={
                                   filesLost
                                     ? `${pendingId}-${pending.id}-files`
@@ -4166,7 +4167,9 @@ function ChatBody({
                       </B>
                     ))}
                   </div>
-                  {failedFlow && !state.conversationUnavailable ? (
+                  {failedFlow &&
+                  !state.conversationUnavailable &&
+                  failedFlow.owner === chatFocus.value.owner() ? (
                     <LoadFailure
                       onFocus={(event) => {
                         retriedFlow.current = failedFlow.id;
@@ -4191,7 +4194,11 @@ function ChatBody({
                       list={flowList}
                       onRetryList={loadFlows}
                       onRunFlow={runFlowPress}
-                      reconfirm={reconfirm}
+                      reconfirm={
+                        reconfirm?.owner === currentOwner
+                          ? reconfirm
+                          : undefined
+                      }
                       onReconfirmed={() => setReconfirm(undefined)}
                     />
                   ) : (

@@ -765,7 +765,7 @@ it("portalledShortcutTargetsRequireChatOwnership", async () => {
   view.unmount();
 });
 
-it("a new visit owns its Reload reservation and an old completion cannot release it", async () => {
+it("the client keeps its Reload reservation through a conversation switch", async () => {
   const base = config();
   const client = createWaypointClient({
     ...base,
@@ -797,10 +797,12 @@ it("a new visit owns its Reload reservation and an old completion cannot release
     fireEvent.click(reload());
     expect(refresh).toHaveBeenCalledTimes(1);
     await act(() => client.switchConversation("conversation-b"));
-    expect(reload().getAttribute("aria-disabled")).not.toBe("true");
+    expect(reload().getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(reload());
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(async () => completions[0]!());
     fireEvent.click(reload());
     expect(refresh).toHaveBeenCalledTimes(2);
-    await act(async () => completions[0]!());
     expect(reload().getAttribute("aria-busy")).toBe("true");
     await act(async () => completions[1]!());
     expect(reload().getAttribute("aria-busy")).not.toBe("true");
@@ -1038,7 +1040,7 @@ it("keeps host renderer and primitive state through visits and resets both for a
   }
 });
 
-it("a retained host answer cannot send through a newer visit while its renderer stays mounted", async () => {
+it("a retained host answer stays usable while its client and renderer stay mounted", async () => {
   const underlying = createWaypointClient(config());
   await underlying.ready;
   let snapshot = underlying.getSnapshot();
@@ -1106,9 +1108,9 @@ it("a retained host answer cannot send through a newer visit while its renderer 
     });
     expect(screen.getByRole("button", { name: "Host answer" })).toBe(element);
     await act(async () => old({ kind: "action", actionId: "accept" }));
-    expect(send).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
     fireEvent.click(element);
-    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send).toHaveBeenCalledTimes(1);
   } finally {
     underlying.dispose();
   }

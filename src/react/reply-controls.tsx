@@ -1,7 +1,7 @@
 // The reply's steps and controls: a lazy chunk, loaded when a reply is
 // first written, overdue, failed or unavailable, or reading on the host's
 // behalf.
-import { useContext, useId, useLayoutEffect, useRef } from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ReplyState, ToolStep, WaypointClient } from "../core/client";
 import { ChatFocusContext, focusFor } from "./chat-focus";
 import { addMessages } from "./i18n";
@@ -13,7 +13,7 @@ import {
 import { conversationTail } from "../core/reply-recovery";
 import { replyEnglish, replySimplifiedChinese } from "./reply-messages";
 import { context, replyInFlight } from "./ui";
-import { useOwnedState, useVisit } from "./headless";
+import { useClientOwner } from "./headless";
 
 addMessages(replyEnglish, replySimplifiedChinese);
 const STATUS = {
@@ -22,16 +22,10 @@ const STATUS = {
   failed: "chat.tool.failed",
 } as const;
 // The latest step on one line; every step behind a disclosure.
-function ToolSteps({
-  steps,
-  visit,
-}: {
-  steps: readonly ToolStep[];
-  visit: ReturnType<typeof useVisit>;
-}) {
+function ToolSteps({ steps }: { steps: readonly ToolStep[] }) {
   const { format: t, primitives } = context();
   const B = primitives.button;
-  const [open, setOpen] = useOwnedState(visit, false);
+  const [open, setOpen] = useState(false);
   const list = `wp${useId().replace(/[^\w-]/g, "")}-steps`;
   const summary = (step: ToolStep) => (
     <>
@@ -84,7 +78,7 @@ export function ReplyControls({
   busyId?: string;
 }) {
   const { format: t, primitives } = context();
-  const visit = useVisit(client);
+  const owner = useClientOwner(client);
   const B = primitives.button;
   const focus = useContext(ChatFocusContext);
   const snapshot = client.getSnapshot();
@@ -140,7 +134,7 @@ export function ReplyControls({
   // the native disabled it has while a send is in flight.
   const gated = snapshot.replying !== undefined && replyInFlight(snapshot);
   const press = (action: ReplyRowAction) => () => {
-    if (!visit.current()) return;
+    if (!owner.current) return;
     if (action.id === "stop") void client.stopReply();
     else if (action.id === "hostStop") {
       if (!expectedReplyStop?.disabled && !expectedReplyStop?.busy)
@@ -170,7 +164,7 @@ export function ReplyControls({
   );
   return (
     <>
-      {steps.length ? <ToolSteps steps={steps} visit={visit} /> : null}
+      {steps.length ? <ToolSteps steps={steps} /> : null}
       <div
         role="group"
         aria-label={t("chat.reply.recoveryGroup")}

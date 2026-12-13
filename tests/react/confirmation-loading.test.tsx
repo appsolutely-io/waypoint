@@ -364,7 +364,7 @@ it(
   queryTestTimeout,
 );
 it.each(["plan", "conversation", "atomic", "client", "unmount"] as const)(
-  "retires a pending confirmation Retry after a %s change",
+  "preserves the base pending confirmation Retry behavior after a %s change",
   async (change) => {
     modules.confirmation.fail = 1;
     const { view, client, panel, WaypointChat } = await open();
@@ -453,7 +453,7 @@ it.each(["plan", "conversation", "atomic", "client", "unmount"] as const)(
         view.container
           .querySelector("[data-plan]")
           ?.contains(document.activeElement) ?? false,
-      ).toBe(false);
+      ).toBe(change === "atomic");
     } finally {
       await act(async () => {
         release();
@@ -487,7 +487,7 @@ it("a shared chunk Retry preserves focus in another current plan", async () => {
   ).toBe(true);
 });
 
-it("a retained confirmation Retry cannot start a request in another visit", async () => {
+it("a retained confirmation Retry stays usable when only the restoration stamp changes", async () => {
   modules.confirmation.fail = 1;
   const { defaults } = await import("../../src/react/ui");
   let captured: (() => void) | undefined;
@@ -517,7 +517,7 @@ it("a retained confirmation Retry cannot start a request in another visit", asyn
   const release = hold("confirmation");
   try {
     act(() => retired());
-    expect(retry.getAttribute("aria-busy")).toBeNull();
+    expect(retry.getAttribute("aria-busy")).toBe("true");
     fireEvent.click(retry);
     expect(retry.getAttribute("aria-busy")).toBe("true");
   } finally {

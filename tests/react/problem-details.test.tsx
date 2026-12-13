@@ -418,7 +418,7 @@ it("failedSendControls receives an independent host detail copy", async () => {
 });
 
 for (const transition of ["reselection", "atomic"] as const)
-  it(`a restored pending failure stays quiet through ${transition} without replacing its text element`, async () => {
+  it(`a restored pending failure stays quiet through ${transition} with the base alert lifecycle`, async () => {
     const base = config();
     const underlying = createWaypointClient({
       ...base,
@@ -475,8 +475,8 @@ for (const transition of ["reselection", "atomic"] as const)
       expect(pending).not.toBeNull();
       expect(pending.querySelector('[role="alert"]')).toBeNull();
       if (transition === "atomic") {
-        expect(alert.isConnected).toBe(true);
-        expect(pending.contains(alert)).toBe(true);
+        expect(alert.isConnected).toBe(false);
+        expect(pending.contains(alert)).toBe(false);
       }
     } finally {
       underlying.dispose();

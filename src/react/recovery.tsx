@@ -1,7 +1,7 @@
 // The hook every renderer uses to read the current plan's view and press
 // its actions. What is shown is computed by plan-view; every press goes
 // through the client.
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { confirmationOf } from "../core/confirmation";
 import type { KeepChangesReview, WaypointClient } from "../core/client";
 import type { IntentKind } from "../protocol/generated";
@@ -15,7 +15,7 @@ import {
   clientOf,
   shallowEqual,
   useWaypointSelector,
-  useVisit,
+  useClientOwner,
   useOwnedState,
 } from "./headless";
 import { useClockDeadline } from "./clock";
@@ -59,14 +59,17 @@ export function usePlanView(client?: WaypointClient) {
     store,
   );
   const plan = snapshot.plan;
-  const visit = useVisit(store);
+  const owner = useClientOwner(store);
   const planId = plan?.id;
-  const owner = useMemo(() => ({}), [visit, planId]);
-  const [pending, setPending] = useOwnedState<IntentKind[]>(owner, []);
+  const [pending, setPending] = useOwnedState<IntentKind[]>(store, []);
   const [captured, setCaptured] = useOwnedState<KeepChangesReview | null>(
-    owner,
+    store,
     null,
   );
+  useEffect(() => {
+    setPending([]);
+    setCaptured(null);
+  }, [planId]);
   const reportedOverlay = planId ? snapshot.intentOverlays[planId] : undefined;
   const retryWait = useMemo(
     () =>
@@ -133,7 +136,7 @@ export function usePlanView(client?: WaypointClient) {
         deprecatedPress(id);
         return;
       }
-      if (!planId || !visit.current()) return;
+      if (!planId || !owner.current) return;
       switch (id) {
         case "confirm":
           void store.confirmPlan();
@@ -166,14 +169,14 @@ export function usePlanView(client?: WaypointClient) {
           return;
       }
     },
-    [planId, store, hold, visit, setCaptured],
+    [planId, store, hold, owner, setCaptured],
   );
   const sheet: KeepSheet | null =
     captured && view
       ? {
           ...keepSheet(captured, view),
           onProceed: () => {
-            if (!visit.current()) return;
+            if (!owner.current) return;
             const review = captured;
             setCaptured(null);
             hold("keep", store.keepChanges(review));

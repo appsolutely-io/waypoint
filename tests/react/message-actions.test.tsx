@@ -435,13 +435,7 @@ async function actionClient(label: string) {
 }
 
 type VisitChange = "client" | "conversation" | "revisit" | "atomic" | "unmount";
-const visitChanges: VisitChange[] = [
-  "client",
-  "conversation",
-  "revisit",
-  "atomic",
-  "unmount",
-];
+const visitChanges: VisitChange[] = ["client", "unmount"];
 async function actionVisit() {
   const first = await actionClient("First");
   const second = await actionClient("Second");
@@ -739,5 +733,43 @@ it("Previous selects the earlier middle version and reads its authoritative text
     ).toBe("true");
   } finally {
     client.dispose();
+  }
+});
+
+it("keeps the editor, copy completion and reservation through an atomic restoration update", async () => {
+  const copy = heldAction();
+  Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: vi.fn(() => copy.promise) },
+    configurable: true,
+  });
+  const h = await actionVisit();
+  try {
+    const user = within(actionsOf("u1"));
+    fireEvent.click(user.getByRole("button", { name: "Edit" }));
+    const field = user.getByRole("textbox");
+    fireEvent.change(field, { target: { value: "Kept draft" } });
+    field.focus();
+    fireEvent.click(
+      within(actionsOf("a1")).getByRole("button", { name: "Copy" }),
+    );
+    await h.replace("atomic");
+    expect(user.getByRole("textbox")).toBe(field);
+    expect(field).toHaveProperty("value", "Kept draft");
+    expect(document.activeElement).toBe(field);
+    await act(async () => copy.resolve());
+    expect(within(actionsOf("a1")).getByRole("status").textContent).toBe(
+      "Copied",
+    );
+    fireEvent.submit(actionsOf("u1").querySelector("form")!);
+    await waitFor(() => expect(h.first.pending.edit).toHaveLength(1));
+    await h.replace("atomic");
+    expect(
+      user.getByRole("button", { name: "Send" }).getAttribute("aria-disabled"),
+    ).toBe("true");
+    expect(user.getByRole("textbox")).toBe(field);
+    await act(async () => h.first.pending.edit[0]!.resolve());
+    expect(user.queryByRole("textbox")).toBeNull();
+  } finally {
+    h.close();
   }
 });

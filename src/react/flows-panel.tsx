@@ -4,13 +4,13 @@ import { DIALOG_SELECTOR } from "./dialog-selectors";
 import { useEffect, useId, useRef, useState } from "react";
 import type { FlowSummary, WaypointClient } from "../core/client";
 import type { Flow, FlowParameter } from "../protocol/generated";
-import { ModalDrawer, useDrawerFocus } from "./chat-focus";
+import { ModalDrawer, useDrawerFocus, useRetiredOnSwitch } from "./chat-focus";
 import { moveFocus, useHandoff } from "./focus";
 import { Submit } from "./submit";
 import { blockEnglish, blockSimplifiedChinese } from "./block-messages";
 import { addMessages } from "./i18n";
 import { context, LoadFailure, useWaypointSnapshot } from "./ui";
-import { useOwnedState, useVisit } from "./headless";
+import { useOwnedState, useClientOwner } from "./headless";
 // The form words (required, Run) are the blocks' own.
 addMessages(blockEnglish, blockSimplifiedChinese);
 
@@ -69,20 +69,16 @@ export function FlowPanel({
   const panel = useRef<HTMLDivElement>(null);
   // The flow whose parameter drawer is open (opened by the press on its
   // row), the favourite writes in flight, and the last write that failed.
-  const visit = useVisit(client);
-  const [drawer, setDrawer] = useOwnedState<Drawer | undefined>(
-    visit,
-    undefined,
-  );
+  const [drawer, setDrawer] = useOwnedState<Drawer>(client);
   const currentClient = useRef(client);
   currentClient.current = client;
   const [favouriting, setFavouriting] = useOwnedState<ReadonlySet<string>>(
     client,
     new Set(),
   );
-  const [failed, setFailed] = useOwnedState<
-    { id: string; value: boolean } | undefined
-  >(client, undefined);
+  const [failed, setFailed] = useOwnedState<{ id: string; value: boolean }>(
+    client,
+  );
   const prepared = useRef(false);
   const reopened = useRef(0);
   // The drawer's dialog, for the handoff when a replaced client removes it.
@@ -119,11 +115,9 @@ export function FlowPanel({
   }, [all, drawer, client]);
   useEffect(
     () => () => {
-      if (!drawer || visit.current()) return;
+      if (!drawer || drawer.client === currentClient.current) return;
       prepared.current = false;
       void drawer.client.prepareFlow();
-      // Client replacement cannot use the old drawer's focus origin.
-      if (drawer.client === currentClient.current) return;
       const row = [...(panel.current?.querySelectorAll("li[data-flow]") ?? [])]
         .find((element) => element.getAttribute("data-flow") === drawer.flow.id)
         ?.querySelector("button");
@@ -337,7 +331,8 @@ export function FlowDrawer({
   const enter = drawerFocus.focusInto;
   const cancel = useRef(onCancel);
   cancel.current = onCancel;
-  const visit = useVisit(client);
+  const owner = useClientOwner(client);
+  const retired = useRetiredOnSwitch(true, snapshot.conversationId, onCancel);
   const [document, setDocument] = useState<Flow | undefined>(undefined);
   // A failed load keeps its Retry, busy, while the next attempt runs.
   const [failed, setFailed] = useState<"failed" | "retrying" | undefined>();
@@ -356,7 +351,7 @@ export function FlowDrawer({
     let open = true;
     prepare().then(
       (prepared) => {
-        if (!open || !visit.current()) return;
+        if (!open || !owner.current) return;
         // The drawer opens only when documents can be read: nothing means
         // this one could not be, never that it asks for nothing.
         if (!prepared) return setFailed("failed");
@@ -373,7 +368,7 @@ export function FlowDrawer({
         else setDocument(prepared);
       },
       (error: unknown) => {
-        if (!open || !visit.current()) return;
+        if (!open || !owner.current) return;
         // Prepared for a conversation no longer shown: nothing to ask.
         if ((error as { id?: string } | undefined)?.id === "flow-prepare")
           cancel.current();
@@ -385,6 +380,7 @@ export function FlowDrawer({
     };
     // A Retry asks again; the drawer's own opening asks once.
   }, [attempt]);
+  if (retired) return null;
   return (
     <ModalDrawer
       as={primitives.drawer}

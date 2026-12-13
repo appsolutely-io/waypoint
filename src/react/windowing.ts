@@ -137,7 +137,7 @@ export function useTranscriptWindow(
   // The message the reader is at while not pinned: it stays mounted, so
   // the position can keep it where it was.
   anchorId?: string,
-  scope?: string,
+  scope?: object | string,
 ): TranscriptWindow {
   const threshold = useContext(TranscriptWindowThresholdContext);
   const windowed = ids.length >= threshold;
@@ -152,17 +152,11 @@ export function useTranscriptWindow(
   const [, remeasured] = useState(0);
   // A row kept mounted wherever the box is: the one holding focus, so the
   // keyboard never loses its place, and one being revealed.
-  const [focused, setFocused] = useOwnedState<string | undefined>(
-    owner,
-    undefined,
-  );
-  const [revealing, setRevealing] = useOwnedState<
-    | {
-        id: string;
-        then: () => void;
-      }
-    | undefined
-  >(owner, undefined);
+  const [focused, setFocused] = useOwnedState<string>(owner);
+  const [revealing, setRevealing] = useOwnedState<{
+    id: string;
+    then: () => void;
+  }>(owner);
 
   // Heights of rows that left the conversation are not kept.
   if (measured.size > ids.length * 2) {

@@ -260,7 +260,7 @@ describe.each([false, true])(
           if (change === "client") expect(oldSend).not.toHaveBeenCalled();
           if (change !== "mount") {
             await act(() => retired({ id: "retired" }, accept, "old"));
-            expect(sending).toHaveBeenCalledTimes(1);
+            expect(sending).toHaveBeenCalledTimes(change === "visit" ? 2 : 1);
             if (change === "client") expect(oldSend).not.toHaveBeenCalled();
           }
           const unmounted = latest;
@@ -269,7 +269,7 @@ describe.each([false, true])(
           expect(
             sending,
             "unmount must retire an unlocked callback",
-          ).toHaveBeenCalledTimes(1);
+          ).toHaveBeenCalledTimes(change === "visit" ? 2 : 1);
         } finally {
           cleanup();
           first.dispose();
@@ -1626,7 +1626,7 @@ it("usePlanView keeps pending presses with their client even when plan ids match
   }
 });
 
-it("useBlockReply starts a new lock namespace when the same conversation is visited again", async () => {
+it("useBlockReply keeps a pending card reserved when the same conversation is reselected", async () => {
   const client = createWaypointClient(config());
   await client.ready;
   const held: (() => void)[] = [];
@@ -1641,11 +1641,13 @@ it("useBlockReply starts a new lock namespace when the same conversation is visi
     act(() => void result.current.reply(card, accept));
     expect(reply).toHaveBeenCalledTimes(1);
     await act(() => client.switchConversation("conversation-a"));
+    expect(result.current.isAnswered(card)).toBe(true);
+    act(() => void result.current.reply(card, decline));
+    expect(reply).toHaveBeenCalledTimes(1);
+    await act(async () => held[0]!());
     expect(result.current.isAnswered(card)).toBe(false);
     act(() => void result.current.reply(card, decline));
     expect(reply).toHaveBeenCalledTimes(2);
-    await act(async () => held[0]!());
-    expect(result.current.isAnswered(card)).toBe(true);
     await act(async () => held[1]!());
     expect(result.current.isAnswered(card)).toBe(false);
   } finally {
@@ -1767,7 +1769,7 @@ it("an owned setter stays retired after returning to its earlier owner object", 
   expect(result.current[0]).toBe("current");
 });
 
-it("refuses an old card callback after a live visit changes before React renders", async () => {
+it("keeps a card callback usable when its client's restoration stamp changes", async () => {
   const underlying = createWaypointClient(config());
   await underlying.ready;
   let snapshot = underlying.getSnapshot();
@@ -1789,12 +1791,12 @@ it("refuses an old card callback after a live visit changes before React renders
       },
     };
     await act(() => earlier({ ...card, id: "before-render" }, accept, "m"));
-    expect(send).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
     rerender();
     await act(() =>
       result.current.reply({ ...card, id: "after-render" }, accept, "m"),
     );
-    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(2);
   } finally {
     underlying.dispose();
   }

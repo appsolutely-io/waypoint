@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
+import { StrictMode } from "react";
 import {
   act,
   cleanup,
@@ -175,7 +176,7 @@ it("a throwing outline uses the shared failure part and Retry preserves the chat
   }
 });
 
-async function pendingOutline() {
+async function pendingOutline(paused = false) {
   let release!: () => void;
   const hold = () => {
     loading.gate = new Promise<void>((resolve) => {
@@ -189,50 +190,62 @@ async function pendingOutline() {
   let client = h.client;
   let open = false;
   const tree = () => (
-    <h.WaypointProvider client={client}>
-      <h.TranscriptOutline
-        messages={[]}
-        excerpts={[]}
-        anchor={(id) => id}
-        open={open}
-        onToggle={() => {
-          open = !open;
-          view.rerender(tree());
-        }}
-        onNavigate={() => {}}
-        query=""
-        onQuery={() => {}}
-        owner="controlled"
-        visibilityUnknown={false}
-        markdownPending={false}
-        visibleOf={() => ""}
-        requestMarkdown={() => {}}
-      />
-    </h.WaypointProvider>
+    <StrictMode>
+      <h.WaypointProvider client={client}>
+        <h.TranscriptOutline
+          messages={[]}
+          excerpts={[]}
+          anchor={(id) => id}
+          open={open}
+          onToggle={() => {
+            open = !open;
+            view.rerender(tree());
+          }}
+          onNavigate={() => {}}
+          query=""
+          onQuery={() => {}}
+          owner="controlled"
+          visibilityUnknown={false}
+          markdownPending={false}
+          visibleOf={() => ""}
+          requestMarkdown={() => {}}
+        />
+      </h.WaypointProvider>
+    </StrictMode>
   );
+  if (paused) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const view = render(tree());
   const root = screen.getByRole("navigation", { name: "Message outline" });
   const button = within(root).getByRole("button", { name: "Message outline" });
-  const region = root.querySelector<HTMLElement>('p[role="status"]');
-  expect(region, "outline status exists before opening").not.toBeNull();
+  const body = document.getElementById(button.getAttribute("aria-controls")!)!;
+  const status = () =>
+    root.querySelector<HTMLElement>(
+      ':scope > div:not([data-outline-filter]) > p[role="status"]',
+    );
   expect(
-    region!.closest("[hidden]"),
-    "outline status starts outside hidden content",
-  ).toBeNull();
-  expect(region!.parentElement).toBe(root);
-  expect(region!.textContent).toBe("");
-  let previous = "";
+    status(),
+    "pending outline status is inside its hidden body",
+  ).not.toBeNull();
+  expect(status()!.closest("[hidden]")).toBe(body);
+  expect(within(root).queryAllByRole("status")).toHaveLength(0);
+  expect(status()!.textContent).toBe("");
   const fills: string[] = [];
-  const observer = new MutationObserver(() => {
-    const text = region!.textContent ?? "";
-    if (text === "Loading" && text !== previous) fills.push(text);
-    previous = text;
+  const observer = new MutationObserver((records) => {
+    for (const record of records)
+      for (const node of record.addedNodes)
+        if (node.nodeType === Node.TEXT_NODE && node.textContent === "Loading")
+          fills.push("Loading");
   });
-  observer.observe(region!, {
+  observer.observe(body, {
     childList: true,
     characterData: true,
     subtree: true,
   });
+  const tick = () =>
+    act(async () => {
+      if (paused) await vi.advanceTimersByTimeAsync(0);
+      else await new Promise((resolve) => setTimeout(resolve, 0));
+    });
   const settle = () =>
     act(async () => {
       release();
@@ -242,12 +255,15 @@ async function pendingOutline() {
     ...h,
     view,
     root,
+    body,
     button,
-    region: region!,
+    status,
     fills,
     hold,
     settle,
+    tick,
     toggle: () => fireEvent.click(button),
+    rerender: () => view.rerender(tree()),
     replace: () => {
       client = next;
       view.rerender(tree());
@@ -258,6 +274,7 @@ async function pendingOutline() {
     },
     close: async () => {
       observer.disconnect();
+      vi.useRealTimers();
       await settle();
       cleanup();
       h.client.dispose();
@@ -265,24 +282,31 @@ async function pendingOutline() {
     },
   };
 }
-
 it.each(["ready", "failed"] as const)(
-  "the outline's own status announces its initial load and clears when %s",
+  "the outline's local status enters empty, speaks once in StrictMode and disappears when %s",
   async (outcome) => {
     const h = await pendingOutline();
     try {
       h.button.focus();
       h.toggle();
-      await waitFor(() => expect(h.fills).toEqual(["Loading"]));
-      expect(h.region.textContent).toBe("Loading");
-      expect(within(h.root).getAllByText("Loading")).toEqual([h.region]);
+      expect(
+        h.status()!.textContent,
+        "opening commits an empty status before its timer",
+      ).toBe("");
+      expect(within(h.root).getAllByRole("status")).toEqual([h.status()]);
+      await h.tick();
+      expect(h.status()!.textContent).toBe("Loading");
+      expect(within(h.root).getAllByText("Loading")).toEqual([h.status()]);
+      h.rerender();
+      await h.tick();
+      expect(h.fills).toEqual(["Loading"]);
       expect(document.activeElement).toBe(h.button);
       loading.failure = outcome === "failed";
       await h.settle();
-      expect(h.region.textContent).toBe("");
-      if (outcome === "ready") {
+      expect(h.status(), "settled outline has no loading status").toBeNull();
+      if (outcome === "ready")
         expect(within(h.root).getByRole("searchbox")).toBeDefined();
-      } else {
+      else {
         expect(within(h.root).getByRole("alert")).toBeDefined();
         const retry = within(h.root).getByRole("button", { name: "Retry" });
         loading.failure = false;
@@ -290,9 +314,9 @@ it.each(["ready", "failed"] as const)(
         retry.focus();
         fireEvent.click(retry);
         expect(
-          h.region.textContent,
-          "outline status is silent during Retry",
-        ).toBe("");
+          h.status(),
+          "Retry is announced only by the failure part",
+        ).toBeNull();
         expect(
           within(h.root)
             .getAllByRole("status")
@@ -307,83 +331,140 @@ it.each(["ready", "failed"] as const)(
           ),
         );
       }
-      expect(h.fills).toEqual(["Loading"]);
-      expect(h.region.textContent).toBe("");
     } finally {
       await h.close();
     }
   },
   30000,
 );
-
-it("the outline's own status clears while closed and returns on reopening a pending load", async () => {
+it("closing a pending outline clears its text and reopening starts empty again", async () => {
   const h = await pendingOutline();
   try {
     h.toggle();
-    expect(h.region.textContent).toBe("Loading");
+    expect(h.status()!.textContent).toBe("");
+    await h.tick();
+    expect(h.status()!.textContent).toBe("Loading");
     h.toggle();
-    expect(h.region.textContent, "closed outline status is empty").toBe("");
-    expect(within(h.root).queryAllByText("Loading")).toHaveLength(0);
+    expect(h.status()!.textContent).toBe("");
+    await h.tick();
+    expect(within(h.root).queryAllByRole("status")).toHaveLength(0);
     h.toggle();
-    expect(h.region.textContent).toBe("Loading");
-    await waitFor(() => expect(loading.calls).toBe(1));
+    expect(
+      h.status()!.textContent,
+      "reopening starts with an empty status",
+    ).toBe("");
+    await h.tick();
+    expect(h.status()!.textContent).toBe("Loading");
+    expect(h.fills).toEqual(["Loading", "Loading"]);
+    expect(loading.calls).toBe(1);
   } finally {
     await h.close();
   }
 }, 30000);
-
-it("the outline's own status stays readable on controlled client replacement without moving focus", async () => {
+it("the local outline timer is cleared on closing and unmount", async () => {
+  const h = await pendingOutline(true);
+  try {
+    expect(vi.getTimerCount()).toBe(0);
+    h.toggle();
+    expect(vi.getTimerCount()).toBe(1);
+    h.toggle();
+    expect(vi.getTimerCount(), "closing clears the pending outline timer").toBe(
+      0,
+    );
+    h.toggle();
+    expect(vi.getTimerCount()).toBe(1);
+    h.view.unmount();
+    expect(vi.getTimerCount(), "unmount clears the pending outline timer").toBe(
+      0,
+    );
+  } finally {
+    await h.close();
+  }
+}, 30000);
+it("a controlled pending outline stays readable on client replacement without moving focus", async () => {
   const h = await pendingOutline();
   try {
     h.button.focus();
     h.toggle();
-    await waitFor(() => expect(h.fills).toHaveLength(1));
+    await h.tick();
     h.replace();
-    expect(h.region.isConnected).toBe(true);
-    expect(h.region.textContent).toBe("Loading");
-    expect(within(h.root).getAllByText("Loading")).toEqual([h.region]);
+    expect(h.status()!.textContent).toBe("Loading");
+    expect(within(h.root).getAllByText("Loading")).toEqual([h.status()]);
     expect(document.activeElement).toBe(h.button);
     await h.settle();
-    expect(h.region.textContent).toBe("");
+    expect(h.status()).toBeNull();
     expect(document.activeElement).toBe(h.button);
-    expect(h.fills).toEqual(["Loading"]);
   } finally {
     await h.close();
   }
 }, 30000);
-
-it("the outline's own status never fills when cached code is reopened or remounted", async () => {
+it("cached outline code reopens and remounts without a loading status", async () => {
   const h = await pendingOutline();
   try {
     h.toggle();
     await h.settle();
     h.toggle();
-    const cachedFills: string[] = [];
-    const observer = new MutationObserver((records) => {
-      for (const record of records)
-        for (const node of record.addedNodes)
-          if (node.textContent === "Loading") cachedFills.push("Loading");
-    });
-    observer.observe(h.root.parentElement!, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-    });
-    try {
-      h.toggle();
-      h.remount();
-      await act(async () => {
-        await vi.dynamicImportSettled();
-      });
-      const root = screen.getByRole("navigation", { name: "Message outline" });
-      expect(root.querySelector('p[role="status"]')!.textContent).toBe("");
-      expect(within(root).getByRole("searchbox")).toBeDefined();
-      expect(cachedFills).toEqual([]);
-      expect(loading.calls).toBe(1);
-    } finally {
-      observer.disconnect();
-    }
+    h.toggle();
+    h.remount();
+    await h.tick();
+    const root = screen.getByRole("navigation", { name: "Message outline" });
+    expect(
+      root.querySelector(
+        ':scope > div:not([data-outline-filter]) > p[role="status"]',
+      ),
+    ).toBeNull();
+    expect(within(root).getByRole("searchbox")).toBeDefined();
+    expect(within(root).queryAllByText("Loading")).toHaveLength(0);
+    expect(loading.calls).toBe(1);
   } finally {
     await h.close();
+  }
+}, 30000);
+it("closed and loaded outlines expose exactly the base chat status regions", async () => {
+  let release!: () => void;
+  loading.gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const h = await fixture();
+  try {
+    render(<h.WaypointChat client={h.client} features={[]} />);
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    const baseRegions = screen
+      .getAllByRole("status")
+      .filter((node) => !node.closest("[data-outline]"));
+    expect(baseRegions).toEqual(
+      expect.arrayContaining([
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-reply-state][role="status"], .wp-composer-status[role="status"], [data-announcements][role="status"]',
+        ),
+      ]),
+    );
+    expect(screen.getAllByRole("status")).toEqual(baseRegions);
+    fireEvent.click(screen.getByRole("button", { name: "Message outline" }));
+    await act(async () => {
+      release();
+      await vi.dynamicImportSettled();
+    });
+    expect(new Set(screen.getAllByRole("status"))).toEqual(
+      new Set([
+        ...baseRegions,
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-outline-filter] [role="status"]',
+        ),
+      ]),
+    );
+    expect(
+      document.querySelector('[data-outline] > p[role="status"]'),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Message outline" }));
+    expect(screen.getAllByRole("status")).toEqual(baseRegions);
+  } finally {
+    release();
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    h.client.dispose();
   }
 }, 30000);

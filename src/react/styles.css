@@ -140,9 +140,6 @@
 .waypoint .wp-outline {
   margin-block-end: var(--wp-space);
 }
-.waypoint .wp-outline > [role="status"]:empty {
-  margin: 0;
-}
 .waypoint .wp-outline ol {
   list-style: none;
   /* Apart from the toggle, with a visible edge whatever the platform's

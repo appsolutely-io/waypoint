@@ -115,7 +115,7 @@ export function visitKey(
 ): string {
   return JSON.stringify([
     snapshot.conversationId,
-    snapshot.pendingRestoration?.visit,
+    snapshot.pendingRestoration?.visit ?? 0,
   ]);
 }
 

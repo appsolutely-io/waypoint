@@ -35,6 +35,7 @@ const FILTER_DELAY_MS = 150;
 const noSubscription = () => () => {};
 const noVersion = () => 0;
 export default function OutlineContent({
+  listId,
   messages,
   excerpts,
   anchor,
@@ -48,7 +49,7 @@ export default function OutlineContent({
   markdownPending,
   visibleOf,
   requestMarkdown,
-}: OutlineContentProps) {
+}: OutlineContentProps & { listId: string }) {
   const provider = context();
   const { format: t, primitives, lang } = provider;
   const Field = primitives.input;
@@ -163,7 +164,7 @@ export default function OutlineContent({
       ) : null}
       {/* No markers: each label says its position. The role keeps the list
           a list where list-style none would drop it. */}
-      <ol hidden={!open} role="list">
+      <ol id={listId} hidden={!open} role="list">
         {open
           ? shown.map(({ message, index }) => {
               const values = {

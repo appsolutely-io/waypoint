@@ -7,3 +7,5 @@ Keep local message controls, form material and asynchronous interface updates wi
 ### Upgrading
 
 Keep a conversation source object in a constant or a memo while access is unchanged. Passing a new source object now restarts its list and topic filter, including when a new list is loading or fails. Replace the object when access changes.
+
+Keep the client passed to `WaypointProvider` stable for the lifetime of the same owner, including fake clients in host tests; pass another actual client object only to replace that owner.

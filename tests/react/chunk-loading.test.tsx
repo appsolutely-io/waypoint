@@ -79,7 +79,12 @@ async function open(
     name: part === "outline" ? "Message outline" : "Keep focus",
   });
   focused.focus();
-  if (part === "outline") fireEvent.click(focused);
+  if (part === "outline") {
+    fireEvent.click(focused);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
   const settle = () =>
     act(async () => {
       finish();
@@ -162,6 +167,9 @@ for (const part of chunkParts) {
       });
       expect(button.getAttribute("aria-expanded")).toBe("false");
       fireEvent.click(button);
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
     }
     expectReadable(h.root());
     await h.settle();

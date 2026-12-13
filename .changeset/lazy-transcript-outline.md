@@ -2,7 +2,7 @@
 "@appsolutely-io/waypoint": patch
 ---
 
-Load the transcript outline's filter, count, list and search index only when opened. Keep the disclosure available immediately and preserve its keyboard position while loading. Keep an empty polite status beside the disclosure, outside its collapsible content. While the opened outline first loads, that region shows and announces the only loading text; closing, success and failure clear it without reserving layout space. Retry uses the failure part's separate status, and cached code leaves the outline status empty. Failed loads and renders expose the shared Retry without replacing the transcript or composer. The opened outline uses its natural content height, with only the existing list scroller; pending and failed loads reserve no empty area.
+Load the transcript outline's filter, count, list and search index only when opened. Keep the disclosure available immediately and preserve its keyboard position while loading. Keep the polite loading status inside the collapsible content only while the first download is pending. Opening commits the empty region before a local zero-delay timer supplies its only loading text; closing and unmounting clear the timer. The closed outline hides the region with its content, and reopening while pending starts empty again. Success, failure and cached code leave no outline loading status. Retry uses the failure part's separate status. Failed loads and renders expose the shared Retry without replacing the transcript or composer. The opened outline uses its natural content height, with only the existing list scroller; pending and failed loads reserve no empty area.
 
 ### Upgrading
 

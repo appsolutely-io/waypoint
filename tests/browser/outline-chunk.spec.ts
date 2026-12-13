@@ -224,16 +224,18 @@ test("the outline loads only on opening, retains its button, and reopens immedia
     true,
   );
   await expect.poll(() => requests).toBe(1);
-  const loading = page.locator('[data-outline] > p[role="status"]');
+  const loading = page.locator(
+    '[data-outline] > div:not([data-outline-filter]) > p[role="status"]',
+  );
   await expect(loading).toBeVisible();
   await expect(button).toBeFocused();
   const pending = await outlineLayout(page);
-  expect(pending.bodyHeight).toBe(0);
+  expect(pending.bodyHeight).toBeGreaterThan(0);
   await expect(loading).toHaveText("Loading");
   release();
   const filter = page.getByRole("searchbox", { name: "Filter messages" });
   await expect(filter).toBeVisible();
-  await expect(loading).toHaveText("");
+  await expect(loading).toHaveCount(0);
   await expect(button).toBeFocused();
   const ready = await outlineLayout(page);
   expect(ready.scrollers).toBe(1);
@@ -299,7 +301,7 @@ for (const width of [390, 1440])
       });
       await button.click();
       const pending = await outlineLayout(page);
-      expect(pending.bodyHeight).toBe(0);
+      expect(pending.bodyHeight).toBeGreaterThan(0);
       release();
       await expect(page.locator("[data-outline-link]")).toHaveCount(count);
       const ready = await outlineLayout(page);
@@ -448,7 +450,7 @@ for (const width of [390, 1440])
     });
   }
 
-test("the outline's own status is exposed before opening and takes no room while empty", async ({
+test("the outline status enters the accessibility tree empty, then leaves with its loaded code", async ({
   page,
 }) => {
   let release!: () => void;
@@ -461,25 +463,58 @@ test("the outline's own status is exposed before opening and takes no room while
   });
   await page.goto(fixture);
   const outline = page.locator("[data-outline]");
-  const status = outline.locator(':scope > p[role="status"]');
   const button = outline.getByRole("button", {
     name: "Message outline",
     exact: true,
   });
+  const status = outline.locator(
+    ':scope > div:not([data-outline-filter]) > p[role="status"]',
+  );
   try {
-    await expect(status).toHaveCount(1);
     await expect(status).toHaveText("");
+    await expect(outline.getByRole("status")).toHaveCount(0);
     expect(
       await status.evaluate((node) => node.closest("[hidden]") !== null),
-      "status is outside hidden content",
-    ).toBe(false);
-    expect((await status.boundingBox())!.height).toBe(0);
+    ).toBe(true);
+    await page.evaluate(() => {
+      const native = window.setTimeout.bind(window);
+      const clear = window.clearTimeout.bind(window);
+      const timers = new Map<number, () => void>();
+      window.setTimeout = ((
+        fn: TimerHandler,
+        delay?: number,
+        ...args: unknown[]
+      ) => {
+        if (delay !== 0 || typeof fn !== "function")
+          return native(fn, delay, ...args);
+        const id = native(() => {}, 60000);
+        timers.set(id, () => fn(...args));
+        return id;
+      }) as typeof window.setTimeout;
+      window.clearTimeout = ((id?: number) => {
+        if (id !== undefined) timers.delete(id);
+        clear(id);
+      }) as typeof window.clearTimeout;
+      window.releaseOutlineTimers = () => {
+        window.setTimeout = native as typeof window.setTimeout;
+        window.clearTimeout = clear;
+        for (const [id, run] of timers) {
+          clear(id);
+          run();
+        }
+        timers.clear();
+      };
+    });
+    await button.click();
+    await expect(status).toHaveText("");
+    await expect(outline.getByRole("status")).toHaveCount(1);
     const session = await page.context().newCDPSession(page);
     try {
       const { root } = await session.send("DOM.getDocument");
       const { nodeId } = await session.send("DOM.querySelector", {
         nodeId: root.nodeId,
-        selector: '[data-outline] > p[role="status"]',
+        selector:
+          '[data-outline] > div:not([data-outline-filter]) > p[role="status"]',
       });
       const { node } = await session.send("DOM.describeNode", { nodeId });
       const { nodes } = await session.send("Accessibility.getFullAXTree");
@@ -490,29 +525,31 @@ test("the outline's own status is exposed before opening and takes no room while
             !entry.ignored &&
             entry.role?.value === "status",
         ),
-        "empty mounted status is in the accessibility tree",
       ).toBe(true);
     } finally {
       await session.detach();
     }
-    await button.click();
+    await page.evaluate(() => window.releaseOutlineTimers());
     await expect(status).toHaveText("Loading");
     await expect(outline.getByText("Loading", { exact: true })).toHaveCount(1);
-    await expect(status).toBeVisible();
     await expect(button).toBeFocused();
     await button.click();
+    await expect(outline.getByRole("status")).toHaveCount(0);
     await expect(status).toHaveText("");
-    expect((await status.boundingBox())!.height).toBe(0);
     await button.click();
     await expect(status).toHaveText("Loading");
     release();
     await expect(outline.getByRole("searchbox")).toBeVisible();
-    await expect(status).toHaveText("");
-    expect((await status.boundingBox())!.height).toBe(0);
+    await expect(status).toHaveCount(0);
     await button.click();
     await button.click();
-    await expect(status).toHaveText("");
+    await expect(status).toHaveCount(0);
   } finally {
     release();
   }
 });
+declare global {
+  interface Window {
+    releaseOutlineTimers(): void;
+  }
+}

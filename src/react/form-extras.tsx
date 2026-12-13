@@ -528,8 +528,12 @@ export function PopupBody({
   useLayoutEffect(() => {
     const reset = () => {
       const record = retry.current;
-      if (record && record.session.getSnapshot().pending)
-        record.session.failRequest(record.request.requestId);
+      const at = record?.session.getSnapshot();
+      const interrupted =
+        !!record &&
+        !!at?.pending &&
+        (at.request === undefined || at.request === record.request.requestId);
+      if (interrupted) record.session.failRequest(record.request.requestId);
       retry.current = undefined;
       origin.current = undefined;
       active.current = false;
@@ -537,7 +541,7 @@ export function PopupBody({
       saying.current = undefined;
       setBusy(false);
       setSending(false);
-      setProblem(false);
+      setProblem(interrupted && record.client !== clientNow.current);
       setStatus("");
       setSent(undefined);
       setAccepted(undefined);

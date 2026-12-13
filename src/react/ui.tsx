@@ -1666,6 +1666,15 @@ export function TranscriptOutline(
   const listId = useDomId("outline");
   const box = useRef<HTMLElement>(null);
   const [retry, setRetry] = useState(0);
+  const pending =
+    load.status === "idle" || (load.status === "loading" && !load.retrying);
+  const [announcing, setAnnouncing] = useState(false);
+  useEffect(() => {
+    setAnnouncing(false);
+    if (!props.open || !pending) return;
+    const timer = setTimeout(() => setAnnouncing(true), 0);
+    return () => clearTimeout(timer);
+  }, [props.open, pending]);
   const handoff = useHandoff(
     () =>
       props.open
@@ -1703,20 +1712,28 @@ export function TranscriptOutline(
       >
         {t("chat.outline")}
       </primitives.button>
-      <p role="status">
-        {props.open && load.status === "loading" && !load.retrying
-          ? t("chat.loading")
-          : ""}
-      </p>
-      <div id={listId} hidden={!props.open}>
-        <RenderBoundary resetKey={`${props.owner}:${retry}`} fallback={failure}>
-          {load.status === "ready" ? (
-            <load.module.default {...props} />
-          ) : load.status === "failed" || retryingLoad(load) ? (
-            failure
-          ) : null}
-        </RenderBoundary>
-      </div>
+      <RenderBoundary
+        resetKey={`${props.owner}:${retry}`}
+        fallback={
+          <div id={listId} hidden={!props.open}>
+            {failure}
+          </div>
+        }
+      >
+        {load.status === "ready" ? (
+          <load.module.default {...props} listId={listId} />
+        ) : (
+          <div id={listId} hidden={!props.open}>
+            {load.status === "failed" || retryingLoad(load) ? (
+              failure
+            ) : (
+              <p role="status">
+                {props.open && announcing ? t("chat.loading") : ""}
+              </p>
+            )}
+          </div>
+        )}
+      </RenderBoundary>
     </nav>
   );
 }

@@ -2,6 +2,7 @@
 // Stop is within reach while a reply is written; stopping keeps its text
 // and marks it stopped.
 import { it, expect, afterEach, vi } from "vitest";
+import { StrictMode, useLayoutEffect } from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { WaypointChat } from "../../src/react/index";
@@ -277,6 +278,138 @@ it("restarts the previous visit's expanded tool steps on atomic reselection", as
     h.client.dispose();
   }
 });
+
+async function atomicReplyChat() {
+  const h = await streamingChat(true);
+  let snapshot = {
+    ...h.client.getSnapshot(),
+    replyBusy: { label: "Discussing", overdue: false },
+  };
+  const listeners = new Set<() => void>();
+  const stop = vi.fn(async () => {});
+  const hostStop = vi.fn(async () => {});
+  const client: typeof h.client = {
+    ...h.client,
+    stopReply: stop,
+    getSnapshot: () => snapshot,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+  return {
+    ...h,
+    client,
+    stop,
+    hostStop,
+    advance() {
+      snapshot = {
+        ...snapshot,
+        pendingRestoration: {
+          visit: (snapshot.pendingRestoration?.visit ?? 0) + 1,
+          ids: [],
+        },
+      };
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+for (const strict of [false, true]) {
+  it.each(["steps", "Stop", "Stop discussion"])(
+    `keeps the same focused %s button through an atomic visit, strict=${strict}`,
+    async (target) => {
+      const h = await atomicReplyChat();
+      const callbacks = new Map<string, NonNullable<ButtonProps["onPress"]>>();
+      function Button(props: ButtonProps) {
+        if (typeof props.children === "string" && props.onPress)
+          callbacks.set(props.children, props.onPress);
+        return <defaults.button {...props} />;
+      }
+      const chat = (
+        <WaypointChat
+          client={h.client}
+          expectedReplyStop={{ label: "Stop discussion", onPress: h.hostStop }}
+          primitives={{ button: Button }}
+        />
+      );
+      try {
+        h.view.rerender(strict ? <StrictMode>{chat}</StrictMode> : chat);
+        await userEvent.click(
+          await screen.findByRole("button", { name: "Show all 2 steps" }),
+        );
+        const label = target === "steps" ? "Hide the steps" : target;
+        const button = screen.getByRole("button", { name: label });
+        const previous = callbacks.get(label)!;
+        expect(previous).toBeTypeOf("function");
+        act(() => button.focus());
+        expect(document.activeElement).toBe(button);
+        act(() => h.advance());
+        expect(
+          document.activeElement,
+          "visit changes must keep the exact focused control",
+        ).toBe(button);
+        expect(button.isConnected).toBe(true);
+        const steps = screen.getByRole("button", { name: "Show all 2 steps" });
+        expect(steps.getAttribute("aria-expanded")).toBe("false");
+        await act(async () => previous());
+        expect(h.stop).not.toHaveBeenCalled();
+        expect(h.hostStop).not.toHaveBeenCalled();
+        expect(steps.getAttribute("aria-expanded")).toBe("false");
+        await userEvent.click(button);
+        if (target === "steps")
+          expect(button.getAttribute("aria-expanded")).toBe("true");
+        else
+          expect(target === "Stop" ? h.stop : h.hostStop).toHaveBeenCalledTimes(
+            1,
+          );
+      } finally {
+        h.client.dispose();
+      }
+    },
+  );
+
+  it.each(["Stop", "Stop discussion"])(
+    `admits a new visit's %s from a primitive layout effect, strict=${strict}`,
+    async (target) => {
+      const h = await atomicReplyChat();
+      let armed = false;
+      function Button(props: ButtonProps) {
+        useLayoutEffect(() => {
+          if (armed && props.children === target) {
+            armed = false;
+            props.onPress?.();
+          }
+        }, [props.onPress]);
+        return <defaults.button {...props} />;
+      }
+      const chat = (
+        <WaypointChat
+          client={h.client}
+          expectedReplyStop={{ label: "Stop discussion", onPress: h.hostStop }}
+          primitives={{ button: Button }}
+        />
+      );
+      try {
+        h.view.rerender(strict ? <StrictMode>{chat}</StrictMode> : chat);
+        await screen.findByRole("button", { name: target });
+        expect(h.stop).not.toHaveBeenCalled();
+        expect(h.hostStop).not.toHaveBeenCalled();
+        armed = true;
+        act(() => h.advance());
+        expect(
+          target === "Stop" ? h.stop : h.hostStop,
+          "the committed primitive's press must be delivered",
+        ).toHaveBeenCalledTimes(1);
+        expect(target === "Stop" ? h.hostStop : h.stop).not.toHaveBeenCalled();
+      } finally {
+        h.client.dispose();
+      }
+    },
+  );
+}
 
 it("ignores a retained Stop callback from the previous visit", async () => {
   const h = await streamingChat();

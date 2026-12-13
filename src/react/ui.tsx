@@ -200,7 +200,6 @@ function ReplyControls(props: {
   shownInFeed?: boolean;
   busyId?: string;
 }) {
-  const visit = useVisit(props.client);
   const active =
     props.row !== "none" || props.client.getSnapshot().toolSteps.length > 0;
   const [requested, setRequested] = useState(active);
@@ -212,11 +211,7 @@ function ReplyControls(props: {
     }
   }, [active]);
   return requested && load.status === "ready" ? (
-    <load.module.ReplyControls
-      key={ownerKey(props.client, "")}
-      visit={visit}
-      {...props}
-    />
+    <load.module.ReplyControls key={ownerKey(props.client, "")} {...props} />
   ) : null;
 }
 // The default actions under each message, loaded with the first one.

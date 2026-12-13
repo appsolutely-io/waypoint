@@ -197,6 +197,60 @@ it.each(["stay", "unmount", "replace"] as const)(
   30000,
 );
 
+it.each(["dialog", "details", "display", "visibility"] as const)(
+  "without checkVisibility a first part hidden by %s leaves the announcement available",
+  async (hiddenBy) => {
+    expect(Element.prototype.checkVisibility).toBeUndefined();
+    const h = await open("recovery", 1, true, true);
+    const part = <h.Part client={h.first} />;
+    h.view.rerender(
+      <StrictMode>
+        <section>
+          <div data-waiter="first">
+            {hiddenBy === "dialog" ? (
+              <dialog>{part}</dialog>
+            ) : hiddenBy === "details" ? (
+              <details>
+                <summary>More information</summary>
+                {part}
+              </details>
+            ) : (
+              <div
+                style={
+                  hiddenBy === "display"
+                    ? { display: "none" }
+                    : { visibility: "hidden" }
+                }
+              >
+                {part}
+              </div>
+            )}
+          </div>
+          <div data-waiter="second">
+            <h.Part client={h.first} />
+          </div>
+        </section>
+      </StrictMode>,
+    );
+    const first = document.querySelector<HTMLElement>('[data-waiter="first"]')!;
+    const second = document.querySelector<HTMLElement>(
+      '[data-waiter="second"]',
+    )!;
+    await act(async () => {
+      vi.advanceTimersByTime(0);
+    });
+    expect(first.querySelector('[role="status"]')?.textContent).toBe("");
+    expect(second.querySelector('[role="status"]')?.textContent).toBe(
+      "Loading",
+    );
+    expect(h.audit.events).toEqual([{ mountedWithText: false }]);
+    expectReadable(second);
+    await h.settle();
+    expect(h.audit.filled()).toBe(0);
+  },
+  30000,
+);
+
 function expectReadable(root: HTMLElement) {
   expect(
     within(root)

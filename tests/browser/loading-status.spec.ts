@@ -223,6 +223,34 @@ async function openShared(page: Page, visibility = "visible", paused = false) {
   return { first, second, release };
 }
 
+for (const hiddenBy of ["dialog", "details"]) {
+  test(`without checkVisibility a closed ${hiddenBy} leaves the shared announcement available`, async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      Reflect.deleteProperty(Element.prototype, "checkVisibility");
+    });
+    const h = await openShared(page, hiddenBy);
+    try {
+      expect(
+        await page.evaluate(() => typeof Element.prototype.checkVisibility),
+      ).toBe("undefined");
+      await expect
+        .poll(() => page.evaluate(() => window.waitingAudit.events))
+        .toEqual([{ mountedWithText: false }]);
+      await expect(
+        h.first.getByRole("status", { includeHidden: true }),
+      ).toHaveText("");
+      await expect(h.second.getByRole("status")).toHaveText("Loading");
+      await expectReadable(h.second);
+      await expectLoadingCount(page, 1);
+    } finally {
+      h.release();
+    }
+    await expect(h.second.locator('span[role="status"]')).toHaveText("");
+  });
+}
+
 for (const visibility of [
   "hidden",
   "inert",

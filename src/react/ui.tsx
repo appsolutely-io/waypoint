@@ -85,6 +85,7 @@ import {
   deepTarget,
   FOCUSABLE,
   focusable,
+  rendered,
   moveFocus,
   retireOrigin,
   useHandoff,
@@ -1096,7 +1097,7 @@ function LoadingStatus({
       !announcedWaits.has(wait) &&
       region.current &&
       !region.current.closest('[hidden], [inert], [aria-hidden="true"]') &&
-      region.current.checkVisibility?.({ visibilityProperty: true }) !== false
+      rendered(region.current)
     ) {
       announcedWaits.add(wait);
       announce(wait);

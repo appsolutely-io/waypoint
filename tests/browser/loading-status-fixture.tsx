@@ -44,7 +44,19 @@ function Fixture() {
               : undefined
         }
       >
-        {shown && <h.Part client={client} />}
+        {shown &&
+          (visibility === "dialog" ? (
+            <dialog>
+              <h.Part client={client} />
+            </dialog>
+          ) : visibility === "details" ? (
+            <details>
+              <summary>More information</summary>
+              <h.Part client={client} />
+            </details>
+          ) : (
+            <h.Part client={client} />
+          ))}
       </div>
       {params.has("shared") && (
         <div data-waiter="second">

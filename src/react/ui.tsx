@@ -1509,11 +1509,14 @@ function PlanChunk<Module>({
   const load = useChunk(chunk);
   useEffect(() => chunk.request(), [chunk]);
   const [attempt, retry] = useState(0);
+  const visit = useVisit(client);
+  const [waiting, setWaiting] = useOwnedState(visit, false);
   const box = useRef<HTMLDivElement>(null);
-  const handoff = useHandoff(() => [
-    box.current?.querySelector("h3, button"),
-    box.current,
-  ]);
+  const handoff = useHandoff(
+    () =>
+      waiting ? [box.current?.querySelector("h3, button"), box.current] : [],
+    () => !waiting,
+  );
   const busy = retryingLoad(load);
   const unavailable = (
     <LoadFailure
@@ -1521,6 +1524,8 @@ function PlanChunk<Module>({
       retrying={busy}
       onFocus={handoff}
       onRetry={() => {
+        if (!visit.current()) return;
+        setWaiting(true);
         retry(attempt + 1);
         chunk.request(true);
       }}

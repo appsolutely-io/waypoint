@@ -8,7 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import type { WaypointChatProps } from "../../src/react/index";
+import type { ButtonProps, WaypointChatProps } from "../../src/react/index";
 import type { PlanRecord } from "../../src/protocol/generated";
 import { config } from "../support/client";
 import {
@@ -363,7 +363,7 @@ it(
   },
   queryTestTimeout,
 );
-it.each(["plan", "conversation", "client", "unmount"] as const)(
+it.each(["plan", "conversation", "atomic", "client", "unmount"] as const)(
   "retires a pending confirmation Retry after a %s change",
   async (change) => {
     modules.confirmation.fail = 1;
@@ -408,6 +408,23 @@ it.each(["plan", "conversation", "client", "unmount"] as const)(
           held = false;
           subscriptions.forEach((listener) => listener());
         });
+      } else if (change === "atomic") {
+        act(() => {
+          held = true;
+          client.setPlan(next);
+          const snapshot = client.getSnapshot();
+          vi.spyOn(client, "getSnapshot").mockReturnValue({
+            ...snapshot,
+            pendingRestoration: {
+              ids: snapshot.pendingRestoration?.ids ?? [],
+              visit: (snapshot.pendingRestoration?.visit ?? 0) + 1,
+            },
+          });
+          held = false;
+          subscriptions.forEach((listener) => listener());
+        });
+        expect(retry.isConnected).toBe(true);
+        expect(document.activeElement).toBe(retry);
       } else if (change === "client") {
         const { createWaypointClient } = await import("../../src/core/client");
         const replacement = createWaypointClient(config());
@@ -445,6 +462,47 @@ it.each(["plan", "conversation", "client", "unmount"] as const)(
     }
   },
 );
+
+it("a retained confirmation Retry cannot start a request in another visit", async () => {
+  modules.confirmation.fail = 1;
+  const { defaults } = await import("../../src/react/ui");
+  let captured: (() => void) | undefined;
+  function HostButton(props: ButtonProps) {
+    if (props.children === "Retry") captured = props.onPress;
+    return <defaults.button {...props} />;
+  }
+  const primitives = { button: HostButton };
+  const { view, client, panel, WaypointChat } = await open(undefined, {
+    primitives,
+  });
+  const retry = await panel().findByRole("button", { name: "Retry" });
+  const retired = captured!;
+  expect(retired).toBeTypeOf("function");
+  retry.focus();
+  const snapshot = client.getSnapshot();
+  vi.spyOn(client, "getSnapshot").mockReturnValue({
+    ...snapshot,
+    pendingRestoration: {
+      ids: snapshot.pendingRestoration?.ids ?? [],
+      visit: (snapshot.pendingRestoration?.visit ?? 0) + 1,
+    },
+  });
+  view.rerender(<WaypointChat client={client} primitives={primitives} />);
+  expect(panel().getByRole("button", { name: "Retry" })).toBe(retry);
+  expect(document.activeElement).toBe(retry);
+  const release = hold("confirmation");
+  try {
+    act(() => retired());
+    expect(retry.getAttribute("aria-busy")).toBeNull();
+    fireEvent.click(retry);
+    expect(retry.getAttribute("aria-busy")).toBe("true");
+  } finally {
+    await act(async () => {
+      release();
+      await vi.dynamicImportSettled();
+    });
+  }
+});
 
 it.each(["steps", "confirmation"] as const)(
   "a pending %s Retry never hands focus to a replacement plan",

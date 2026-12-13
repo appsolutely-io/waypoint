@@ -5,8 +5,7 @@ import {
   createContext,
   useContext,
   useCallback,
-  useEffect,
-  useLayoutEffect,
+  useInsertionEffect,
   useMemo,
   useRef,
   useState,
@@ -119,14 +118,12 @@ export function visitKey(
   ]);
 }
 
-const useCommittedEffect = "window" in globalThis ? useLayoutEffect : useEffect;
-
 export function useVisit(client: WaypointClient) {
   const key = useWaypointSelector(visitKey, Object.is, client);
   const latest = useRef<object>(undefined);
   const scope = useMemo(() => {
     const owner = {
-      active: true,
+      active: false,
       key,
       current(): boolean {
         return (
@@ -138,8 +135,7 @@ export function useVisit(client: WaypointClient) {
     };
     return owner;
   }, [client, key]);
-  latest.current ??= scope;
-  useCommittedEffect(() => {
+  useInsertionEffect(() => {
     latest.current = scope;
     scope.active = true;
     return () => {

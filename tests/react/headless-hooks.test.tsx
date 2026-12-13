@@ -3,8 +3,12 @@
 // renderer-neutral entry without a provider, as a React Native host would.
 import { describe, it, expect, afterEach, vi } from "vitest";
 import {
+  Activity,
+  StrictMode,
   Suspense,
   startTransition,
+  useCallback,
+  useEffect,
   useLayoutEffect,
   useState,
   type ReactNode,
@@ -89,6 +93,361 @@ it("a custom renderer delivers its layout-effect answer through the replacement 
     second.dispose();
   }
 });
+
+describe.each([false, true])(
+  "committed card callbacks, strict=%s",
+  (strict) => {
+    const wrap = (children: ReactNode) =>
+      strict ? <StrictMode>{children}</StrictMode> : children;
+    const placements = [
+      "same",
+      "child",
+      "grandchild",
+      "before",
+      "after",
+    ] as const;
+    const phases = ["layout", "passive", "ref"] as const;
+    const changes = ["mount", "client", "visit"] as const;
+    const cases = placements.flatMap((place) =>
+      phases.flatMap((phase) =>
+        changes.map((change) => ({ place, phase, change })),
+      ),
+    );
+
+    it.each(cases)(
+      "delivers $place $phase answers on $change",
+      async ({ place, phase, change }) => {
+        const first = createWaypointClient(config());
+        const second = createWaypointClient(config());
+        await Promise.all([first.ready, second.ready]);
+        let snapshot = first.getSnapshot();
+        const oldSend = vi.fn().mockResolvedValue({ accepted: true });
+        const newSend = vi.fn().mockResolvedValue({ accepted: true });
+        const client = {
+          ...first,
+          getSnapshot: () => snapshot,
+          replyOutcome: oldSend,
+        };
+        const replacement = { ...second, replyOutcome: newSend };
+        let latest!: ReturnType<typeof useBlockReply>["reply"];
+        let retired!: typeof latest;
+        function Probe({
+          read,
+          enabled,
+          epoch,
+        }: {
+          read: () => typeof latest;
+          enabled: boolean;
+          epoch: number;
+        }) {
+          const answer = useCallback(() => {
+            if (enabled) void read()(card, accept, "commit");
+          }, [read, enabled, epoch]);
+          useLayoutEffect(() => {
+            if (phase === "layout") answer();
+          }, [answer]);
+          useEffect(() => {
+            if (phase === "passive") answer();
+          }, [answer]);
+          return (
+            <button
+              ref={useCallback(
+                (node: HTMLButtonElement | null) => {
+                  if (node && phase === "ref") answer();
+                },
+                [answer],
+              )}
+            >
+              Answer
+            </button>
+          );
+        }
+        function Grandchild({ children }: { children: ReactNode }) {
+          return children;
+        }
+        function Owner({
+          enabled,
+          epoch,
+        }: {
+          enabled: boolean;
+          epoch: number;
+        }) {
+          const answers = react.useBlockReply();
+          latest = answers.reply;
+          const answer = useCallback(() => {
+            if (enabled && place === "same")
+              void answers.reply(card, accept, "commit");
+          }, [answers.reply, enabled]);
+          useLayoutEffect(() => {
+            if (phase === "layout") answer();
+          }, [answer]);
+          useEffect(() => {
+            if (phase === "passive") answer();
+          }, [answer]);
+          const ref = useCallback(
+            (node: HTMLButtonElement | null) => {
+              if (node && phase === "ref") answer();
+            },
+            [answer],
+          );
+          if (place === "same") return <button ref={ref}>Answer</button>;
+          const child = (
+            <Probe read={() => answers.reply} enabled={enabled} epoch={epoch} />
+          );
+          if (place === "child") return child;
+          if (place === "grandchild") return <Grandchild>{child}</Grandchild>;
+          return null;
+        }
+        function Scene({
+          current,
+          enabled,
+          epoch,
+        }: {
+          current: typeof client;
+          enabled: boolean;
+          epoch: number;
+        }) {
+          return (
+            <react.WaypointProvider client={current}>
+              {place === "before" ? (
+                <Probe read={() => latest} enabled={enabled} epoch={epoch} />
+              ) : null}
+              <Owner enabled={enabled} epoch={epoch} />
+              {place === "after" ? (
+                <Probe read={() => latest} enabled={enabled} epoch={epoch} />
+              ) : null}
+            </react.WaypointProvider>
+          );
+        }
+        try {
+          const view = render(
+            wrap(
+              <Scene current={client} enabled={change === "mount"} epoch={0} />,
+            ),
+          );
+          retired = latest;
+          if (change === "visit")
+            snapshot = {
+              ...snapshot,
+              pendingRestoration: {
+                visit: (snapshot.pendingRestoration?.visit ?? 0) + 1,
+                ids: [],
+              },
+            };
+          if (change !== "mount")
+            view.rerender(
+              wrap(
+                <Scene
+                  current={change === "client" ? replacement : client}
+                  enabled
+                  epoch={1}
+                />,
+              ),
+            );
+          const sending = change === "client" ? newSend : oldSend;
+          expect(
+            sending,
+            "the committed owner's answer must be delivered",
+          ).toHaveBeenCalledTimes(1);
+          expect(sending).toHaveBeenCalledWith(
+            expect.objectContaining({
+              kind: "action",
+              actionId: "accept",
+              blockId: card.id,
+            }),
+          );
+          if (change === "client") expect(oldSend).not.toHaveBeenCalled();
+          if (change !== "mount") {
+            await act(() => retired({ id: "retired" }, accept, "old"));
+            expect(sending).toHaveBeenCalledTimes(1);
+            if (change === "client") expect(oldSend).not.toHaveBeenCalled();
+          }
+          const unmounted = latest;
+          view.unmount();
+          await act(() => unmounted({ id: "unmounted" }, accept, "gone"));
+          expect(
+            sending,
+            "unmount must retire an unlocked callback",
+          ).toHaveBeenCalledTimes(1);
+        } finally {
+          cleanup();
+          first.dispose();
+          second.dispose();
+        }
+      },
+    );
+
+    it.each(["suspense", "activity"] as const)(
+      "keeps committed answers alive while %s hides and reveals the renderer",
+      async (kind) => {
+        const client = createWaypointClient(config());
+        await client.ready;
+        const send = vi
+          .spyOn(client, "replyOutcome")
+          .mockResolvedValue({ accepted: true });
+        let current!: ReturnType<typeof useBlockReply>["reply"];
+        let suspend = false;
+        let exposure = 0;
+        const held = new Promise<void>(() => {});
+        function Child({ reply }: { reply: typeof current }) {
+          useLayoutEffect(() => {
+            void reply({ id: `shown-${exposure}` }, accept);
+          });
+          return <button>Visible renderer</button>;
+        }
+        function Answer() {
+          const answers = react.useBlockReply();
+          current = answers.reply;
+          if (kind === "suspense" && suspend) throw held;
+          return <Child reply={answers.reply} />;
+        }
+        function Scene({ hidden }: { hidden: boolean }) {
+          return (
+            <react.WaypointProvider client={client}>
+              {kind === "activity" ? (
+                <Activity mode={hidden ? "hidden" : "visible"}>
+                  <Answer />
+                </Activity>
+              ) : (
+                <Suspense fallback={<p>Hidden renderer</p>}>
+                  <Answer />
+                </Suspense>
+              )}
+            </react.WaypointProvider>
+          );
+        }
+        try {
+          const view = render(wrap(<Scene hidden={false} />));
+          expect(send).toHaveBeenCalledTimes(1);
+          const committed = current;
+          suspend = true;
+          view.rerender(wrap(<Scene hidden />));
+          expect(
+            screen.queryByRole("button", { name: "Visible renderer" }),
+          ).toBeNull();
+          await act(() => committed({ id: "while-hidden" }, accept));
+          expect(
+            send,
+            "a hidden committed renderer matches the base",
+          ).toHaveBeenCalledTimes(2);
+          suspend = false;
+          exposure++;
+          view.rerender(wrap(<Scene hidden={false} />));
+          expect(
+            screen.getByRole("button", { name: "Visible renderer" }),
+          ).toBeDefined();
+          expect(
+            send,
+            "the revealed child's layout answer must be delivered",
+          ).toHaveBeenCalledTimes(3);
+          await act(() => current({ id: "revealed" }, accept));
+          expect(send).toHaveBeenCalledTimes(4);
+        } finally {
+          cleanup();
+          client.dispose();
+        }
+      },
+    );
+
+    it("refuses speculative callbacks while the old screen stays actionable through an abandoned transition", async () => {
+      const clients = [
+        createWaypointClient(config()),
+        createWaypointClient(config()),
+      ];
+      await Promise.all(clients.map((client) => client.ready));
+      const sends = clients.map((client) =>
+        vi.spyOn(client, "replyOutcome").mockResolvedValue({ accepted: true }),
+      );
+      const captured = new Map<
+        (typeof clients)[number],
+        ReturnType<typeof useBlockReply>["reply"]
+      >();
+      const held = new Promise<void>(() => {});
+      function Answer({ client }: { client: (typeof clients)[number] }) {
+        const answers = react.useBlockReply();
+        captured.set(client, answers.reply);
+        if (client === clients[1]) throw held;
+        return <p>Original owner</p>;
+      }
+      function Host() {
+        const [client, setClient] = useState(clients[0]!);
+        return (
+          <>
+            <button
+              onClick={() => startTransition(() => setClient(clients[1]!))}
+            >
+              Replace owner
+            </button>
+            <button onClick={() => setClient(clients[0]!)}>Keep owner</button>
+            <Suspense fallback={<p>Waiting</p>}>
+              <react.WaypointProvider client={client}>
+                <Answer client={client} />
+              </react.WaypointProvider>
+            </Suspense>
+          </>
+        );
+      }
+      try {
+        render(wrap(<Host />));
+        const old = captured.get(clients[0]!)!;
+        fireEvent.click(screen.getByRole("button", { name: "Replace owner" }));
+        expect(captured.has(clients[1]!)).toBe(true);
+        expect(screen.getByText("Original owner")).toBeDefined();
+        expect(screen.queryByText("Waiting")).toBeNull();
+        await act(() =>
+          captured.get(clients[1]!)!({ id: "speculative" }, accept),
+        );
+        expect(sends[1]).not.toHaveBeenCalled();
+        await act(() => old({ id: "still-visible" }, accept));
+        expect(sends[0]).toHaveBeenCalledTimes(1);
+        fireEvent.click(screen.getByRole("button", { name: "Keep owner" }));
+        await act(() =>
+          captured.get(clients[1]!)!({ id: "abandoned" }, accept),
+        );
+        expect(sends[1]).not.toHaveBeenCalled();
+        await act(() => old({ id: "retained" }, accept));
+        expect(sends[0]).toHaveBeenCalledTimes(2);
+      } finally {
+        cleanup();
+        for (const client of clients) client.dispose();
+      }
+    });
+
+    it("refuses a callback captured from a suspended first mount", async () => {
+      const client = createWaypointClient(config());
+      await client.ready;
+      const send = vi
+        .spyOn(client, "replyOutcome")
+        .mockResolvedValue({ accepted: true });
+      let speculative!: ReturnType<typeof useBlockReply>["reply"];
+      const held = new Promise<void>(() => {});
+      function Answer(): never {
+        speculative = react.useBlockReply().reply;
+        throw held;
+      }
+      try {
+        render(
+          wrap(
+            <Suspense fallback={<p>Not mounted</p>}>
+              <react.WaypointProvider client={client}>
+                <Answer />
+              </react.WaypointProvider>
+            </Suspense>,
+          ),
+        );
+        expect(screen.getByText("Not mounted")).toBeDefined();
+        await act(() => speculative(card, accept));
+        expect(
+          send,
+          "rendering alone must not admit a callback",
+        ).not.toHaveBeenCalled();
+      } finally {
+        cleanup();
+        client.dispose();
+      }
+    });
+  },
+);
 
 it("the React entry exports the same hooks", () => {
   expect(react.usePlanView).toBe(usePlanView);

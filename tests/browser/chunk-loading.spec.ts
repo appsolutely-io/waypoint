@@ -121,6 +121,8 @@ for (const part of chunkParts)
           ).toBe(false);
           release();
           await expect(retry).toHaveCount(0);
+          if (part === "recovery")
+            await expect(root.locator("h3").first()).toBeFocused();
           await expect(root.getByText("Loading", { exact: true })).toHaveCount(
             0,
           );

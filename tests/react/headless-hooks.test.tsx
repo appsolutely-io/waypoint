@@ -27,6 +27,7 @@ import {
 } from "@testing-library/react";
 import { usePlanView, useBlockReply, cardReplyId } from "../../src/hooks/index";
 import * as react from "../../src/react/index";
+import { useOwnedState } from "../../src/react/headless";
 import { createWaypointClient } from "../../src/core/client";
 import type { Block, PlanRecord } from "../../src/protocol/generated";
 import { config, createManualClock, flush, platform } from "../support/client";
@@ -1746,5 +1747,55 @@ it("an uncommitted client replacement does not retire the visible client's card 
   } finally {
     first.dispose();
     second.dispose();
+  }
+});
+
+it("an owned setter stays retired after returning to its earlier owner object", () => {
+  const first = {},
+    second = {};
+  const { result, rerender } = renderHook(
+    ({ owner }) => useOwnedState(owner, "initial"),
+    { initialProps: { owner: first } },
+  );
+  const old = result.current[1];
+  act(() => old("earlier"));
+  rerender({ owner: second });
+  rerender({ owner: first });
+  act(() => old("retired"));
+  expect(result.current[0]).toBe("initial");
+  act(() => result.current[1]("current"));
+  expect(result.current[0]).toBe("current");
+});
+
+it("refuses an old card callback after a live visit changes before React renders", async () => {
+  const underlying = createWaypointClient(config());
+  await underlying.ready;
+  let snapshot = underlying.getSnapshot();
+  const send = vi.fn().mockResolvedValue({ accepted: true });
+  const client = {
+    ...underlying,
+    getSnapshot: () => snapshot,
+    replyOutcome: send,
+  };
+  const { result, rerender } = renderHook(() => useBlockReply(client));
+  try {
+    const earlier = result.current.reply;
+    snapshot = {
+      ...snapshot,
+      pendingRestoration: {
+        ...snapshot.pendingRestoration,
+        ids: snapshot.pendingRestoration?.ids ?? [],
+        visit: (snapshot.pendingRestoration?.visit ?? 0) + 1,
+      },
+    };
+    await act(() => earlier({ ...card, id: "before-render" }, accept, "m"));
+    expect(send).not.toHaveBeenCalled();
+    rerender();
+    await act(() =>
+      result.current.reply({ ...card, id: "after-render" }, accept, "m"),
+    );
+    expect(send).toHaveBeenCalledTimes(1);
+  } finally {
+    underlying.dispose();
   }
 });

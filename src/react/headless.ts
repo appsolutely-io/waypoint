@@ -120,23 +120,17 @@ export function visitKey(
 
 export function useVisit(client: WaypointClient) {
   const key = useWaypointSelector(visitKey, Object.is, client);
-  const latest = useRef<object>(undefined);
   const scope = useMemo(() => {
     const owner = {
       active: false,
       key,
       current(): boolean {
-        return (
-          owner.active &&
-          latest.current === owner &&
-          visitKey(client.getSnapshot()) === key
-        );
+        return owner.active && visitKey(client.getSnapshot()) === key;
       },
     };
     return owner;
   }, [client, key]);
   useInsertionEffect(() => {
-    latest.current = scope;
     scope.active = true;
     return () => {
       scope.active = false;

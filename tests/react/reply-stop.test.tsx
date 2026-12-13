@@ -337,9 +337,12 @@ for (const strict of [false, true]) {
       );
       try {
         h.view.rerender(strict ? <StrictMode>{chat}</StrictMode> : chat);
-        await userEvent.click(
-          await screen.findByRole("button", { name: "Show all 2 steps" }),
-        );
+        const disclosure = await screen.findByRole("button", {
+          name: "Show all 2 steps",
+        });
+        const previousExpand = callbacks.get("Show all 2 steps")!;
+        expect(previousExpand).toBeTypeOf("function");
+        await userEvent.click(disclosure);
         const label = target === "steps" ? "Hide the steps" : target;
         const button = screen.getByRole("button", { name: label });
         const previous = callbacks.get(label)!;
@@ -354,6 +357,11 @@ for (const strict of [false, true]) {
         expect(button.isConnected).toBe(true);
         const steps = screen.getByRole("button", { name: "Show all 2 steps" });
         expect(steps.getAttribute("aria-expanded")).toBe("false");
+        await act(async () => previousExpand());
+        expect(
+          steps.getAttribute("aria-expanded"),
+          "a retired expansion must not reopen the new visit",
+        ).toBe("false");
         await act(async () => previous());
         expect(h.stop).not.toHaveBeenCalled();
         expect(h.hostStop).not.toHaveBeenCalled();

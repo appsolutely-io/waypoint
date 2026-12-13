@@ -140,23 +140,6 @@ export function containFocus(drawer: Element): () => void {
     if (at === stack.length && top) enclose(top);
   };
 }
-export function rendered(element: HTMLElement): boolean {
-  if (typeof element.checkVisibility === "function")
-    return element.checkVisibility({ visibilityProperty: true });
-  for (
-    let node: Node | null = element;
-    node;
-    node = node.parentNode ?? (node instanceof ShadowRoot ? node.host : null)
-  ) {
-    if (!(node instanceof Element)) continue;
-    if (getComputedStyle(node).display === "none") return false;
-    if (node !== element && node.matches("details:not([open])")) {
-      const summary = node.querySelector(":scope > summary");
-      if (!summary || !composedContains(summary, element)) return false;
-    }
-  }
-  return getComputedStyle(element).visibility === "visible";
-}
 export const FOCUSABLE =
   'a[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable]:not([contenteditable="false"])';
 /**
@@ -173,7 +156,8 @@ export function focusable(
     element.matches(FOCUSABLE) &&
     !element.matches('input[type="hidden"], :disabled') &&
     !element.closest("[hidden], [inert]") &&
-    rendered(element)
+    (typeof element.checkVisibility !== "function" ||
+      element.checkVisibility({ visibilityProperty: true }))
   );
 }
 // The nearest focusable element from `start` up to `root`, across shadow

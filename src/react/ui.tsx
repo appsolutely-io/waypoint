@@ -85,7 +85,6 @@ import {
   deepTarget,
   FOCUSABLE,
   focusable,
-  rendered,
   moveFocus,
   retireOrigin,
   useHandoff,
@@ -1070,58 +1069,6 @@ function ProblemDetails({ problem }: { problem: Problem }) {
 }
 const retryingLoad = (load: { status: string; retrying?: true }) =>
   load.status === "loading" && !!load.retrying;
-const announcedWaits = new WeakSet<object>();
-function LoadingStatus({
-  wait,
-  inline,
-  children,
-}: {
-  wait?: object;
-  inline?: boolean;
-  children(loading: ReactNode): ReactNode;
-}) {
-  const { client, format: t } = context();
-  const [due, markDue] = useOwnedState<object | undefined>(client, undefined);
-  const [said, announce] = useOwnedState<object | undefined>(client, undefined);
-  const region = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    if (!wait) return;
-    // A separate task lets the empty region enter the accessibility tree first.
-    const timer = setTimeout(() => markDue(wait), 0);
-    return () => clearTimeout(timer);
-  }, [wait, markDue]);
-  useLayoutEffect(() => {
-    if (
-      wait &&
-      due === wait &&
-      !announcedWaits.has(wait) &&
-      region.current &&
-      !region.current.closest('[hidden], [inert], [aria-hidden="true"]') &&
-      rendered(region.current)
-    ) {
-      announcedWaits.add(wait);
-      announce(wait);
-    }
-  }, [wait, due, announce]);
-  const text = t("chat.loading");
-  const speaking = !!wait && said === wait;
-  return (
-    <>
-      {children(
-        inline ? (
-          <span aria-hidden={speaking || undefined}>{text}</span>
-        ) : (
-          <p aria-hidden={speaking || undefined}>{text}</p>
-        ),
-      )}
-      <span ref={region} role="status" className="wp-sr-only">
-        {speaking ? text : ""}
-      </span>
-    </>
-  );
-}
-const initialWait = (load: { status: string; retrying?: true }) =>
-  load.status === "loading" && !load.retrying ? load : undefined;
 /**
  * A load that failed, and its Retry. While the new attempt runs the Retry
  * stays, busy, so focus is never dropped; it goes only when the attempt
@@ -1129,7 +1076,6 @@ const initialWait = (load: { status: string; retrying?: true }) =>
  */
 export function LoadFailure(props: {
   retrying?: boolean;
-  wait?: object;
   onRetry(): void;
   onFocus?(event: { target: EventTarget }): void;
   unavailable?: boolean;
@@ -1137,7 +1083,6 @@ export function LoadFailure(props: {
 }) {
   const { format: t, primitives } = context();
   const busy = props.retrying || undefined;
-  const attempt = useMemo(() => ({}), [busy]);
   const reasonId = useId();
   // An unavailable conversation blocks Retry as a busy one does, and says why
   // inside the dialog the alert is read in.
@@ -1145,30 +1090,26 @@ export function LoadFailure(props: {
   // The busy status is its own region beside the alert: a live region
   // inside another may be read twice.
   return (
-    <LoadingStatus wait={busy ? (props.wait ?? attempt) : undefined} inline>
-      {(loading) => (
-        <>
-          <p role="alert" onFocus={props.onFocus}>
-            {t(props.message ?? "chat.failure")}{" "}
-            <primitives.button
-              aria-disabled={blocked || undefined}
-              aria-busy={busy}
-              aria-describedby={props.unavailable ? reasonId : undefined}
-              onPress={() => {
-                // Enter and Space activate a button through this click.
-                if (!blocked) props.onRetry();
-              }}
-            >
-              {t("chat.retry")}
-            </primitives.button>
-          </p>
-          {props.unavailable ? (
-            <span id={reasonId}>{t("chat.conversationUnavailable")}</span>
-          ) : null}
-          {busy ? loading : null}
-        </>
-      )}
-    </LoadingStatus>
+    <>
+      <p role="alert" onFocus={props.onFocus}>
+        {t(props.message ?? "chat.failure")}{" "}
+        <primitives.button
+          aria-disabled={blocked || undefined}
+          aria-busy={busy}
+          aria-describedby={props.unavailable ? reasonId : undefined}
+          onPress={() => {
+            // Enter and Space activate a button through this click.
+            if (!blocked) props.onRetry();
+          }}
+        >
+          {t("chat.retry")}
+        </primitives.button>
+      </p>
+      {props.unavailable ? (
+        <span id={reasonId}>{t("chat.conversationUnavailable")}</span>
+      ) : null}
+      <span role="status">{busy ? t("chat.loading") : ""}</span>
+    </>
   );
 }
 /** The recovery panel of a protected plan (loaded on first use). */
@@ -1179,7 +1120,7 @@ export function RecoveryPanel(props: {
   sheet?: KeepSheet | null;
   hide?: readonly ActionId[];
 }) {
-  const { client } = context();
+  const { client, format: t } = context();
   const visit = useVisit(client);
   const load = useChunk(recoveryChunk);
   useEffect(() => recoveryChunk.request(), []);
@@ -1189,22 +1130,17 @@ export function RecoveryPanel(props: {
   const Panel = load.status === "ready" && load.module.default;
   return (
     <div ref={box} tabIndex={-1} data-recovery="">
-      <LoadingStatus wait={initialWait(load)}>
-        {(loading) =>
-          Panel ? (
-            <Panel key={ownerKey(client, visit.key)} {...props} />
-          ) : load.status === "failed" || retryingLoad(load) ? (
-            <LoadFailure
-              retrying={retryingLoad(load)}
-              wait={load}
-              onRetry={() => recoveryChunk.request(true)}
-              onFocus={handoff}
-            />
-          ) : (
-            loading
-          )
-        }
-      </LoadingStatus>
+      {Panel ? (
+        <Panel key={ownerKey(client, visit.key)} {...props} />
+      ) : load.status === "failed" || retryingLoad(load) ? (
+        <LoadFailure
+          retrying={retryingLoad(load)}
+          onRetry={() => recoveryChunk.request(true)}
+          onFocus={handoff}
+        />
+      ) : (
+        <p>{t("chat.loading")}</p>
+      )}
     </div>
   );
 }
@@ -1576,7 +1512,7 @@ function PlanChunk<Module>({
   resetKey: string;
   children(module: Module): ReactNode;
 }) {
-  const { client } = context();
+  const { client, format: t } = context();
   const visit = useVisit(client);
   const load = useChunk(chunk);
   useEffect(() => chunk.request(), [chunk]);
@@ -1591,7 +1527,6 @@ function PlanChunk<Module>({
     <LoadFailure
       message={message}
       retrying={busy}
-      wait={load}
       onFocus={handoff}
       onRetry={() => {
         retry(attempt + 1);
@@ -1601,23 +1536,19 @@ function PlanChunk<Module>({
   );
   return (
     <div ref={box} tabIndex={-1}>
-      <LoadingStatus wait={initialWait(load)}>
-        {(loading) =>
-          load.status === "ready" ? (
-            <RenderBoundary
-              key={ownerKey(client, visit.key)}
-              resetKey={`${resetKey}:${attempt}`}
-              fallback={unavailable}
-            >
-              {children(load.module)}
-            </RenderBoundary>
-          ) : load.status === "failed" || busy ? (
-            unavailable
-          ) : (
-            loading
-          )
-        }
-      </LoadingStatus>
+      {load.status === "ready" ? (
+        <RenderBoundary
+          key={ownerKey(client, visit.key)}
+          resetKey={`${resetKey}:${attempt}`}
+          fallback={unavailable}
+        >
+          {children(load.module)}
+        </RenderBoundary>
+      ) : load.status === "failed" || busy ? (
+        unavailable
+      ) : (
+        <p>{t("chat.loading")}</p>
+      )}
     </div>
   );
 }
@@ -1751,7 +1682,6 @@ export function TranscriptOutline(
   const failure = props.open ? (
     <LoadFailure
       retrying={retryingLoad(load)}
-      wait={load}
       onFocus={handoff}
       onRetry={() => {
         outlineChunk.request(true);
@@ -1773,23 +1703,19 @@ export function TranscriptOutline(
       >
         {t("chat.outline")}
       </primitives.button>
+      <p role="status">
+        {props.open && load.status === "loading" && !load.retrying
+          ? t("chat.loading")
+          : ""}
+      </p>
       <div id={listId} hidden={!props.open}>
-        <LoadingStatus wait={props.open ? initialWait(load) : undefined}>
-          {(loading) => (
-            <RenderBoundary
-              resetKey={`${props.owner}:${retry}`}
-              fallback={failure}
-            >
-              {load.status === "ready" ? (
-                <load.module.default {...props} />
-              ) : load.status === "failed" || retryingLoad(load) ? (
-                failure
-              ) : (
-                loading
-              )}
-            </RenderBoundary>
-          )}
-        </LoadingStatus>
+        <RenderBoundary resetKey={`${props.owner}:${retry}`} fallback={failure}>
+          {load.status === "ready" ? (
+            <load.module.default {...props} />
+          ) : load.status === "failed" || retryingLoad(load) ? (
+            failure
+          ) : null}
+        </RenderBoundary>
       </div>
     </nav>
   );
@@ -4269,47 +4195,42 @@ function ChatBody({
                       }
                     />
                   ) : null}
-                  <LoadingStatus wait={initialWait(flowsPanel)}>
-                    {(loading) =>
-                      flowsPanel.status === "ready" ? (
-                        <flowsPanel.module.FlowPanel
-                          id={`${flowTabsId}-panel`}
-                          labelledBy={`${flowTabsId}-${state.flowTab}`}
-                          flows={state.flows[state.flowTab]}
-                          all={state.flows}
-                          list={flowList}
-                          onRetryList={loadFlows}
-                          onRunFlow={runFlowPress}
-                          reconfirm={
-                            reconfirm?.owner === currentOwner
-                              ? reconfirm
-                              : undefined
-                          }
-                          onReconfirmed={() => setReconfirm(undefined)}
+                  {flowsPanel.status === "ready" ? (
+                    <flowsPanel.module.FlowPanel
+                      id={`${flowTabsId}-panel`}
+                      labelledBy={`${flowTabsId}-${state.flowTab}`}
+                      flows={state.flows[state.flowTab]}
+                      all={state.flows}
+                      list={flowList}
+                      onRetryList={loadFlows}
+                      onRunFlow={runFlowPress}
+                      reconfirm={
+                        reconfirm?.owner === currentOwner
+                          ? reconfirm
+                          : undefined
+                      }
+                      onReconfirmed={() => setReconfirm(undefined)}
+                    />
+                  ) : (
+                    // The panel's code is loading, or failed with a Retry.
+                    <div
+                      id={`${flowTabsId}-panel`}
+                      role="tabpanel"
+                      aria-labelledby={`${flowTabsId}-${state.flowTab}`}
+                      tabIndex={-1}
+                      onFocus={flowHandoff}
+                    >
+                      {flowsPanel.status === "failed" ||
+                      retryingLoad(flowsPanel) ? (
+                        <LoadFailure
+                          retrying={retryingLoad(flowsPanel)}
+                          onRetry={() => flowsChunk.request(true)}
                         />
                       ) : (
-                        // The panel's code is loading, or failed with a Retry.
-                        <div
-                          id={`${flowTabsId}-panel`}
-                          role="tabpanel"
-                          aria-labelledby={`${flowTabsId}-${state.flowTab}`}
-                          tabIndex={-1}
-                          onFocus={flowHandoff}
-                        >
-                          {flowsPanel.status === "failed" ||
-                          retryingLoad(flowsPanel) ? (
-                            <LoadFailure
-                              retrying={retryingLoad(flowsPanel)}
-                              wait={flowsPanel}
-                              onRetry={() => flowsChunk.request(true)}
-                            />
-                          ) : (
-                            loading
-                          )}
-                        </div>
-                      )
-                    }
-                  </LoadingStatus>
+                        <p>{t("chat.loading")}</p>
+                      )}
+                    </div>
+                  )}
                 </nav>
               </Part>
             ) : null}

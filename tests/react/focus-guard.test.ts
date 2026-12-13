@@ -39,41 +39,6 @@ const pressOn = (element: Element) => {
   return seen!;
 };
 
-it.each(["dialog", "details", "display", "visibility"] as const)(
-  "fallback focus refuses a control hidden by %s",
-  (hiddenBy) => {
-    expect(Element.prototype.checkVisibility).toBeUndefined();
-    const parent = document.createElement(
-      hiddenBy === "dialog"
-        ? "dialog"
-        : hiddenBy === "details"
-          ? "details"
-          : "div",
-    );
-    if (hiddenBy === "details")
-      parent.append(document.createElement("summary"));
-    if (hiddenBy === "display") parent.style.display = "none";
-    if (hiddenBy === "visibility") parent.style.visibility = "hidden";
-    const control = document.createElement("button");
-    parent.append(control);
-    document.body.append(parent);
-    expect(focusable(control)).toBe(false);
-  },
-);
-
-it("fallback focus keeps only the first summary of a closed details rendered", () => {
-  const details = document.createElement("details");
-  const first = document.createElement("summary");
-  const second = document.createElement("summary");
-  const control = document.createElement("button");
-  first.append(control);
-  details.append(first, second);
-  document.body.append(details);
-  expect(focusable(first)).toBe(true);
-  expect(focusable(control)).toBe(true);
-  expect(focusable(second)).toBe(false);
-});
-
 it("fallback focus uses the element's own computed visibility", () => {
   const parent = document.createElement("div");
   parent.style.visibility = "hidden";

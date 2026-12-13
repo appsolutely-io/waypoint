@@ -14,29 +14,29 @@ import { config } from "./client";
 import { presentationRecord } from "./plan-presentation";
 import { recordOf, stoppedReadback } from "./host-plans";
 
-export const loadingParts = [
+export const chunkParts = [
   "outline",
   "recovery",
   "steps",
   "confirmation",
   "flows",
 ] as const;
-export type LoadingPart = (typeof loadingParts)[number];
-export const loadingModules: Record<LoadingPart, string> = {
+export type ChunkPart = (typeof chunkParts)[number];
+export const chunkModules: Record<ChunkPart, string> = {
   outline: "transcript-outline",
   recovery: "recovery-panel",
   steps: "blocks",
   confirmation: "confirmation-view",
   flows: "flows-panel",
 };
-export const loadingRegions: Record<LoadingPart, string> = {
+export const chunkRegions: Record<ChunkPart, string> = {
   outline: "[data-outline]",
   recovery: "[data-recovery]",
-  steps: "[data-loading-parts]",
+  steps: "[data-chunk-parts]",
   confirmation: '[data-part="confirmation"]',
   flows: 'nav[aria-label="Saved requests"]',
 };
-export async function waitingFixture(part: LoadingPart, count = 1) {
+export async function chunkFixture(part: ChunkPart, count = 1) {
   const make = async () => {
     const base = config();
     const client = createWaypointClient({
@@ -95,7 +95,7 @@ export async function waitingFixture(part: LoadingPart, count = 1) {
     if (part === "steps" || part === "recovery")
       return (
         <WaypointProvider client={client}>
-          <div data-loading-parts="">
+          <div data-chunk-parts="">
             {part === "recovery" ? (
               <RecoveryPanel view={view} onPress={() => {}} />
             ) : (
@@ -112,37 +112,4 @@ export async function waitingFixture(part: LoadingPart, count = 1) {
     return <WaypointChat client={client} />;
   }
   return { first, next, Part };
-}
-
-export function observeLoading(scope: string) {
-  const seen = new Map<Element, string>();
-  const events: { mountedWithText: boolean }[] = [];
-  const scan = () => {
-    for (const node of document.querySelectorAll(`${scope} [role="status"]`)) {
-      const text = node.textContent ?? "";
-      if (text === "Loading" && seen.get(node) !== text)
-        events.push({ mountedWithText: !seen.has(node) });
-      seen.set(node, text);
-    }
-  };
-  const observer = new MutationObserver(scan);
-  observer.observe(document, {
-    childList: true,
-    characterData: true,
-    subtree: true,
-  });
-  scan();
-  return {
-    events,
-    filled: () =>
-      [...seen.keys()].filter(
-        (node) => node.isConnected && node.textContent === "Loading",
-      ).length,
-    insideAlert: () =>
-      [...seen.keys()].some(
-        (node) =>
-          node.textContent === "Loading" && node.closest('[role="alert"]'),
-      ),
-    stop: () => observer.disconnect(),
-  };
 }

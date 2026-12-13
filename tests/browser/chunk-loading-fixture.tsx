@@ -1,24 +1,12 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  loadingParts,
-  loadingRegions,
-  observeLoading,
-  waitingFixture,
-} from "../support/loading-parts";
+import { chunkParts, chunkFixture } from "../support/chunk-parts";
 import "../../src/react/styles.css";
 
 const params = new URLSearchParams(location.search);
 const part =
-  loadingParts.find((value) => value === params.get("part")) ?? "outline";
-const h = await waitingFixture(part, params.has("several") ? 3 : 1);
-const audit = observeLoading(loadingRegions[part]);
-declare global {
-  interface Window {
-    waitingAudit: typeof audit;
-  }
-}
-window.waitingAudit = audit;
+  chunkParts.find((value) => value === params.get("part")) ?? "outline";
+const h = await chunkFixture(part, params.has("several") ? 3 : 1);
 function Fixture() {
   const [client, replace] = useState(h.first);
   const [shown, show] = useState(true);
@@ -58,7 +46,7 @@ function Fixture() {
             <h.Part client={client} />
           ))}
       </div>
-      {params.has("shared") && (
+      {params.has("paired") && (
         <div data-waiter="second">
           <h.Part client={h.first} />
         </div>

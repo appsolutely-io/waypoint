@@ -2,7 +2,13 @@
 // The plan presses and the one-answer-per-card lock, used through the
 // renderer-neutral entry without a provider, as a React Native host would.
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { Suspense, startTransition, useState, type ReactNode } from "react";
+import {
+  Suspense,
+  startTransition,
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import samples from "../protocol/samples.json";
 import { createSseTransport } from "../../src/core/transports";
 import { protectedHost } from "../support/protected";
@@ -35,6 +41,54 @@ const card: Block = {
   fallback: "Answer",
   body: { actions: [{ id: "accept", label: "Accept" }] },
 };
+
+it("a custom renderer delivers its layout-effect answer through the replacement client", async () => {
+  const first = createWaypointClient(config());
+  const second = createWaypointClient(config());
+  const oldReply = vi
+    .spyOn(first, "replyOutcome")
+    .mockResolvedValue({ accepted: true });
+  const newReply = vi
+    .spyOn(second, "replyOutcome")
+    .mockResolvedValue({ accepted: true });
+  function Answer({ send }: { send: boolean }) {
+    const answers = react.useBlockReply();
+    useLayoutEffect(() => {
+      if (send) void answers.reply(card, accept, "m");
+    }, [answers.reply, send]);
+    return null;
+  }
+  try {
+    await Promise.all([first.ready, second.ready]);
+    const view = render(
+      <react.WaypointProvider client={first}>
+        <Answer send={false} />
+      </react.WaypointProvider>,
+    );
+    view.rerender(
+      <react.WaypointProvider client={second}>
+        <Answer send />
+      </react.WaypointProvider>,
+    );
+    expect(
+      newReply,
+      "the replacement client's layout answer must be delivered",
+    ).toHaveBeenCalledTimes(1);
+    expect(newReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "action",
+        actionId: "accept",
+        clientReplyId: cardReplyId("conversation-a", "m", card.id, accept),
+        blockId: card.id,
+      }),
+    );
+    expect(oldReply).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+    first.dispose();
+    second.dispose();
+  }
+});
 
 it("the React entry exports the same hooks", () => {
   expect(react.usePlanView).toBe(usePlanView);

@@ -509,7 +509,7 @@ export function PopupBody({
   // Whether a request is the session's pending one. A session that does not
   // publish `request` counts any pending request.
   const isCurrent = (id: string, at = session.getSnapshot()) =>
-    at.request === undefined ? at.pending : at.request === id;
+    at.pending && (at.request === undefined || at.request === id);
   type RetryRecord = NonNullable<typeof retry.current>;
   // A failed send's record still belongs to this client and visit.
   const belongsHere = (record: RetryRecord, at = client.getSnapshot()) =>
@@ -528,21 +528,18 @@ export function PopupBody({
   useLayoutEffect(() => {
     const reset = () => {
       const record = retry.current;
-      const at = record?.session.getSnapshot();
       const interrupted =
         !!record &&
-        !!at?.pending &&
-        (at.request === undefined || at.request === record.request.requestId);
+        isCurrent(record.request.requestId, record.session.getSnapshot());
       if (interrupted) record.session.failRequest(record.request.requestId);
       retry.current = undefined;
       origin.current = undefined;
       active.current = false;
       attachmentActive.current = false;
-      saying.current = undefined;
+      say("");
       setBusy(false);
       setSending(false);
       setProblem(interrupted && record.client !== clientNow.current);
-      setStatus("");
       setSent(undefined);
       setAccepted(undefined);
       setUnusable(undefined);
@@ -564,9 +561,8 @@ export function PopupBody({
     setSending(false);
     // A new scope enables Generate at once; an old send's "Sending" goes
     // with it even if its reply never settles.
-    if (saying.current !== undefined) {
-      saying.current = undefined;
-      setStatus("");
+    if (saying.current) {
+      say("");
     }
     return () => {
       retry.current = undefined;
@@ -582,8 +578,7 @@ export function PopupBody({
     // way, even if its reply never settles.
     const said = saying.current;
     if (said && (said.client !== client || said.visit !== visitOf())) {
-      saying.current = undefined;
-      setStatus("");
+      say("");
     }
     const record = retry.current;
     if (record?.failed && !record.busy && !belongsHere(record)) {
@@ -850,8 +845,7 @@ export function PopupBody({
     } finally {
       if (record) record.busy = false;
       if (saying.current?.token === token) {
-        saying.current = undefined;
-        setStatus("");
+        say("");
       }
       if (creationAttempt) {
         creationAttempt.busy--;

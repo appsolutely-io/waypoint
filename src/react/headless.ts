@@ -138,7 +138,7 @@ export function useVisit(client: WaypointClient) {
     };
     return owner;
   }, [client, key]);
-  if (latest.current === undefined) latest.current = scope;
+  latest.current ??= scope;
   useCommittedEffect(() => {
     latest.current = scope;
     scope.active = true;

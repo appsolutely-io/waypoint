@@ -170,12 +170,8 @@ export function MessageActions({
             if (!write) setCopied("copyFailed");
             else
               void write.then(
-                () => {
-                  if (visit.current()) setCopied("copied");
-                },
-                () => {
-                  if (visit.current()) setCopied("copyFailed");
-                },
+                () => visit.current() && setCopied("copied"),
+                () => visit.current() && setCopied("copyFailed"),
               );
           }}
         >

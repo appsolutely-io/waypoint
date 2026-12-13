@@ -463,6 +463,30 @@ it.each(["plan", "conversation", "atomic", "client", "unmount"] as const)(
   },
 );
 
+it("a shared chunk Retry preserves focus in another current plan", async () => {
+  modules.confirmation.fail = 1;
+  const first = await open();
+  const firstRetry = await first
+    .panel()
+    .findByRole("button", { name: "Retry" });
+  const second = await open();
+  const secondRetry = await second
+    .panel()
+    .findByRole("button", { name: "Retry" });
+  firstRetry.focus();
+  expect(document.activeElement).toBe(firstRetry);
+  await act(async () => {
+    fireEvent.click(secondRetry);
+    await vi.dynamicImportSettled();
+  });
+  expect(firstRetry.isConnected).toBe(false);
+  expect(
+    first.view.container
+      .querySelector("[data-plan]")
+      ?.contains(document.activeElement),
+  ).toBe(true);
+});
+
 it("a retained confirmation Retry cannot start a request in another visit", async () => {
   modules.confirmation.fail = 1;
   const { defaults } = await import("../../src/react/ui");

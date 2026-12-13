@@ -1522,7 +1522,10 @@ function PlanChunk<Module>({
     <LoadFailure
       message={message}
       retrying={busy}
-      onFocus={handoff}
+      onFocus={(event) => {
+        setWaiting(true);
+        handoff(event);
+      }}
       onRetry={() => {
         if (!visit.current()) return;
         setWaiting(true);

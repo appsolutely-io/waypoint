@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { chunkModules, chunkParts, chunkRegions } from "../support/chunk-parts";
 
 async function expectReadable(root: Locator) {
+  await expect(root.getByText("Loading", { exact: true })).toBeVisible();
   expect((await root.ariaSnapshot()).match(/\bLoading\b/g) ?? []).toHaveLength(
     1,
   );

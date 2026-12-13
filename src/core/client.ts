@@ -1905,8 +1905,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       replyId: string;
       content: string;
       version: number | undefined;
-      status: Status;
-      text: string;
+      host: Message;
+      at: number;
       sent: boolean;
       abort(): void;
     }
@@ -1921,20 +1921,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     started.has(message.id)
       ? started.get(message.id)
       : (message.versionIndex ?? 1);
-  const currentReply = (
-    id: string,
-    version: number | undefined,
-    generation: number,
-  ) => {
-    const message = state.conversation?.messages.find(
-      (message) => message.id === id,
-    );
-    return (
-      !!message &&
-      versionOf(message) === version &&
-      (startGenerations.get(id) ?? 0) === generation
-    );
-  };
   // A stop that still holds: for the version being written now.
   const stopOf = (id: string) => {
     const stop = stopped.get(id);
@@ -1950,8 +1936,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const withStops = (message: Message): Message => {
     const stop = stopped.get(message.id);
     if (stop && !stop.sent) {
-      stop.status = message.status;
-      stop.text = message.content;
+      stop.host = { ...message, status: stop.host.status };
     }
     return stop &&
       message.status === "writing" &&
@@ -1966,6 +1951,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     tokens?: ReadonlyMap<string, number>,
   ) => {
     for (const message of conversation.messages) {
+      const stop = stopped.get(message.id);
+      const at = tokens?.get(message.id) ?? token;
+      if (stop && !stop.sent && at > stop.at) {
+        stop.host.status = message.status;
+        stop.at = at;
+      }
       const known = startedAt.get(message.id)?.version;
       if (
         started.has(message.id) &&
@@ -2569,15 +2560,22 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const stop = stopOf(frame.messageId);
       if (stop) {
         if (!stop.sent && shown) {
-          stop.text += frame.text;
-          overlays.writeMessage(shown, { content: stop.text }, readGeneration);
+          stop.host.content += frame.text;
+          overlays.writeMessage(
+            shown,
+            { content: stop.host.content },
+            readGeneration,
+          );
         }
         return;
       }
     }
     if (frame.type === "message.end") {
       const stop = stopOf(frame.messageId);
-      if (stop && !stop.sent) stop.status = frame.status;
+      if (stop && !stop.sent) {
+        stop.host.status = frame.status;
+        stop.at = readGeneration;
+      }
     }
     if (frame.type === "text.delta") {
       // A reply that went on after its mark was dropped is written again.
@@ -3428,13 +3426,20 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       release();
       canceled();
     });
-    const current = () => currentReply(request.messageId, version, generation);
     entry.done = Promise.race([
       // Only the request waits at the gate, so the attempt is shared from
       // the press on. The wait may outlast the message or the version the
       // user pressed on: then nothing is asked for.
       gated(() => {
-        if (!current()) return Promise.resolve<RecoverOutcome>("not-sent");
+        const now = state.conversation?.messages.find(
+          (message) => message.id === request.messageId,
+        );
+        if (
+          !now ||
+          versionOf(now) !== version ||
+          (startGenerations.get(now.id) ?? 0) !== generation
+        )
+          return Promise.resolve<RecoverOutcome>("not-sent");
         return later<RecoverOutcome>((actions) =>
           actions.recover(
             owner.signal,
@@ -3442,7 +3447,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             offered,
             version === undefined ? `start:${generation}` : version,
             hooks,
-            current,
           ),
         );
       }, "not-sent")
@@ -4189,26 +4193,48 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         ? !!recoveryRequest(state, config)
         : !endedReply() || !!config.versions;
     },
-    canStopReply: () => stopAllowed() && !!stoppable(),
+    canStopReply: () =>
+      !!stoppable() && !!agreement && state.capabilities.includes("reply-stop"),
     // Marked at once, before the host is asked.
     stopReply() {
       const message = stoppable();
-      if (!message || !client.canStopReply()) return Promise.resolve();
-      const owner = createScope("reply-stop", conversationScope.signal);
+      if (!message || !stopAllowed()) return Promise.resolve();
+      const visit = conversationScope.signal;
+      const owner = createScope("reply-stop", visit);
       const replyId = config.platform.ids();
       const version = versionOf(message);
       const generation = startGenerations.get(message.id) ?? 0;
-      const current = () => currentReply(message.id, version, generation);
+      const current = () => {
+        const shown = state.conversation?.messages.find(
+          (m) => m.id === message.id,
+        );
+        const now = shown && versionOf(shown);
+        return (
+          !!shown &&
+          (version === undefined || now === undefined || now <= version) &&
+          (startGenerations.get(message.id) ?? 0) === generation
+        );
+      };
       const attempt = {
         replyId,
         content: message.content,
         version,
-        status: message.status,
-        text: message.content,
+        host: { ...message },
+        at: readGeneration,
         sent: false,
         abort: owner.abort,
       };
       stopped.set(message.id, attempt);
+      let withdrawn = false;
+      const withdraw = () => {
+        if (attempt.sent || stopped.get(message.id) !== attempt) return;
+        stopped.delete(message.id);
+        if (current()) {
+          withdrawn = true;
+          markAs(message.id, attempt.host.status, attempt.host.status);
+          framePatch(message.id, () => attempt.host);
+        }
+      };
       const detach = client.subscribe(() => {
         if (!attempt.sent && (!current() || !stopAllowed())) owner.abort();
       });
@@ -4216,36 +4242,30 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const canceled = new Promise<void>((resolve) => {
         cancel = resolve;
       });
-      const detachAbort = onAbort(owner.signal, cancel);
+      const detachAbort = onAbort(owner.signal, () => {
+        withdraw();
+        cancel();
+      });
       setStatus(message.id, "stopped");
       return Promise.race([
         later((actions) =>
-          actions.stopReply(
-            owner.signal,
-            message.id,
-            replyId,
-            version,
-            current,
-          ),
+          actions.stopReply(owner.signal, message.id, replyId, version),
         ),
         canceled,
       ]).finally(() => {
         detach();
         detachAbort();
         owner.end();
-        if (!attempt.sent && stopped.get(message.id) === attempt) {
-          stopped.delete(message.id);
-          if (!isDisposed() && current()) {
-            markAs(message.id, attempt.status, attempt.status);
-            framePatch(message.id, () => ({
-              status: attempt.status,
-              content: attempt.text,
-            }));
-            if (!bindingStalled) {
-              report({ code: "refused", id: replyId });
-              void refresh();
-            }
-          }
+        withdraw();
+        if (
+          withdrawn &&
+          !isDisposed() &&
+          !visit.aborted &&
+          current() &&
+          !bindingStalled
+        ) {
+          report({ code: "refused", id: replyId });
+          void refresh();
         }
       });
     },
@@ -4265,6 +4285,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       );
     },
     dispose() {
+      disposing = true;
+      for (const stop of stopped.values()) if (!stop.sent) stop.abort();
       heldFrames = [];
       heldSequences.clear();
       streamStopped = false;
@@ -4300,10 +4322,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       ? last
       : undefined;
   };
+  let disposing = false;
+  let stopBindingLost = false;
   const stopAllowed = () =>
-    negotiated &&
-    !isDisposed() &&
-    !bindingStalled &&
+    !disposing &&
+    !stopBindingLost &&
     !state.conversationUnavailable &&
     !restricted() &&
     !!agreement &&
@@ -4314,30 +4337,27 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     owner: ScopeSignal | undefined,
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
-    valid?: () => boolean,
   ): Promise<boolean> =>
-    (await sendReplyOutcome(owner, reply, delivered, valid)).accepted;
+    (await sendReplyOutcome(owner, reply, delivered)).accepted;
   const sendReplyOutcome = (
     owner: ScopeSignal | undefined,
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
-    valid?: () => boolean,
   ): Promise<ReplyOutcome> =>
     // A message asks for a new reply and waits its turn; an answer to
     // something already in the conversation never waits: the host may need
     // it to finish the reply in progress.
     reply.kind === "message"
       ? ready.then(() =>
-          gated(() => deliverReply(owner, reply, delivered, valid), {
+          gated(() => deliverReply(owner, reply, delivered), {
             accepted: false,
           }),
         )
-      : deliverReply(owner, reply, delivered, valid);
+      : deliverReply(owner, reply, delivered);
   const deliverReply = (
     owner: ScopeSignal | undefined,
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
-    valid?: () => boolean,
   ): Promise<ReplyOutcome> => {
     const notSent = { accepted: false } as const;
     const conversationId = state.conversationId;
@@ -4346,7 +4366,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       !isDisposed() &&
       !scope.aborted &&
       !owner?.aborted &&
-      (valid?.() ?? true) &&
       conversationId === state.conversationId;
     const operation = async (): Promise<ReplyOutcome> => {
       await ready;
@@ -4381,9 +4400,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         conversationId,
         replyId: reply.clientReplyId,
       });
-      while (reply.kind === "stop" && renewing && current())
-        await Promise.race([renewing.catch(() => {}), cancellation]);
-      if (!current() || (reply.kind === "stop" && !stopAllowed()))
+      if (reply.kind === "stop" && (!current() || !stopAllowed()))
         return notSent;
       const bound = agreement;
       if (reply.kind === "stop") {
@@ -4462,6 +4479,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       return { kind: "superseded", conversationId: id };
     const sameConversation = id === state.conversationId;
     livePendingIds.clear();
+    for (const stop of stopped.values()) if (!stop.sent) stop.abort();
     failureMemory.clear();
     replySteps.clear();
     startGenerations.clear();
@@ -4537,7 +4555,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   let agreement: string | undefined;
   let rebinding: Promise<ConversationReadResult | undefined> | undefined;
-  let renewing: Promise<unknown> | undefined;
   let replacementPending = false;
   let bindingStalled = false;
   const requestContext = (
@@ -4587,7 +4604,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   const stallBinding = (code: StartupFailure) => {
     bindingStalled = true;
-    for (const stop of stopped.values()) if (!stop.sent) stop.abort();
     report({ code, id: "agreement" });
   };
   const rebind = async (): Promise<ConversationReadResult | undefined> => {
@@ -4603,20 +4619,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   ): Promise<ConversationReadResult | undefined> => {
     close();
     let answer: Awaited<ReturnType<TransportPort["negotiate"]>>;
-    let pending: Promise<unknown> | undefined;
     try {
-      const outcome = await (renewing = pending =
-        within(
-          config.transport.negotiate(SUPPORTED_PROTOCOLS, offer),
-          STARTUP_STEP_BUDGET_MS,
-        ));
+      const outcome = await within(
+        config.transport.negotiate(SUPPORTED_PROTOCOLS, offer),
+        STARTUP_STEP_BUDGET_MS,
+      );
       if (outcome === budgetExceeded) throw new Error("negotiation budget");
       answer = outcome;
     } catch (error) {
       if (!episode.aborted) stallBinding(classifyStartupFailure(error));
       return undefined;
-    } finally {
-      if (renewing === pending) renewing = undefined;
     }
     if (episode.aborted) return undefined;
     if (!validAnswer(answer) || answer.agreementId === undefined) {
@@ -4629,6 +4641,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       return undefined;
     }
     agreement = answer.agreementId;
+    stopBindingLost = false;
     replacementPending = true;
     const recovered = state.capabilities.includes("plan-recovery");
     const capabilities = negotiatedCapabilities(answer, offer.capabilities);
@@ -4648,13 +4661,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (episode.aborted) return undefined;
     connect();
     if (episode.aborted) return undefined;
-    const binding = stream;
-    const settling = refresh(binding?.scope.signal);
+    const settling = refresh();
     // The replacement binding owns its recovery from now on; outcomes that
     // arrive before this read settles wait for it.
-    if (binding) binding.settling = settling;
+    if (stream) stream.settling = settling;
     const result = await settling;
-    if (binding?.scope.signal.aborted) return result;
     const interruptedPlan = state.plan?.id;
     if (
       !episode.aborted &&
@@ -4678,6 +4689,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   ): Promise<ConversationReadResult | undefined> | undefined => {
     if (isDisposed() || refused === undefined || refused !== agreement)
       return undefined;
+    stopBindingLost = true;
+    for (const stop of stopped.values()) if (!stop.sent) stop.abort();
     // An owned refusal retires the active legacy invocation locally: no
     // further step and no remote stop or undo.
     runner?.interrupt?.();
@@ -4694,12 +4707,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     return attempt;
   };
   const retryBinding = async (): Promise<ConversationReadResult> => {
-    stream?.scope.abort();
     bindingStalled = false;
     replacementPending = false;
-    rebinding = undefined;
-    const pending = bindingRefused(agreement);
-    update({});
+    const pending = rebinding ?? bindingRefused(agreement);
     return (
       (await pending) ?? {
         kind: "unavailable",

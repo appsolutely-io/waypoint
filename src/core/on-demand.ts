@@ -123,7 +123,6 @@ export interface OnDemandContext {
     owner: ScopeSignal | undefined,
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
-    valid?: () => boolean,
   ): Promise<boolean>;
   // Records the digest a confirmation was accepted for.
   confirmed(planId: string, digest: string): void;
@@ -190,11 +189,10 @@ export function createOnDemand(context: OnDemandContext) {
       request: RecoveryRequest,
       offered: () => RecoveryRequest | undefined,
       version: string | number,
-      hooks: RecoverHooks | undefined,
-      isCurrent: () => boolean,
+      hooks?: RecoverHooks,
     ): Promise<RecoverOutcome> {
       await context.ready;
-      if (!context.live() || context.formMode() || scope.aborted || !isCurrent())
+      if (!context.live() || context.formMode() || scope.aborted)
         return "not-sent";
       const state = context.state();
       const current = offered();
@@ -231,7 +229,6 @@ export function createOnDemand(context: OnDemandContext) {
         replyId: clientReplyId,
       });
       hooks?.onDispatch?.();
-      if (scope.aborted || !isCurrent()) return "not-sent";
       try {
         const result =
           request.episode !== undefined && config.replies
@@ -307,19 +304,13 @@ export function createOnDemand(context: OnDemandContext) {
       messageId: string,
       clientReplyId: string,
       versionIndex: number | undefined,
-      valid: () => boolean,
     ) {
-      await context.sendReply(
-        scope,
-        {
-          kind: "stop",
-          clientReplyId,
-          messageId,
-          ...(versionIndex !== undefined && { versionIndex }),
-        },
-        undefined,
-        valid,
-      );
+      await context.sendReply(scope, {
+        kind: "stop",
+        clientReplyId,
+        messageId,
+        ...(versionIndex !== undefined && { versionIndex }),
+      });
     },
     // Edits or selects a message version, once per identical
     // request while it is in flight. A regenerate reaches here only when the

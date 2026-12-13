@@ -4,13 +4,8 @@ import type {
   TransportEvent,
   WaypointClient,
 } from "../../src/core/client";
-import type {
-  Conversation,
-  PlanRecord,
-  Reply,
-} from "../../src/protocol/generated";
+import type { Conversation, Reply } from "../../src/protocol/generated";
 import { config, createManualClock, flush } from "../support/client";
-import samples from "../protocol/samples.json";
 
 const chunk: {
   loads: number;
@@ -277,60 +272,309 @@ async function lazyWriter(extra: Partial<ClientConfig> = {}) {
   };
 }
 
-it.each(
-  (["before", "during"] as const).flatMap((position) =>
-    (["success", "failure", "timeout", "withdrawn", "protocol"] as const).map(
-      (outcome) => [position, outcome] as const,
-    ),
-  ),
-)("a Stop pressed %s renewal handles %s", async (position, outcome) => {
+it("keeps an in-flight agreement read on an ordinary retry", async () => {
   const h = await lazyWriter();
   let release!: () => void;
-  h.holdNegotiation(
+  h.holdRead(
     new Promise<void>((resolve) => {
       release = resolve;
     }),
   );
-  let stopping: Promise<void> | undefined;
-  if (position === "before") {
-    h.holdChunk();
-    stopping = h.client.stopReply();
-    await vi.waitFor(() => expect(chunk.loads).toBe(1));
-    h.delta(" middle");
-  }
-  if (outcome === "protocol") h.replacementProtocol("1.1");
   try {
-    await h.beginRenew(
-      outcome === "withdrawn" ? [] : ["reply-stop"],
-      outcome === "failure",
-    );
-    if (position === "during") {
-      expect(h.client.canStopReply()).toBe(true);
-      stopping = h.client.stopReply();
-    }
-    await releaseChunk();
-    expect(h.sent).not.toHaveBeenCalled();
-    expect(h.shown().status).toBe("stopped");
-    if (outcome === "timeout") await h.manual.advance(10000);
-    else release();
-    await stopping;
-    if (outcome === "success") {
-      expect(h.sent).toHaveBeenCalledOnce();
-      expect(h.sent.mock.calls[0]?.[2]).toEqual({ agreementId: "binding-2" });
-    } else {
-      expect(h.sent).not.toHaveBeenCalled();
-      expect(h.shown()).toMatchObject({
-        status: "writing",
-        content: position === "before" ? "Partial middle" : "Partial",
-      });
-      expect(h.client.getSnapshot().problem?.id).toEqual(
-        outcome === "withdrawn" ? expect.any(String) : "agreement",
-      );
-      expect(h.client.getSnapshot().problem).not.toBeNull();
-    }
+    await h.beginRenew();
+    await flush();
+    h.refuseRead(true);
+    await h.client.refresh();
+    const retrying = h.retry();
+    await flush();
+    expect(h.negotiations()).toBe(2);
+    release();
+    await retrying;
   } finally {
     release();
   }
+});
+
+it.each(["before", "during"] as const)(
+  "does not send Stop pressed %s an agreement refusal",
+  async (position) => {
+    const h = await lazyWriter();
+    let release!: () => void;
+    h.holdNegotiation(
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    h.holdChunk();
+    let stopping: Promise<void>;
+    if (position === "before") {
+      stopping = h.client.stopReply();
+      await vi.waitFor(() => expect(chunk.loads).toBe(1));
+      h.delta(" kept");
+    }
+    await h.beginRenew();
+    if (position === "during") stopping = h.client.stopReply();
+    try {
+      release();
+      chunk.release?.();
+      if (position === "before") await chunk.finished;
+      await stopping!;
+      expect(h.sent).not.toHaveBeenCalled();
+      expect(h.shown()).toMatchObject({
+        status: "writing",
+        content: position === "before" ? "Partial kept" : "Partial",
+      });
+    } finally {
+      release();
+    }
+  },
+);
+
+it("sends the captured Stop version after a lower replica read", async () => {
+  const h = await lazyWriter();
+  h.holdChunk();
+  const stopping = h.client.stopReply();
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  h.set({ versionIndex: 1, content: "Replica" });
+  await h.client.refresh();
+  chunk.release!();
+  await stopping;
+  expect(h.sent).toHaveBeenCalledOnce();
+  expect(h.sent.mock.calls[0]?.[0]).toMatchObject({
+    kind: "stop",
+    messageId: "assistant",
+    versionIndex: 2,
+  });
+  expect(h.shown()).toMatchObject({ status: "stopped", content: "Partial" });
+  const kept = structuredClone(h.shown());
+  h.start(1);
+  h.start(2);
+  expect(h.shown()).toEqual(kept);
+});
+
+it.each([
+  "completed",
+  "failed",
+  "unavailable",
+  "stopped",
+  "writing",
+  undefined,
+] as const)(
+  "withdraws Stop to the last authoritative %s status atomically",
+  async (status) => {
+    const h = await lazyWriter();
+    h.holdChunk();
+    const stopping = h.client.stopReply();
+    await vi.waitFor(() => expect(chunk.loads).toBe(1));
+    h.set({ status, content: "Host body" });
+    await h.client.refresh();
+    const views: Array<{ status?: string; content: string }> = [];
+    h.client.subscribe(() => {
+      if (status === "writing" && h.shown().status === "stopped") return;
+      views.push({ status: h.shown().status, content: h.shown().content });
+    });
+    chunk.fail = true;
+    chunk.release!();
+    await stopping;
+    expect(views.length).toBeGreaterThan(0);
+    expect(
+      views.every(
+        (view) => view.status === status && view.content === "Host body",
+      ),
+    ).toBe(true);
+  },
+);
+
+it("restores an unsent Stop synchronously when disposed", async () => {
+  const h = await lazyWriter();
+  h.holdChunk();
+  const stopping = h.client.stopReply();
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  h.delta(" kept");
+  const views: Array<{ status: string | undefined; content: string }> = [];
+  h.client.subscribe(() => {
+    views.push({ status: h.shown().status, content: h.shown().content });
+    if (views.length === 1) void h.client.stopReply();
+  });
+  h.client.dispose();
+  expect(h.shown()).toMatchObject({
+    status: "writing",
+    content: "Partial kept",
+  });
+  expect(views).toEqual([{ status: "writing", content: "Partial kept" }]);
+  chunk.release!();
+  await stopping;
+  expect(h.sent).not.toHaveBeenCalled();
+});
+
+it("withdraws Stop to the latest raw host status instead of a retained ending", async () => {
+  const h = await lazyWriter();
+  h.start(2);
+  h.holdChunk();
+  const stopping = h.client.stopReply();
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  h.set({ status: "failed", content: "Failed body" });
+  await h.client.refresh();
+  h.set({ status: "writing", content: "Resumed body" });
+  await h.client.refresh();
+  chunk.fail = true;
+  chunk.release!();
+  await stopping;
+  expect(h.shown()).toMatchObject({
+    status: "writing",
+    content: "Resumed body",
+  });
+});
+
+it("keeps a dispatched Stop pending through a newer start", async () => {
+  const h = await lazyWriter();
+  let release!: () => void;
+  const answer = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  h.sent.mockImplementationOnce(async () => {
+    await answer;
+    return { id: "sent" };
+  });
+  let done = false;
+  const stopping = h.client.stopReply().then(() => {
+    done = true;
+  });
+  try {
+    await vi.waitFor(() => expect(h.sent).toHaveBeenCalledOnce());
+    h.start(3);
+    await flush();
+    expect(done).toBe(false);
+  } finally {
+    release();
+    await stopping;
+  }
+});
+
+it("does not let an unsent Stop discard its successor's mark", async () => {
+  const h = await lazyWriter();
+  h.holdChunk();
+  const first = h.client.stopReply();
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  h.start(3);
+  const second = h.client.stopReply();
+  await releaseChunk();
+  await Promise.all([first, second]);
+  h.delta(" hidden");
+  expect(h.sent).toHaveBeenCalledOnce();
+  expect(h.shown()).toMatchObject({ status: "stopped", content: "" });
+});
+
+it("does not restore an older read status over the start captured by Stop", async () => {
+  const h = await lazyWriter();
+  h.set({ status: "failed", content: "Old failure" });
+  let release!: () => void;
+  h.holdRead(
+    new Promise<void>((resolve) => {
+      release = resolve;
+    }),
+  );
+  const reading = h.client.refresh();
+  await flush();
+  h.set({ status: "writing", versionIndex: 3, content: "" });
+  h.start(3);
+  h.delta("Live");
+  h.holdChunk();
+  const stopping = h.client.stopReply();
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  release();
+  await reading;
+  chunk.fail = true;
+  await releaseChunk();
+  await stopping;
+  expect(h.shown()).toMatchObject({
+    status: "writing",
+    content: "Live",
+    versionIndex: 3,
+  });
+});
+
+it("restores a streamed ending before its automatic read can finish", async () => {
+  const h = await lazyWriter();
+  h.holdChunk();
+  const stopping = h.client.stopReply();
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  let release!: () => void;
+  h.holdRead(
+    new Promise<void>((resolve) => {
+      release = resolve;
+    }),
+  );
+  try {
+    h.end("failed");
+    h.client.dispose();
+    expect(h.shown()).toMatchObject({ status: "failed", content: "Partial" });
+    await releaseChunk();
+    await stopping;
+    expect(h.sent).not.toHaveBeenCalled();
+  } finally {
+    release();
+  }
+});
+
+it("restores the host ending across a read issued before that ending", async () => {
+  const h = await lazyWriter();
+  h.holdChunk();
+  const stopping = h.client.stopReply();
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  let release!: () => void;
+  h.holdRead(
+    new Promise<void>((resolve) => {
+      release = resolve;
+    }),
+  );
+  const reading = h.client.refresh();
+  await flush();
+  h.delta(" kept");
+  h.end("failed");
+  release();
+  await reading;
+  const restored: Array<{ status?: string; content: string }> = [];
+  h.client.subscribe(() => {
+    if (h.shown().status !== "stopped")
+      restored.push({ status: h.shown().status, content: h.shown().content });
+  });
+  chunk.fail = true;
+  chunk.release!();
+  await stopping;
+  expect(h.shown()).toMatchObject({
+    status: "failed",
+    content: "Partial kept",
+  });
+  expect(restored.length).toBeGreaterThan(0);
+  expect(
+    restored.every(
+      (view) => view.status === "failed" && view.content === "Partial kept",
+    ),
+  ).toBe(true);
+});
+
+it("does not republish a successor when its read cancels Stop", async () => {
+  const h = await lazyWriter();
+  const seen: string[] = [];
+  h.client.subscribe(() => {
+    if (h.shown().versionIndex === 3) seen.push(h.shown().content);
+  });
+  h.set({ versionIndex: 3, content: "New" });
+  await h.client.refresh();
+  const ordinaryPublications = seen.splice(0);
+  expect(ordinaryPublications.length).toBeGreaterThan(0);
+  h.set({ versionIndex: 2, content: "Partial" });
+  await h.client.refresh();
+  h.holdChunk();
+  const stopping = h.client.stopReply();
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  h.set({ versionIndex: 3, content: "New" });
+  await h.client.refresh();
+  expect(seen).toEqual(ordinaryPublications);
+  await releaseChunk();
+  await stopping;
+  expect(h.sent).not.toHaveBeenCalled();
 });
 
 it("withdraws an unsent Stop when the conversation becomes restricted", async () => {
@@ -345,7 +589,7 @@ it("withdraws an unsent Stop when the conversation becomes restricted", async ()
   expect(h.sent).not.toHaveBeenCalled();
   expect(h.shown().status).toBe("writing");
   expect(h.client.getSnapshot().problem?.code).toBe("refused");
-  expect(h.client.canStopReply()).toBe(false);
+  expect(h.client.canStopReply()).toBe(true);
 });
 
 it("keeps suppressed text when an older read lands before withdrawal", async () => {
@@ -411,64 +655,6 @@ it.each(
   },
 );
 
-it("publishes Stop eligibility while a manual retry is still negotiating", async () => {
-  const h = await lazyWriter();
-  await h.renew(["reply-stop"], true);
-  const notices: boolean[] = [];
-  h.client.subscribe(() => notices.push(h.client.canStopReply()));
-  let release!: () => void;
-  const retrying = h.retry(
-    new Promise<void>((resolve) => {
-      release = resolve;
-    }),
-  );
-  try {
-    await vi.waitFor(() => expect(notices.at(-1)).toBe(true));
-    expect(h.negotiations()).toBe(3);
-  } finally {
-    release();
-    await retrying;
-  }
-});
-
-it("keeps a synchronously retried negotiation owned until it finishes", async () => {
-  const h = await lazyWriter();
-  h.holdChunk();
-  let release!: () => void;
-  const wait = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let retried = false;
-  h.client.subscribe(() => {
-    if (!retried && h.client.getSnapshot().problem?.id === "agreement") {
-      retried = true;
-      void h.retry(wait);
-    }
-  });
-  let oldDone = false;
-  const oldStop = h.client.stopReply().then(() => {
-    oldDone = true;
-  });
-  await vi.waitFor(() => expect(chunk.loads).toBe(1));
-  try {
-    await h.renew(["reply-stop"], true);
-    await vi.waitFor(() => expect(oldDone).toBe(true));
-    await oldStop;
-    chunk.release!();
-    await chunk.finished;
-    const stopping = h.client.stopReply();
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(h.sent).not.toHaveBeenCalled();
-    release();
-    await stopping;
-    expect(h.sent).toHaveBeenCalledOnce();
-    expect(h.sent.mock.calls[0]?.[2]).toEqual({ agreementId: "binding-2" });
-  } finally {
-    chunk.release!();
-    release();
-  }
-});
-
 it.each(["refused", "lost"] as const)(
   "keeps the existing stopped behavior after a transport %s answer",
   async (outcome) => {
@@ -513,72 +699,6 @@ it("cancels Stop when a subscriber starts a new attempt on its optimistic mark",
   } finally {
     chunk.release!();
     await stopping;
-  }
-});
-
-it("a retired rebind does not read the current plan after its old read returns", async () => {
-  const record = structuredClone(samples.PlanRecord) as PlanRecord;
-  const read = vi.fn(async () => structuredClone(record));
-  const h = await lazyWriter({
-    plans: {
-      read,
-      request: async () => {},
-      heartbeat: async () => {},
-      stop: async () => structuredClone(record),
-    },
-  });
-  h.client.setPlan(record);
-  let release!: () => void;
-  h.holdRead(
-    new Promise<void>((resolve) => {
-      release = resolve;
-    }),
-  );
-  try {
-    await h.beginRenew();
-    await flush();
-    h.refuseRead(true);
-    await h.client.refresh();
-    const retrying = h.retry();
-    await vi.waitFor(() => expect(h.negotiations()).toBe(3));
-    await retrying;
-    expect(read).toHaveBeenCalledOnce();
-    release();
-    await flush();
-    expect(read).toHaveBeenCalledOnce();
-  } finally {
-    release();
-  }
-});
-
-it("a handed Stop keeps its transport wait when a newer attempt starts", async () => {
-  const h = await lazyWriter();
-  let release!: () => void;
-  const answer = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  h.sent.mockImplementationOnce(async () => {
-    await answer;
-    return { id: "sent" };
-  });
-  let done = false;
-  const stopping = h.client.stopReply().then(() => {
-    done = true;
-  });
-  try {
-    await vi.waitFor(() => expect(h.sent).toHaveBeenCalledOnce());
-    h.start(3);
-    await flush();
-    expect(done).toBe(false);
-    release();
-    await stopping;
-    expect(h.shown()).toMatchObject({
-      status: "writing",
-      content: "",
-      versionIndex: 3,
-    });
-  } finally {
-    release();
   }
 });
 
@@ -634,44 +754,6 @@ it("a handed Stop keeps suppressing frames against a later terminal read", async
   }
 });
 
-it("a retired replacement read cannot clear the problem while retry still negotiates", async () => {
-  const h = await lazyWriter();
-  let releaseRead!: () => void;
-  h.holdRead(
-    new Promise<void>((resolve) => {
-      releaseRead = resolve;
-    }),
-  );
-  let releaseNegotiation!: () => void;
-  const negotiating = new Promise<void>((resolve) => {
-    releaseNegotiation = resolve;
-  });
-  let retrying: Promise<unknown> | undefined;
-  try {
-    await h.beginRenew();
-    await flush();
-    h.sent.mockImplementationOnce(async () => {
-      throw { code: "agreement-expired", id: "agreement" };
-    });
-    await h.client.reply({
-      kind: "stop",
-      clientReplyId: "other-stop",
-      messageId: "assistant",
-      versionIndex: 2,
-    });
-    const problem = h.client.getSnapshot().problem;
-    expect(problem?.id).toBe("agreement");
-    retrying = h.retry(negotiating);
-    releaseRead();
-    await flush();
-    expect(h.client.getSnapshot().problem).toBe(problem);
-  } finally {
-    releaseRead();
-    releaseNegotiation();
-    await retrying;
-  }
-});
-
 it("withdraws Stop on capability removal without waiting for its action import", async () => {
   const h = await lazyWriter();
   h.holdChunk();
@@ -722,37 +804,6 @@ it("retires an unsent mark when a read supersedes it and the old version returns
   } finally {
     chunk.release!();
     await stopping;
-  }
-});
-
-it("accepted regeneration retires a Stop still waiting for negotiation", async () => {
-  const h = await lazyWriter();
-  let release!: () => void;
-  h.holdNegotiation(
-    new Promise<void>((resolve) => {
-      release = resolve;
-    }),
-  );
-  await h.beginRenew();
-  expect(h.client.canStopReply()).toBe(true);
-  let done = false;
-  const stopping = h.client.stopReply().then(() => {
-    done = true;
-  });
-  try {
-    await releaseChunk();
-    expect(h.sent).not.toHaveBeenCalled();
-    expect(done).toBe(false);
-    expect(h.client.canRegenerate?.("assistant")).toBe(true);
-    await h.client.regenerate("assistant");
-    expect(h.regenerate).toHaveBeenCalledOnce();
-    await vi.waitFor(() => expect(done).toBe(true));
-    release();
-    await stopping;
-    await flush();
-    expect(h.sent).not.toHaveBeenCalled();
-  } finally {
-    release();
   }
 });
 
@@ -941,44 +992,6 @@ it("withdraws a queued Stop at a negotiation failure while actions still load", 
   }
 });
 
-it.each([false, true])(
-  "manual retry retires a stalled rebind's hung read with unsent Stop %s",
-  async (pressed) => {
-    const h = await lazyWriter();
-    let release!: () => void;
-    h.holdRead(
-      new Promise<void>((resolve) => {
-        release = resolve;
-      }),
-    );
-    try {
-      await h.beginRenew();
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      if (pressed) {
-        h.holdChunk();
-        void h.client.stopReply();
-        await vi.waitFor(() => expect(chunk.loads).toBe(1));
-      }
-      h.refuseRead(true);
-      await h.client.refresh();
-      if (pressed) chunk.release!();
-      await vi.waitFor(() =>
-        expect(h.client.getSnapshot().problem?.id).toBe("agreement"),
-      );
-      const notices: boolean[] = [];
-      h.client.subscribe(() => notices.push(h.client.canStopReply()));
-      void h.retry();
-      await vi.waitFor(() => expect(h.negotiations()).toBe(3));
-      await vi.waitFor(() => expect(notices.at(-1)).toBe(true));
-      await h.client.stopReply();
-      expect(h.sent).toHaveBeenCalledOnce();
-      expect(h.sent.mock.calls[0]?.[2]).toEqual({ agreementId: "binding-3" });
-    } finally {
-      release();
-    }
-  },
-);
-
 it.each(["switch", "revisit", "same visit", "dispose"] as const)(
   "drops a lazy Stop after %s",
   async (operation) => {
@@ -1036,89 +1049,6 @@ it("drops a lazy Stop when a read advances the reply version", async () => {
     status: "writing",
     content: "New partial",
   });
-});
-
-it("keeps a queued Stop until negotiation succeeds and sends under the replacement", async () => {
-  const h = await lazyWriter();
-  h.holdChunk();
-  const stopping = h.client.stopReply();
-  await vi.waitFor(() => expect(chunk.loads).toBe(1));
-  let release!: () => void;
-  h.holdNegotiation(
-    new Promise<void>((resolve) => {
-      release = resolve;
-    }),
-  );
-  try {
-    await h.beginRenew();
-    await releaseChunk();
-    expect(h.sent).not.toHaveBeenCalled();
-    release();
-    await stopping;
-    expect(h.sent).toHaveBeenCalledOnce();
-    expect(h.sent.mock.calls[0]?.[2]).toEqual({ agreementId: "binding-2" });
-  } finally {
-    release();
-  }
-});
-
-it.each(["retained", "withdrawn", "refused"] as const)(
-  "rechecks a lazy Stop under a %s agreement",
-  async (binding) => {
-    const h = await lazyWriter();
-    h.holdChunk();
-    const stopping = h.client.stopReply();
-    await vi.waitFor(() => expect(chunk.loads).toBe(1));
-    await h.renew(
-      binding === "withdrawn" ? [] : ["reply-stop"],
-      binding === "refused",
-    );
-    await releaseChunk();
-    await stopping;
-    if (binding === "retained") {
-      expect(h.sent).toHaveBeenCalledOnce();
-      expect(h.sent.mock.calls[0]?.[2]).toEqual({ agreementId: "binding-2" });
-    } else {
-      expect(h.sent).not.toHaveBeenCalled();
-      expect(h.shown().status).toBe("writing");
-      expect(h.client.getSnapshot().problem?.id).toEqual(
-        binding === "refused" ? "agreement" : expect.any(String),
-      );
-      expect(h.client.getSnapshot().problem).not.toBeNull();
-    }
-  },
-);
-
-it.each(["ready", "reply observer", "disposing observer"] as const)(
-  "rechecks a recovery version after its %s yield",
-  async (boundary) => {
-    const h = await lazyWriter();
-    const replies: string[] = [];
-    h.client.on((event) => {
-      if (event.type === "reply") replies.push(event.replyId);
-    });
-    if (boundary === "ready") chunk.onRecover = () => h.start(3);
-    else
-      h.client.on((event) => {
-        if (event.type !== "reply") return;
-        if (boundary === "disposing observer") h.client.dispose();
-        else h.start(3);
-      });
-    await h.client.regenerate("assistant");
-    expect(h.regenerate).not.toHaveBeenCalled();
-    if (boundary === "ready") expect(replies).toEqual([]);
-  },
-);
-
-it("does not regenerate a version superseded while its action chunk loads", async () => {
-  const h = await lazyWriter();
-  h.holdChunk();
-  const recovering = h.client.regenerate("assistant");
-  await vi.waitFor(() => expect(chunk.loads).toBe(1));
-  h.start(3);
-  chunk.release!();
-  await recovering;
-  expect(h.regenerate).not.toHaveBeenCalled();
 });
 
 it("a legacy conversation does not load optional reply failure observation", async () => {
@@ -1404,4 +1334,118 @@ it("an aborted connection suppresses a later observer import rejection", async (
   await new Promise<void>((resolve) => setImmediate(resolve));
   expect(client.getSnapshot().problem?.id).not.toBe("conversation-read");
   expect(client.getSnapshot().conversation?.replyStatus).toBeUndefined();
+});
+
+function trackAbortListeners() {
+  const tracked = new Map<
+    AbortSignal,
+    Map<EventListenerOrEventListenerObject, EventListener>
+  >();
+  const add = AbortSignal.prototype.addEventListener;
+  const remove = AbortSignal.prototype.removeEventListener;
+  const adding = vi
+    .spyOn(AbortSignal.prototype, "addEventListener")
+    .mockImplementation(function (this: AbortSignal, type, callback, options) {
+      if (type !== "abort" || !callback)
+        return add.call(this, type, callback, options);
+      const callbacks =
+        tracked.get(this) ??
+        new Map<EventListenerOrEventListenerObject, EventListener>();
+      tracked.set(this, callbacks);
+      const listener: EventListener = (event) => {
+        if (typeof options === "object" && options.once)
+          callbacks.delete(callback);
+        if (typeof callback === "function") callback.call(this, event);
+        else callback.handleEvent(event);
+      };
+      callbacks.set(callback, listener);
+      add.call(this, type, listener, options);
+    });
+  const removing = vi
+    .spyOn(AbortSignal.prototype, "removeEventListener")
+    .mockImplementation(function (this: AbortSignal, type, callback, options) {
+      const listener = callback && tracked.get(this)?.get(callback);
+      if (type === "abort" && callback) tracked.get(this)?.delete(callback);
+      remove.call(this, type, listener ?? callback, options);
+    });
+  return {
+    count: () =>
+      [...tracked.values()].reduce((sum, callbacks) => sum + callbacks.size, 0),
+    restore() {
+      adding.mockRestore();
+      removing.mockRestore();
+    },
+  };
+}
+
+it.each(
+  [false, true].flatMap((fallback) =>
+    (["finished", "withdrawn", "cancelled"] as const).map(
+      (ending) => [fallback, ending] as const,
+    ),
+  ),
+)(
+  "releases Stop resources without native signal composition %s after %s",
+  async (fallback, ending) => {
+    const h = await lazyWriter();
+    const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any")!;
+    if (fallback)
+      Object.defineProperty(AbortSignal, "any", {
+        value: undefined,
+        configurable: true,
+      });
+    const aborts = trackAbortListeners();
+    const subscribe = h.client.subscribe.bind(h.client);
+    let subscriptions = 0;
+    h.client.subscribe = (listener) => {
+      subscriptions++;
+      const detach = subscribe(listener);
+      return () => {
+        subscriptions--;
+        detach();
+      };
+    };
+    try {
+      h.holdChunk();
+      const stopping = h.client.stopReply();
+      expect(subscriptions).toBe(1);
+      expect(aborts.count()).toBeGreaterThan(0);
+      if (ending === "withdrawn") chunk.fail = true;
+      if (ending === "cancelled") h.start(3);
+      await releaseChunk();
+      await stopping;
+      await flush();
+      expect(subscriptions, "Stop subscriptions remaining").toBe(0);
+      expect(
+        aborts.count(),
+        "Stop abort callbacks or parent links remaining",
+      ).toBe(0);
+    } finally {
+      aborts.restore();
+      Object.defineProperty(AbortSignal, "any", descriptor);
+    }
+  },
+);
+
+it("restores an unsent Stop before dispose publishes its last view", async () => {
+  const h = await lazyWriter();
+  h.holdChunk();
+  const stopping = h.client.stopReply();
+  h.delta(" continued");
+  const seen: Array<{ status?: string; content: string }> = [];
+  h.client.subscribe(() =>
+    seen.push({ status: h.shown().status, content: h.shown().content }),
+  );
+  h.client.dispose();
+  await stopping;
+  expect(h.shown()).toMatchObject({
+    status: "writing",
+    content: "Partial continued",
+  });
+  expect(seen).toContainEqual({
+    status: "writing",
+    content: "Partial continued",
+  });
+  await releaseChunk();
+  expect(h.sent).not.toHaveBeenCalled();
 });

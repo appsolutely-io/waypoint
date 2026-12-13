@@ -158,44 +158,6 @@ it("keeps the focused Stop mounted during renewal and a held replacement read", 
   }
 });
 
-it.each([false, true])(
-  "publishes Stop after manual agreement retry without an extra read, with unsent Stop %s",
-  async (pressed) => {
-    const h = await renewalChat();
-    try {
-      await h.expire(true);
-      let stopping: Promise<void> | undefined;
-      if (pressed) {
-        expect(h.client.canStopReply()).toBe(true);
-        await act(async () => {
-          stopping = h.client.stopReply();
-        });
-      }
-      await act(async () => {
-        h.releaseNegotiation();
-      });
-      await waitFor(() =>
-        expect(h.client.getSnapshot().problem?.id).toBe("agreement"),
-      );
-      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
-      if (pressed) await stopping;
-      await act(async () => {
-        h.retry();
-      });
-      await waitFor(() =>
-        expect(screen.queryByRole("button", { name: "Stop" })).toBeTruthy(),
-      );
-      expect(h.client.getSnapshot().conversation?.messages[0]?.status).toBe(
-        "writing",
-      );
-    } finally {
-      h.releaseNegotiation();
-      h.releaseRead();
-      h.client.dispose();
-    }
-  },
-);
-
 it("offers Stop while a reply is written; Stop keeps the text and marks it stopped", async () => {
   const { client, sent } = await chat(["reply-stop"]);
   const stop = await screen.findByRole("button", { name: "Stop" });

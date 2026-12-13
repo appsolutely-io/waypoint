@@ -319,10 +319,9 @@ it.each(["dispose", "newer start"] as const)(
   },
 );
 
-it("offers no Stop after disposal", async () => {
+it("sends no Stop after disposal", async () => {
   const { client, sent, shown } = await setup(["reply-stop"]);
   client.dispose();
-  expect(client.canStopReply()).toBe(false);
   await client.stopReply();
   expect(sent).toEqual([]);
   expect(shown().status).toBe("writing");

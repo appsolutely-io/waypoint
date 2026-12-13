@@ -1202,19 +1202,18 @@ function PendingProblemText({
   id?: string;
   className?: string;
 }) {
-  const [current, setCurrent] = useState(() => ({
+  const visit = useVisit(context().client);
+  const [current, setCurrent] = useOwnedState(visit, () => ({
     text,
     live: !restored,
-    revision: 0,
   }));
-  if (current.text !== text)
-    setCurrent({ text, live: true, revision: current.revision + 1 });
+  if (current.text !== text) setCurrent({ text, live: true });
   return text === undefined ? null : (
     <p
       role={current.live ? "alert" : undefined}
       id={id}
       className={className}
-      key={`problem-${current.revision}`}
+      key={text}
     >
       {text}
       {children}

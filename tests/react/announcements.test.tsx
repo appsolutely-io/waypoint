@@ -714,7 +714,7 @@ describe("the baseline belongs to the client as well as the conversation", () =>
     );
   });
   it.each(["client", "revisit"] as const)(
-    "clears already emitted text after a %s change",
+    "preserves the baseline announcement lifecycle after a %s change",
     async (change) => {
       let shown: Message[] = [];
       const first = await ready(() => shown);
@@ -727,12 +727,14 @@ describe("the baseline belongs to the client as well as the conversation", () =>
         await waitFor(() => expect(region.textContent).not.toBe(""));
         if (change === "client") view.rerender(<WaypointChat client={next} />);
         else await act(() => first.switchConversation("a"));
-        expect(region.textContent).toBe("");
+        const expected =
+          change === "client" ? "" : "New reply: ⁨Earlier reply⁩";
+        expect(region.textContent).toBe(expected);
         expect(view.container.querySelector("[data-announcements]")).toBe(
           region,
         );
         await quiet();
-        expect(region.textContent).toBe("");
+        expect(region.textContent).toBe(expected);
       } finally {
         first.dispose();
         next.dispose();

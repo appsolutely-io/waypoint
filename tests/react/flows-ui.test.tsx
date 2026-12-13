@@ -1311,7 +1311,7 @@ describe("Retry after the request changed", () => {
   });
 
   it.each(["reselection", "return"])(
-    "a refusal kept while the panel is hidden does not reappear after %s",
+    "a refusal kept while the panel is hidden follows baseline visibility after %s",
     async (navigation) => {
       const h = await refusedWhileHidden(async (h) => {
         await act(async () => {
@@ -1321,8 +1321,14 @@ describe("Retry after the request changed", () => {
         });
       });
       try {
-        expect(screen.queryByRole("dialog")).toBeNull();
-        expect(screen.queryByText(CHANGED)).toBeNull();
+        if (navigation === "reselection") {
+          expect(
+            within(screen.getByRole("dialog")).getByText(CHANGED),
+          ).toBeDefined();
+        } else {
+          expect(screen.queryByRole("dialog")).toBeNull();
+          expect(screen.queryByText(CHANGED)).toBeNull();
+        }
       } finally {
         h.client.dispose();
       }
@@ -1895,7 +1901,7 @@ it("a favourite write cannot reserve or fail a replacement client's row", async 
   }
 });
 
-it("revisiting the same conversation retires a prepared drawer before its load finishes", async () => {
+it("keeps a pending drawer after reselection until the core retires its load", async () => {
   let finish!: (flow: Flow) => void;
   const h = await chat({
     load: () =>
@@ -1907,10 +1913,14 @@ it("revisiting the same conversation retires a prepared drawer before its load f
     fireEvent.click(
       await screen.findByRole("button", { name: "Rename" }, { timeout: 5000 }),
     );
-    expect(screen.getByRole("dialog")).toBeTruthy();
+    const drawer = screen.getByRole("dialog");
     await act(() => h.client.switchConversation("conversation-a"));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("dialog")).toBe(drawer);
+    expect(within(drawer).getByRole("status").textContent).toBe(
+      "Loading request…",
+    );
     await act(async () => finish(flowDocument([])));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(h.run).not.toHaveBeenCalled();
     expect(screen.queryByRole("alert")?.textContent ?? "").toBe("");
   } finally {

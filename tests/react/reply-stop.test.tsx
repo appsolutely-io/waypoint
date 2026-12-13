@@ -224,7 +224,7 @@ it("keeps client replacement's transcript handoff after Stop", async () => {
   }
 });
 
-it("restarts the previous visit's expanded tool steps on atomic reselection", async () => {
+it("keeps expanded tool steps on atomic reselection within one client", async () => {
   const h = await streamingChat(true);
   let snapshot = h.client.getSnapshot();
   const listeners = new Set<() => void>();
@@ -271,9 +271,9 @@ it("restarts the previous visit's expanded tool steps on atomic reselection", as
     });
     expect(
       screen
-        .getByRole("button", { name: "Show all 2 steps" })
+        .getByRole("button", { name: "Hide the steps" })
         .getAttribute("aria-expanded"),
-    ).toBe("false");
+    ).toBe("true");
   } finally {
     h.client.dispose();
   }
@@ -355,23 +355,32 @@ for (const strict of [false, true]) {
           "visit changes must keep the exact focused control",
         ).toBe(button);
         expect(button.isConnected).toBe(true);
-        const steps = screen.getByRole("button", { name: "Show all 2 steps" });
-        expect(steps.getAttribute("aria-expanded")).toBe("false");
+        const steps = screen.getByRole("button", { name: "Hide the steps" });
+        expect(steps).toBe(disclosure);
+        expect(steps.getAttribute("aria-expanded")).toBe("true");
         await act(async () => previousExpand());
-        expect(
-          steps.getAttribute("aria-expanded"),
-          "a retired expansion must not reopen the new visit",
-        ).toBe("false");
-        await act(async () => previous());
+        expect(steps.getAttribute("aria-expanded")).toBe("true");
         expect(h.stop).not.toHaveBeenCalled();
         expect(h.hostStop).not.toHaveBeenCalled();
-        expect(steps.getAttribute("aria-expanded")).toBe("false");
+        await act(async () => previous());
+        if (target === "steps") {
+          expect(steps.getAttribute("aria-expanded")).toBe("false");
+          expect(h.stop).not.toHaveBeenCalled();
+          expect(h.hostStop).not.toHaveBeenCalled();
+        } else {
+          expect(target === "Stop" ? h.stop : h.hostStop).toHaveBeenCalledTimes(
+            1,
+          );
+          expect(
+            target === "Stop" ? h.hostStop : h.stop,
+          ).not.toHaveBeenCalled();
+        }
         await userEvent.click(button);
         if (target === "steps")
           expect(button.getAttribute("aria-expanded")).toBe("true");
         else
           expect(target === "Stop" ? h.stop : h.hostStop).toHaveBeenCalledTimes(
-            1,
+            2,
           );
       } finally {
         h.client.dispose();
@@ -380,7 +389,7 @@ for (const strict of [false, true]) {
   );
 
   it.each(["Stop", "Stop discussion"])(
-    `admits a new visit's %s from a primitive layout effect, strict=${strict}`,
+    `admits the same client's %s from a primitive layout effect after restoration, strict=${strict}`,
     async (target) => {
       const h = await atomicReplyChat();
       let armed = false;
@@ -419,7 +428,7 @@ for (const strict of [false, true]) {
   );
 }
 
-it("ignores a retained Stop callback from the previous visit", async () => {
+it("admits a retained Stop callback for the same client after reselection", async () => {
   const h = await streamingChat();
   let saved: ButtonProps["onPress"];
   function Button(props: ButtonProps) {
@@ -440,7 +449,7 @@ it("ignores a retained Stop callback from the previous visit", async () => {
     await act(async () => {
       old!();
     });
-    expect(stop).not.toHaveBeenCalled();
+    expect(stop).toHaveBeenCalledTimes(1);
   } finally {
     h.client.dispose();
   }

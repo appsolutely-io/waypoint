@@ -434,7 +434,7 @@ async function actionClient(label: string) {
   return { client, edit, select, regenerate, feedback, pending };
 }
 
-type VisitChange = "client" | "conversation" | "revisit" | "atomic" | "unmount";
+type VisitChange = "client" | "atomic" | "unmount";
 const visitChanges: VisitChange[] = ["client", "unmount"];
 async function actionVisit() {
   const first = await actionClient("First");
@@ -480,12 +480,6 @@ async function actionVisit() {
       view.unmount();
       current = second;
       render(<WaypointChat client={second.client} />);
-    } else {
-      await act(() =>
-        first.client.switchConversation(
-          change === "revisit" ? "conversation-a" : "conversation-b",
-        ),
-      );
     }
     await within(actionsOf("a1")).findByRole("button", { name: "Regenerate" });
   };

@@ -2863,11 +2863,6 @@ function ChatBody({
   const [narrow, setNarrow] = useState(false);
   const [railOpen, setRailOpen] = useOwnedState(visit, false);
   const railId = useDomId("rail");
-  const railRetired = useRetiredOnSwitch(
-    railOpen,
-    chatFocus.value.owner(),
-    () => setRailOpen(false),
-  );
   // Focus last inside the drawer, for the handoff when it closes because
   // the chat became wide.
   const railFocused = useRef<
@@ -3144,31 +3139,22 @@ function ChatBody({
   const [failedFlow, setFailedFlow] = useOwnedState<
     | {
         id: string;
-        owner: string;
         values: Record<string, unknown>;
         runId: string;
         reviewed?: Flow;
       }
     | undefined
   >(visit, undefined);
-  // A Retry refused because the document changed opens the flow's drawer
-  // again with the kept values.
-  // It belongs to the client and conversation it was pressed in: shown
-  // only there, and dropped once either changes, even while the panel is
-  // hidden.
+  // Keep the refused values while the panel is hidden; another visit
+  // must not reopen this request's drawer.
   const [reconfirm, setReconfirm] = useOwnedState<
     | {
         id: string;
         values: Record<string, unknown>;
         token: object;
-        owner: string;
       }
     | undefined
   >(visit, undefined);
-  const currentOwner = chatFocus.value.owner();
-  useEffect(() => {
-    if (reconfirm && reconfirm.owner !== currentOwner) setReconfirm(undefined);
-  }, [reconfirm, currentOwner]);
   const runFlowPress = (
     flowId: string,
     values: Record<string, unknown> = {},
@@ -3188,7 +3174,6 @@ function ChatBody({
     const pressedValues = { ...values };
     const retry = {
       id: flowId,
-      owner: shownOwner,
       values: pressedValues,
       runId,
       reviewed,
@@ -3222,7 +3207,6 @@ function ChatBody({
             id: flowId,
             values: pressedValues,
             token: {},
-            owner: shownOwner,
           });
       },
     );
@@ -3621,7 +3605,7 @@ function ChatBody({
               ) : null}
               <h2>{state.conversation?.title || t("chat.title")}</h2>
             </Part>
-            {narrow && railOpen && !railRetired ? (
+            {narrow && railOpen ? (
               <RailDrawer
                 label={t("chat.rail")}
                 closeLabel={t("chat.close")}
@@ -4190,9 +4174,7 @@ function ChatBody({
                       </B>
                     ))}
                   </div>
-                  {failedFlow &&
-                  !state.conversationUnavailable &&
-                  failedFlow.owner === chatFocus.value.owner() ? (
+                  {failedFlow && !state.conversationUnavailable ? (
                     <LoadFailure
                       onFocus={(event) => {
                         retriedFlow.current = failedFlow.id;
@@ -4217,11 +4199,7 @@ function ChatBody({
                       list={flowList}
                       onRetryList={loadFlows}
                       onRunFlow={runFlowPress}
-                      reconfirm={
-                        reconfirm?.owner === currentOwner
-                          ? reconfirm
-                          : undefined
-                      }
+                      reconfirm={reconfirm}
                       onReconfirmed={() => setReconfirm(undefined)}
                     />
                   ) : (

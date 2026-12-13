@@ -1310,6 +1310,25 @@ describe("Retry after the request changed", () => {
     client.dispose();
   });
 
+  it.each(["reselection", "return"])(
+    "a refusal kept while the panel is hidden does not reappear after %s",
+    async (navigation) => {
+      const h = await refusedWhileHidden(async (h) => {
+        await act(async () => {
+          if (navigation === "return")
+            await h.client.switchConversation("conversation-b");
+          await h.client.switchConversation("conversation-a");
+        });
+      });
+      try {
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(screen.queryByText(CHANGED)).toBeNull();
+      } finally {
+        h.client.dispose();
+      }
+    },
+  );
+
   it("a refusal kept while the panel is hidden is dropped by a conversation switch", async () => {
     const h = await refusedWhileHidden(async (h) => {
       await act(async () => {

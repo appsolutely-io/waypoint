@@ -1,7 +1,7 @@
 // The default actions under each message: copy, regenerate, edit and
 // resend, and feedback. A lazy chunk, loaded with the first message; a
 // host's `messageActions` part replaces it.
-import { useContext, useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef } from "react";
 import type { FocusOrigin } from "./focus";
 import { ChatFocusContext, focusFor } from "./chat-focus";
 import type { Message } from "../protocol/generated";
@@ -10,7 +10,7 @@ import { rateable } from "../core/reply-recovery";
 import { addMessages } from "./i18n";
 import { replyEnglish, replySimplifiedChinese } from "./reply-messages";
 import { context } from "./ui";
-import { useWaypointSelector } from "./headless";
+import { useOwnedState, useVisit, useWaypointSelector } from "./headless";
 
 addMessages(replyEnglish, replySimplifiedChinese);
 type Rating = "positive" | "negative";
@@ -27,20 +27,30 @@ export function MessageActions({
     Object.is,
     client,
   );
+  const visit = useVisit(client);
   const B = ui.button;
   const id = `wp${useId().replace(/[^\w-]/g, "")}`;
   const field = useRef<HTMLTextAreaElement>(null);
   // What the last Copy did, said in the status beside the buttons.
-  const [copied, setCopied] = useState<"copied" | "copyFailed">();
-  const [editing, setEditing] = useState<string>();
-  const [rating, setRating] = useState<Rating>();
+  const [copied, setCopied] = useOwnedState<
+    "copied" | "copyFailed" | undefined
+  >(visit, undefined);
+  const [editing, setEditing] = useOwnedState<string | undefined>(
+    visit,
+    undefined,
+  );
+  const [rating, setRating] = useOwnedState<Rating | undefined>(
+    visit,
+    undefined,
+  );
   // One call at a time from these buttons; the client also sends one
   // request for identical calls in flight.
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useOwnedState(visit, false);
   const focus = useContext(ChatFocusContext);
   // The press that opened or closed the editor: focus follows it there.
   const pressed = useRef<FocusOrigin>(undefined);
   const press = (action: string, value?: string) => {
+    if (!visit.current()) return;
     pressed.current = focus?.originFor(action);
     setEditing(value);
   };
@@ -59,7 +69,7 @@ export function MessageActions({
   // A reply still being written has nothing to act on yet.
   if (message.status === "writing") return null;
   const act = (call: () => Promise<unknown>) => {
-    if (busy) return;
+    if (busy || !visit.current()) return;
     setBusy(true);
     // The client reports a failed call itself; this only ends the wait.
     void call()
@@ -78,6 +88,7 @@ export function MessageActions({
           if (editing.trim())
             act(async () => {
               await client.editMessage(message.id, editing);
+              if (!visit.current()) return;
               pressed.current = origin;
               setEditing(undefined);
             });
@@ -101,7 +112,8 @@ export function MessageActions({
       aria-disabled={busy}
       onPress={() =>
         act(async () => {
-          if (await client.sendFeedback(message.id, value)) setRating(value);
+          if ((await client.sendFeedback(message.id, value)) && visit.current())
+            setRating(value);
         })
       }
     >
@@ -153,12 +165,17 @@ export function MessageActions({
         <B
           onPress={() => {
             // A missing clipboard or a refused write is said, never silent.
+            if (!visit.current()) return;
             const write = navigator.clipboard?.writeText(message.content);
             if (!write) setCopied("copyFailed");
             else
               void write.then(
-                () => setCopied("copied"),
-                () => setCopied("copyFailed"),
+                () => {
+                  if (visit.current()) setCopied("copied");
+                },
+                () => {
+                  if (visit.current()) setCopied("copyFailed");
+                },
               );
           }}
         >

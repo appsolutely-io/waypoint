@@ -1117,7 +1117,6 @@ export function RecoveryPanel(props: {
   hide?: readonly ActionId[];
 }) {
   const { client, format: t } = context();
-  const visit = useVisit(client);
   const load = useChunk(recoveryChunk);
   useEffect(() => recoveryChunk.request(), []);
   // A Retry that goes hands focus to the heading of the panel it loaded.
@@ -1127,7 +1126,7 @@ export function RecoveryPanel(props: {
   return (
     <div ref={box} tabIndex={-1} data-recovery="">
       {Panel ? (
-        <Panel key={ownerKey(client, visit.key)} {...props} />
+        <Panel key={ownerKey(client, "")} {...props} />
       ) : load.status === "failed" || retryingLoad(load) ? (
         <LoadFailure
           retrying={retryingLoad(load)}
@@ -1480,7 +1479,6 @@ export const standardWidgets: readonly WidgetRegistration[] = [
 ].map((type) => ({ type, render: WidgetBody }));
 export function Widget(props: WidgetProps) {
   const { widgets, format: t, client } = context();
-  const visit = useVisit(client);
   const registration =
     widgets?.find((widget) => widget.type === props.block.type) ??
     standardWidgets.find((widget) => widget.type === props.block.type);
@@ -1495,7 +1493,7 @@ export function Widget(props: WidgetProps) {
       </div>
     );
   const Renderer = registration.render;
-  return <Renderer key={ownerKey(client, visit.key)} {...props} />;
+  return <Renderer key={ownerKey(client, "")} {...props} />;
 }
 function PlanChunk<Module>({
   chunk,
@@ -1509,10 +1507,9 @@ function PlanChunk<Module>({
   children(module: Module): ReactNode;
 }) {
   const { client, format: t } = context();
-  const visit = useVisit(client);
   const load = useChunk(chunk);
   useEffect(() => chunk.request(), [chunk]);
-  const [attempt, retry] = useOwnedState(visit, 0);
+  const [attempt, retry] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   const handoff = useHandoff(() => [
     box.current?.querySelector("h3, button"),
@@ -1534,7 +1531,7 @@ function PlanChunk<Module>({
     <div ref={box} tabIndex={-1}>
       {load.status === "ready" ? (
         <RenderBoundary
-          key={ownerKey(client, visit.key)}
+          key={ownerKey(client, "")}
           resetKey={`${resetKey}:${attempt}`}
           fallback={unavailable}
         >
@@ -1852,21 +1849,9 @@ type FeedRow =
   // is sent, or a send the host took that no read has shown yet.
   | { kind: "entry"; key: string; entry: AwaitedReply }
   | { kind: "placeholder"; key: string };
-// The keys of the awaited replies' placeholders in one visit: a message that
+// The keys of the awaited replies' placeholders in one conversation: a message that
 // takes a placeholder's element keeps its key, and the next placeholder is
 // a new element.
-interface LiveKeys {
-  visit?: string;
-  owners: Map<string, string>;
-  // The placeholder drawn at the last commit, and the messages then.
-  drawn?: string;
-  messages: readonly Message[];
-}
-const liveKeys = (visit: string | undefined): LiveKeys => ({
-  visit,
-  owners: new Map(),
-  messages: [],
-});
 const MessageRow = memo(function MessageRow({
   message,
   failure,
@@ -2100,7 +2085,7 @@ function ChatBody({
   const { client, format: t, tokens } = provider;
   const state = useWaypointSnapshot();
   const visit = useVisit(client);
-  const visitOwner = ownerKey(client, visit.key);
+  const clientOwner = ownerKey(client, "");
   const root = useRef<HTMLElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   // The files the user picked for the next message. Nothing is uploaded
@@ -2360,7 +2345,7 @@ function ChatBody({
   const position = useTranscriptPosition(
     transcript,
     transcriptContent,
-    visitOwner,
+    ownerKey(client, state.conversationId),
     messages.length,
     state,
   );
@@ -2422,14 +2407,20 @@ function ChatBody({
   // client render it hydrates, end at the user's message.
   const [mountedFeed, setMountedFeed] = useState(false);
   useLayoutEffect(() => setMountedFeed(true), []);
-  const live = useRef<LiveKeys>(liveKeys(visitOwner));
-  if (live.current.visit !== visitOwner) live.current = liveKeys(visitOwner);
+  const live = useMemo(
+    () => ({
+      owners: new Map<string, string>(),
+      messages: [] as readonly Message[],
+      drawn: undefined as string | undefined,
+    }),
+    [client, shownId],
+  );
   const byId = new Map(messages.map((message) => [message.id, message]));
   {
     // A placeholder drawn at the last commit becomes the reply in place:
     // the first reply that started since, or the first reply a read shows
     // after the answered send's copy, if it was not drawn yet.
-    const was = live.current;
+    const was = live;
     if (echo && was.drawn) {
       let taker = state.unreadReplies?.find((id) => !was.owners.has(id));
       const answer = newest?.answeredBy;
@@ -2448,7 +2439,7 @@ function ChatBody({
     }
   }
   const keyOf = (id: string) =>
-    live.current.owners.get(id) ?? `${visitOwner}:message:${id}`;
+    live.owners.get(id) ?? `${clientOwner}:message:${id}`;
   // Messages drawn in the second or third part are not drawn in the first.
   const drawnLater = new Set<string>();
   const tail: FeedRow[] = [];
@@ -2474,7 +2465,7 @@ function ChatBody({
     const entryRow = (entry: AwaitedReply) =>
       unshown(entry.id, entry.streamedAs, {
         kind: "entry",
-        key: `${visitOwner}:pending:${entry.id}`,
+        key: `${clientOwner}:pending:${entry.id}`,
         entry,
       });
     // In send order: a message with no row before the rows sent after it.
@@ -2494,7 +2485,7 @@ function ChatBody({
           (at === undefined ? undefined : awaited![at]!.streamedAs),
         {
           kind: "pending",
-          key: `${visitOwner}:pending:${pending.id}`,
+          key: `${clientOwner}:pending:${pending.id}`,
           pending,
         },
       );
@@ -2514,7 +2505,7 @@ function ChatBody({
     !state.unreadReplies?.some((id) => byId.has(id))
       ? {
           kind: "placeholder",
-          key: `${visitOwner}:live:${live.current.owners.size}`,
+          key: `${clientOwner}:live:${live.owners.size}`,
         }
       : undefined;
   if (placeholderRow) tail.push(placeholderRow);
@@ -2535,8 +2526,8 @@ function ChatBody({
   // the messages, as before.
   const feedCount = echo ? feedSize : messages.length;
   useLayoutEffect(() => {
-    live.current.drawn = placeholderRow?.key;
-    live.current.messages = messages;
+    live.drawn = placeholderRow?.key;
+    live.messages = messages;
   });
   const transcriptWindow = useTranscriptWindow(
     transcript,
@@ -2544,7 +2535,7 @@ function ChatBody({
     shownIds,
     position.pinned,
     position.anchorId(),
-    visitOwner,
+    ownerKey(client, state.conversationId),
   );
   const [pageTarget, setPageTarget] = useOwnedState<
     | {
@@ -2698,21 +2689,16 @@ function ChatBody({
         element: Element;
         owner: string;
         shown?: string;
-        visit: object;
         order: string[];
       }
     | undefined
   >(undefined);
-  // replacementFocus keeps removal ownership; neighbor ids stay visit-local.
-  if (transcriptFocus.current?.visit !== visit)
-    transcriptFocus.current = undefined;
   const recordTranscriptFocus = (event: { target: EventTarget }) => {
     const target = event.target as Element;
     const order = messages.map((message) => message.id);
     const base = {
       owner: chatFocus.value.owner(),
       shown: shownId,
-      visit,
       order,
     };
     const link = target.closest("[data-outline-link]");
@@ -2957,7 +2943,7 @@ function ChatBody({
   const seenWhenUnpinned = useRef<
     { owner: string; ids: ReadonlySet<string> } | undefined
   >(undefined);
-  const shownOwner = visitOwner;
+  const shownOwner = ownerKey(client, state.conversationId);
   if (position.pinned || !messages.length) seenWhenUnpinned.current = undefined;
   else if (seenWhenUnpinned.current?.owner !== shownOwner)
     seenWhenUnpinned.current = {
@@ -2987,7 +2973,7 @@ function ChatBody({
     provider.markdownImages?.cacheKey ?? provider.markdownImages?.allow;
   const projections = useMemo(() => new ExcerptCache(), [visit]);
   projections.begin(
-    visitOwner,
+    clientOwner,
     [
       visibilityUnknown,
       provider.messageExcerpt,
@@ -3006,7 +2992,7 @@ function ChatBody({
   // its excerpt and the outline's search are both made from it.
   const visibleTexts = useMemo(() => new ShownCache<string>(), [visit]);
   visibleTexts.begin(
-    visitOwner,
+    clientOwner,
     [
       markdownModule,
       provider.markdownImages?.origin,
@@ -3047,7 +3033,7 @@ function ChatBody({
     [messages],
   );
   parses.begin(
-    visitOwner,
+    clientOwner,
     [markdownModule, provider.extraUrlSchemes?.join(" "), renderRetry],
     bodies,
   );
@@ -3348,7 +3334,7 @@ function ChatBody({
   const planPanel =
     enabled("plans") && plan ? (
       <PlanRegion
-        key={`${visitOwner}:${plan.id}`}
+        key={`${clientOwner}:${plan.id}`}
         aria-label={t("chat.plan")}
         data-plan=""
       >
@@ -3387,7 +3373,6 @@ function ChatBody({
               >
                 {({ default: Confirmation }) => (
                   <Confirmation
-                    key={visitOwner}
                     record={record}
                     planId={plan.id}
                     entry={
@@ -3457,8 +3442,9 @@ function ChatBody({
   respondNow.current = respond;
   const rows = useMemo<RowEvents>(
     () => ({
-      respond: (block, messageId) => (reply) =>
-        respondNow.current(block, messageId)(reply),
+      respond: (block, messageId) => (reply) => {
+        if (visit.current()) respondNow.current(block, messageId)(reply);
+      },
       parses,
     }),
     [parses],
@@ -3655,7 +3641,7 @@ function ChatBody({
                     onQuery={(query) =>
                       setOutline({ conversationId: shownId, open: true, query })
                     }
-                    owner={visitOwner}
+                    owner={clientOwner}
                     visibilityUnknown={visibilityUnknown}
                     markdownModule={markdownModule}
                     markdownPending={markdownPending}
@@ -3928,7 +3914,6 @@ function ChatBody({
                                 </p>
                               ) : null}
                               <PendingProblemText
-                                key={`problem-${state.pendingRestoration?.visit ?? 0}`}
                                 id={
                                   filesLost
                                     ? `${pendingId}-${pending.id}-files`
@@ -4093,7 +4078,7 @@ function ChatBody({
             {narrow ? planPanel : null}
             {actionsAfterPlan ? (
               <RowActions
-                key={visitOwner}
+                key={clientOwner}
                 slots={slots}
                 message={actionsAfterPlan}
               />

@@ -2,7 +2,7 @@
 "@appsolutely-io/waypoint": minor
 ---
 
-Keep local message controls, form material and asynchronous interface updates with the client and conversation visit that created them. Conversation lists discard previous filters, rows, topics and errors when their source or client changes. When a replacement removes the focused control, including in a later render, preserve the keyboard's place in the new list or the transcript without restoring old input or taking focus from a surviving control. Moving focus elsewhere ends a pending removal handoff immediately.
+Reset local editor drafts, copy and rating results, action reservations, tool-step expansion and drawers on a new conversation visit without replacing surviving elements or losing their focus, scroll position or host-owned values. Host renderers and primitives keep their state through visits and restart only for another client. Late interface actions cannot update another visit. Form material remains with its client. Conversation lists discard previous filters, rows, topics and errors when their source or client changes; selecting the same conversation again does not reread the list or discard its Retry. When a replacement removes the focused control, including in a later render, preserve the keyboard's place in the new list or the transcript without restoring old input or taking focus from a surviving control. Moving focus elsewhere ends a pending removal handoff immediately.
 
 ### Upgrading
 

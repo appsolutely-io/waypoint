@@ -515,3 +515,93 @@ test("ordinary conversation selection keeps its established composer handoff", a
     left.getByRole("textbox", { name: "Message", exact: true }),
   ).toBeFocused();
 });
+
+for (const surface of ["messages", "plan"] as const)
+  for (const transition of ["reselection", "atomic", "client"] as const)
+    test(`every surviving ${surface} control keeps its keyboard place through ${transition}`, async ({
+      page,
+    }) => {
+      const load = async () => {
+        await page.goto(path + "?kind=visit-walk&surface=" + surface);
+        const left = page.getByTestId("left");
+        await expect(
+          left.getByRole("button", { name: "Previous version" }),
+        ).toBeVisible();
+        await expect(
+          left.getByRole("button", { name: "Retry", exact: true }),
+        ).toBeVisible();
+        if (surface === "plan")
+          await expect(left.locator("[data-plan] h3").first()).toBeVisible();
+        return left
+          .locator(
+            "button, input, textarea, select, a[href], summary, [tabindex]",
+          )
+          .filter({ visible: true });
+      };
+      const controls = await load();
+      const count = await controls.count();
+      expect(count).toBeGreaterThan(10);
+      const results = [];
+      for (let index = 0; index < count; index++) {
+        const current = await load();
+        const control = current.nth(index);
+        if (
+          !(await control.evaluate(
+            (element) =>
+              (element as HTMLElement).tabIndex >= 0 &&
+              !element.matches(":disabled"),
+          ))
+        )
+          continue;
+        await control.focus();
+        await expect(control).toBeFocused();
+        const element = await control.elementHandle();
+        // A real library read clears message content before reading it again.
+        const readContent = await control.evaluate((element) =>
+          Boolean(
+            element.closest(
+              "article[data-message-id], nav[data-outline], [data-plan]",
+            ),
+          ),
+        );
+        const name = await control.evaluate(
+          (element) =>
+            element.getAttribute("aria-label") ??
+            element.textContent ??
+            element.tagName,
+        );
+        await page.evaluate(async (transition) => {
+          if (transition === "reselection")
+            await window.replacementFixture.revisit();
+          else if (transition === "atomic")
+            window.replacementFixture.atomicVisit();
+          else window.replacementFixture.swap("loaded");
+        }, transition);
+        const survived = await element!.evaluate(
+          (element) => element.isConnected,
+        );
+        const sameFocus = await element!.evaluate(
+          (element) => element.ownerDocument.activeElement === element,
+        );
+        const active = await page.evaluate(() => ({
+          tag: document.activeElement?.tagName,
+          name:
+            document.activeElement?.getAttribute("aria-label") ??
+            document.activeElement?.textContent,
+        }));
+        results.push({ name, readContent, survived, sameFocus, active });
+        if (transition === "reselection" && readContent) {
+          if (survived) expect.soft(sameFocus, name).toBe(true);
+        } else if (transition === "client") {
+          expect.soft(active.tag, name).not.toBe("BODY");
+          if (survived) expect.soft(sameFocus, name).toBe(true);
+        } else {
+          expect.soft(survived, name).toBe(true);
+          expect.soft(sameFocus, name).toBe(true);
+        }
+      }
+      await test.info().attach("control-walk", {
+        body: JSON.stringify(results),
+        contentType: "application/json",
+      });
+    });

@@ -4,7 +4,7 @@ import { DIALOG_SELECTOR } from "./dialog-selectors";
 import { useEffect, useId, useRef, useState } from "react";
 import type { FlowSummary, WaypointClient } from "../core/client";
 import type { Flow, FlowParameter } from "../protocol/generated";
-import { ModalDrawer, useDrawerFocus, useRetiredOnSwitch } from "./chat-focus";
+import { ModalDrawer, useDrawerFocus } from "./chat-focus";
 import { moveFocus, useHandoff } from "./focus";
 import { Submit } from "./submit";
 import { blockEnglish, blockSimplifiedChinese } from "./block-messages";
@@ -69,7 +69,13 @@ export function FlowPanel({
   const panel = useRef<HTMLDivElement>(null);
   // The flow whose parameter drawer is open (opened by the press on its
   // row), the favourite writes in flight, and the last write that failed.
-  const [drawer, setDrawer] = useState<Drawer | undefined>(undefined);
+  const visit = useVisit(client);
+  const [drawer, setDrawer] = useOwnedState<Drawer | undefined>(
+    visit,
+    undefined,
+  );
+  const currentClient = useRef(client);
+  currentClient.current = client;
   const [favouriting, setFavouriting] = useOwnedState<ReadonlySet<string>>(
     client,
     new Set(),
@@ -111,27 +117,24 @@ export function FlowPanel({
       void client.prepareFlow();
     }
   }, [all, drawer, client]);
-  // A replaced client closes the drawer as Cancel does; the forgetting goes
-  // to the client that opened it, and no later list reload sends one to the
-  // new client.
-  useEffect(() => {
-    if (!drawer || drawer.client === client) return;
-    setDrawer(undefined);
-    prepared.current = false;
-    void drawer.client.prepareFlow();
-    // The chat returns no focus for a press of the client it replaced; the
-    // modal drawer held focus, so focus left nowhere by the drawer's removal
-    // goes to the drawer's row, else the panel, as a removal handoff.
-    const row = [...(panel.current?.querySelectorAll("li[data-flow]") ?? [])]
-      .find((element) => element.getAttribute("data-flow") === drawer.flow.id)
-      ?.querySelector("button");
-    if (panel.current)
-      moveFocus(row ?? panel.current, {
-        root: panel.current,
-        removed: drawerRoot.current,
-      });
-    // Only a change of client closes it.
-  }, [client]);
+  useEffect(
+    () => () => {
+      if (!drawer || visit.current()) return;
+      prepared.current = false;
+      void drawer.client.prepareFlow();
+      // Client replacement cannot use the old drawer's focus origin.
+      if (drawer.client === currentClient.current) return;
+      const row = [...(panel.current?.querySelectorAll("li[data-flow]") ?? [])]
+        .find((element) => element.getAttribute("data-flow") === drawer.flow.id)
+        ?.querySelector("button");
+      if (panel.current)
+        moveFocus(row ?? panel.current, {
+          root: panel.current,
+          removed: drawerRoot.current,
+        });
+    },
+    [drawer],
+  );
   useEffect(() => {
     if (!reconfirm) return;
     const flow = Object.values(
@@ -334,9 +337,7 @@ export function FlowDrawer({
   const enter = drawerFocus.focusInto;
   const cancel = useRef(onCancel);
   cancel.current = onCancel;
-  // A switch of conversation closes it, as every chat drawer.
   const visit = useVisit(client);
-  const retired = useRetiredOnSwitch(true, visit.key, onCancel);
   const [document, setDocument] = useState<Flow | undefined>(undefined);
   // A failed load keeps its Retry, busy, while the next attempt runs.
   const [failed, setFailed] = useState<"failed" | "retrying" | undefined>();
@@ -384,7 +385,6 @@ export function FlowDrawer({
     };
     // A Retry asks again; the drawer's own opening asks once.
   }, [attempt]);
-  if (retired) return null;
   return (
     <ModalDrawer
       as={primitives.drawer}

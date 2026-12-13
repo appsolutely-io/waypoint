@@ -1,11 +1,10 @@
 import type { ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type {
   ConversationSource,
   ConversationSummary,
 } from "../core/form-fill";
 import { focusFor, ownerKey, useChatFocus } from "./chat-focus";
-import { useVisit } from "./headless";
 import { deepTarget, FOCUSABLE, useHandoff } from "./focus";
 import { context } from "./ui";
 import { isSafeUrl } from "./urls";
@@ -67,8 +66,11 @@ export function ConversationRail(input: ConversationRailProps) {
 }
 function Rail({ conversations, source, onChoose }: ConversationRailProps) {
   const { client, format: t, primitives, extraUrlSchemes } = context();
-  const visit = useVisit(client);
-  const { conversationId } = client.getSnapshot();
+  const { conversationId } = useSyncExternalStore(
+    client.subscribe,
+    client.getSnapshot,
+    client.getSnapshot,
+  );
   const [filter, setFilter] = useState("");
   const [loaded, setLoaded] = useState<ConversationSummary[]>([]);
   const [failed, setFailed] = useState(false);
@@ -84,7 +86,7 @@ function Rail({ conversations, source, onChoose }: ConversationRailProps) {
     void Promise.resolve()
       .then(() => source.list(filter || undefined))
       .then((items) => {
-        if (current && visit.current()) {
+        if (current) {
           setLoaded(items);
           setKnownTopics(
             (old) =>
@@ -98,12 +100,12 @@ function Rail({ conversations, source, onChoose }: ConversationRailProps) {
         }
       })
       .catch(() => {
-        if (current && visit.current()) setFailed(true);
+        if (current) setFailed(true);
       });
     return () => {
       current = false;
     };
-  }, [source, filter, visit, attempt]);
+  }, [source, filter, conversationId, attempt]);
   const items = source ? loaded : conversations;
   const topics = source
     ? knownTopics

@@ -22,6 +22,8 @@ import {
   type TransportEvent,
 } from "../../src/core/client";
 import { createPortal } from "react-dom";
+import { useState } from "react";
+import type { ButtonProps } from "../../src/react/ui";
 import { createFormSession } from "../../src/core/form-session";
 import { config, flush } from "../support/client";
 import samples from "../protocol/samples.json";
@@ -864,7 +866,7 @@ it("a replacement client never inherits typed values from a same-id message form
   }
 });
 
-it("a standalone widget forgets typed values on a same-id revisit", async () => {
+it("a standalone widget keeps its field and typed values on a same-id revisit", async () => {
   const { Widget } = await import("../../src/react/index");
   await import("../../src/react/blocks");
   const base = config();
@@ -907,11 +909,11 @@ it("a standalone widget forgets typed values on a same-id revisit", async () => 
     );
     const field = await screen.findByRole("textbox", { name: "Name" });
     fireEvent.change(field, { target: { value: "Earlier input" } });
+    (field as HTMLElement).focus();
     await act(() => client.switchConversation("conversation-a"));
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty(
-      "value",
-      "Initial",
-    );
+    expect(screen.getByRole("textbox", { name: "Name" })).toBe(field);
+    expect(document.activeElement).toBe(field);
+    expect(field).toHaveProperty("value", "Earlier input");
   } finally {
     client.dispose();
   }
@@ -950,5 +952,164 @@ it("a standalone plan diagram retries rendering for a replacement client", async
     error.mockRestore();
     first.dispose();
     second.dispose();
+  }
+});
+
+it("keeps host renderer and primitive state through visits and resets both for another client", async () => {
+  const { Widget, defaults, context } = await import("../../src/react/ui");
+  const first = createWaypointClient(config());
+  const second = createWaypointClient(config());
+  await Promise.all([first.ready, second.ready]);
+  let snapshot = first.getSnapshot();
+  const client = { ...first, getSnapshot: () => snapshot };
+  function HostButton(props: ButtonProps) {
+    const [count, setCount] = useState(0);
+    return (
+      <>
+        <defaults.button
+          {...props}
+          onPress={() => {
+            setCount(count + 1);
+            props.onPress?.();
+          }}
+        />
+        <output>Primitive {count}</output>
+      </>
+    );
+  }
+  function HostRenderer() {
+    const [count, setCount] = useState(0);
+    const Button = context().primitives.button;
+    return (
+      <>
+        <Button onPress={() => setCount(count + 1)}>Host value</Button>
+        <output>Renderer {count}</output>
+      </>
+    );
+  }
+  const draw = (owner: typeof client) => (
+    <WaypointProvider
+      client={owner}
+      primitives={{ button: HostButton }}
+      widgets={[{ type: "host-value", render: HostRenderer }]}
+    >
+      <Widget
+        block={{
+          id: "host-field",
+          type: "host-value",
+          fallback: "Value",
+          body: {},
+        }}
+        onReply={() => {}}
+        disabled={false}
+      />
+    </WaypointProvider>
+  );
+  const view = render(draw(client));
+  try {
+    const button = screen.getByRole("button", { name: "Host value" });
+    fireEvent.click(button);
+    button.focus();
+    snapshot = {
+      ...snapshot,
+      pendingRestoration: {
+        ids: [],
+        visit: (snapshot.pendingRestoration?.visit ?? 0) + 1,
+      },
+    };
+    view.rerender(draw(client));
+    expect(screen.getByRole("button", { name: "Host value" })).toBe(button);
+    expect(document.activeElement).toBe(button);
+    expect(screen.getByText("Renderer 1")).toBeTruthy();
+    expect(screen.getByText("Primitive 1")).toBeTruthy();
+    await act(() => first.switchConversation("conversation-a"));
+    snapshot = first.getSnapshot();
+    view.rerender(draw(client));
+    expect(screen.getByRole("button", { name: "Host value" })).toBe(button);
+    expect(screen.getByText("Renderer 1")).toBeTruthy();
+    expect(screen.getByText("Primitive 1")).toBeTruthy();
+    view.rerender(draw(second));
+    expect(screen.getByRole("button", { name: "Host value" })).not.toBe(button);
+    expect(screen.getByText("Renderer 0")).toBeTruthy();
+    expect(screen.getByText("Primitive 0")).toBeTruthy();
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+});
+
+it("a retained host answer cannot send through a newer visit while its renderer stays mounted", async () => {
+  const underlying = createWaypointClient(config());
+  await underlying.ready;
+  let snapshot = underlying.getSnapshot();
+  const listeners = new Set<() => void>();
+  const send = vi.fn().mockResolvedValue({ accepted: true });
+  const block = {
+    id: "host-answer",
+    type: "host-answer",
+    fallback: "Answer",
+    body: {},
+  };
+  snapshot = {
+    ...snapshot,
+    conversation: {
+      ...snapshot.conversation!,
+      messages: [
+        {
+          id: "host-message",
+          role: "assistant",
+          content: "Question",
+          createdAt: 1,
+          blocks: [block],
+        },
+      ],
+    },
+  };
+  const client = {
+    ...underlying,
+    getSnapshot: () => snapshot,
+    replyOutcome: send,
+    subscribe: (notify: () => void) => {
+      listeners.add(notify);
+      return () => {
+        listeners.delete(notify);
+      };
+    },
+  };
+  let answer!: import("../../src/react/ui").WidgetProps["onReply"];
+  function Host({ onReply }: import("../../src/react/ui").WidgetProps) {
+    answer = onReply;
+    return (
+      <button onClick={() => onReply({ kind: "action", actionId: "accept" })}>
+        Host answer
+      </button>
+    );
+  }
+  render(
+    <WaypointChat
+      client={client}
+      widgets={[{ type: "host-answer", render: Host }]}
+    />,
+  );
+  try {
+    const element = await screen.findByRole("button", { name: "Host answer" });
+    const old = answer;
+    act(() => {
+      snapshot = {
+        ...snapshot,
+        pendingRestoration: {
+          ids: [],
+          visit: (snapshot.pendingRestoration?.visit ?? 0) + 1,
+        },
+      };
+      for (const notify of listeners) notify();
+    });
+    expect(screen.getByRole("button", { name: "Host answer" })).toBe(element);
+    await act(async () => old({ kind: "action", actionId: "accept" }));
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.click(element);
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  } finally {
+    underlying.dispose();
   }
 });

@@ -434,16 +434,34 @@ async function actionClient(label: string) {
   return { client, edit, select, regenerate, feedback, pending };
 }
 
-type VisitChange = "client" | "conversation" | "revisit" | "unmount";
+type VisitChange = "client" | "conversation" | "revisit" | "atomic" | "unmount";
 const visitChanges: VisitChange[] = [
   "client",
   "conversation",
   "revisit",
+  "atomic",
   "unmount",
 ];
 async function actionVisit() {
   const first = await actionClient("First");
   const second = await actionClient("Second");
+  const underlying = first.client;
+  let snapshot: ReturnType<typeof underlying.getSnapshot> | undefined;
+  const listeners = new Set<() => void>();
+  first.client = {
+    ...underlying,
+    getSnapshot: () => snapshot ?? underlying.getSnapshot(),
+    regenerate: (id) =>
+      snapshot ? first.regenerate() : underlying.regenerate(id),
+    subscribe: (listener) => {
+      listeners.add(listener);
+      const stop = underlying.subscribe(listener);
+      return () => {
+        listeners.delete(listener);
+        stop();
+      };
+    },
+  };
   const view = render(<WaypointChat client={first.client} />);
   await within(actionsOf("a1")).findByRole("button", { name: "Regenerate" });
   let current = first;
@@ -451,6 +469,19 @@ async function actionVisit() {
     if (change === "client") {
       current = second;
       view.rerender(<WaypointChat client={second.client} />);
+    } else if (change === "atomic") {
+      act(() => {
+        const shown = first.client.getSnapshot();
+        snapshot = {
+          ...shown,
+          pendingRestoration: {
+            ...shown.pendingRestoration,
+            ids: shown.pendingRestoration?.ids ?? [],
+            visit: (shown.pendingRestoration?.visit ?? 0) + 1,
+          },
+        };
+        for (const notify of listeners) notify();
+      });
     } else if (change === "unmount") {
       view.unmount();
       current = second;

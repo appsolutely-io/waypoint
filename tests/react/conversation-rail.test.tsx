@@ -368,7 +368,6 @@ for (const change of [
   "source",
   "client",
   "conversation",
-  "revisit",
   "unmount",
 ] as const)
   it.each(["success", "failure"] as const)(
@@ -404,12 +403,7 @@ for (const change of [
         else if (change === "unmount") {
           view.unmount();
           render(listView(first, source));
-        } else
-          await act(() =>
-            first.switchConversation(
-              change === "revisit" ? "conversation-a" : "conversation-b",
-            ),
-          );
+        } else await act(() => first.switchConversation("conversation-b"));
         await screen.findByText("Current row");
         await act(async () =>
           outcome === "success"
@@ -422,6 +416,55 @@ for (const change of [
       } finally {
         first.dispose();
         second.dispose();
+      }
+    },
+  );
+
+for (const change of ["reselection", "atomic"] as const)
+  it.each(["success", "failure"] as const)(
+    `keeps a current list's late %s through ${change}`,
+    async (outcome) => {
+      const underlying = createWaypointClient(config());
+      await underlying.ready;
+      let snapshot = underlying.getSnapshot();
+      const client = {
+        ...underlying,
+        getSnapshot: () =>
+          change === "atomic" ? snapshot : underlying.getSnapshot(),
+      };
+      const held = heldList();
+      const list = vi.fn(() => held.promise);
+      const source = { list, create: createListedConversation };
+      const view = render(listView(client, source));
+      try {
+        await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+        if (change === "reselection")
+          await act(() => client.switchConversation("conversation-a"));
+        else {
+          snapshot = {
+            ...snapshot,
+            pendingRestoration: {
+              ...snapshot.pendingRestoration,
+              ids: snapshot.pendingRestoration?.ids ?? [],
+              visit: (snapshot.pendingRestoration?.visit ?? 0) + 1,
+            },
+          };
+          view.rerender(listView(client, source));
+        }
+        await act(async () =>
+          outcome === "success"
+            ? held.resolve([{ ...topicRows[0]!, title: "Still current" }])
+            : held.reject(new Error("Current list failed")),
+        );
+        expect(list).toHaveBeenCalledTimes(1);
+        if (outcome === "success")
+          expect(await screen.findByText("Still current")).toBeTruthy();
+        else
+          expect(
+            await screen.findByRole("button", { name: "Retry" }),
+          ).toBeTruthy();
+      } finally {
+        underlying.dispose();
       }
     },
   );

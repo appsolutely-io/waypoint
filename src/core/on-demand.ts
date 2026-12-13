@@ -188,14 +188,23 @@ export function createOnDemand(context: OnDemandContext) {
     async recover(
       scope: ScopeSignal,
       request: RecoveryRequest,
+      offered: () => RecoveryRequest | undefined,
       version: string | number,
       hooks: RecoverHooks | undefined,
-      current: () => boolean,
+      isCurrent: () => boolean,
     ): Promise<RecoverOutcome> {
       await context.ready;
-      if (!context.live() || context.formMode() || scope.aborted || !current())
+      if (!context.live() || context.formMode() || scope.aborted || !isCurrent())
         return "not-sent";
       const state = context.state();
+      const current = offered();
+      if (
+        !current ||
+        current.episode !== request.episode ||
+        current.kind !== request.kind ||
+        current.messageId !== request.messageId
+      )
+        return "not-sent";
       const key = JSON.stringify([
         state.conversationId,
         request.episode,
@@ -222,7 +231,7 @@ export function createOnDemand(context: OnDemandContext) {
         replyId: clientReplyId,
       });
       hooks?.onDispatch?.();
-      if (scope.aborted || !current()) return "not-sent";
+      if (scope.aborted || !isCurrent()) return "not-sent";
       try {
         const result =
           request.episode !== undefined && config.replies

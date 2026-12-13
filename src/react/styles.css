@@ -433,6 +433,10 @@
 .waypoint [role="alert"] > button {
   margin-inline: 0;
 }
+/* Unbroken values must remain readable in either text direction. */
+.waypoint [data-plan] dd {
+  overflow-wrap: anywhere;
+}
 /* A plan step's facts (risk, undo, status): one row of separate items. */
 .waypoint .wp-step-facts {
   list-style: none;

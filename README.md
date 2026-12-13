@@ -262,6 +262,8 @@ The [plan protocol guide](docs/plan-protocol.md) describes the implemented host 
 
 **Guarded field parts.** A custom `fieldAdornment` part previously received `{ disabled, onPress }`; it now also receives `{ "aria-disabled", describedBy }` on `PartProps`. Forward those as `aria-disabled` and `aria-describedby` while reserving native `disabled` for the existing disabled state; a guarded action must remain focusable, and its `onPress` is absent while guarded.
 
+**Confirmation catalogues.** Consumers with exhaustive `Record<MessageKey, string>` dictionaries or formatters must handle `chat.confirmationUnavailable` and `chat.confirmation.valuesUnavailable`, or fall back to the shipped formatter for unhandled keys. The first explains a failed confirmation load; the second explains why Apply waits for the proposed changes to be shown. `chat.confirmation.valuesUnavailable` belongs to `ConfirmationCatalogue` and loads with the confirmation; the standalone English and Simplified Chinese catalogues include both keys.
+
 **Form catalogues.** `MessageKey` now includes `keyof FormCatalogue` (also exported as `FormMessageKey`). Consumers with exhaustive `Record<MessageKey, string>` dictionaries or formatters add these form keys or a fallback; `FormCatalogue` contains the lazy form extras' messages.
 
 **Form sessions load on first use.** `createFormSession(config)` is replaced by `await loadFormSession(config)`, which loads the session code as its own chunk. If the chunk cannot be loaded it rejects with the fixed problem `FORM_SESSION_UNAVAILABLE` (`retryable`, id `form-session-load`), keeps nothing, and a later call tries again.

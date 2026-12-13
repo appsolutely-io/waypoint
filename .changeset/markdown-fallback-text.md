@@ -7,3 +7,5 @@ When the stock Markdown renderer's chunk cannot load or the renderer throws, a m
 ### Upgrading
 
 Tests that expected a failed message body to be empty, its bubble hidden, or the alert's previous wording must expect the stored text in the bubble and the new wording instead.
+
+A host style that must apply only to rendered Markdown must change `.wp-markdown` to `.wp-markdown:not([data-markdown-fallback])`; the plain-text failure fallback now also has `.wp-markdown`.

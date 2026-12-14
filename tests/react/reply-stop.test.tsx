@@ -18,7 +18,11 @@ import {
   type TransportEvent,
 } from "../../src/core/client";
 import { defaults, type ButtonProps } from "../../src/react/ui";
-import type { Message, Reply } from "../../src/protocol/generated";
+import type {
+  Conversation,
+  Message,
+  Reply,
+} from "../../src/protocol/generated";
 import { config } from "../support/client";
 // A pressed Stop reaches the transport only once this opens.
 const handOff = vi.hoisted(() => ({
@@ -47,7 +51,12 @@ afterEach(() => {
   cleanup();
 });
 
-async function chat(capabilities: string[], locale?: string, agreed = true) {
+async function chat(
+  capabilities: string[],
+  locale?: string,
+  agreed = true,
+  deadline: Partial<Conversation> = {},
+) {
   const sent: Reply[] = [];
   let status: Message["status"] = "writing";
   const base = config();
@@ -64,6 +73,7 @@ async function chat(capabilities: string[], locale?: string, agreed = true) {
         protocol: "1.0",
         id: "conversation-a",
         title: "Chat",
+        ...deadline,
         messages: [
           { id: "u", role: "user", content: "Hi", blocks: [], createdAt: 0 },
           {
@@ -221,6 +231,41 @@ it.each([false, true])(
       h.releaseNegotiation();
       h.releaseRead();
       h.client.dispose();
+    }
+  },
+);
+
+it.each([
+  [
+    "en",
+    "Stop",
+    "The reply is still being written and is taking longer than expected.",
+    "Stopping…",
+  ],
+  ["zh-CN", "停止", "仍在回复，等待时间比预期更长。", "正在停止…"],
+])(
+  "keeps an overdue row's sentence in sight while a Stop waits, and says Stopping beside it (%s)",
+  async (locale, name, overdue, stopping) => {
+    handOff.wait = new Promise<void>((resolve) => {
+      handOff.open = resolve;
+    });
+    const { client } = await chat(["reply-stop"], locale, true, {
+      replyOverdueAt: 50,
+      replyOverdueFor: "a",
+      replyOverdueVersion: 1,
+    });
+    try {
+      const stop = await screen.findByRole("button", { name });
+      const row = document.querySelector('[data-reply-state="overdue"]')!;
+      expect(row.textContent).toBe(overdue);
+      await userEvent.click(stop);
+      expect(screen.getByRole("button", { name: stopping })).toBe(stop);
+      expect(row.textContent).toBe(`${overdue} ${stopping}`);
+      const hidden = row.querySelectorAll(".wp-sr-only");
+      expect([...hidden].map((part) => part.textContent)).toEqual([stopping]);
+    } finally {
+      handOff.open();
+      client.dispose();
     }
   },
 );

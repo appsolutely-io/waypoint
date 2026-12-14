@@ -4073,7 +4073,17 @@ function ChatBody({
                         : undefined
                     }
                   >
-                    {rowView.key ? t(rowView.key) : null}
+                    {/* A shorter sentence could move the buttons under a
+                    pointer, so here only assistive technology hears it. */}
+                    {heldRow === "overdue" &&
+                    rowView.key === "reply.stopping" ? (
+                      <>
+                        {t("reply.writingOverdue")}{" "}
+                        <span className="wp-sr-only">{t(rowView.key)}</span>
+                      </>
+                    ) : rowView.key ? (
+                      t(rowView.key)
+                    ) : null}
                   </p>
                 ) : null}
               </div>

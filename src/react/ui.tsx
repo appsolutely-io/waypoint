@@ -2136,7 +2136,7 @@ function ChatBody({
   // Files dropped because the conversation turned out to take a form are
   // said, not silently lost.
   const [formDropped, setFormDropped] = useOwnedState(period, false);
-  const wasForm = useOwnedValue(period, () => ({ current: false }));
+  const wasForm = useRef(false);
   // The conversation a read started in: the files it reads belong to it,
   // and a notice about them belongs to it too.
   const [readIn, setReadIn] = useOwnedState<string>(period);
@@ -2228,7 +2228,7 @@ function ChatBody({
   // place, with a version to render again, so many reports stay linear.
   const failedBodies = useOwnedValue(period, () => new Set<string>());
   const [, setFailureVersion] = useOwnedState(period, 0);
-  const [renderRetry, setRenderRetry] = useOwnedState(period, 0);
+  const [renderRetry, setRenderRetry] = useState(0);
   const renderFailures = useMemo(
     () => ({
       retry: renderRetry,
@@ -2245,9 +2245,7 @@ function ChatBody({
   // The answer pressed on a card loses focus while the card waits for the
   // host. Once the card shows what the host holds, focus goes back to it
   // when the card is open, or on to the composer when it is answered.
-  const pressedAnswer = useOwnedValue(period, () => ({
-    current: null as Element | null,
-  }));
+  const pressedAnswer = useRef<Element | null>(null);
   const answeredElsewhere = useOwnedValue(period, () => ({
     current: null as Problem | null,
   }));
@@ -2259,8 +2257,7 @@ function ChatBody({
   }));
   const [settledCards, settleCard] = useOwnedState(period, 0);
   const [confirming, setConfirming] = useOwnedState(period, false);
-  const [shownConfirmation, showConfirmation] =
-    useOwnedState<ConfirmationRecord>(period);
+  const [shownConfirmation, showConfirmation] = useState<ConfirmationRecord>();
   // The token this window found replaced at its press.
   const [changed, setChanged] = useOwnedState<string>(period);
   const reload = useRefresh(() => client.refresh());
@@ -2846,7 +2843,7 @@ function ChatBody({
     !!slots?.rail ||
     !!provider.parts?.rail;
   const [narrow, setNarrow] = useState(false);
-  const [railOpen, setRailOpen] = useOwnedState(period, false);
+  const [railOpen, setRailOpen] = useState(false);
   const railId = useDomId("rail");
   const railRetired = useRetiredOnSwitch(
     railOpen,

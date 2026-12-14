@@ -255,6 +255,7 @@ it.each([
     });
     await client.ready;
     await import("../../src/react/reply-controls");
+    await import("../../src/core/on-demand");
     const session = createFormSession({
       fields: [{ name: "title", label: "Title", tier: "low", value: "" }],
       ids: () => "fill",

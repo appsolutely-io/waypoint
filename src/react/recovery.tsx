@@ -87,7 +87,6 @@ export function usePlanView(client?: WaypointClient) {
   );
   useClockDeadline(store.clock, retryWait ?? reportedOverlay?.retryAt, {
     latchExpiry: false,
-    owner: period,
   });
   const confirmation = confirmationOf(plan, snapshot.conversationId);
   const expiresAt = confirmation?.expiresAt;

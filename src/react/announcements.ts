@@ -2,7 +2,7 @@
 // were not already there when the conversation was shown are announced as
 // they arrive, complete or fail, batched for a second and checked again
 // against the current transcript before anything is said.
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useOwnedState, useOwnedValue } from "./headless";
 import type { Conversation, Message } from "../protocol/generated";
 import type { FormatMessage } from "./i18n";
@@ -63,9 +63,7 @@ export function useAnnouncements(
     showing: 0,
     batchShowing: 0,
   }));
-  const latest = useOwnedValue(client, () => ({
-    current: { conversation, excerptOf, t, failures },
-  }));
+  const latest = useRef({ conversation, excerptOf, t, failures });
   latest.current = { conversation, excerptOf, t, failures };
 
   const eligible = (id: string, stage: Stage) => {

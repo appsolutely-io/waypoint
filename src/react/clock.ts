@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PlatformPorts } from "../core/client";
 import { MAX_TIMEOUT_MS, type RetryWait } from "../core/retry-wait";
 import { useOwnedValue } from "./headless";
@@ -21,7 +21,7 @@ export function useClockDeadline(
   } = {},
 ): { now: number; expired: boolean } {
   const [, rerender] = useState(0);
-  // What was observed belongs to its owner: another owner starts afresh.
+  // The expiries seen belong to their owner: another owner starts afresh.
   const history = useOwnedValue(owner, () => ({
     current: {
       clock,
@@ -46,16 +46,14 @@ export function useClockDeadline(
   const sampled = clock.now();
   const deadline =
     typeof target === "object" ? target.deadline(sampled) : target;
-  const observed = useOwnedValue(owner, () => ({
-    current: {
-      clock,
-      deadline,
-      latchExpiry,
-      identity,
-      version: currentVersion,
-      invalid: false,
-    },
-  }));
+  const observed = useRef({
+    clock,
+    deadline,
+    latchExpiry,
+    identity,
+    version: currentVersion,
+    invalid: false,
+  });
   const previous =
     observed.current.clock === clock &&
     Object.is(observed.current.deadline, deadline) &&

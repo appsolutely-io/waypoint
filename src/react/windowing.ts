@@ -142,20 +142,19 @@ export function useTranscriptWindow(
   const windowed = ids.length >= threshold;
   // Rows are measured and the box read at every length, so the render
   // that first mounts only a window already knows where the reader is.
-  const owner = useOwnedValue(scope, () => ({}));
   const measured = useOwnedValue(scope, () => new Map<string, number>());
-  const view = useOwnedValue(scope, () => ({ current: { top: 0, height: 0 } }));
+  const view = useRef({ top: 0, height: 0 });
   const windowedNow = useRef(windowed);
   windowedNow.current = windowed;
   const [, viewChanged] = useState(0);
   const [, remeasured] = useState(0);
   // A row kept mounted wherever the box is: the one holding focus, so the
   // keyboard never loses its place, and one being revealed.
-  const [focused, setFocused] = useOwnedState<string>(owner);
+  const [focused, setFocused] = useOwnedState<string>(scope);
   const [revealing, setRevealing] = useOwnedState<{
     id: string;
     then: () => void;
-  }>(owner);
+  }>(scope);
 
   // Heights of rows that left the conversation are not kept.
   if (measured.size > ids.length * 2) {
@@ -214,7 +213,7 @@ export function useTranscriptWindow(
           ? cancelAnimationFrame
           : clearTimeout)(frame);
     };
-  }, [box, view]);
+  }, [box]);
 
   // The row holding focus stays mounted until focus leaves it.
   useLayoutEffect(() => {

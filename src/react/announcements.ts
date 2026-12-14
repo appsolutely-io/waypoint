@@ -2,8 +2,8 @@
 // were not already there when the conversation was shown are announced as
 // they arrive, complete or fail, batched for a second and checked again
 // against the current transcript before anything is said.
-import { useEffect, useMemo } from "react";
-import { useOwnedState } from "./headless";
+import { useEffect } from "react";
+import { useOwnedState, useOwnedValue } from "./headless";
 import type { Conversation, Message } from "../protocol/generated";
 import type { FormatMessage } from "./i18n";
 
@@ -45,32 +45,27 @@ export function useAnnouncements(
   failures?: ReadonlyMap<string, string>,
 ): string {
   const [text, setText] = useOwnedState(client, "");
-  const state = useMemo(
-    () => ({
-      baselineFor: undefined as string | undefined,
-      baseline: new Set<string>(),
-      announced: new Map<string, Set<Stage>>(),
-      failureText: new Map<string, string>(),
-      // Replies seen being written: their stream's end says them, and one
-      // that ends with no status is not a new arrival.
-      writing: new Set<string>(),
-      held: undefined as MutationObserver | undefined,
-      pending: new Map<string, Stage>(),
-      batchFor: undefined as string | undefined,
-      timer: undefined as ReturnType<typeof setTimeout> | undefined,
-      frame: undefined as number | ReturnType<typeof setTimeout> | undefined,
-      // Each newly shown conversation (a switch, also back to an earlier
-      // one) starts a new showing; a batch belongs to the showing it began in.
-      showing: 0,
-      batchShowing: 0,
-      client: undefined as object | undefined,
-    }),
-    [client],
-  );
-  const latest = useMemo(
-    () => ({ current: { conversation, excerptOf, t, failures } }),
-    [client],
-  );
+  const state = useOwnedValue(client, () => ({
+    baselineFor: undefined as string | undefined,
+    baseline: new Set<string>(),
+    announced: new Map<string, Set<Stage>>(),
+    failureText: new Map<string, string>(),
+    // Replies seen being written: their stream's end says them, and one
+    // that ends with no status is not a new arrival.
+    writing: new Set<string>(),
+    held: undefined as MutationObserver | undefined,
+    pending: new Map<string, Stage>(),
+    batchFor: undefined as string | undefined,
+    timer: undefined as ReturnType<typeof setTimeout> | undefined,
+    frame: undefined as number | ReturnType<typeof setTimeout> | undefined,
+    // Each newly shown conversation (a switch, also back to an earlier
+    // one) starts a new showing; a batch belongs to the showing it began in.
+    showing: 0,
+    batchShowing: 0,
+  }));
+  const latest = useOwnedValue(client, () => ({
+    current: { conversation, excerptOf, t, failures },
+  }));
   latest.current = { conversation, excerptOf, t, failures };
 
   const eligible = (id: string, stage: Stage) => {
@@ -188,10 +183,6 @@ export function useAnnouncements(
   };
 
   useEffect(() => {
-    if (state.client !== client) {
-      state.client = client;
-      state.baselineFor = undefined;
-    }
     if (!conversation) {
       // A switch or a held read: the next shown read sets a new baseline.
       state.baselineFor = undefined;
@@ -250,7 +241,7 @@ export function useHeldWhileInert<T>(
   owner: object = region,
 ): T {
   const [inert, setInert] = useOwnedState(owner, false);
-  const kept = useMemo(() => ({ current: value }), [owner]);
+  const kept = useOwnedValue(owner, () => ({ current: value }));
   useEffect(() => {
     const element = region.current;
     if (!element || typeof MutationObserver !== "function") return;

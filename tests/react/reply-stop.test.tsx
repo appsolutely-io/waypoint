@@ -138,19 +138,44 @@ async function renewalChat() {
   };
 }
 
-it("keeps the focused Stop mounted during renewal and a held replacement read", async () => {
+it.each([false, true])(
+  "moves focus from a Stop that a refused agreement takes away to its group, and leaves it there when Stop returns (failed %s)",
+  async (failed) => {
+    const h = await renewalChat();
+    const stop = () => screen.queryByRole("button", { name: "Stop" });
+    const group = stop()!.closest("[data-reply-recovery]");
+    try {
+      stop()!.focus();
+      await h.expire(failed);
+      expect(stop()).toBeNull();
+      expect(document.activeElement).toBe(group);
+      await act(async () => h.releaseNegotiation());
+      if (failed) {
+        expect(stop()).toBeNull();
+        expect(document.activeElement).toBe(group);
+        await act(async () => h.retry());
+      }
+      expect(stop()).not.toBeNull();
+      expect(document.activeElement).toBe(group);
+      await userEvent.setup().tab();
+      expect(document.activeElement).toBe(stop());
+    } finally {
+      h.releaseNegotiation();
+      h.releaseRead();
+      h.client.dispose();
+    }
+  },
+);
+
+it("takes Stop away without moving focus that is elsewhere", async () => {
   const h = await renewalChat();
   try {
-    const stop = screen.getByRole("button", { name: "Stop" });
-    stop.focus();
+    screen.getByRole("button", { name: "Stop" }).focus();
+    const composer = screen.getByRole("textbox");
+    composer.focus();
     await h.expire();
-    expect(screen.getByRole("button", { name: "Stop" })).toBe(stop);
-    expect(document.activeElement).toBe(stop);
-    await act(async () => {
-      h.releaseNegotiation();
-    });
-    expect(screen.getByRole("button", { name: "Stop" })).toBe(stop);
-    expect(document.activeElement).toBe(stop);
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(document.activeElement).toBe(composer);
   } finally {
     h.releaseNegotiation();
     h.releaseRead();

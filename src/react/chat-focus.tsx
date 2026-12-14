@@ -222,7 +222,8 @@ export function focusFor(
 interface ModalOpening {
   element: HTMLElement;
   opener: Element | null;
-  // What holds the opener and can take focus once the opener is gone.
+  // What holds the opener and takes focus once the opener is gone, where the
+  // caller has no way back of its own.
   around: HTMLElement | null | undefined;
 }
 function enterModal(
@@ -254,9 +255,7 @@ function restoreModal(
   if (!was) return;
   queueMicrotask(() => {
     if (saved.current !== was) return;
-    const destination = focusable(was.around ?? null)
-      ? was.around
-      : fallback?.();
+    const destination = fallback?.() ?? was.around;
     const target = focusable(was.opener) ? was.opener : destination;
     const options = {
       root: was.element,

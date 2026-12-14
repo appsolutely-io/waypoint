@@ -21,14 +21,27 @@ import {
 } from "react";
 import { ConfigProvider } from "antd";
 import zhCN from "antd/locale/zh_CN";
-import { ConfirmSheet, WaypointProvider } from "../../src/react/index";
+import {
+  ConfirmSheet,
+  WaypointChat,
+  WaypointProvider,
+} from "../../src/react/index";
 import { FieldAdornment } from "../../src/react/field-adornment";
 import { FormFillPopup } from "../../src/react/form-fill";
 import { createFormSession } from "../../src/core/form-session";
 import { antdPrimitives } from "../../src/skin-antd/index";
-import { ChatFocusContext, useChatFocusRoot } from "../../src/react/chat-focus";
+import {
+  ChatFocusContext,
+  ModalDrawer,
+  useChatFocusRoot,
+  useDrawerFocus,
+} from "../../src/react/chat-focus";
+import { defaults } from "../../src/react/ui";
 import { deepActiveElement, keptOrigins } from "../../src/react/focus";
-import { createWaypointClient } from "../../src/core/client";
+import {
+  ConversationReadError,
+  createWaypointClient,
+} from "../../src/core/client";
 import { config } from "../support/client";
 
 // Each fixture builds its client once and the test run disposes it.
@@ -368,6 +381,53 @@ describe.each(skins)("drawer focus (%s)", (_, skin) => {
     act(() => control.open!(false));
     await wait(0);
     expect(document.activeElement).toBe(screen.getByTestId("transcript"));
+  });
+  it("a drawer opened by code returns focus to its own way back, not to what held the opener", async () => {
+    const Drawer =
+      "primitives" in skin ? antdPrimitives.drawer! : defaults.drawer;
+    function Panel({ open }: { open: boolean }) {
+      const back = useRef<HTMLDivElement>(null);
+      const focus = useDrawerFocus("panel", undefined, () => back.current);
+      return (
+        <>
+          <div ref={back} tabIndex={-1} data-testid="back" />
+          <div tabIndex={-1}>
+            <button type="button">Opener</button>
+          </div>
+          {open ? (
+            <ModalDrawer
+              as={Drawer}
+              open
+              label="Panel"
+              onClose={() => {}}
+              {...focus}
+            >
+              <button type="button">Inside</button>
+            </ModalDrawer>
+          ) : null}
+        </>
+      );
+    }
+    const view = (open: boolean) => (
+      <WaypointProvider client={client} {...skin}>
+        <Chat conversationId="c">
+          <Panel open={open} />
+        </Chat>
+      </WaypointProvider>
+    );
+    const client = ownedClient();
+    const { rerender } = render(view(false));
+    const opener = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Opener",
+    });
+    opener.focus();
+    rerender(view(true));
+    await wait(0);
+    expect(dialog()!.contains(document.activeElement)).toBe(true);
+    opener.disabled = true;
+    rerender(view(false));
+    await wait(0);
+    expect(document.activeElement).toBe(screen.getByTestId("back"));
   });
   it("with its opener disabled meanwhile, focus goes to the transcript box", async () => {
     const control: Control = {};
@@ -827,4 +887,53 @@ describe("the antd drawer's own name and focus", () => {
     ).toBeTruthy();
     client.dispose();
   });
+});
+
+it("a sheet opened over a composer that is gone when it closes leaves focus in the chat, not on the host's main", async () => {
+  const base = config();
+  let gone = false;
+  const client = createWaypointClient({
+    ...base,
+    transport: {
+      ...base.transport,
+      read: async (id) => {
+        if (gone) throw new ConversationReadError(id, 404);
+        return base.transport.read(id);
+      },
+    },
+  });
+  clients.push(client);
+  await client.ready;
+  const view = (open: boolean) => (
+    <main tabIndex={-1}>
+      <WaypointChat
+        client={client}
+        slots={{
+          flowTabs: () =>
+            open ? (
+              <ConfirmSheet
+                title="Leave"
+                body="Leave this page?"
+                onProceed={() => {}}
+                onCancel={() => {}}
+              />
+            ) : null,
+        }}
+      />
+    </main>
+  );
+  const { rerender } = render(view(false));
+  const composer = await screen.findByRole("textbox", { name: "Message" });
+  composer.focus();
+  rerender(view(true));
+  const sheet = await screen.findByRole("dialog", { name: "Leave" });
+  await wait(0);
+  expect(sheet.contains(document.activeElement)).toBe(true);
+  gone = true;
+  await act(async () => void (await client.refresh()));
+  expect(client.getSnapshot().conversationUnavailable).toBe(true);
+  expect((composer as HTMLTextAreaElement).disabled).toBe(true);
+  rerender(view(false));
+  await wait(0);
+  expect(document.activeElement).toBe(document.querySelector(".wp-transcript"));
 });

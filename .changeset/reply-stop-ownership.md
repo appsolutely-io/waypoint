@@ -6,4 +6,4 @@ Bind Stop to the conversation visit and reply version where it was pressed, requ
 
 Adds `client.isStoppingReply()`, true from a Stop press until it is handed off or withdrawn; a `stopping` option on `replyRowView` whose stop action is marked `pending` and whose writing row key is `reply.stopping`; and the `chat.reply.stopping` and `reply.stopping` labels, shown on a busy, not pressable Stop button and said by the reply row's status. A host with its own message catalogue adds both labels, since a key the catalogue lacks shows as the key itself; a custom reply row passes `stopping: client.isStoppingReply()` to `replyRowView`.
 
-A modal drawer or sheet that opens without a press in the chat, and whose previously focused control is gone when it closes, returns focus to the nearest focusable ancestor that control had.
+A `ConfirmSheet` outside a chat, or a form popup, that opens without a press on its control, and whose previously focused control is gone when it closes, returns focus to the nearest focusable ancestor that control had instead of leaving it on the page body. A drawer in a chat still returns it to its own destination, otherwise to the transcript.

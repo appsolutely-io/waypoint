@@ -291,15 +291,20 @@ describe("agreement refusal", () => {
     expect(host.log.subscribes).toEqual(["agreement-1", "agreement-2"]);
     client.dispose();
   });
-  it.each(["answers", "fails"] as const)(
-    "keeps a running renegotiation when one started inside it ends first, and follows it when it %s",
-    async (outcome) => {
+  it.each([
+    { first: "inner", outcome: "answers" },
+    { first: "inner", outcome: "fails" },
+    { first: "outer", outcome: "answers" },
+    { first: "outer", outcome: "fails" },
+  ] as const)(
+    "offers no Stop until the last of two nested negotiations ends ($first one first, the last $outcome)",
+    async ({ first, outcome }) => {
       const host = bindingHost();
       let failing = false;
       let reenter = false;
       let negotiations = 0;
       let release!: () => void;
-      const outer = new Promise<void>((resolve) => {
+      const last = new Promise<void>((resolve) => {
         release = resolve;
       });
       const client = createWaypointClient({
@@ -313,8 +318,8 @@ describe("agreement refusal", () => {
               void client.refresh();
             }
             if (failing) throw new Error("negotiation unavailable");
-            if (nth === 3) {
-              await outer;
+            if (nth === (first === "inner" ? 3 : 4)) {
+              await last;
               if (outcome === "fails")
                 throw new Error("negotiation unavailable");
             }
@@ -357,20 +362,19 @@ describe("agreement refusal", () => {
         await form("second");
         await flush();
         expect(negotiations).toBe(4);
-        await client.refresh();
-        expect(client.canStopReply()).toBe(true);
-        if (outcome === "answers") host.expire("agreement-2");
+        if (first === "inner") await client.refresh();
+        expect(client.getSnapshot().conversation?.messages).toHaveLength(1);
+        expect(client.canStopReply()).toBe(false);
         await form("third");
         await flush();
         expect(negotiations).toBe(4);
-        expect(client.canStopReply()).toBe(outcome === "fails");
+        expect(client.canStopReply()).toBe(false);
+        const offered: boolean[] = [];
+        client.subscribe(() => offered.push(client.canStopReply()));
         release();
         await flush();
-        expect(client.canStopReply()).toBe(outcome === "answers");
-        if (outcome === "fails") {
-          await client.refresh();
-          expect(client.canStopReply()).toBe(true);
-        }
+        expect(client.canStopReply()).toBe(true);
+        expect(offered.at(-1)).toBe(true);
       } finally {
         release();
         client.dispose();

@@ -74,12 +74,13 @@ export function pendingProblem(
   eligibleProblem: Problem | undefined,
 ): Problem | null {
   if (!row.failure) return null;
-  if (
-    row.failure.code === "in-doubt" &&
-    eligibleProblem?.code === "attachments-lost"
-  )
-    return row.failure;
-  return eligibleProblem?.id === row.id ? eligibleProblem : row.failure;
+  return eligibleProblem?.id === row.id &&
+    !(
+      row.failure.code === "in-doubt" &&
+      eligibleProblem.code === "attachments-lost"
+    )
+    ? eligibleProblem
+    : row.failure;
 }
 export interface ProblemView {
   /** The plain words for the problem. */
@@ -103,7 +104,7 @@ export function problemView(
   // that found the conversation gone keeps its own text.
   const readFailed =
     problem.id === "conversation-read" &&
-    (problem.code === "unavailable" || problem.code === "retryable");
+    ["unavailable", "retryable"].includes(problem.code);
   const key: MessageKey =
     problem.id === "conversation-unavailable"
       ? "chat.conversationUnavailable"
@@ -195,49 +196,52 @@ export function replyRowView(
   };
   if (state === "none") return { actions: [], ...(busy && { busy }) };
   if (expected) return { key: busy!.key, actions: busy!.actions, busy };
+  const overdue = state === "overdue";
+  const writing =
+    state === "writing" || (overdue && options.presentation === "writing");
   const retry: ReplyRowAction = {
     id: "retry",
     labelKey:
-      options.recovery === "regenerate" ||
-      (state === "overdue" &&
-        options.presentation === "writing" &&
-        options.canRegenerate)
+      options.recovery === "regenerate" || (writing && options.canRegenerate)
         ? "chat.message.regenerate"
         : options.recovery === "resend"
           ? "chat.resend"
           : "chat.retry",
   };
-  const writing =
-    state === "writing" ||
-    (state === "overdue" && options.presentation === "writing");
   // The reply row's status says it too: the pressed button is busy, and
   // assistive technology may hold back what a busy element says.
-  const key: MessageKey =
-    options.stopping && writing
-      ? "reply.stopping"
-      : state === "overdue"
-        ? options.presentation === "writing"
-          ? "reply.writingOverdue"
-          : options.presentation === "waiting"
-            ? "reply.waitOverdue"
-            : "reply.overdue"
-        : state === "writing" && options.presentation === "waiting"
-          ? "reply.waiting"
-          : `reply.${state}`;
-  const stop: ReplyRowAction = options.stopping
-    ? { id: "stop", labelKey: "chat.reply.stopping", pending: true }
-    : { id: "stop", labelKey: "chat.reply.stop" };
-  const actions: ReplyRowAction[] =
-    state === "overdue"
-      ? options.presentation === "writing"
-        ? [...(options.canStop ? [stop] : []), retry, wait]
-        : [wait, retry]
-      : state === "writing"
-        ? options.canStop
-          ? [stop]
-          : []
-        : options.canRetry === false || options.recovery === "none"
-          ? []
-          : [retry];
+  const words = writing
+    ? options.stopping
+      ? "stopping"
+      : overdue
+        ? "writingOverdue"
+        : options.presentation === "waiting"
+          ? "waiting"
+          : state
+    : overdue && options.presentation === "waiting"
+      ? "waitOverdue"
+      : state;
+  const key: MessageKey = `reply.${words}`;
+  const stops: ReplyRowAction[] = options.canStop
+    ? [
+        {
+          id: "stop",
+          labelKey: "chat.reply.stop",
+          ...(options.stopping && {
+            labelKey: "chat.reply.stopping",
+            pending: true,
+          }),
+        },
+      ]
+    : [];
+  const actions: ReplyRowAction[] = writing
+    ? overdue
+      ? [...stops, retry, wait]
+      : stops
+    : overdue
+      ? [wait, retry]
+      : options.canRetry === false || options.recovery === "none"
+        ? []
+        : [retry];
   return { key, actions, ...(busy && { busy }) };
 }

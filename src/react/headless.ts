@@ -61,12 +61,9 @@ export function useWaypointSelector<T>(
     const was = kept.current;
     if (was && was.snapshot === snapshot && was.selector === selector)
       return was.value;
-    const value = selector(snapshot);
+    const next = selector(snapshot);
     // An equal value keeps its identity, so nothing renders for it.
-    if (was && isEqual(was.value, value)) {
-      kept.current = { snapshot, selector, value: was.value };
-      return was.value;
-    }
+    const value = was && isEqual(was.value, next) ? was.value : next;
     kept.current = { snapshot, selector, value };
     return value;
   };
@@ -78,10 +75,11 @@ export function useWaypointSelector<T>(
 const indexes = new WeakMap<readonly Message[], Map<string, Message>>();
 function messageIn(messages: readonly Message[], id: string) {
   let index = indexes.get(messages);
-  if (!index) {
-    index = new Map(messages.map((message) => [message.id, message]));
-    indexes.set(messages, index);
-  }
+  if (!index)
+    indexes.set(
+      messages,
+      (index = new Map(messages.map((message) => [message.id, message]))),
+    );
   return index.get(id);
 }
 
@@ -121,10 +119,7 @@ export function shallowEqual<T extends object>(a: T, b: T): boolean {
 export function useOwnedValue<T>(owner: unknown, make: () => T): T {
   const [kept, setKept] = useState(() => ({ owner, value: make() }));
   let shown = kept;
-  if (kept.owner !== owner) {
-    shown = { owner, value: make() };
-    setKept(shown);
-  }
+  if (kept.owner !== owner) setKept((shown = { owner, value: make() }));
   return shown.value;
 }
 
@@ -170,10 +165,7 @@ export function useOwnedState<T>(
   });
   const [kept, setKept] = useState(make);
   let shown = kept;
-  if (kept.owner !== token) {
-    shown = make();
-    setKept(shown);
-  }
+  if (kept.owner !== token) setKept((shown = make()));
   const set: Dispatch<SetStateAction<T | undefined>> = useCallback(
     (update) =>
       setKept((current) =>

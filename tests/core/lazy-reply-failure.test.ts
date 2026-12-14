@@ -1978,6 +1978,46 @@ it.each([
   },
 );
 
+it("tells the view nothing when a refresh after a refused replacement reports a reply that has ended", async () => {
+  const { h, read } = await renewedWithReadHeld();
+  try {
+    await refuseOnce(h);
+    h.set({ status: "completed" });
+    expect(await formReply(h, "accepted")).toBe(true);
+    let published = 0;
+    h.client.subscribe(() => published++);
+    const retried = h.client.refresh();
+    read.release();
+    expect((await retried).kind).toBe("loaded");
+    expect(h.client.canStopReply()).toBe(false);
+    expect(published).toBe(0);
+  } finally {
+    read.release();
+  }
+});
+
+it("offers no Stop when the refresh after a refused replacement fails although a request was accepted", async () => {
+  const h = await lazyWriter();
+  let fail!: () => void;
+  const failing = new Promise<void>((_, reject) => {
+    fail = () => reject(new Error("read unavailable"));
+  });
+  failing.catch(() => {});
+  h.holdRead(failing);
+  await h.beginRenew();
+  await flush();
+  await refuseOnce(h);
+  h.holdRead(failing);
+  void formReply(h, "accepted");
+  await flush();
+  const retried = h.client.refresh();
+  fail();
+  expect((await retried).kind).toBe("unavailable");
+  expect(h.client.canStopReply()).toBe(false);
+  await h.client.refresh();
+  expect(h.client.canStopReply()).toBe(true);
+});
+
 it("offers Stop again with an answer that comes while a refresh after a refused replacement waits", async () => {
   const { h, read } = await renewedWithReadHeld();
   const after = held();

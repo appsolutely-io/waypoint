@@ -290,9 +290,12 @@ it.each([
       await userEvent
         .setup()
         .click(await screen.findByRole("button", { name: "Stop" }));
-      expect(row().textContent).toBe("Stopping…");
+      expect(client.isStoppingReply()).toBe(true);
+      await waitFor(() => expect(row().textContent).toBe("Stopping…"));
       await act(async () => rerender(view(true)));
       await waitFor(() => expect(row().closest("[inert]")).not.toBeNull());
+      // The row learns of the attribute from an observer, after it is set.
+      await settle();
       const said: (string | null)[] = [];
       const watch = new MutationObserver(() => said.push(row().textContent));
       watch.observe(row(), {

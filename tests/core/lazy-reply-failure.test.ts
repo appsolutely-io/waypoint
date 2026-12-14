@@ -1959,6 +1959,51 @@ it("offers no Stop for a request accepted after the replacement was refused, unt
   }
 });
 
+it.each(["first", "replacement"] as const)(
+  "tells the view once of an unsent Stop that a refusal of the %s agreement withdraws",
+  async (agreement) => {
+    const h = await lazyWriter();
+    const read = held();
+    const negotiation = held();
+    try {
+      if (agreement === "replacement") {
+        h.holdRead(read.wait);
+        await h.beginRenew();
+        await flush();
+      } else h.holdNegotiation(negotiation.wait);
+      h.sent.mockRejectedValueOnce({
+        code: "agreement-expired",
+        id: "agreement",
+      });
+      h.holdChunk();
+      const stopping = h.client.stopReply();
+      await vi.waitFor(() => expect(chunk.loads).toBe(1));
+      const views: unknown[] = [];
+      h.client.subscribe(() =>
+        views.push([
+          h.client.canStopReply(),
+          h.client.isStoppingReply(),
+          h.client.getSnapshot().problem?.id,
+        ]),
+      );
+      void formReply(h, "refused-once");
+      await stopping;
+      await flush();
+      const withdrawn = views.filter((view) => !(view as unknown[])[0]);
+      expect(withdrawn).toEqual([
+        [
+          false,
+          false,
+          agreement === "replacement" ? "agreement" : "refused-once",
+        ],
+      ]);
+    } finally {
+      read.release();
+      negotiation.release();
+    }
+  },
+);
+
 it("starts no negotiation answer's work when the view told of a refusal disposes the client", async () => {
   const h = await lazyWriter();
   const negotiation = held();

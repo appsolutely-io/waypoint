@@ -497,6 +497,35 @@ it("does not restore an older read status over the start captured by Stop", asyn
   });
 });
 
+it("does not restore an older read status over a same-version restart", async () => {
+  const h = await lazyWriter();
+  h.holdChunk();
+  const stopping = h.client.stopReply();
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  h.set({ status: "failed", content: "Old failure" });
+  let release!: () => void;
+  h.holdRead(
+    new Promise<void>((resolve) => {
+      release = resolve;
+    }),
+  );
+  const reading = h.client.refresh();
+  await flush();
+  h.set({ status: "writing", content: "" });
+  h.start(2);
+  h.delta("Live");
+  release();
+  await reading;
+  chunk.fail = true;
+  await releaseChunk();
+  await stopping;
+  expect(h.shown()).toMatchObject({
+    status: "writing",
+    content: "Live",
+    versionIndex: 2,
+  });
+});
+
 it("restores a streamed ending before its automatic read can finish", async () => {
   const h = await lazyWriter();
   h.holdChunk();

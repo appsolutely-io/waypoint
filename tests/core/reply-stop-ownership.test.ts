@@ -2560,3 +2560,17 @@ it("disposes quietly when a subscriber throws as a waiting Stop is withdrawn", a
   expect(h.client.isStoppingReply()).toBe(false);
   expect(h.sent).not.toHaveBeenCalled();
 });
+
+it("sends no Stop for a reply that ended while a subscriber's error kept the client from hearing of it", async () => {
+  const h = await lazyWriter();
+  h.holdChunk();
+  throwOnce(h, () => h.shown().status === "completed");
+  const stopping = h.client.stopReply();
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  expect(() => h.end("completed")).toThrow("subscriber");
+  await releaseChunk();
+  await stopping;
+  expect(h.sent).not.toHaveBeenCalled();
+  expect(h.client.getSnapshot().problem).toBeNull();
+  expect(h.shown()).toMatchObject({ status: "completed", content: "Partial" });
+});

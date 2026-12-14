@@ -4401,10 +4401,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       });
       const bound = agreement;
       // A reply observer may have left, disposed, ended the reply or started a
-      // negotiation; a pressed Stop that is no longer live was withdrawn then,
-      // which aborted its owner.
-      if (reply.kind === "stop" && !(current() && stopOffered()))
-        return notSent;
+      // negotiation. A pressed Stop that is no longer live is withdrawn, which
+      // aborts its owner, also when a listener's error kept that from happening.
+      if (reply.kind === "stop") {
+        const pressed = stopping.get(reply.messageId);
+        if (pressed && !pressed.live()) pressed.abort();
+        if (!(current() && stopOffered())) return notSent;
+      }
       try {
         let sending: Promise<ReplyDelivery>;
         try {

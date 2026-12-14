@@ -148,7 +148,10 @@ export function replyRowView(
   state: ReplyState,
   options: {
     canStop?: boolean;
-    /** Stop was pressed and is under way (`client.isStoppingReply()`). */
+    /**
+     * Stop was pressed and is under way (`client.isStoppingReply()`): the
+     * stop action is pending and a writing row's key is `reply.stopping`.
+     */
     stopping?: boolean;
     canRetry?: boolean;
     canRegenerate?: boolean;
@@ -204,16 +207,23 @@ export function replyRowView(
           ? "chat.resend"
           : "chat.retry",
   };
+  const writing =
+    state === "writing" ||
+    (state === "overdue" && options.presentation === "writing");
+  // The reply row's status says it too: the pressed button is busy, and
+  // assistive technology may hold back what a busy element says.
   const key: MessageKey =
-    state === "overdue"
-      ? options.presentation === "writing"
-        ? "reply.writingOverdue"
-        : options.presentation === "waiting"
-          ? "reply.waitOverdue"
-          : "reply.overdue"
-      : state === "writing" && options.presentation === "waiting"
-        ? "reply.waiting"
-        : `reply.${state}`;
+    options.stopping && writing
+      ? "reply.stopping"
+      : state === "overdue"
+        ? options.presentation === "writing"
+          ? "reply.writingOverdue"
+          : options.presentation === "waiting"
+            ? "reply.waitOverdue"
+            : "reply.overdue"
+        : state === "writing" && options.presentation === "waiting"
+          ? "reply.waiting"
+          : `reply.${state}`;
   const stop: ReplyRowAction = options.stopping
     ? { id: "stop", labelKey: "chat.reply.stopping", pending: true }
     : { id: "stop", labelKey: "chat.reply.stop" };

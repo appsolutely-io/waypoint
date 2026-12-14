@@ -74,6 +74,17 @@ it("names the reply row's words and its buttons", () => {
       presentation: "writing",
     }).actions[0],
   ).toEqual({ id: "stop", labelKey: "chat.reply.stopping", pending: true });
+  // The row's status says so too, for a writing reply only.
+  expect(replyRowView("writing", { stopping: true }).key).toBe(
+    "reply.stopping",
+  );
+  expect(
+    replyRowView("overdue", { stopping: true, presentation: "writing" }).key,
+  ).toBe("reply.stopping");
+  expect(
+    replyRowView("overdue", { stopping: true, presentation: "waiting" }).key,
+  ).toBe("reply.waitOverdue");
+  expect(replyRowView("failed", { stopping: true }).key).toBe("reply.failed");
   expect(replyRowView("overdue").actions).toEqual([
     { id: "keepWaiting", labelKey: "chat.reply.keepWaiting" },
     { id: "retry", labelKey: "chat.retry" },

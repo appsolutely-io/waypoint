@@ -146,6 +146,7 @@ export const english: {
     readonly "flow.presets": "Presets";
     readonly "reply.writing": "Writing";
     readonly "reply.stopped": "Stopped";
+    readonly "reply.stopping": "Stopping…";
     readonly "chat.sources": "Sources ({count})";
     readonly "chat.source": "Source {index}: {title}";
     readonly "reply.unavailable": "Reply unavailable";

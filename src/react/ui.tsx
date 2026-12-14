@@ -3314,6 +3314,7 @@ function ChatBody({
   const heldRow = useHeldWhileInert(row, replyRow);
   const rowView = replyRowView(heldRow, {
     presentation: state.replyPresentation,
+    stopping: client.isStoppingReply(),
   });
   const respond = (block: Block, messageId: string) => (reply: CardAnswer) => {
     const pressed = deepActiveElement(document);

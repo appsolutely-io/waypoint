@@ -4397,15 +4397,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       // which aborted its owner.
       if (reply.kind === "stop" && !(current() && stopOffered()))
         return notSent;
-      if (reply.kind === "stop")
-        stopping.get(reply.messageId)?.handOff(reply.clientReplyId);
       try {
-        const delivery = await config.transport.send(
+        const sending = config.transport.send(
           { ...reply, protocol: state.protocol! },
           conversationId,
           requestContext(bound),
           ...(held ? [scope] : []),
         );
+        // Marked only now, so nothing a listener does about the mark comes
+        // between that check and the Stop.
+        if (reply.kind === "stop")
+          stopping.get(reply.messageId)?.handOff(reply.clientReplyId);
+        const delivery = await sending;
         // An answer after the conversation was left is not this attempt's.
         if (!current()) return notSent;
         delivered?.(delivery);

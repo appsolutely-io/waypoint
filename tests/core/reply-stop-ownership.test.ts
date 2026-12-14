@@ -2196,3 +2196,74 @@ it.each(["dispose", "renegotiation", "dropped", "restricted"] as const)(
     expect(publications).not.toContain(undefined);
   },
 );
+
+it.each(["dispose", "refresh", "switch"] as const)(
+  "a listener told that the reply is stopped acts after a Stop that is on its way (%s)",
+  async (action) => {
+    const h = await lazyWriter();
+    const negotiation = held();
+    const log: string[] = [];
+    h.sent.mockImplementation(async (reply, id, context) => {
+      log.push(`${reply.kind} ${id} ${context?.agreementId}`);
+      return { id: "sent" };
+    });
+    if (action === "refresh") {
+      await h.beginRenew(["reply-stop"], true);
+      await flush();
+      h.honour();
+      h.refuseNegotiation(false);
+      h.holdNegotiation(negotiation.wait);
+    }
+    const asked = h.negotiations();
+    h.client.subscribe(() => {
+      if (log.includes(action) || h.shown().status !== "stopped") return;
+      log.push(action);
+      if (action === "dispose") h.client.dispose();
+      else if (action === "refresh") void h.client.refresh();
+      else void h.client.switchConversation("another");
+    });
+    try {
+      void h.client.stopReply();
+      await vi.waitFor(() => expect(log).toContain(action));
+      await flush();
+      expect(log).toEqual(["stop conversation-a binding-1", action]);
+      expect(h.negotiations()).toBe(asked + (action === "refresh" ? 1 : 0));
+    } finally {
+      negotiation.release();
+    }
+  },
+);
+
+it.each([
+  ["throws", { status: "writing", content: "Partial", versionIndex: 2 }, true],
+  ["ends the reply", { status: "completed", content: "Partial" }, false],
+  ["starts a newer version", { status: "writing", versionIndex: 3 }, true],
+  ["writes on", { status: "stopped", content: "Partial more" }, false],
+] as const)(
+  "marks a reply stopped only when it is still being written after the transport took the Stop (send %s)",
+  async (what, shown, offered) => {
+    const h = await lazyWriter();
+    const statuses: unknown[] = [];
+    h.sent.mockImplementationOnce(((): Promise<{ id: string }> => {
+      if (what === "throws") throw new Error("not sent");
+      if (what === "ends the reply") h.end("completed");
+      else if (what === "writes on") h.delta(" more");
+      else {
+        h.set({ versionIndex: 3, content: "" });
+        h.start(3);
+      }
+      return Promise.resolve({ id: "sent" });
+    }) as never);
+    h.client.subscribe(() => statuses.push(h.shown().status));
+    await h.client.stopReply();
+    await flush();
+    expect(stopsSent(h)).toHaveLength(1);
+    expect(h.shown()).toMatchObject(shown);
+    expect(statuses.includes("stopped")).toBe(shown.status === "stopped");
+    expect(h.client.isStoppingReply()).toBe(false);
+    expect(h.client.canStopReply()).toBe(offered);
+    expect(h.client.getSnapshot().problem?.code).toBe(
+      what === "throws" ? "in-doubt" : undefined,
+    );
+  },
+);

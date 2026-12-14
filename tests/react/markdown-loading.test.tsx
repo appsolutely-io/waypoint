@@ -430,7 +430,8 @@ describe("the stock renderer while its chunk is not there", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     chunk.hold = undefined;
-    expect(unavailable()).toHaveLength(0);
+    // The notice waits for the code, whose import takes its own time.
+    await waitFor(() => expect(unavailable()).toHaveLength(0));
     expect(bodies()).toBe("");
     expect(document.body.textContent).not.toMatch(/HIDDEN/);
   });

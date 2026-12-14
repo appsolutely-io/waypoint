@@ -273,6 +273,19 @@ it("reply controls: Retry brings Stop and focuses the group around it, not Stop"
   expect(stopped).not.toHaveBeenCalled();
 });
 
+it("reply controls: with nothing to press among them, focus goes to the composer", async () => {
+  const h = await open(["controls"], writing());
+  mend(h.code.controls);
+  press(retryIn(row()));
+  await waitFor(() =>
+    expect(document.querySelector("[data-reply-recovery]")).not.toBeNull(),
+  );
+  expect(
+    document.querySelector("[data-reply-recovery]")!.querySelector("button"),
+  ).toBeNull();
+  expect(document.activeElement).toBe(composer());
+});
+
 it("reply controls: nothing is said once the reply ended, and focus goes to the composer", async () => {
   const h = await open(["controls"], writing(), stoppable);
   retryIn(row()).focus();

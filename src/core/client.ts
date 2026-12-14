@@ -4678,6 +4678,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   ): Promise<ConversationReadResult | undefined> | undefined => {
     if (isDisposed() || refused === undefined || refused !== agreement)
       return undefined;
+    const offered = client.canStopReply();
     stopBindingLost = true;
     // An owned refusal retires the active legacy invocation locally: no
     // further step and no remote stop or undo.
@@ -4691,7 +4692,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       scheduleRetry();
     });
     // Takes the Stop control away and withdraws a Stop not yet handed off.
-    update({});
+    if (offered) update({});
     return rebinding;
   };
   const retryBinding = async (): Promise<ConversationReadResult> => {

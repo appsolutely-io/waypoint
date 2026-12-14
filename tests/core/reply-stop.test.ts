@@ -2,6 +2,7 @@
 // stopped, and the host is asked once to stop writing it.
 import { it, expect, vi } from "vitest";
 import {
+  ConversationReadError,
   createWaypointClient,
   type TransportEvent,
 } from "../../src/core/client";
@@ -131,6 +132,69 @@ it("requires an agreement before offering or sending Stop", async () => {
     client.dispose();
   }
 });
+
+it.each([
+  { offers: "offers no Stop", capabilities: [], status: "writing", told: 0 },
+  {
+    offers: "writes no reply",
+    capabilities: ["reply-stop"],
+    status: "completed",
+    told: 0,
+  },
+  {
+    offers: "offers Stop",
+    capabilities: ["reply-stop"],
+    status: "writing",
+    told: 1,
+  },
+] as const)(
+  "tells the view of a refused agreement only when that takes Stop away: $offers",
+  async ({ capabilities, status, told }) => {
+    const base = config();
+    let refusing = false;
+    let negotiations = 0;
+    const client = createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        negotiate: async () => {
+          if (negotiations++) await new Promise(() => {});
+          return {
+            protocol: "1.0",
+            capabilities: [...capabilities],
+            agreementId: "binding",
+          };
+        },
+        read: async (id) => {
+          if (refusing)
+            throw new ConversationReadError(id, 409, {
+              code: "agreement-expired",
+              id: "agreement",
+            });
+          return {
+            protocol: "1.0",
+            id,
+            title: "Chat",
+            messages: [{ ...writing, status }],
+          };
+        },
+      },
+    });
+    try {
+      await client.ready;
+      await flush();
+      let published = 0;
+      client.subscribe(() => published++);
+      refusing = true;
+      void client.refresh();
+      await vi.waitFor(() => expect(negotiations).toBe(2));
+      await flush();
+      expect(published).toBe(told);
+    } finally {
+      client.dispose();
+    }
+  },
+);
 
 it("sends a direct Stop that no press made", async () => {
   const { client, sent } = await setup(["reply-stop"]);

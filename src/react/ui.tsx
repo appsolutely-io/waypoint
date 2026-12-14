@@ -3226,7 +3226,6 @@ function ChatBody({
     client.isStoppingReply(),
     replyRow,
     period,
-    true,
   );
   const rowView = replyRowView(heldRow, {
     presentation: state.replyPresentation,

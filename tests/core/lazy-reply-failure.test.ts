@@ -390,7 +390,7 @@ it.each([
   },
 );
 
-it("restores an unsent Stop synchronously when disposed", async () => {
+it("leaves the reply unchanged and publishes once when dispose withdraws an unsent Stop", async () => {
   const h = await lazyWriter();
   h.holdChunk();
   const stopping = h.client.stopReply();
@@ -456,7 +456,7 @@ it("keeps a dispatched Stop pending through a newer start", async () => {
   }
 });
 
-it("does not let an unsent Stop discard its successor's mark", async () => {
+it("stops the successor, not the reply an unsent Stop was pressed on", async () => {
   const h = await lazyWriter();
   h.holdChunk();
   const first = h.client.stopReply();
@@ -470,7 +470,7 @@ it("does not let an unsent Stop discard its successor's mark", async () => {
   expect(h.shown()).toMatchObject({ status: "stopped", content: "" });
 });
 
-it("does not restore an older read status over the start captured by Stop", async () => {
+it("shows the start captured by Stop, not an older read status, after the Stop ends unsent", async () => {
   const h = await lazyWriter();
   h.set({ status: "failed", content: "Old failure" });
   let release!: () => void;
@@ -499,7 +499,7 @@ it("does not restore an older read status over the start captured by Stop", asyn
   });
 });
 
-it("does not restore an older read status over a same-version restart", async () => {
+it("shows a same-version restart, not an older read status, after the Stop ends unsent", async () => {
   const h = await lazyWriter();
   h.holdChunk();
   const stopping = h.client.stopReply();
@@ -528,7 +528,7 @@ it("does not restore an older read status over a same-version restart", async ()
   });
 });
 
-it("restores a streamed ending before its automatic read can finish", async () => {
+it("keeps a streamed ending when dispose withdraws Stop before the ending's read", async () => {
   const h = await lazyWriter();
   h.holdChunk();
   const stopping = h.client.stopReply();
@@ -637,7 +637,7 @@ it.each(
     ([2, undefined] as const).map((number) => [cause, number] as const),
   ),
 )(
-  "restores the text of a same-version restart after %s withdraws Stop (start %s)",
+  "keeps the text of a same-version restart when %s withdraws Stop (start %s)",
   async (cause, number) => {
     const h = await lazyWriter();
     h.holdChunk();
@@ -701,15 +701,15 @@ it("keeps streamed text when an older read lands while Stop waits", async () => 
   release();
   await reading;
   expect(h.shown().content).toBe("Partial middle");
-  const restored: string[] = [];
+  const views: string[] = [];
   h.client.subscribe(() => {
-    if (h.shown().status === "writing") restored.push(h.shown().content);
+    if (h.shown().status === "writing") views.push(h.shown().content);
   });
   chunk.fail = true;
   chunk.release!();
   await stopping;
-  expect(restored.length).toBeGreaterThan(0);
-  expect(restored.every((text) => text === "Partial middle")).toBe(true);
+  expect(views.length).toBeGreaterThan(0);
+  expect(views.every((text) => text === "Partial middle")).toBe(true);
 });
 
 it.each(
@@ -719,7 +719,7 @@ it.each(
     ),
   ),
 )(
-  "restores the latest host %s status %s after a negotiation failure",
+  "keeps the latest host %s status %s through a negotiation failure while Stop waits",
   async (source, status) => {
     const h = await lazyWriter();
     h.holdChunk();
@@ -873,7 +873,7 @@ it("withdraws Stop on capability removal without waiting for its action import",
   }
 });
 
-it("retires an unsent mark when a read supersedes it and the old version returns", async () => {
+it("withdraws an unsent Stop when a read supersedes its version, and not again when the old version returns", async () => {
   const h = await lazyWriter();
   h.holdChunk();
   let done = false;
@@ -1047,7 +1047,7 @@ it("recovers dropped text across withdrawal and a stale read", async () => {
   }
 });
 
-it("withdraws an optimistic Stop when optional actions fail to load", async () => {
+it("withdraws an unsent Stop when optional actions fail to load", async () => {
   const h = await lazyWriter();
   h.holdChunk();
   const stopping = h.client.stopReply();
@@ -1524,7 +1524,7 @@ it.each(
   },
 );
 
-it("restores an unsent Stop before dispose publishes its last view", async () => {
+it("withdraws an unsent Stop before dispose publishes its last view", async () => {
   const h = await lazyWriter();
   h.holdChunk();
   const stopping = h.client.stopReply();

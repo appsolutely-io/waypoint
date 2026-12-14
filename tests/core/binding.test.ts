@@ -292,13 +292,15 @@ describe("agreement refusal", () => {
     client.dispose();
   });
   it.each([
-    { first: "inner", outcome: "answers" },
-    { first: "inner", outcome: "fails" },
-    { first: "outer", outcome: "answers" },
-    { first: "outer", outcome: "fails" },
-  ] as const)(
-    "offers no Stop until the last of two nested negotiations ends ($first one first, the last $outcome)",
-    async ({ first, outcome }) => {
+    { first: "inner", outcome: "answers", before: "answers" },
+    { first: "inner", outcome: "fails", before: "answers" },
+    { first: "outer", outcome: "answers", before: "answers" },
+    { first: "outer", outcome: "fails", before: "answers" },
+    { first: "inner", outcome: "answers", before: "fails" },
+    { first: "outer", outcome: "answers", before: "fails" },
+  ])(
+    "offers no Stop until the last of two nested negotiations ends ($first one first, the last $outcome, the first $before)",
+    async ({ first, outcome, before }) => {
       const host = bindingHost();
       let failing = false;
       let reenter = false;
@@ -322,7 +324,8 @@ describe("agreement refusal", () => {
               await last;
               if (outcome === "fails")
                 throw new Error("negotiation unavailable");
-            }
+            } else if (nth > 2 && before === "fails")
+              throw new Error("negotiation unavailable");
             return {
               ...(await host.transport.negotiate(supported, offer)),
               capabilities: ["reply-stop"],
@@ -362,12 +365,16 @@ describe("agreement refusal", () => {
         await form("second");
         await flush();
         expect(negotiations).toBe(4);
-        if (first === "inner") await client.refresh();
         expect(client.getSnapshot().conversation?.messages).toHaveLength(1);
         expect(client.canStopReply()).toBe(false);
-        await form("third");
-        await flush();
-        expect(negotiations).toBe(4);
+        // The outer one still runs, so a further refusal waits for it.
+        if (first === "inner" && before === "answers") {
+          await client.refresh();
+          host.expire("agreement-2");
+          await form("third");
+          await flush();
+          expect(negotiations).toBe(4);
+        }
         expect(client.canStopReply()).toBe(false);
         const offered: boolean[] = [];
         client.subscribe(() => offered.push(client.canStopReply()));

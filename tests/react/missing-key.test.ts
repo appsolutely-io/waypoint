@@ -39,11 +39,11 @@ it("a key of a catalogue still loading is not reported, and shows once it joins"
   const t = web.createFormatter("en") as Format;
   // The problem catalogue joins when its chunk loads; until then its keys
   // are not missing, only not here yet.
-  expect(t("chat.problem.refresh")).toBe("");
+  expect(t("chat.problem.refused")).toBe("");
   expect(warn).not.toHaveBeenCalled();
   web.addMessages(problemEnglish, {});
-  expect(t("chat.problem.refresh")).toBe(
-    problemEnglish["chat.problem.refresh"],
+  expect(t("chat.problem.refused")).toBe(
+    problemEnglish["chat.problem.refused"],
   );
   expect(warn).not.toHaveBeenCalled();
 });

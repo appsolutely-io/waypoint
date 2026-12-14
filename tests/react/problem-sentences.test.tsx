@@ -110,6 +110,22 @@ it("a message row that failed asks again without a conversation problem", async 
   client.dispose();
 });
 
+for (const [locale, name] of [
+  ["en", "Refresh"],
+  ["zh-CN", "刷新"],
+] as const)
+  it(`Refresh has its name without the sentences (${locale})`, async () => {
+    const { WaypointChat, createWaypointClient } = await load(Infinity);
+    const client = createWaypointClient(config());
+    await client.ready;
+    render(<WaypointChat client={client} locale={locale} />);
+    act(() => client.report({ code: "replaced", id: "one" }));
+    await settle();
+    const button = alert().querySelector("button")!;
+    expect(button.textContent).toBe(name);
+    client.dispose();
+  });
+
 it("a refused confirmation says the general sentence while its own is missing", async () => {
   const { WaypointChat, createWaypointClient } = await load(Infinity);
   const base = config();

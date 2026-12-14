@@ -83,6 +83,8 @@ export const english = {
     "This conversation is unavailable. Reload to continue; this does not stop a server turn.",
   "chat.reload": "Reload conversation",
   "chat.retry": "Retry",
+  // The action beside a problem, which may show before the problem sentences.
+  "chat.problem.refresh": "Refresh",
   "chat.resend": "Resend",
   "chat.withdraw": "Withdraw",
   "chat.restored": "Withdrawn messages",
@@ -273,6 +275,7 @@ export const simplifiedChinese: Record<keyof typeof english, string> = {
     "此对话暂时无法使用。请重新加载后继续；重新加载不会停止服务器正在处理的回复。",
   "chat.reload": "重新加载对话",
   "chat.retry": "重试",
+  "chat.problem.refresh": "刷新",
   "chat.resend": "重新发送",
   "chat.withdraw": "撤回",
   "chat.restored": "已撤回的消息",

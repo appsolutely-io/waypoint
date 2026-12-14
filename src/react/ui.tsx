@@ -258,6 +258,13 @@ function ComposerAttachments(props: {
   if (load.status !== "ready") return null;
   return <load.module.ComposerAttachments {...props} />;
 }
+// The sentence of each problem, loaded with the chat; until then, and while
+// it cannot be loaded, a problem says the general sentence.
+const problemsChunk = lazyChunk(() =>
+  import("./problem-messages").then((messages) =>
+    addMessages(messages.problemEnglish, messages.problemSimplifiedChinese),
+  ),
+);
 // The saved requests' panel and parameter drawer, loaded with the tabs.
 const flowsChunk = lazyChunk(() => import("./flows-panel"));
 function useBlocks() {
@@ -2303,13 +2310,15 @@ function ChatBody({
     const timer = setTimeout(ask, 0);
     return () => clearTimeout(timer);
   }, []);
-  const [, problemsLoaded] = useState(false);
-  useEffect(() => {
-    void import("./problem-messages").then((messages) => {
-      addMessages(messages.problemEnglish, messages.problemSimplifiedChinese);
-      problemsLoaded(true);
-    });
-  }, []);
+  // After a failed load, the next problem asks for the sentences again.
+  useChunk(problemsChunk);
+  const rowFailures = state.pending
+    .flatMap(({ id, failure }) => (failure ? [`${id} ${failure.code}`] : []))
+    .join("\n");
+  useEffect(
+    () => problemsChunk.request(!!(state.problem || rowFailures)),
+    [state.problem, rowFailures],
+  );
   // Neither mount, a conversation switch nor arriving content takes focus;
   // only a user's action in this chat does (see chat-focus).
   // Every focus decision belongs to this client and the conversation it

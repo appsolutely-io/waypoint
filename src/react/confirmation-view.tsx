@@ -256,7 +256,7 @@ export default function ConfirmationRecordView({
           </>
         ) : notice ? (
           <>
-            <span key={shown.revision}>{t(notice)}</span>
+            <span key={shown.revision}>{t(notice) || t("chat.failure")}</span>
             {notice !== "chat.confirmation.expired" &&
             notice !== "chat.problem.refused" ? (
               <B

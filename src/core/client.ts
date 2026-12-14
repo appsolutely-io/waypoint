@@ -4613,6 +4613,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   ): Promise<ConversationReadResult | undefined> => {
     close();
     negotiating++;
+    // Not left to the next view: a transport that throws at once has ended the
+    // negotiation before there is one.
+    for (const stop of stopping.values()) stop.abort();
     let answer: Awaited<ReturnType<TransportPort["negotiate"]>>;
     try {
       const outcome = await within(

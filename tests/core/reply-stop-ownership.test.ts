@@ -117,6 +117,7 @@ async function lazyWriter(extra: Partial<ClientConfig> = {}, versioned = true) {
   let protocol = "1.0";
   let expired = false;
   let refuse = false;
+  let throwing = false;
   let sequence = 0;
   let reads = 0;
   const sent = vi.fn(
@@ -127,6 +128,16 @@ async function lazyWriter(extra: Partial<ClientConfig> = {}, versioned = true) {
     },
   );
   const regenerate = vi.fn(async () => {});
+  const negotiate = async () => {
+    await negotiationWait;
+    if (refuse) throw new Error("negotiation unavailable");
+    expired = false;
+    return {
+      protocol,
+      capabilities,
+      agreementId: `binding-${++issued}`,
+    };
+  };
   const client = await load({
     ...base,
     platform: { ...base.platform, clock: manual.clock },
@@ -139,16 +150,10 @@ async function lazyWriter(extra: Partial<ClientConfig> = {}, versioned = true) {
     }),
     transport: {
       ...base.transport,
-      negotiate: async () => {
+      negotiate: () => {
         negotiating++;
-        await negotiationWait;
-        if (refuse) throw new Error("negotiation unavailable");
-        expired = false;
-        return {
-          protocol,
-          capabilities,
-          agreementId: `binding-${++issued}`,
-        };
+        if (throwing) throw new Error("negotiation unavailable");
+        return negotiate();
       },
       read: vi.fn(async (id) => {
         reads++;
@@ -189,6 +194,10 @@ async function lazyWriter(extra: Partial<ClientConfig> = {}, versioned = true) {
     },
     refuseNegotiation(value: boolean) {
       refuse = value;
+    },
+    // The transport throws instead of returning a promise that rejects.
+    throwNegotiation() {
+      throwing = true;
     },
     // The host takes the agreement it last refused again.
     honour() {
@@ -2265,5 +2274,30 @@ it.each([
     expect(h.client.getSnapshot().problem?.code).toBe(
       what === "throws" ? "in-doubt" : undefined,
     );
+  },
+);
+
+it.each(["rejects", "throws at once"] as const)(
+  "withdraws an unsent Stop when the negotiation of a replacement %s",
+  async (failure) => {
+    const h = await lazyWriter();
+    h.holdChunk();
+    const views: boolean[] = [];
+    void h.client.stopReply();
+    expect(h.client.isStoppingReply()).toBe(true);
+    h.client.subscribe(() => views.push(h.client.isStoppingReply()));
+    if (failure === "throws at once") h.throwNegotiation();
+    await h.beginRenew(["reply-stop"], true);
+    await flush();
+    expect(views.at(-1)).toBe(false);
+    expect(h.client.isStoppingReply()).toBe(false);
+    await releaseChunk();
+    expect(stopsSent(h)).toHaveLength(0);
+    expect(hostView(h)).toEqual({
+      status: "writing",
+      content: "Partial",
+      versionIndex: 2,
+    });
+    expect(h.client.canStopReply()).toBe(true);
   },
 );

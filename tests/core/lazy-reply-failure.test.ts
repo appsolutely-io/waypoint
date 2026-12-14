@@ -1577,6 +1577,50 @@ it("leaves the reply as the host writes it until Stop is handed off", async () =
   expect(seen.at(-1)).toBe(false);
 });
 
+it.each(["frame", "read"] as const)(
+  "keeps the host's ending from a %s when the reply ends before Stop is handed off",
+  async (source) => {
+    const h = await lazyWriter();
+    const seen: boolean[] = [];
+    const statuses: Array<string | undefined> = [];
+    h.client.subscribe(() => {
+      seen.push(h.client.isStoppingReply());
+      statuses.push(h.shown().status);
+    });
+    h.holdChunk();
+    const stopping = h.client.stopReply();
+    await vi.waitFor(() => expect(chunk.loads).toBe(1));
+    if (source === "frame") h.end("completed");
+    else {
+      h.set({ status: "completed" });
+      await h.client.refresh();
+    }
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    h.sent.mockImplementationOnce(async () => {
+      await answered;
+      return { id: "sent" };
+    });
+    await releaseChunk();
+    await vi.waitFor(() => expect(h.sent).toHaveBeenCalledOnce());
+    expect(seen.at(-1), "published while the transport has not answered").toBe(
+      false,
+    );
+    answer();
+    await stopping;
+    expect(hostView(h)).toEqual({
+      status: "completed",
+      content: "Partial",
+      versionIndex: 2,
+    });
+    expect(h.client.isStoppingReply()).toBe(false);
+    expect(seen.at(-1)).toBe(false);
+    expect(statuses).not.toContain("stopped");
+  },
+);
+
 it.each([2, undefined])(
   "lets the host restart the reply (start %s) while Stop waits, and sends no Stop",
   async (number) => {

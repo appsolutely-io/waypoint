@@ -127,6 +127,22 @@ it("requires an agreement before offering or sending Stop", async () => {
   }
 });
 
+it("sends a direct Stop that no press made", async () => {
+  const { client, sent } = await setup(["reply-stop"]);
+  try {
+    expect(
+      await client.reply({
+        kind: "stop",
+        clientReplyId: "direct",
+        messageId: "a",
+      }),
+    ).toBe(true);
+    expect(sent).toMatchObject([{ kind: "stop", clientReplyId: "direct" }]);
+  } finally {
+    client.dispose();
+  }
+});
+
 it("does not send a direct Stop without the capability", async () => {
   const { client, sent } = await setup([]);
   const replies: string[] = [];

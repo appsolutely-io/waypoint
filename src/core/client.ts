@@ -4313,13 +4313,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   let disposing = false;
   let stopBindingLost = false;
-  // Stop is offered, and a press accepted, under one test (a client being
-  // disposed accepts none); whether it may still be sent is checked at the
-  // hand-off. A press while a refused agreement is renewed shows as stopping
-  // and is withdrawn once the renewal ends: it never reaches the transport.
+  // Stop is offered, a press accepted and a Stop sent under one test (a client
+  // being disposed accepts no press). A press while a refused agreement is
+  // renewed shows as stopping and is withdrawn once the renewal ends: it never
+  // reaches the transport.
   const stopOffered = () =>
     !!agreement && state.capabilities.includes("reply-stop");
-  const stopAllowed = () => !disposing && !stopBindingLost && stopOffered();
   // A reply owned by a connection (a tool or planning result) is dropped, and
   // its side effects skipped, once that connection has closed.
   const sendReply = async (
@@ -4362,7 +4361,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         !negotiated ||
         state.conversationUnavailable ||
         !current() ||
-        (reply.kind === "stop" && !stopAllowed())
+        (reply.kind === "stop" && !stopOffered())
       )
         return notSent;
       if (restricted() && reply.kind !== "form-fill") return notSent;
@@ -4389,14 +4388,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         conversationId,
         replyId: reply.clientReplyId,
       });
-      if (reply.kind === "stop" && (!current() || !stopAllowed()))
-        return notSent;
       const bound = agreement;
-      if (reply.kind === "stop") {
-        const stop = stopping.get(reply.messageId);
-        if (!stop?.live()) return notSent;
-        stop.handOff();
-      }
+      // A reply observer may have left, disposed or ended the reply; a pressed
+      // Stop that is no longer live was withdrawn then, which aborted its owner.
+      if (reply.kind === "stop" && !current()) return notSent;
+      if (reply.kind === "stop") stopping.get(reply.messageId)?.handOff();
       try {
         const delivery = await config.transport.send(
           { ...reply, protocol: state.protocol! },

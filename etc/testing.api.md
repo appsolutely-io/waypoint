@@ -2762,7 +2762,7 @@ export interface ReplyMessage {
 }
 
 // @public (undocumented)
-export type ReplyMessageKey = "chat.reply.stop" | "chat.reply.keepWaiting" | "chat.tool.working" | "chat.tool.running" | "chat.tool.done" | "chat.tool.failed" | "chat.tool.show" | "chat.tool.hide" | "chat.message.actions" | "chat.message.copy" | "chat.message.copied" | "chat.message.copyFailed" | "chat.message.regenerate" | "chat.message.edit" | "chat.message.editLabel" | "chat.message.resend" | "chat.message.good" | "chat.message.bad" | "chat.message.previous" | "chat.message.next" | "chat.message.version";
+export type ReplyMessageKey = "chat.reply.stop" | "chat.reply.stopping" | "chat.reply.keepWaiting" | "chat.tool.working" | "chat.tool.running" | "chat.tool.done" | "chat.tool.failed" | "chat.tool.show" | "chat.tool.hide" | "chat.message.actions" | "chat.message.copy" | "chat.message.copied" | "chat.message.copyFailed" | "chat.message.regenerate" | "chat.message.edit" | "chat.message.editLabel" | "chat.message.resend" | "chat.message.good" | "chat.message.bad" | "chat.message.previous" | "chat.message.next" | "chat.message.version";
 
 // @public
 export type ReplyOutcome = {
@@ -2826,6 +2826,7 @@ export interface ReplyRowAction {
     label?: string;
     // (undocumented)
     labelKey: MessageKey;
+    pending?: boolean;
 }
 
 // @public (undocumented)
@@ -2847,6 +2848,7 @@ export interface ReplyRowView {
 // @public (undocumented)
 export function replyRowView(state: ReplyState, options?: {
     canStop?: boolean;
+    stopping?: boolean;
     canRetry?: boolean;
     canRegenerate?: boolean;
     recovery?: "regenerate" | "resend" | "none";
@@ -3328,6 +3330,7 @@ export interface WaypointClient {
     getIntentRetryAt?(id: string): number | undefined;
     // (undocumented)
     getSnapshot(): ClientSnapshot;
+    isStoppingReply(): boolean;
     keepChanges(review: KeepChangesReviewResult): Promise<void>;
     keepChangesReview(id?: string): KeepChangesReviewResult;
     keepWaiting(): void;

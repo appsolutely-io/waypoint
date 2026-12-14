@@ -372,6 +372,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.problem.reference": "参考编号：{id}",
   "chat.problem.refresh": "刷新",
   "chat.reply.stop": "停止",
+  "chat.reply.stopping": "正在停止…",
   "chat.reply.keepWaiting": "继续等待",
   "chat.tool.working": "正在查询…",
   "chat.tool.running": "进行中",

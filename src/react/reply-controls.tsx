@@ -95,6 +95,7 @@ export function ReplyControls({
       : row;
   const view = replyRowView(controlRow, {
     canStop: client.canStopReply(),
+    stopping: client.isStoppingReply(),
     canRetry: client.canRetryReply(),
     canRegenerate:
       !!tail && (client.canRegenerate?.(tail.id) ?? client.canChangeVersions()),
@@ -133,7 +134,9 @@ export function ReplyControls({
   const gated = snapshot.replying !== undefined && replyInFlight(snapshot);
   const press = (action: ReplyRowAction) =>
     action.id === "stop"
-      ? () => void client.stopReply()
+      ? () => {
+          if (!action.pending) void client.stopReply();
+        }
       : action.id === "hostStop"
         ? () => {
             if (!expectedReplyStop?.disabled && !expectedReplyStop?.busy)
@@ -153,12 +156,14 @@ export function ReplyControls({
       aria-disabled={
         action.id === "hostStop"
           ? !!expectedReplyStop?.disabled || !!expectedReplyStop?.busy
-          : action.id === "retry" && gated
+          : (action.id === "retry" && gated) || action.pending
             ? true
             : undefined
       }
       aria-busy={
-        action.id === "hostStop" && expectedReplyStop?.busy ? true : undefined
+        (action.id === "hostStop" && expectedReplyStop?.busy) || action.pending
+          ? true
+          : undefined
       }
     >
       {action.label ?? t(action.labelKey)}

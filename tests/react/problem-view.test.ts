@@ -64,6 +64,16 @@ it("names the reply row's words and its buttons", () => {
   expect(replyRowView("writing", { canStop: true }).actions).toEqual([
     { id: "stop", labelKey: "chat.reply.stop" },
   ]);
+  expect(
+    replyRowView("writing", { canStop: true, stopping: true }).actions,
+  ).toEqual([{ id: "stop", labelKey: "chat.reply.stopping", pending: true }]);
+  expect(
+    replyRowView("overdue", {
+      canStop: true,
+      stopping: true,
+      presentation: "writing",
+    }).actions[0],
+  ).toEqual({ id: "stop", labelKey: "chat.reply.stopping", pending: true });
   expect(replyRowView("overdue").actions).toEqual([
     { id: "keepWaiting", labelKey: "chat.reply.keepWaiting" },
     { id: "retry", labelKey: "chat.retry" },

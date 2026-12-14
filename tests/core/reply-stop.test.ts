@@ -619,15 +619,18 @@ it.each([false, true])(
   },
 );
 
-it("keeps the partial text, marks it stopped at once and asks the host once", async () => {
+it("keeps the partial text, marks it stopped on hand-off and asks the host once", async () => {
   const { client, sent, shown } = await setup(["reply-stop"], {
     status: "stopped",
   });
   const stopping = client.stopReply();
+  expect(shown().status).toBe("writing");
+  expect(client.isStoppingReply()).toBe(true);
+  await stopping;
   expect(shown().status).toBe("stopped");
   expect(shown().content).toBe("The first order");
   expect(client.getSnapshot().replyState).toBe("none");
-  await stopping;
+  expect(client.isStoppingReply()).toBe(false);
   await client.stopReply();
   expect(sent).toEqual([
     {

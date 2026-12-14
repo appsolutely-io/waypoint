@@ -130,6 +130,8 @@ export interface ReplyRowAction {
   id: "keepWaiting" | "retry" | "stop" | "hostStop";
   labelKey: MessageKey;
   label?: string;
+  /** Pressed and still under way: shown but not pressable again. */
+  pending?: boolean;
 }
 export interface ReplyRowView {
   key?: MessageKey;
@@ -146,6 +148,8 @@ export function replyRowView(
   state: ReplyState,
   options: {
     canStop?: boolean;
+    /** Stop was pressed and is under way (`client.isStoppingReply()`). */
+    stopping?: boolean;
     canRetry?: boolean;
     canRegenerate?: boolean;
     recovery?: "regenerate" | "resend" | "none";
@@ -210,20 +214,17 @@ export function replyRowView(
       : state === "writing" && options.presentation === "waiting"
         ? "reply.waiting"
         : `reply.${state}`;
+  const stop: ReplyRowAction = options.stopping
+    ? { id: "stop", labelKey: "chat.reply.stopping", pending: true }
+    : { id: "stop", labelKey: "chat.reply.stop" };
   const actions: ReplyRowAction[] =
     state === "overdue"
       ? options.presentation === "writing"
-        ? [
-            ...(options.canStop
-              ? [{ id: "stop" as const, labelKey: "chat.reply.stop" as const }]
-              : []),
-            retry,
-            wait,
-          ]
+        ? [...(options.canStop ? [stop] : []), retry, wait]
         : [wait, retry]
       : state === "writing"
         ? options.canStop
-          ? [{ id: "stop", labelKey: "chat.reply.stop" }]
+          ? [stop]
           : []
         : options.canRetry === false || options.recovery === "none"
           ? []

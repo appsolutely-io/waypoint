@@ -300,6 +300,10 @@ for (const width of [390, 1440])
         exact: true,
       });
       await button.click();
+      // The waiting text comes a tick after the list opens.
+      await expect(page.locator('[data-outline] p[role="status"]')).toHaveText(
+        "Loading",
+      );
       const pending = await outlineLayout(page);
       expect(pending.bodyHeight).toBeGreaterThan(0);
       release();

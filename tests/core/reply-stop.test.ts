@@ -185,6 +185,36 @@ it.each([1, 2])(
   },
 );
 
+it.each([2, undefined])(
+  "sends a Stop pressed while a start of the same version %s is published",
+  async (versionIndex) => {
+    const { client, frame, hold, shown, sent } = await setup(
+      ["reply-stop"],
+      {},
+      "binding",
+      "1.2",
+    );
+    try {
+      hold({ versionIndex: 2, versionCount: 2 });
+      await client.refresh();
+      let pressed: Promise<void> | undefined;
+      const detach = client.subscribe(() => {
+        pressed ??= client.stopReply();
+      });
+      frame({ type: "message.start", role: "assistant", versionIndex });
+      detach();
+      await pressed;
+      await flush();
+      expect(
+        sent.map((reply) => reply.kind === "stop" && reply.versionIndex),
+      ).toEqual([2]);
+      expect(shown().status).toBe("stopped");
+    } finally {
+      client.dispose();
+    }
+  },
+);
+
 it("starts a newer numbered version normally after Stop", async () => {
   const { client, frame, shown, sent } = await setup(["reply-stop"]);
   try {

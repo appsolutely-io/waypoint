@@ -1917,6 +1917,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const startedAt = new Map<string, { at: number; version?: number }>();
   const startGenerations = new Map<string, number>();
   let nextStart = 0;
+  // A start publishes before it is counted: what is pressed then belongs
+  // to that start.
+  let starting: string | undefined;
+  const attemptOf = (id: string) =>
+    starting === id ? nextStart + 1 : (startGenerations.get(id) ?? 0);
   const versionOf = (message: Message) =>
     started.has(message.id)
       ? started.get(message.id)
@@ -2545,6 +2550,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             frame.versionIndex < versionOf(shown)!))
       )
         return;
+      starting = frame.messageId;
       for (const record of failureMemory.values()) record.retired = true;
       const cleared = {
         replyFailure: undefined,
@@ -2614,6 +2620,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       });
       lastStartRead = readGeneration;
       startGenerations.set(frame.messageId, ++nextStart);
+      starting = undefined;
       const stop = stopped.get(frame.messageId);
       if (
         stop &&
@@ -4202,7 +4209,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const owner = createScope("reply-stop", conversationScope.signal);
       const replyId = config.platform.ids();
       const version = versionOf(message);
-      const generation = startGenerations.get(message.id) ?? 0;
+      const generation = attemptOf(message.id);
       const current = () => {
         const shown = state.conversation?.messages.find(
           (m) => m.id === message.id,
@@ -4211,7 +4218,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         return (
           !!shown &&
           (version === undefined || now === undefined || now <= version) &&
-          (startGenerations.get(message.id) ?? 0) === generation
+          attemptOf(message.id) === generation
         );
       };
       const attempt = {

@@ -472,9 +472,9 @@ export function PopupBody({
     saying.current = undefined;
     setStatus(text);
   };
-  const [sent, setSent] = useState<string | undefined>(undefined);
-  const [accepted, setAccepted] = useState<string | undefined>(undefined);
-  const [unusable, setUnusable] = useState<string | undefined>(undefined);
+  const [sent, setSent] = useState<string>();
+  const [accepted, setAccepted] = useState<string>();
+  const [unusable, setUnusable] = useState<string>();
   const active = useRef(false);
   const attachmentActive = useRef(false);
   const creation = creationsFor(client);

@@ -4226,7 +4226,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         // Whatever took Stop away from the press tells the view of that itself.
         const shown = live();
         stopping.delete(message.id);
-        if (shown) update({});
+        if (shown)
+          try {
+            update({});
+          } catch {
+            // Told from an abort, where a listener's error has no caller.
+          }
       };
       const detach = client.subscribe(() => {
         if (stopping.get(message.id) !== entry) return;

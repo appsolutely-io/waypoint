@@ -2543,3 +2543,20 @@ it.each([
     expect(h.shown().status).toBe(sends ? "stopped" : "writing");
   },
 );
+
+it("disposes quietly when a subscriber throws as a waiting Stop is withdrawn", async () => {
+  watchUncaught();
+  const h = await lazyWriter();
+  h.holdChunk();
+  const stopping = h.client.stopReply();
+  let disposing = false;
+  const thrown = throwOnce(h, () => disposing);
+  disposing = true;
+  h.client.dispose();
+  await stopping;
+  await releaseChunk();
+  expect(thrown()).toBe(true);
+  expect(uncaught).toEqual([]);
+  expect(h.client.isStoppingReply()).toBe(false);
+  expect(h.sent).not.toHaveBeenCalled();
+});

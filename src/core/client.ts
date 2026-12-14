@@ -2166,7 +2166,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         conversation,
       };
       appliedRead = { scope, token, result };
-      boundResponse(bound);
+      boundResponse(bound, true);
       knownMode = conversation.mode === "form-fill" ? "form-fill" : "ordinary";
       // Held frames start once the conversation they belong to is shown, so
       // no subscriber sees their work before it, and also when a subscriber
@@ -4314,14 +4314,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       : undefined;
   };
   let disposing = false;
-  let stopBindingLost = false;
+  // Why the agreement carries no Stop. "refused": the host refused it, and the
+  // next answer under the current one clears that. "renewing": its replacement
+  // is being negotiated, and only that answer does, not a late one under the
+  // old agreement.
+  let stopLost: "refused" | "renewing" | undefined;
   // Stop is offered, a press accepted, kept and sent under one test (a client
-  // being disposed accepts no press). A refused agreement carries no Stop
-  // until another is negotiated.
+  // being disposed accepts no press).
   const stopOffered = () =>
-    !!agreement &&
-    !stopBindingLost &&
-    state.capabilities.includes("reply-stop");
+    !!agreement && !stopLost && state.capabilities.includes("reply-stop");
   // A reply owned by a connection (a tool or planning result) is dropped, and
   // its side effects skipped, once that connection has closed.
   const sendReply = async (
@@ -4582,17 +4583,23 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       : typeof error === "object" && error !== null
         ? (error as { code?: unknown }).code
         : undefined) === "agreement-expired";
-  const boundResponse = (bound: string | undefined) => {
+  // `showing`: the caller goes on to publish what the response brought, and a
+  // Stop that returns is told with it, not before it.
+  const boundResponse = (bound: string | undefined, showing = false) => {
     // A successful authenticated response lets a sign-in-blocked intent
     // be delivered once more.
     machine?.authenticated();
     // A stalled episode ends only on an explicit refresh.
     if (bindingStalled || bound === undefined || bound !== agreement) return;
     replacementPending = false;
+    const regained = stopLost === "refused";
+    if (regained) stopLost = undefined;
     if (state.problem?.id === "agreement") update({ problem: null });
+    else if (regained && !showing && client.canStopReply()) update({});
   };
   const stallBinding = (code: StartupFailure) => {
     bindingStalled = true;
+    stopLost = "refused";
     report({ code, id: "agreement" });
   };
   const rebind = async (): Promise<ConversationReadResult | undefined> => {
@@ -4606,6 +4613,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const rebindIn = async (
     episode: ScopeSignal,
   ): Promise<ConversationReadResult | undefined> => {
+    stopLost = "renewing";
     close();
     let answer: Awaited<ReturnType<TransportPort["negotiate"]>>;
     try {
@@ -4630,7 +4638,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       return undefined;
     }
     agreement = answer.agreementId;
-    stopBindingLost = false;
+    stopLost = undefined;
     replacementPending = true;
     const recovered = state.capabilities.includes("plan-recovery");
     const capabilities = negotiatedCapabilities(answer, offer.capabilities);
@@ -4679,7 +4687,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (isDisposed() || refused === undefined || refused !== agreement)
       return undefined;
     const offered = client.canStopReply();
-    stopBindingLost = true;
+    stopLost ??= "refused";
     // An owned refusal retires the active legacy invocation locally: no
     // further step and no remote stop or undo.
     runner?.interrupt?.();

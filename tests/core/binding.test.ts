@@ -291,7 +291,7 @@ describe("agreement refusal", () => {
     expect(host.log.subscribes).toEqual(["agreement-1", "agreement-2"]);
     client.dispose();
   });
-  it.each(["answers"] as ("answers" | "fails")[])(
+  it.each(["answers", "fails"] as const)(
     "keeps a running renegotiation when one started inside it ends first, and follows it when it %s",
     async (outcome) => {
       const host = bindingHost();

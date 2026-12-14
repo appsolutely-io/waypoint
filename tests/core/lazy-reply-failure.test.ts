@@ -1827,8 +1827,13 @@ it.each(["read", "numbered start", "inferred start"] as const)(
     h.set({ status: "writing", versionIndex: version - 1, content: "Lower" });
     await h.client.refresh();
     expect(h.shown().content).toBe("Lower");
+    const stopped: string[] = [];
+    h.client.subscribe(() => {
+      if (h.shown().status === "stopped") stopped.push(h.shown().content);
+    });
     await releaseChunk();
     await stopping;
+    expect(new Set(stopped), "from the hand-off on").toEqual(new Set([own]));
     expect(h.sent.mock.calls[0]?.[0]).toMatchObject({ versionIndex: version });
     expect(h.shown()).toMatchObject({ status: "stopped", content: own });
     h.set({ versionIndex: version, content: `${own} and more` });
@@ -1836,6 +1841,26 @@ it.each(["read", "numbered start", "inferred start"] as const)(
     expect(h.shown()).toMatchObject({ status: "stopped", content: own });
   },
 );
+
+it("keeps what a read shows for a reply whose version the client cannot tell", async () => {
+  const h = await lazyWriter({}, false);
+  h.end("completed");
+  h.set({ status: "writing", content: "" });
+  h.start();
+  h.delta("Second");
+  h.holdChunk();
+  const stopping = h.client.stopReply();
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  h.set({ content: "Second and more" });
+  await h.client.refresh();
+  await releaseChunk();
+  await stopping;
+  expect(h.sent.mock.calls[0]?.[0]).not.toHaveProperty("versionIndex");
+  expect(h.shown()).toMatchObject({
+    status: "stopped",
+    content: "Second and more",
+  });
+});
 
 it("keeps what a read of the pressed version showed before the hand-off", async () => {
   const h = await lazyWriter();

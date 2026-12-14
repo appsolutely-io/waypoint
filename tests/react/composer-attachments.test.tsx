@@ -2371,3 +2371,42 @@ it("keeps the files and draft when middleware vetoes a send of files alone", asy
   await waitFor(() => expect(sendButton().disabled).toBe(false));
   client.dispose();
 });
+
+for (const pending of [false, true])
+  it(`replacing a client drops its ${pending ? "pending" : "finished"} attachment read`, async () => {
+    await import("../../src/react/composer-attachments");
+    const first = createWaypointClient({ ...config(), attachments: port() });
+    const second = createWaypointClient({
+      ...config(),
+      accountId: "another-account",
+      attachments: port(),
+    });
+    await Promise.all([first.ready, second.ready]);
+    let end = () => {};
+    try {
+      const view = render(<WaypointChat client={first} />);
+      await screen.findByRole("button", { name: "Attach files" });
+      if (pending) end = holdReads();
+      const input =
+        view.container.querySelector<HTMLInputElement>('input[type="file"]')!;
+      fireEvent.change(input, {
+        target: { files: [file("earlier.txt", "Earlier bytes")] },
+      });
+      if (!pending) await screen.findByText("earlier.txt");
+      else expect(view.container.textContent).toContain("Reading");
+      view.rerender(<WaypointChat client={second} />);
+      await act(async () => end());
+      expect(screen.queryByText("earlier.txt")).toBeNull();
+      expect(view.container.textContent).not.toContain("Earlier bytes");
+      expect(view.container.textContent).not.toContain("Reading");
+      const composer = screen.getByRole("textbox", { name: "Message" });
+      fireEvent.change(composer, { target: { value: "Current message" } });
+      const send = vi.spyOn(second, "send").mockResolvedValue(false);
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      expect(send).toHaveBeenCalledWith([]);
+    } finally {
+      end();
+      first.dispose();
+      second.dispose();
+    }
+  });

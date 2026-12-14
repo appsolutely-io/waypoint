@@ -2,6 +2,7 @@
 // Stop is within reach while a reply is written; stopping keeps its text
 // and marks it stopped.
 import { it, expect, afterEach, vi } from "vitest";
+import { StrictMode, useLayoutEffect } from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { flushSync } from "react-dom";
@@ -17,6 +18,7 @@ import {
   ConversationReadError,
   type TransportEvent,
 } from "../../src/core/client";
+import { defaults, type ButtonProps } from "../../src/react/ui";
 import type { Message, Reply } from "../../src/protocol/generated";
 import { config } from "../support/client";
 // A pressed Stop reaches the transport only once this opens.
@@ -373,6 +375,89 @@ it.each([
   },
 );
 
+it("shows nothing of a pending Stop once another client took its client's place", async () => {
+  const sent: string[] = [];
+  const writing = async (name: string) => {
+    const base = config();
+    const client = createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        negotiate: async () => ({
+          protocol: "1.0",
+          capabilities: ["reply-stop"],
+          agreementId: name,
+        }),
+        read: async (id) => ({
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages: [
+            {
+              id: "a",
+              role: "assistant",
+              content: `Partial ${name}`,
+              blocks: [],
+              createdAt: 1,
+              status: "writing",
+            },
+          ],
+        }),
+        send: async (reply) => {
+          sent.push(`${name} ${reply.kind}`);
+          return { id: reply.clientReplyId };
+        },
+      },
+    });
+    await client.ready;
+    return client;
+  };
+  const first = await writing("first");
+  const next = await writing("next");
+  await import("../../src/react/reply-controls");
+  await import("../../src/core/on-demand");
+  const view = (client: typeof first, inert: boolean) => (
+    <div inert={inert}>
+      <WaypointChat client={client} />
+    </div>
+  );
+  const { rerender } = render(view(first, false));
+  const row = () => document.querySelector<HTMLElement>("[data-reply-state]")!;
+  const settle = () =>
+    act(async () => {
+      for (let turn = 0; turn < 12; turn++)
+        await new Promise<void>((resolve) => setImmediate(resolve));
+    });
+  try {
+    handOff.wait = new Promise((resolve) => {
+      handOff.open = resolve;
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(row().textContent).toBe("Stopping…"));
+    rerender(view(first, true));
+    await settle();
+    rerender(view(next, true));
+    await settle();
+    expect(document.body.textContent).not.toContain("Stopping…");
+    expect(row().textContent).toBe("Writing");
+    rerender(view(next, false));
+    await settle();
+    expect(row().textContent).toBe("Writing");
+    const stop = await screen.findByRole("button", { name: "Stop" });
+    expect(stop.getAttribute("aria-disabled")).toBeNull();
+    expect(stop.getAttribute("aria-busy")).toBeNull();
+    handOff.open();
+    await settle();
+    expect(sent).toEqual(["first stop"]);
+    expect(next.isStoppingReply()).toBe(false);
+    expect(row().textContent).toBe("Writing");
+    expect(document.querySelector("[data-stopped]")).toBeNull();
+  } finally {
+    first.dispose();
+    next.dispose();
+  }
+});
+
 it("offers Stop while a reply is written; Stop keeps the text and marks it stopped", async () => {
   const { client, sent } = await chat(["reply-stop"]);
   const stop = await screen.findByRole("button", { name: "Stop" });
@@ -427,4 +512,364 @@ it("offers no Stop when the host cannot stop a reply", async () => {
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   client.dispose();
+});
+
+async function streamingChat(withSteps = false) {
+  const base = config();
+  let listener!: (event: TransportEvent) => void;
+  let messages: Message[] = [];
+  const client = createWaypointClient({
+    ...base,
+    transport: {
+      ...base.transport,
+      negotiate: async () => ({
+        protocol: "1.2",
+        capabilities: ["reply-stop"],
+        agreementId: "binding",
+      }),
+      read: async (id) => ({ protocol: "1.2", id, title: "Chat", messages }),
+      send: async (reply) => {
+        if (reply.kind === "message")
+          messages = [
+            {
+              id: "user",
+              role: "user",
+              content: "Hello",
+              blocks: [],
+              createdAt: 0,
+            },
+          ];
+        if (reply.kind === "stop")
+          messages = messages.map((message) =>
+            message.role === "assistant"
+              ? { ...message, status: "stopped" }
+              : message,
+          );
+        return { id: reply.clientReplyId };
+      },
+      subscribe: (_id, on) => {
+        listener = on;
+        return () => {};
+      },
+    },
+  });
+  await client.ready;
+  await import("../../src/react/reply-controls");
+  const view = render(<WaypointChat client={client} />);
+  await userEvent.type(
+    screen.getByRole("textbox", { name: "Message" }),
+    "Hello",
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  messages = [
+    ...messages,
+    {
+      id: "stream",
+      role: "assistant",
+      content: "Working",
+      blocks: [],
+      createdAt: 1,
+      status: "writing",
+      ...(withSteps
+        ? {
+            steps: [
+              { id: "one", label: "First step", status: "done" as const },
+              { id: "two", label: "Second step", status: "done" as const },
+            ],
+          }
+        : {}),
+    },
+  ];
+  await act(async () => {
+    listener({
+      type: "frame",
+      frame: {
+        protocol: "1.2",
+        sequence: 1,
+        type: "message.start",
+        messageId: "stream",
+        role: "assistant",
+      },
+    });
+    if (withSteps) await client.refresh();
+  });
+  await screen.findByRole("button", { name: "Stop" });
+  return { client, view };
+}
+
+it.each(["another conversation", "reselection"])(
+  "keeps the stopped reply's recovery anchor focused after %s",
+  async (navigation) => {
+    const h = await streamingChat();
+    try {
+      await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+      const anchor = screen.getByRole("group", {
+        name: "Reply recovery",
+      });
+      await waitFor(() => expect(document.activeElement).toBe(anchor));
+      await act(async () => {
+        await h.client.switchConversation(
+          navigation === "reselection" ? "conversation-a" : "another",
+        );
+      });
+      expect(document.activeElement).toBe(anchor);
+      expect(screen.getByRole("group", { name: "Reply recovery" })).toBe(
+        anchor,
+      );
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it("keeps client replacement's transcript handoff after Stop", async () => {
+  const h = await streamingChat();
+  const next = createWaypointClient(config());
+  try {
+    await next.ready;
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+    const anchor = screen.getByRole("group", {
+      name: "Reply recovery",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(anchor));
+    h.view.rerender(<WaypointChat client={next} />);
+    expect(anchor.isConnected).toBe(false);
+    expect(document.activeElement).toBe(
+      document.querySelector(".wp-transcript"),
+    );
+  } finally {
+    h.client.dispose();
+    next.dispose();
+  }
+});
+
+it("keeps expanded tool steps on atomic reselection within one client", async () => {
+  const h = await streamingChat(true);
+  let snapshot = h.client.getSnapshot();
+  const listeners = new Set<() => void>();
+  const client: typeof h.client = {
+    ...h.client,
+    getSnapshot: () => snapshot,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    switchConversation: async (id) => {
+      snapshot = {
+        ...snapshot,
+        conversationId: id,
+        pendingRestoration: {
+          visit: (snapshot.pendingRestoration?.visit ?? 0) + 1,
+          ids: [],
+        },
+      };
+      for (const listener of listeners) listener();
+      return {
+        kind: "loaded",
+        conversationId: id,
+        conversation: snapshot.conversation!,
+      };
+    },
+  };
+  try {
+    h.view.rerender(<WaypointChat client={client} />);
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Show all 2 steps",
+      }),
+    );
+    expect(
+      screen
+        .getByRole("button", { name: "Hide the steps" })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+    await act(async () => {
+      await client.switchConversation("conversation-a");
+    });
+    expect(
+      screen
+        .getByRole("button", { name: "Hide the steps" })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+  } finally {
+    h.client.dispose();
+  }
+});
+
+async function atomicReplyChat() {
+  const h = await streamingChat(true);
+  let snapshot = {
+    ...h.client.getSnapshot(),
+    replyBusy: { label: "Discussing", overdue: false },
+  };
+  const listeners = new Set<() => void>();
+  const stop = vi.fn(async () => {});
+  const hostStop = vi.fn(async () => {});
+  const client: typeof h.client = {
+    ...h.client,
+    stopReply: stop,
+    getSnapshot: () => snapshot,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+  return {
+    ...h,
+    client,
+    stop,
+    hostStop,
+    advance() {
+      snapshot = {
+        ...snapshot,
+        pendingRestoration: {
+          visit: (snapshot.pendingRestoration?.visit ?? 0) + 1,
+          ids: [],
+        },
+      };
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+for (const strict of [false, true]) {
+  it.each(["steps", "Stop", "Stop discussion"])(
+    `keeps the same focused %s button through an atomic visit, strict=${strict}`,
+    async (target) => {
+      const h = await atomicReplyChat();
+      const callbacks = new Map<string, NonNullable<ButtonProps["onPress"]>>();
+      function Button(props: ButtonProps) {
+        if (typeof props.children === "string" && props.onPress)
+          callbacks.set(props.children, props.onPress);
+        return <defaults.button {...props} />;
+      }
+      const chat = (
+        <WaypointChat
+          client={h.client}
+          expectedReplyStop={{ label: "Stop discussion", onPress: h.hostStop }}
+          primitives={{ button: Button }}
+        />
+      );
+      try {
+        h.view.rerender(strict ? <StrictMode>{chat}</StrictMode> : chat);
+        const disclosure = await screen.findByRole("button", {
+          name: "Show all 2 steps",
+        });
+        const previousExpand = callbacks.get("Show all 2 steps")!;
+        expect(previousExpand).toBeTypeOf("function");
+        await userEvent.click(disclosure);
+        const label = target === "steps" ? "Hide the steps" : target;
+        const button = screen.getByRole("button", { name: label });
+        const previous = callbacks.get(label)!;
+        expect(previous).toBeTypeOf("function");
+        act(() => button.focus());
+        expect(document.activeElement).toBe(button);
+        act(() => h.advance());
+        expect(
+          document.activeElement,
+          "visit changes must keep the exact focused control",
+        ).toBe(button);
+        expect(button.isConnected).toBe(true);
+        const steps = screen.getByRole("button", { name: "Hide the steps" });
+        expect(steps).toBe(disclosure);
+        expect(steps.getAttribute("aria-expanded")).toBe("true");
+        await act(async () => previousExpand());
+        expect(steps.getAttribute("aria-expanded")).toBe("true");
+        expect(h.stop).not.toHaveBeenCalled();
+        expect(h.hostStop).not.toHaveBeenCalled();
+        await act(async () => previous());
+        if (target === "steps") {
+          expect(steps.getAttribute("aria-expanded")).toBe("false");
+          expect(h.stop).not.toHaveBeenCalled();
+          expect(h.hostStop).not.toHaveBeenCalled();
+        } else {
+          expect(target === "Stop" ? h.stop : h.hostStop).toHaveBeenCalledTimes(
+            1,
+          );
+          expect(
+            target === "Stop" ? h.hostStop : h.stop,
+          ).not.toHaveBeenCalled();
+        }
+        await userEvent.click(button);
+        if (target === "steps")
+          expect(button.getAttribute("aria-expanded")).toBe("true");
+        else
+          expect(target === "Stop" ? h.stop : h.hostStop).toHaveBeenCalledTimes(
+            2,
+          );
+      } finally {
+        h.client.dispose();
+      }
+    },
+  );
+
+  it.each(["Stop", "Stop discussion"])(
+    `admits the same client's %s from a primitive layout effect after restoration, strict=${strict}`,
+    async (target) => {
+      const h = await atomicReplyChat();
+      let armed = false;
+      function Button(props: ButtonProps) {
+        useLayoutEffect(() => {
+          if (armed && props.children === target) {
+            armed = false;
+            props.onPress?.();
+          }
+        }, [props.onPress]);
+        return <defaults.button {...props} />;
+      }
+      const chat = (
+        <WaypointChat
+          client={h.client}
+          expectedReplyStop={{ label: "Stop discussion", onPress: h.hostStop }}
+          primitives={{ button: Button }}
+        />
+      );
+      try {
+        h.view.rerender(strict ? <StrictMode>{chat}</StrictMode> : chat);
+        await screen.findByRole("button", { name: target });
+        expect(h.stop).not.toHaveBeenCalled();
+        expect(h.hostStop).not.toHaveBeenCalled();
+        armed = true;
+        act(() => h.advance());
+        expect(
+          target === "Stop" ? h.stop : h.hostStop,
+          "the committed primitive's press must be delivered",
+        ).toHaveBeenCalledTimes(1);
+        expect(target === "Stop" ? h.hostStop : h.stop).not.toHaveBeenCalled();
+      } finally {
+        h.client.dispose();
+      }
+    },
+  );
+}
+
+it("admits a retained Stop callback for the same client after reselection", async () => {
+  const h = await streamingChat();
+  let saved: ButtonProps["onPress"];
+  function Button(props: ButtonProps) {
+    if (props.children === "Stop") saved = props.onPress;
+    return <defaults.button {...props} />;
+  }
+  try {
+    h.view.rerender(
+      <WaypointChat client={h.client} primitives={{ button: Button }} />,
+    );
+    await screen.findByRole("button", { name: "Stop" });
+    const old = saved;
+    expect(old).toBeTypeOf("function");
+    await act(async () => {
+      await h.client.switchConversation("conversation-a");
+    });
+    const stop = vi.spyOn(h.client, "stopReply");
+    await act(async () => {
+      old!();
+    });
+    expect(stop).toHaveBeenCalledTimes(1);
+  } finally {
+    h.client.dispose();
+  }
 });

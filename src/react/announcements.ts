@@ -2,7 +2,8 @@
 // were not already there when the conversation was shown are announced as
 // they arrive, complete or fail, batched for a second and checked again
 // against the current transcript before anything is said.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
+import { useOwnedState, useOwnedValue } from "./headless";
 import type { Conversation, Message } from "../protocol/generated";
 import type { FormatMessage } from "./i18n";
 
@@ -43,8 +44,8 @@ export function useAnnouncements(
   region?: { current: Element | null },
   failures?: ReadonlyMap<string, string>,
 ): string {
-  const [text, setText] = useState("");
-  const state = useRef({
+  const [text, setText] = useOwnedState(client, "");
+  const state = useOwnedValue(client, () => ({
     baselineFor: undefined as string | undefined,
     baseline: new Set<string>(),
     announced: new Map<string, Set<Stage>>(),
@@ -61,8 +62,7 @@ export function useAnnouncements(
     // one) starts a new showing; a batch belongs to the showing it began in.
     showing: 0,
     batchShowing: 0,
-    client: undefined as object | undefined,
-  }).current;
+  }));
   const latest = useRef({ conversation, excerptOf, t, failures });
   latest.current = { conversation, excerptOf, t, failures };
 
@@ -181,10 +181,6 @@ export function useAnnouncements(
   };
 
   useEffect(() => {
-    if (state.client !== client) {
-      state.client = client;
-      state.baselineFor = undefined;
-    }
     if (!conversation) {
       // A switch or a held read: the next shown read sets a new baseline.
       state.baselineFor = undefined;
@@ -241,10 +237,11 @@ export function useAnnouncements(
 export function useHeldWhileInert<T>(
   value: T,
   region: { current: Element | null },
+  owner: object = region,
   atOnce = false,
 ): T {
-  const [inert, setInert] = useState(false);
-  const kept = useRef(value);
+  const [inert, setInert] = useOwnedState(owner, false);
+  const kept = useOwnedValue(owner, () => ({ current: value }));
   useEffect(() => {
     const element = region.current;
     if (!element || typeof MutationObserver !== "function") return;
@@ -257,7 +254,7 @@ export function useHeldWhileInert<T>(
       subtree: true,
     });
     return () => watch.disconnect();
-  }, [region]);
+  }, [region, setInert]);
   // The observer tells of the attribute only after that tick.
   if (!inert && !(atOnce && region.current?.closest("[inert]")))
     kept.current = value;

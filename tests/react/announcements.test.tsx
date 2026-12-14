@@ -713,6 +713,34 @@ describe("the baseline belongs to the client as well as the conversation", () =>
       expect(emissions).toEqual(["New reply: \u2068New on the second\u2069"]),
     );
   });
+  it.each(["client", "revisit"] as const)(
+    "preserves the baseline announcement lifecycle after a %s change",
+    async (change) => {
+      let shown: Message[] = [];
+      const first = await ready(() => shown);
+      const next = await ready(() => [reply("p1", "Earlier reply")]);
+      const view = render(<WaypointChat client={first} />);
+      const region = view.container.querySelector("[data-announcements]")!;
+      try {
+        shown = [reply("p1", "Earlier reply")];
+        await act(() => first.refresh());
+        await waitFor(() => expect(region.textContent).not.toBe(""));
+        if (change === "client") view.rerender(<WaypointChat client={next} />);
+        else await act(() => first.switchConversation("a"));
+        const expected =
+          change === "client" ? "" : "New reply: ⁨Earlier reply⁩";
+        expect(region.textContent).toBe(expected);
+        expect(view.container.querySelector("[data-announcements]")).toBe(
+          region,
+        );
+        await quiet();
+        expect(region.textContent).toBe(expected);
+      } finally {
+        first.dispose();
+        next.dispose();
+      }
+    },
+  );
   it("an old client's pending batch is not said for the new client", async () => {
     let firstMessages: Message[] = [];
     const first = await ready(() => firstMessages);

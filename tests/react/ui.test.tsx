@@ -22,6 +22,8 @@ import {
   type TransportEvent,
 } from "../../src/core/client";
 import { createPortal } from "react-dom";
+import { useState } from "react";
+import type { ButtonProps } from "../../src/react/ui";
 import { createFormSession } from "../../src/core/form-session";
 import { config, flush } from "../support/client";
 import samples from "../protocol/samples.json";
@@ -761,4 +763,355 @@ it("portalledShortcutTargetsRequireChatOwnership", async () => {
   expect(h.send).not.toHaveBeenCalled();
   expect(h.client.getSnapshot().draft).toBe("Keep this draft");
   view.unmount();
+});
+
+it("the client keeps its Reload reservation through a conversation switch", async () => {
+  const base = config();
+  const client = createWaypointClient({
+    ...base,
+    transport: {
+      ...base.transport,
+      read: async (id) => {
+        throw new ConversationReadError(id, 404);
+      },
+    },
+  });
+  await client.ready;
+  const completions: (() => void)[] = [];
+  const refresh = vi.spyOn(client, "refresh").mockImplementation(
+    () =>
+      new Promise<Awaited<ReturnType<typeof client.refresh>>>((resolve) =>
+        completions.push(() =>
+          resolve({
+            kind: "missing",
+            conversationId: client.getSnapshot().conversationId,
+            status: 404,
+          }),
+        ),
+      ),
+  );
+  try {
+    render(<WaypointChat client={client} />);
+    const reload = () =>
+      screen.getByRole("button", { name: "Reload conversation" });
+    fireEvent.click(reload());
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(() => client.switchConversation("conversation-b"));
+    expect(reload().getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(reload());
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(async () => completions[0]!());
+    fireEvent.click(reload());
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(reload().getAttribute("aria-busy")).toBe("true");
+    await act(async () => completions[1]!());
+    expect(reload().getAttribute("aria-busy")).not.toBe("true");
+  } finally {
+    client.dispose();
+  }
+});
+
+it("a replacement client never inherits typed values from a same-id message form", async () => {
+  const make = async (label: string) => {
+    const base = config();
+    const client = createWaypointClient({
+      ...base,
+      accountId: label,
+      transport: {
+        ...base.transport,
+        read: async (id) => ({
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages: [
+            {
+              id: "form-message",
+              role: "assistant",
+              content: "Fill this",
+              createdAt: 1,
+              blocks: [
+                {
+                  id: "same-form",
+                  type: "form",
+                  fallback: "Form",
+                  body: {
+                    fields: [{ name: "name", label: "Name", value: label }],
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+      },
+    });
+    await client.ready;
+    return client;
+  };
+  const first = await make("First"),
+    second = await make("Second");
+  try {
+    const view = render(<WaypointChat client={first} />);
+    const field = await screen.findByRole(
+      "textbox",
+      { name: "Name" },
+      { timeout: 5000 },
+    );
+    fireEvent.change(field, { target: { value: "Earlier reader's input" } });
+    view.rerender(<WaypointChat client={second} />);
+    expect(await screen.findByRole("textbox", { name: "Name" })).toHaveProperty(
+      "value",
+      "Second",
+    );
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+});
+
+it("a standalone widget keeps its field and typed values on a same-id revisit", async () => {
+  const { Widget } = await import("../../src/react/index");
+  await import("../../src/react/blocks");
+  const base = config();
+  const client = createWaypointClient({
+    ...base,
+    transport: {
+      ...base.transport,
+      read: async (id) => ({
+        protocol: "1.0",
+        id,
+        title: "Chat",
+        messages: [
+          {
+            id: "form-message",
+            role: "assistant",
+            content: "Fill this",
+            createdAt: 1,
+            blocks: [
+              {
+                id: "same-form",
+                type: "form",
+                fallback: "Form",
+                body: {
+                  fields: [{ name: "name", label: "Name", value: "Initial" }],
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    },
+  });
+  try {
+    await client.ready;
+    const block = client.getSnapshot().conversation!.messages[0]!.blocks[0]!;
+    render(
+      <WaypointProvider client={client}>
+        <Widget block={block} onReply={() => {}} disabled={false} />
+      </WaypointProvider>,
+    );
+    const field = await screen.findByRole("textbox", { name: "Name" });
+    fireEvent.change(field, { target: { value: "Earlier input" } });
+    (field as HTMLElement).focus();
+    await act(() => client.switchConversation("conversation-a"));
+    expect(screen.getByRole("textbox", { name: "Name" })).toBe(field);
+    expect(document.activeElement).toBe(field);
+    expect(field).toHaveProperty("value", "Earlier input");
+  } finally {
+    client.dispose();
+  }
+});
+
+it("a standalone plan diagram retries rendering for a replacement client", async () => {
+  const { PlanDiagram, context } = await import("../../src/react/ui");
+  const blocks = await import("../../src/react/blocks");
+  const first = createWaypointClient(config());
+  const second = createWaypointClient({
+    ...config(),
+    accountId: "another-account",
+  });
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const steps = vi.spyOn(blocks, "PlanSteps").mockImplementation(() => {
+    if (context().client === first) throw new Error("Unreadable earlier plan");
+    return <p>Current plan rendering</p>;
+  });
+  const record = structuredClone(samples.PlanRecord) as Parameters<
+    typeof PlanDiagram
+  >[0]["record"];
+  const draw = (client: typeof first) => (
+    <WaypointProvider client={client}>
+      <PlanDiagram record={record} />
+    </WaypointProvider>
+  );
+  try {
+    await Promise.all([first.ready, second.ready]);
+    const view = render(draw(first));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    view.rerender(draw(second));
+    expect(await screen.findByText("Current plan rendering")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  } finally {
+    steps.mockRestore();
+    error.mockRestore();
+    first.dispose();
+    second.dispose();
+  }
+});
+
+it("keeps host renderer and primitive state through visits and resets both for another client", async () => {
+  const { Widget, defaults, context } = await import("../../src/react/ui");
+  const first = createWaypointClient(config());
+  const second = createWaypointClient(config());
+  await Promise.all([first.ready, second.ready]);
+  let snapshot = first.getSnapshot();
+  const client = { ...first, getSnapshot: () => snapshot };
+  function HostButton(props: ButtonProps) {
+    const [count, setCount] = useState(0);
+    return (
+      <>
+        <defaults.button
+          {...props}
+          onPress={() => {
+            setCount(count + 1);
+            props.onPress?.();
+          }}
+        />
+        <output>Primitive {count}</output>
+      </>
+    );
+  }
+  function HostRenderer() {
+    const [count, setCount] = useState(0);
+    const Button = context().primitives.button;
+    return (
+      <>
+        <Button onPress={() => setCount(count + 1)}>Host value</Button>
+        <output>Renderer {count}</output>
+      </>
+    );
+  }
+  const draw = (owner: typeof client) => (
+    <WaypointProvider
+      client={owner}
+      primitives={{ button: HostButton }}
+      widgets={[{ type: "host-value", render: HostRenderer }]}
+    >
+      <Widget
+        block={{
+          id: "host-field",
+          type: "host-value",
+          fallback: "Value",
+          body: {},
+        }}
+        onReply={() => {}}
+        disabled={false}
+      />
+    </WaypointProvider>
+  );
+  const view = render(draw(client));
+  try {
+    const button = screen.getByRole("button", { name: "Host value" });
+    fireEvent.click(button);
+    button.focus();
+    snapshot = {
+      ...snapshot,
+      pendingRestoration: {
+        ids: [],
+        visit: (snapshot.pendingRestoration?.visit ?? 0) + 1,
+      },
+    };
+    view.rerender(draw(client));
+    expect(screen.getByRole("button", { name: "Host value" })).toBe(button);
+    expect(document.activeElement).toBe(button);
+    expect(screen.getByText("Renderer 1")).toBeTruthy();
+    expect(screen.getByText("Primitive 1")).toBeTruthy();
+    await act(() => first.switchConversation("conversation-a"));
+    snapshot = first.getSnapshot();
+    view.rerender(draw(client));
+    expect(screen.getByRole("button", { name: "Host value" })).toBe(button);
+    expect(screen.getByText("Renderer 1")).toBeTruthy();
+    expect(screen.getByText("Primitive 1")).toBeTruthy();
+    view.rerender(draw(second));
+    expect(screen.getByRole("button", { name: "Host value" })).not.toBe(button);
+    expect(screen.getByText("Renderer 0")).toBeTruthy();
+    expect(screen.getByText("Primitive 0")).toBeTruthy();
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+});
+
+it("a retained host answer stays usable while its client and renderer stay mounted", async () => {
+  const underlying = createWaypointClient(config());
+  await underlying.ready;
+  let snapshot = underlying.getSnapshot();
+  const listeners = new Set<() => void>();
+  const send = vi.fn().mockResolvedValue({ accepted: true });
+  const block = {
+    id: "host-answer",
+    type: "host-answer",
+    fallback: "Answer",
+    body: {},
+  };
+  snapshot = {
+    ...snapshot,
+    conversation: {
+      ...snapshot.conversation!,
+      messages: [
+        {
+          id: "host-message",
+          role: "assistant",
+          content: "Question",
+          createdAt: 1,
+          blocks: [block],
+        },
+      ],
+    },
+  };
+  const client = {
+    ...underlying,
+    getSnapshot: () => snapshot,
+    replyOutcome: send,
+    subscribe: (notify: () => void) => {
+      listeners.add(notify);
+      return () => {
+        listeners.delete(notify);
+      };
+    },
+  };
+  let answer!: import("../../src/react/ui").WidgetProps["onReply"];
+  function Host({ onReply }: import("../../src/react/ui").WidgetProps) {
+    answer = onReply;
+    return (
+      <button onClick={() => onReply({ kind: "action", actionId: "accept" })}>
+        Host answer
+      </button>
+    );
+  }
+  render(
+    <WaypointChat
+      client={client}
+      widgets={[{ type: "host-answer", render: Host }]}
+    />,
+  );
+  try {
+    const element = await screen.findByRole("button", { name: "Host answer" });
+    const old = answer;
+    act(() => {
+      snapshot = {
+        ...snapshot,
+        pendingRestoration: {
+          ids: [],
+          visit: (snapshot.pendingRestoration?.visit ?? 0) + 1,
+        },
+      };
+      for (const notify of listeners) notify();
+    });
+    expect(screen.getByRole("button", { name: "Host answer" })).toBe(element);
+    await act(async () => old({ kind: "action", actionId: "accept" }));
+    expect(send).toHaveBeenCalledTimes(1);
+    fireEvent.click(element);
+    expect(send).toHaveBeenCalledTimes(1);
+  } finally {
+    underlying.dispose();
+  }
 });

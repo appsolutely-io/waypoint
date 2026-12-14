@@ -14,6 +14,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
 } from "@testing-library/react";
 import { WaypointChat } from "../../src/react/index";
@@ -30,6 +31,7 @@ import {
   WINDOW_FROM,
   TranscriptWindowThresholdContext,
   segmentsOf,
+  useTranscriptWindow,
   windowRange,
 } from "../../src/react/windowing";
 import { config } from "../support/client";
@@ -526,6 +528,9 @@ it("the outline reaches a message the window has not mounted, and focuses it", a
   act(() => {
     screen.getByRole("button", { name: english["chat.outline"] }).click();
   });
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
   const link = document.querySelector<HTMLElement>('[data-outline-link="m3"]')!;
   // A pointer press on a link focuses it in Chromium and Firefox.
   link.focus();
@@ -563,6 +568,9 @@ it("a link to a message's anchor mounts it and shows it", async () => {
   // The anchor the outline links m5 by.
   act(() => {
     screen.getByRole("button", { name: english["chat.outline"] }).click();
+  });
+  await act(async () => {
+    await vi.dynamicImportSettled();
   });
   const href = document
     .querySelector('[data-outline-link="m5"]')!
@@ -1163,4 +1171,105 @@ it("focus on a Sent message whose stored copy a read places outside the window m
   const copy = document.querySelector('[data-message-id="m-copy"]');
   expect(copy).not.toBeNull();
   expect(document.activeElement).toBe(copy);
+});
+
+function replacementWindow() {
+  const box = document.createElement("div");
+  const content = document.createElement("div");
+  box.append(content);
+  document.body.append(box);
+  Object.defineProperty(box, "clientHeight", { value: 300 });
+  const row = (id: string, height: number) => {
+    const element = document.createElement("article");
+    element.dataset.messageId = id;
+    element.tabIndex = 0;
+    element.getBoundingClientRect = () => ({
+      top: 0,
+      height,
+      bottom: height,
+      left: 0,
+      right: 100,
+      width: 100,
+      x: 0,
+      y: 0,
+      toJSON() {},
+    });
+    return element;
+  };
+  content.append(row("m4999", 1000));
+  const ids = Array.from({ length: 5000 }, (_, index) => `m${index}`);
+  const boxRef = { current: box },
+    contentRef = { current: content };
+  const hook = renderHook(
+    ({ scope }) =>
+      useTranscriptWindow(boxRef, contentRef, ids, false, undefined, scope),
+    {
+      initialProps: { scope: "earlier" },
+      wrapper: ({ children }) => (
+        <TranscriptWindowThresholdContext.Provider value={1}>
+          {children}
+        </TranscriptWindowThresholdContext.Provider>
+      ),
+    },
+  );
+  return {
+    box,
+    content,
+    row,
+    hook,
+    close() {
+      hook.unmount();
+      box.remove();
+    },
+  };
+}
+it("a replacement scope discards old measured heights even when message ids match", () => {
+  const h = replacementWindow();
+  try {
+    h.content.replaceChildren(h.row("m0", 10));
+    act(() => h.hook.rerender({ scope: "current" }));
+    const gaps = h.hook.result.current.segments.filter(
+      (segment) => segment.kind === "gap",
+    );
+    expect(Math.max(...gaps.map((gap) => gap.height))).toBeLessThanOrEqual(
+      50_000,
+    );
+  } finally {
+    h.close();
+  }
+});
+it("a replacement scope does not retain the row focused under the old owner", () => {
+  const h = replacementWindow();
+  try {
+    act(() =>
+      h.content.firstElementChild!.dispatchEvent(
+        new FocusEvent("focusin", { bubbles: true }),
+      ),
+    );
+    h.content.replaceChildren(h.row("m0", 10));
+    act(() => h.hook.rerender({ scope: "current" }));
+    expect(
+      h.hook.result.current.segments.some(
+        (segment) =>
+          segment.kind === "rows" && segment.from <= 4999 && segment.to >= 4999,
+      ),
+    ).toBe(false);
+  } finally {
+    h.close();
+  }
+});
+it("a replacement scope retires an old pending reveal without calling its completion", () => {
+  const h = replacementWindow();
+  const completed = vi.fn();
+  try {
+    act(() => h.hook.result.current.reveal("m25", completed));
+    expect(h.hook.result.current.busy).toBe(true);
+    act(() => h.hook.rerender({ scope: "current" }));
+    h.content.replaceChildren(h.row("m25", 10));
+    act(() => h.hook.rerender({ scope: "current" }));
+    expect(completed).not.toHaveBeenCalled();
+    expect(h.hook.result.current.busy).toBe(false);
+  } finally {
+    h.close();
+  }
 });

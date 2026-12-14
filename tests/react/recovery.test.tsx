@@ -9,7 +9,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   WaypointChat,
   WaypointProvider,
@@ -69,21 +69,26 @@ const overlay = (extra: Partial<IntentOverlay>): IntentOverlay =>
 const fakeClient = () =>
   ({ subscribe: () => () => {}, getSnapshot: () => ({}) }) as never;
 
+function TestProvider({
+  children,
+  primitives,
+}: {
+  children: ReactNode;
+  primitives?: typeof antdPrimitives;
+}) {
+  const [client] = useState(fakeClient);
+  return (
+    <WaypointProvider client={client} primitives={primitives}>
+      <TestChat>{children}</TestChat>
+    </WaypointProvider>
+  );
+}
 const skins: [string, (children: ReactNode) => ReactNode][] = [
-  [
-    "neutral",
-    (children) => (
-      <WaypointProvider client={fakeClient()}>
-        <TestChat>{children}</TestChat>
-      </WaypointProvider>
-    ),
-  ],
+  ["neutral", (children) => <TestProvider>{children}</TestProvider>],
   [
     "antd",
     (children) => (
-      <WaypointProvider client={fakeClient()} primitives={antdPrimitives}>
-        <TestChat>{children}</TestChat>
-      </WaypointProvider>
+      <TestProvider primitives={antdPrimitives}>{children}</TestProvider>
     ),
   ],
 ];

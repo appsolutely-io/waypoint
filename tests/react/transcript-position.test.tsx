@@ -444,12 +444,15 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
       expect(geometry.end()).toBe(0);
     },
   );
-  const openOutline = () => {
+  const openOutline = async () => {
     const toggle = screen.getByRole("button", {
       name: english["chat.outline"],
     });
     if (toggle.getAttribute("aria-expanded") !== "true")
       fireEvent.click(toggle);
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
   };
   const link = (id: string) =>
     document.querySelector<HTMLAnchorElement>(`[data-outline-link="${id}"]`)!;
@@ -473,7 +476,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
         advanceGesture(200);
         deliverLayout();
       }
-      openOutline();
+      await openOutline();
       // A pointer press on a link focuses it in Chromium and Firefox.
       link("m4").focus();
       fireEvent.click(link("m4"));
@@ -490,7 +493,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
   it("a long newest message shown from its top stays unpinned and does not jump on the next delta", async () => {
     geometry.heights.set("m3", 900);
     await chat(many(3), skin);
-    openOutline();
+    await openOutline();
     fireEvent.click(link("m3"));
     deliverLayout();
     expect(latest()).not.toBeNull();
@@ -505,7 +508,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
   });
   it("a target removed before activation does nothing", async () => {
     await chat(many(10), skin);
-    openOutline();
+    await openOutline();
     const target = article("m2");
     const parent = target.parentNode!;
     const next = target.nextSibling;
@@ -525,7 +528,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
   });
   it("one-shot moves keep no origins behind them", async () => {
     await chat(many(10), skin);
-    openOutline();
+    await openOutline();
     for (let i = 0; i < 20; i++) {
       const id = `m${(i % 9) + 1}`;
       link(id).focus();
@@ -544,7 +547,7 @@ describe.each(skins)("transcript position (%s)", (_, skin) => {
     const { set } = await chat(many(10), skin);
     await user("wheel", -500);
     await set(many(11));
-    openOutline();
+    await openOutline();
     fireEvent.click(link("m2"));
     deliverLayout();
     fireEvent.click(latest() ?? link("m9"));
@@ -677,6 +680,9 @@ describe.each(skins)("focus after a removal (%s)", (_, skin) => {
     fireEvent.click(
       screen.getByRole("button", { name: english["chat.outline"] }),
     );
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
     const link = (id: string) =>
       document.querySelector<HTMLElement>(`[data-outline-link="${id}"]`);
     link("m2")!.focus();
@@ -700,6 +706,9 @@ describe.each(skins)("focus after a removal (%s)", (_, skin) => {
       fireEvent.click(
         screen.getByRole("button", { name: english["chat.outline"] }),
       );
+      await act(async () => {
+        await vi.dynamicImportSettled();
+      });
       const composer = screen.getByRole("textbox");
       const target =
         where === "a message"
@@ -792,6 +801,9 @@ describe.each(skins)("the Back to latest shortcut (%s)", (_, skin) => {
     fireEvent.click(
       screen.getByRole("button", { name: english["chat.outline"] }),
     );
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
     const filter = screen.getByRole("searchbox", {
       name: english["chat.outlineFilter"],
     });

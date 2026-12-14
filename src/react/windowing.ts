@@ -10,6 +10,7 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { useOwnedState, useOwnedValue } from "./headless";
 
 /**
  * From this many messages the transcript mounts only a window of them.
@@ -135,12 +136,13 @@ export function useTranscriptWindow(
   // The message the reader is at while not pinned: it stays mounted, so
   // the position can keep it where it was.
   anchorId?: string,
+  scope?: object | string,
 ): TranscriptWindow {
   const threshold = useContext(TranscriptWindowThresholdContext);
   const windowed = ids.length >= threshold;
   // Rows are measured and the box read at every length, so the render
   // that first mounts only a window already knows where the reader is.
-  const measured = useRef(new Map<string, number>()).current;
+  const measured = useOwnedValue(scope, () => new Map<string, number>());
   const view = useRef({ top: 0, height: 0 });
   const windowedNow = useRef(windowed);
   windowedNow.current = windowed;
@@ -148,11 +150,11 @@ export function useTranscriptWindow(
   const [, remeasured] = useState(0);
   // A row kept mounted wherever the box is: the one holding focus, so the
   // keyboard never loses its place, and one being revealed.
-  const [focused, setFocused] = useState<string>();
-  const [revealing, setRevealing] = useState<{
+  const [focused, setFocused] = useOwnedState<string>(scope);
+  const [revealing, setRevealing] = useOwnedState<{
     id: string;
     then: () => void;
-  }>();
+  }>(scope);
 
   // Heights of rows that left the conversation are not kept.
   if (measured.size > ids.length * 2) {
@@ -232,7 +234,7 @@ export function useTranscriptWindow(
       element.removeEventListener("focusin", enter);
       element.removeEventListener("focusout", leave);
     };
-  }, [content, windowed]);
+  }, [content, windowed, setFocused]);
 
   // Each mounted row's height: from its top to the next element's, so the
   // space between rows is counted with the row before it.

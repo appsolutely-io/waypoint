@@ -147,7 +147,9 @@ export const FOCUSABLE =
  * hidden input), enabled, not hidden or inert, and rendered where the
  * browser can tell.
  */
-export function focusable(element: Element | null): element is HTMLElement {
+export function focusable(
+  element: Element | null | undefined,
+): element is HTMLElement {
   return (
     element instanceof HTMLElement &&
     element.isConnected &&
@@ -189,6 +191,7 @@ function tracker(document: Document): Tracker {
       const target = deepTarget(event) as Element | null;
       created.last = target;
       created.disabled = null;
+      waitingByDocument.get(document)?.clear();
       for (const origin of created.origins)
         if (
           !composedContains(origin.root, target) &&
@@ -362,15 +365,18 @@ export function pendingHandoffs(document: Document): number {
   return waitingByDocument.get(document)?.size ?? 0;
 }
 /**
- * A removal handoff (G3) for a region: remembers the element focus entered;
- * after a render that removed it while focus went nowhere, the first target
- * still there takes focus.
+ * Keeps a focused element until its removal can hand focus to a target.
+ * A scope (client or source identity) permits only elements focused under
+ * an earlier scope; their removal may commit later. Omit it for ordinary
+ * removals. A move, invalidated focus, or unmount ends the handoff; while
+ * focus is nowhere, an eligible removal can wait for a later target.
  */
 export function useHandoff(
-  targets: () => (Element | null | undefined)[],
+  targets: (removed: Element) => (Element | null | undefined)[],
   onNone?: (removed: Element) => boolean,
+  scope?: object | string,
 ) {
-  const last = useRef<Element | null>(null);
+  const last = useRef<{ element: Element; scope: typeof scope } | null>(null);
   const self = useRef({});
   // The guard sees focus from the start, so a later removal can be judged.
   useLayoutEffect(() => {
@@ -381,9 +387,14 @@ export function useHandoff(
   }, []);
   useLayoutEffect(() => {
     const waiting = waitingHandoffs(document);
-    const removed = last.current;
-    if (!removed || removed.isConnected)
+    const entry = last.current;
+    if (!entry || entry.element.isConnected)
       return void waiting.delete(self.current);
+    const removed = entry.element;
+    if (scope !== undefined && entry.scope === scope) {
+      last.current = null;
+      return void waiting.delete(self.current);
+    }
     // Once focus went elsewhere the guard can never allow this handoff
     // again: stop waiting for a destination.
     if (!handoff(removed, document)) {
@@ -394,19 +405,18 @@ export function useHandoff(
     // it takes is recorded again by the region's own focus listener.
     last.current = null;
     const landed =
-      targets().some(
+      targets(removed).some(
         (target) =>
-          target !== undefined &&
           focusable(target) &&
           moveFocus(target, { root: target, owner: "", removed }),
       ) || !!onNone?.(removed);
     if (landed) return void waiting.delete(self.current);
     // None yet (the content that replaces it is still loading): wait for a
     // later render while focus is still nowhere.
-    last.current ??= removed;
+    last.current ??= entry;
     waiting.add(self.current);
   });
   return (event: { target: EventTarget }) => {
-    last.current = event.target as Element;
+    last.current = { element: event.target as Element, scope };
   };
 }

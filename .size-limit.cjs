@@ -183,6 +183,8 @@ const budgets = [
       "./reply-controls-*",
       "../message-actions-*",
       "./message-actions-*",
+      "../transcript-outline-*",
+      "./transcript-outline-*",
     ],
   },
   {
@@ -298,6 +300,16 @@ const budgets = [
     ignore: ["react", "react-dom", "./chunk-*"],
   },
   {
+    name: "lazy transcript outline",
+    path: "dist/transcript-outline-*.js",
+    // The filter, count, list and idle search index load on opening.
+    // Node 22 measures 2.09 kB; allow 5%, rounded up to 100 B.
+    limit: "2.2 KB",
+    gzip: true,
+    brotli: false,
+    ignore: ["react", "react-dom", "./chunk-*"],
+  },
+  {
     name: "lazy message actions",
     path: "dist/message-actions-*.js",
     // Host-selected regeneration shares message actions and their scoped recovery guard.
@@ -407,6 +419,8 @@ const budgets = [
       "./reply-controls-*",
       "../message-actions-*",
       "./message-actions-*",
+      "../transcript-outline-*",
+      "./transcript-outline-*",
     ],
   },
   {

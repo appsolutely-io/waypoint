@@ -1641,6 +1641,39 @@ it.each(["completed", "failed", "unavailable", "stopped"] as const)(
   },
 );
 
+it.each([false, true])(
+  "shows a Stop pressed while a refused agreement renews as stopping, sends nothing, and withdraws it when the renewal ends (failed %s)",
+  async (failed) => {
+    const h = await lazyWriter();
+    let go!: () => void;
+    h.holdNegotiation(
+      new Promise<void>((resolve) => {
+        go = resolve;
+      }),
+    );
+    await h.beginRenew(["reply-stop"], failed);
+    await flush();
+    let stopping: Promise<void> | undefined;
+    try {
+      expect(h.client.canStopReply()).toBe(true);
+      stopping = h.client.stopReply();
+      expect(h.client.isStoppingReply()).toBe(true);
+      await flush();
+      expect(h.client.isStoppingReply()).toBe(true);
+    } finally {
+      go();
+    }
+    await stopping;
+    expect(h.client.isStoppingReply()).toBe(false);
+    expect(h.sent).not.toHaveBeenCalled();
+    expect(h.shown()).toMatchObject({ status: "writing", content: "Partial" });
+    if (!failed) {
+      await h.client.stopReply();
+      expect(h.sent).toHaveBeenCalledOnce();
+    }
+  },
+);
+
 it.each([2, undefined])(
   "lets the host restart the reply (start %s) while Stop waits, and sends no Stop",
   async (number) => {

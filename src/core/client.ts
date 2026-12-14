@@ -4180,8 +4180,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         ? !!recoveryRequest(state, config)
         : !endedReply() || !!config.versions;
     },
-    canStopReply: () =>
-      !!stoppable() && !!agreement && state.capabilities.includes("reply-stop"),
+    canStopReply: () => !!stoppable() && stopOffered(),
     isStoppingReply: () => {
       const message = stoppable();
       return !!message && !!stopping.get(message.id)?.live();
@@ -4189,7 +4188,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // Marked stopped once it is handed to the transport, not before.
     stopReply() {
       const message = stoppable();
-      if (!message || !stopAllowed()) return Promise.resolve();
+      if (!message || disposing || !stopOffered()) return Promise.resolve();
       const pending = stopping.get(message.id);
       if (pending) return pending.promise;
       const owner = createScope("reply-stop", conversationScope.signal);
@@ -4242,9 +4241,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       stopping.set(message.id, entry);
       update({});
       entry.promise = Promise.race([
-        later((actions) =>
-          actions.stopReply(owner.signal, message.id, replyId, version),
-        ),
+        stopBindingLost
+          ? Promise.resolve(rebinding).then(
+              () => {},
+              () => {},
+            )
+          : later((actions) =>
+              actions.stopReply(owner.signal, message.id, replyId, version),
+            ),
         canceled,
       ]).finally(() => {
         detach();
@@ -4309,11 +4313,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   let disposing = false;
   let stopBindingLost = false;
-  const stopAllowed = () =>
-    !disposing &&
-    !stopBindingLost &&
-    !!agreement &&
-    state.capabilities.includes("reply-stop");
+  // Stop is offered, and a press accepted, under one test (a client being
+  // disposed accepts none); whether it may still be sent is checked at the
+  // hand-off. A press while a refused agreement is renewed shows as stopping
+  // and is withdrawn once the renewal ends: it never reaches the transport.
+  const stopOffered = () =>
+    !!agreement && state.capabilities.includes("reply-stop");
+  const stopAllowed = () => !disposing && !stopBindingLost && stopOffered();
   // A reply owned by a connection (a tool or planning result) is dropped, and
   // its side effects skipped, once that connection has closed.
   const sendReply = async (

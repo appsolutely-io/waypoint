@@ -134,9 +134,7 @@ export function ReplyControls({
   const gated = snapshot.replying !== undefined && replyInFlight(snapshot);
   const press = (action: ReplyRowAction) =>
     action.id === "stop"
-      ? () => {
-          if (!action.pending) void client.stopReply();
-        }
+      ? () => void client.stopReply()
       : action.id === "hostStop"
         ? () => {
             if (!expectedReplyStop?.disabled && !expectedReplyStop?.busy)

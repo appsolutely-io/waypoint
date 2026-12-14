@@ -2850,7 +2850,6 @@ function ChatBody({
     chatFocus.value.owner(),
     () => setRailOpen(false),
   );
-
   // Focus last inside the drawer, for the handoff when it closes because
   // the chat became wide.
   const railFocused = useRef<
@@ -4273,7 +4272,7 @@ function ChatBody({
               state.conversation?.mode !== "form-fill" ? (
                 <>
                   <ComposerAttachments
-                    key={ownerKey(client, "")}
+                    key={clientOwner}
                     client={client}
                     files={ownFiles}
                     onFiles={changeFiles}

@@ -315,6 +315,7 @@ export function FlowDrawer({
   const enter = drawerFocus.focusInto;
   const cancel = useRef(onCancel);
   cancel.current = onCancel;
+  // A switch of conversation closes it, as every chat drawer.
   const retired = useRetiredOnSwitch(true, snapshot.conversationId, onCancel);
   const [document, setDocument] = useState<Flow | undefined>(undefined);
   // A failed load keeps its Retry, busy, while the next attempt runs.

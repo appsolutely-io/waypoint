@@ -3312,9 +3312,10 @@ function ChatBody({
   // Held while a modal drawer makes the row inert; said once it is live.
   const replyRow = useRef<HTMLDivElement>(null);
   const heldRow = useHeldWhileInert(row, replyRow);
+  const heldStopping = useHeldWhileInert(client.isStoppingReply(), replyRow);
   const rowView = replyRowView(heldRow, {
     presentation: state.replyPresentation,
-    stopping: client.isStoppingReply(),
+    stopping: heldStopping,
   });
   const respond = (block: Block, messageId: string) => (reply: CardAnswer) => {
     const pressed = deepActiveElement(document);

@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { FlowSummary, WaypointClient } from "../core/client";
 import type { Flow, FlowParameter } from "../protocol/generated";
 import { ModalDrawer, useDrawerFocus, useRetiredOnSwitch } from "./chat-focus";
-import { moveFocus, useHandoff } from "./focus";
+import { useHandoff } from "./focus";
 import { Submit } from "./submit";
 import { blockEnglish, blockSimplifiedChinese } from "./block-messages";
 import { addMessages } from "./i18n";
@@ -79,8 +79,6 @@ export function FlowPanel({
   );
   const prepared = useRef(false);
   const reopened = useRef(0);
-  // The drawer's dialog, for the handoff when a replaced client removes it.
-  const drawerRoot = useRef<Element | null>(null);
   const favourite = (flowId: string, value: boolean) => {
     if (favouriting.has(flowId)) return;
     setFavouriting((old) => new Set(old).add(flowId));
@@ -116,14 +114,6 @@ export function FlowPanel({
       if (!drawer || !isReplaced(period)) return;
       prepared.current = false;
       void drawer.client.prepareFlow();
-      const row = [...(panel.current?.querySelectorAll("li[data-flow]") ?? [])]
-        .find((element) => element.getAttribute("data-flow") === drawer.flow.id)
-        ?.querySelector("button");
-      if (panel.current)
-        moveFocus(row ?? panel.current, {
-          root: panel.current,
-          removed: drawerRoot.current,
-        });
     },
     [drawer],
   );
@@ -267,7 +257,7 @@ export function FlowPanel({
           )}
         </p>
       )}
-      {drawer && drawer.client === client ? (
+      {drawer ? (
         <FlowDrawer
           key={`${drawer.opened ?? 0}:${drawer.flow.id}`}
           flow={drawer.flow}
@@ -283,7 +273,6 @@ export function FlowPanel({
             void drawer.client.prepareFlow();
           }}
           panel={() => panel.current}
-          root={drawerRoot}
         />
       ) : null}
     </div>
@@ -304,8 +293,6 @@ export interface FlowDrawerProps {
   changed?: boolean;
   // Where closing goes when the row that opened it is gone.
   panel?(): HTMLElement | null;
-  // Set to the dialog it is drawn in, which stays known after it unmounts.
-  root?: { current: Element | null };
 }
 /**
  * A flow's parameters. Opened by the press on its row, it loads the
@@ -320,7 +307,6 @@ export function FlowDrawer({
   panel,
   initial,
   changed,
-  root,
 }: FlowDrawerProps) {
   const { client, format: t, primitives, period } = context();
   const snapshot = useWaypointSnapshot();
@@ -337,9 +323,6 @@ export function FlowDrawer({
   const run = useRef(onRun);
   run.current = onRun;
   const body = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (root) root.current = body.current?.closest(DIALOG_SELECTOR) ?? null;
-  });
   const handoff = useHandoff(() => [
     body.current?.querySelector("input,button"),
     body.current,
@@ -348,6 +331,8 @@ export function FlowDrawer({
     let open = true;
     prepare().then(
       (prepared) => {
+        // This drawer's cleanup may run a little after its client was
+        // replaced: a flow with nothing to ask must not run in between.
         if (!open || isReplaced(period)) return;
         // The drawer opens only when documents can be read: nothing means
         // this one could not be, never that it asks for nothing.
@@ -365,7 +350,7 @@ export function FlowDrawer({
         else setDocument(prepared);
       },
       (error: unknown) => {
-        if (!open || isReplaced(period)) return;
+        if (!open) return;
         // Prepared for a conversation no longer shown: nothing to ask.
         if ((error as { id?: string } | undefined)?.id === "flow-prepare")
           cancel.current();

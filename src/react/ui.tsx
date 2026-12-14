@@ -28,7 +28,6 @@ import type {
   Flow,
   Message,
   MessageAttachment,
-  OutlineMessage,
   Problem,
   ReplyFailure,
   PlanRecord,
@@ -36,7 +35,6 @@ import type {
 } from "../protocol/generated";
 import { excerpt } from "./excerpt";
 import { ExcerptCache, ShownCache } from "./excerpt-cache";
-import { foldForSearch, SearchIndex } from "./outline-search";
 import { useTranscriptPosition } from "./transcript";
 import { useClockDeadline } from "./clock";
 import { createRetryWait } from "../core/retry-wait";
@@ -108,9 +106,14 @@ import {
 import { isSafeUrl } from "./urls";
 import { usePlanView, type KeepSheet } from "./recovery";
 import {
-  ClientContext,
+  PeriodContext,
+  type Period,
   clientOf,
   shallowEqual,
+  useOwnedState,
+  useOwnedValue,
+  isReplaced,
+  usePeriod,
   useWaypointMessage,
   useWaypointSelector,
   useWaypointSnapshot,
@@ -211,7 +214,7 @@ function ReplyControls(props: {
     }
   }, [active]);
   return requested && load.status === "ready" ? (
-    <load.module.ReplyControls {...props} />
+    <load.module.ReplyControls key={ownerKey(props.client, "")} {...props} />
   ) : null;
 }
 // The default actions under each message, loaded with the first one.
@@ -578,6 +581,8 @@ export interface ContextValue extends Omit<WaypointProviderProps, "children"> {
   lang: string;
   tokens: Theme;
   primitives: PrimitiveComponents;
+  /** The provider's period of its client, as `usePeriod()` reads it. */
+  period: Period;
 }
 const Context = createContext<ContextValue | null>(null);
 function Button({
@@ -799,9 +804,11 @@ export function WaypointProvider(props: WaypointProviderProps) {
     () => options.format ?? createFormatter(options.locale),
     [options.format, options.locale],
   );
+  const period = usePeriod(props.client);
   const value = useMemo<ContextValue>(
     () => ({
       ...options,
+      period,
       colorScheme,
       format,
       // The language of the text shown: the host's own when it formats.
@@ -814,13 +821,13 @@ export function WaypointProvider(props: WaypointProviderProps) {
       },
       primitives: { ...defaults, ...options.primitives },
     }),
-    [options, format, colorScheme, tokenSource, host],
+    [options, period, format, colorScheme, tokenSource, host],
   );
   const Wrapper = props.wrapper;
   const content = (
-    <ClientContext.Provider value={props.client}>
+    <PeriodContext.Provider value={period}>
       <Context.Provider value={value}>{children}</Context.Provider>
-    </ClientContext.Provider>
+    </PeriodContext.Provider>
   );
   return Wrapper ? (
     <Wrapper
@@ -996,19 +1003,22 @@ export function ActionButton({
  * released on every outcome.
  */
 export function useRefresh(run: () => Promise<unknown>) {
-  const running = useRef(false);
-  const [busy, setBusy] = useState(false);
+  const { client, period } = context();
+  // The clients refreshing: still one at a time for a client shown again
+  // after another replaced it.
+  const [running] = useState(() => new Set<WaypointClient>());
+  const [, settle] = useState(0);
   const done = () => {
-    running.current = false;
-    setBusy(false);
+    running.delete(client);
+    settle((count) => count + 1);
   };
   const press = () => {
-    if (running.current) return;
-    running.current = true;
-    setBusy(true);
+    if (running.has(client) || isReplaced(period)) return;
+    running.add(client);
+    settle((count) => count + 1);
     void run().then(done, done);
   };
-  return { busy, press };
+  return { busy: running.has(client), press };
 }
 /** The one action of a default problem text. */
 function ProblemAction({
@@ -1115,7 +1125,7 @@ export function RecoveryPanel(props: {
   sheet?: KeepSheet | null;
   hide?: readonly ActionId[];
 }) {
-  const { format: t } = context();
+  const { client, format: t } = context();
   const load = useChunk(recoveryChunk);
   useEffect(() => recoveryChunk.request(), []);
   // A Retry that goes hands focus to the heading of the panel it loaded.
@@ -1125,7 +1135,7 @@ export function RecoveryPanel(props: {
   return (
     <div ref={box} tabIndex={-1} data-recovery="">
       {Panel ? (
-        <Panel {...props} />
+        <Panel key={ownerKey(client, "")} {...props} />
       ) : load.status === "failed" || retryingLoad(load) ? (
         <LoadFailure
           retrying={retryingLoad(load)}
@@ -1477,7 +1487,7 @@ export const standardWidgets: readonly WidgetRegistration[] = [
   "notice",
 ].map((type) => ({ type, render: WidgetBody }));
 export function Widget(props: WidgetProps) {
-  const { widgets, format: t } = context();
+  const { widgets, format: t, client } = context();
   const registration =
     widgets?.find((widget) => widget.type === props.block.type) ??
     standardWidgets.find((widget) => widget.type === props.block.type);
@@ -1492,7 +1502,7 @@ export function Widget(props: WidgetProps) {
       </div>
     );
   const Renderer = registration.render;
-  return <Renderer {...props} />;
+  return <Renderer key={ownerKey(client, "")} {...props} />;
 }
 function PlanChunk<Module>({
   chunk,
@@ -1505,7 +1515,7 @@ function PlanChunk<Module>({
   resetKey: string;
   children(module: Module): ReactNode;
 }) {
-  const { format: t } = context();
+  const { client, format: t } = context();
   const load = useChunk(chunk);
   useEffect(() => chunk.request(), [chunk]);
   const [attempt, retry] = useState(0);
@@ -1530,6 +1540,7 @@ function PlanChunk<Module>({
     <div ref={box} tabIndex={-1}>
       {load.status === "ready" ? (
         <RenderBoundary
+          key={ownerKey(client, "")}
           resetKey={`${resetKey}:${attempt}`}
           fallback={unavailable}
         >
@@ -1645,139 +1656,86 @@ function useShortcut(
   }, [name, invalid]);
   return keys;
 }
-// Shown in the place of the excerpt while formatting, then split around.
-const EXCERPT_SLOT = "\u{E000}";
-// How long the outline's filter waits for typing to pause.
-const FILTER_DELAY_MS = 150;
-const noSubscription = () => () => {};
-const noVersion = () => 0;
-type TranscriptEntry = Message | OutlineMessage;
-function TranscriptOutline({
-  messages,
-  excerpts,
-  anchor,
-  open,
-  onToggle,
-  onNavigate,
-  query,
-  onQuery,
-  search,
-  sourceOf,
-  lang,
-}: {
-  messages: readonly TranscriptEntry[];
-  excerpts: readonly (string | undefined)[];
-  anchor: (messageId: string) => string;
-  open: boolean;
-  onToggle: () => void;
-  onNavigate: (messageId: string) => void;
-  // What the filter holds, and each message's folded text to match it in.
-  query: string;
-  onQuery: (query: string) => void;
-  search: SearchIndex<TranscriptEntry>;
-  sourceOf: (message: TranscriptEntry) => unknown;
-  lang?: string;
-}) {
+type TranscriptEntry = import("./transcript-outline").TranscriptEntry;
+const outlineChunk = lazyChunk(() => import("./transcript-outline"));
+export function TranscriptOutline(
+  props: import("./transcript-outline").OutlineContentProps & {
+    onToggle(): void;
+  },
+) {
   const { format: t, primitives } = context();
-  const B = primitives.button;
-  const Field = primitives.input;
+  const load = useChunk(outlineChunk);
   const listId = useDomId("outline");
-  const statusId = useDomId("outline-status");
-  // The filter applies once typing pauses; clearing it applies at once.
-  const [applied, apply] = useState(query);
+  const box = useRef<HTMLElement>(null);
+  const [retry, setRetry] = useState(0);
+  const pending =
+    load.status === "idle" || (load.status === "loading" && !load.retrying);
+  const [announcing, setAnnouncing] = useState(false);
   useEffect(() => {
-    const timer = setTimeout(() => apply(query), FILTER_DELAY_MS);
+    setAnnouncing(false);
+    if (!props.open || !pending) return;
+    const timer = setTimeout(() => setAnnouncing(true), 0);
     return () => clearTimeout(timer);
-  }, [query]);
-  const folded =
-    open && query.trim() && applied.trim() ? foldForSearch(applied, lang) : "";
-  // While filtering, each slice of texts made shows the matches it adds.
-  useSyncExternalStore(
-    folded ? search.subscribe : noSubscription,
-    folded ? search.snapshot : noVersion,
-    noVersion,
+  }, [props.open, pending]);
+  const handoff = useHandoff(
+    () =>
+      props.open
+        ? [
+            box.current?.querySelector('input[type="search"]'),
+            box.current?.querySelector("[aria-expanded]"),
+          ]
+        : [],
+    () => !props.open,
   );
-  const shown = open
-    ? messages.flatMap((message, index) =>
-        !folded ||
-        search.textOf(message.id, sourceOf(message))?.includes(folded)
-          ? [{ message, index }]
-          : [],
-      )
-    : [];
-  const searching = Boolean(folded) && !search.complete();
+  useEffect(() => {
+    if (props.open) outlineChunk.request();
+  }, [props.open]);
+  const failure = props.open ? (
+    <LoadFailure
+      retrying={retryingLoad(load)}
+      onFocus={handoff}
+      onRetry={() => {
+        outlineChunk.request(true);
+        setRetry((value) => value + 1);
+      }}
+    />
+  ) : null;
   return (
-    <nav aria-label={t("chat.outline")} data-outline="" className="wp-outline">
-      <B aria-expanded={open} aria-controls={listId} onPress={onToggle}>
+    <nav
+      ref={box}
+      aria-label={t("chat.outline")}
+      data-outline=""
+      className="wp-outline"
+    >
+      <primitives.button
+        aria-expanded={props.open}
+        aria-controls={listId}
+        onPress={props.onToggle}
+      >
         {t("chat.outline")}
-      </B>
-      {open ? (
-        <div data-outline-filter="">
-          <Field
-            type="search"
-            label={t("chat.outlineFilter")}
-            value={query}
-            onChange={onQuery}
-            describedBy={statusId}
-          />
-          {/* How many match, said as the filter changes. */}
-          <p id={statusId} role="status">
-            {!folded
-              ? null
-              : searching
-                ? t("chat.outlineSearching")
-                : t("chat.outlineMatches", { count: shown.length })}
-          </p>
-        </div>
-      ) : null}
-      {/* No markers: each label says its position. The role keeps the list
-          a list where list-style none would drop it. */}
-      <ol id={listId} hidden={!open} role="list">
-        {open
-          ? shown.map(({ message, index }) => {
-              const values = {
-                role: senderName(message, t),
-                position: index + 1,
-              };
-              const text = excerpts[index];
-              const parts =
-                text === undefined
-                  ? undefined
-                  : t("chat.outlineItem", {
-                      ...values,
-                      excerpt: EXCERPT_SLOT,
-                    }).split(EXCERPT_SLOT);
-              return (
-                <li key={message.id}>
-                  <a
-                    href={`#${anchor(message.id)}`}
-                    data-outline-link={message.id}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      onNavigate(message.id);
-                    }}
-                  >
-                    {!parts ? (
-                      t("chat.outlineItemPlain", values)
-                    ) : parts.length === 2 ? (
-                      <>
-                        {parts[0]}
-                        <bdi>{text}</bdi>
-                        {parts[1]}
-                      </>
-                    ) : (
-                      // A host format that dropped or repeated the excerpt
-                      // still keeps it isolated.
-                      <bdi>
-                        {t("chat.outlineItem", { ...values, excerpt: text! })}
-                      </bdi>
-                    )}
-                  </a>
-                </li>
-              );
-            })
-          : null}
-      </ol>
+      </primitives.button>
+      <RenderBoundary
+        resetKey={`${props.owner}:${retry}`}
+        fallback={
+          <div id={listId} hidden={!props.open}>
+            {failure}
+          </div>
+        }
+      >
+        {load.status === "ready" ? (
+          <load.module.default {...props} listId={listId} />
+        ) : (
+          <div id={listId} hidden={!props.open}>
+            {load.status === "failed" || retryingLoad(load) ? (
+              failure
+            ) : (
+              <p role="status">
+                {props.open && announcing ? t("chat.loading") : ""}
+              </p>
+            )}
+          </div>
+        )}
+      </RenderBoundary>
     </nav>
   );
 }
@@ -2145,17 +2103,23 @@ function ChatBody({
   const slots = useStable(givenSlots);
   const instanceId = useId();
   const provider = context();
-  const { client, format: t, tokens } = provider;
+  const { client, format: t, tokens, period } = provider;
   const state = useWaypointSnapshot();
+  const clientOwner = ownerKey(client, "");
   const root = useRef<HTMLElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   // The files the user picked for the next message. Nothing is uploaded
   // until it is sent, and the message that carries them keeps them. The
   // mirror lets the picker read, in the same tick, what its change kept.
-  const [files, setFiles] = useState<readonly AttachmentUpload[]>([]);
-  const filesRef = useRef<readonly AttachmentUpload[]>([]);
+  const [files, setFiles] = useOwnedState<readonly AttachmentUpload[]>(
+    period,
+    [],
+  );
+  const filesRef = useOwnedValue(period, () => ({
+    current: [] as readonly AttachmentUpload[],
+  }));
   // The conversation the files were picked in.
-  const [pickedIn, setPickedIn] = useState<string | undefined>(undefined);
+  const [pickedIn, setPickedIn] = useOwnedState<string>(period);
   const changeFiles = (
     update: (
       current: readonly AttachmentUpload[],
@@ -2166,16 +2130,16 @@ function ChatBody({
     setPickedIn(state.conversationId);
   };
   // A file is still being read: the composer's send waits for it.
-  const [reading, setReading] = useState(false);
+  const [reading, setReading] = useOwnedState(period, false);
   // The picker forgets what it said when the composer sends.
-  const [sent, setSent] = useState(0);
+  const [sent, setSent] = useOwnedState(period, 0);
   // Files dropped because the conversation turned out to take a form are
   // said, not silently lost.
-  const [formDropped, setFormDropped] = useState(false);
+  const [formDropped, setFormDropped] = useOwnedState(period, false);
   const wasForm = useRef(false);
   // The conversation a read started in: the files it reads belong to it,
   // and a notice about them belongs to it too.
-  const [readIn, setReadIn] = useState<string | undefined>(undefined);
+  const [readIn, setReadIn] = useOwnedState<string>(period);
   // The files belong to the conversation they were picked in.
   useEffect(() => {
     filesRef.current = [];
@@ -2262,7 +2226,7 @@ function ChatBody({
   const transcriptContent = useRef<HTMLDivElement>(null);
   // Message bodies whose stock rendering failed, said once below. Kept in
   // place, with a version to render again, so many reports stay linear.
-  const failedBodies = useRef(new Set<string>()).current;
+  const failedBodies = useOwnedValue(period, () => new Set<string>());
   const [, setFailureVersion] = useState(0);
   const [renderRetry, setRenderRetry] = useState(0);
   const renderFailures = useMemo(
@@ -2277,25 +2241,30 @@ function ChatBody({
     }),
     [renderRetry, failedBodies],
   );
-  const { isAnswered, reply: answerCard } = useBlockReply(client);
+  const { isAnswered, reply: answerCard } = useBlockReply();
   // The answer pressed on a card loses focus while the card waits for the
   // host. Once the card shows what the host holds, focus goes back to it
   // when the card is open, or on to the composer when it is answered.
   const pressedAnswer = useRef<Element | null>(null);
-  const answeredElsewhere = useRef<Problem | null>(null);
+  const answeredElsewhere = useOwnedValue(period, () => ({
+    current: null as Problem | null,
+  }));
   // Card answers sent here, by reply id, until the read after them settles:
   // a problem one of them caused waits for that read, so the alert says
   // only what it shows.
-  const checking = useRef(new Set<string>());
-  const [settledCards, settleCard] = useState(0);
-  const [confirming, setConfirming] = useState(false);
+  const checking = useOwnedValue(period, () => ({
+    current: new Set<string>(),
+  }));
+  // A replaced client's late answer must not run the focus move below.
+  const [settledCards, settleCard] = useOwnedState(period, 0);
+  const [confirming, setConfirming] = useOwnedState(period, false);
   const [shownConfirmation, showConfirmation] = useState<ConfirmationRecord>();
   // The token this window found replaced at its press.
-  const [changed, setChanged] = useState<string>();
+  const [changed, setChanged] = useOwnedState<string>(period);
   const reload = useRefresh(() => client.refresh());
   // The problem's Retry: owned here, so a new problem keeps it reserved.
   const retrying = useRefresh(() => client.refresh());
-  const recovery = usePlanView(client);
+  const recovery = usePlanView();
   const B = provider.primitives.button;
   const T = provider.primitives.textarea;
   // A host's own panels, beside the transcript: only when it gives some.
@@ -2369,11 +2338,11 @@ function ChatBody({
   const shownId = state.conversation?.id;
   // The outline's disclosure is kept per shown conversation; a switch
   // collapses it.
-  const [outline, setOutline] = useState<{
+  const [outline, setOutline] = useOwnedState<{
     conversationId?: string;
     open: boolean;
     query: string;
-  }>({ open: false, query: "" });
+  }>(period, { open: false, query: "" });
   if (outline.conversationId !== shownId)
     setOutline({ conversationId: shownId, open: false, query: "" });
   const outlineOpen = outline.conversationId === shownId && outline.open;
@@ -2383,7 +2352,7 @@ function ChatBody({
   const position = useTranscriptPosition(
     transcript,
     transcriptContent,
-    shownId,
+    shownId === undefined ? undefined : ownerKey(client, shownId),
     messages.length,
     state,
   );
@@ -2445,7 +2414,7 @@ function ChatBody({
   // client render it hydrates, end at the user's message.
   const [mountedFeed, setMountedFeed] = useState(false);
   useLayoutEffect(() => setMountedFeed(true), []);
-  const live = useRef<LiveKeys>(liveKeys(shownId));
+  const live = useOwnedValue(period, () => ({ current: liveKeys(shownId) }));
   if (live.current.visit !== shownId) live.current = liveKeys(shownId);
   const byId = new Map(messages.map((message) => [message.id, message]));
   {
@@ -2470,7 +2439,8 @@ function ChatBody({
       }
     }
   }
-  const keyOf = (id: string) => live.current.owners.get(id) ?? `message:${id}`;
+  const keyOf = (id: string) =>
+    live.current.owners.get(id) ?? `${clientOwner}:message:${id}`;
   // Messages drawn in the second or third part are not drawn in the first.
   const drawnLater = new Set<string>();
   const tail: FeedRow[] = [];
@@ -2496,7 +2466,7 @@ function ChatBody({
     const entryRow = (entry: AwaitedReply) =>
       unshown(entry.id, entry.streamedAs, {
         kind: "entry",
-        key: `pending:${entry.id}`,
+        key: `${clientOwner}:pending:${entry.id}`,
         entry,
       });
     // In send order: a message with no row before the rows sent after it.
@@ -2514,7 +2484,11 @@ function ChatBody({
         pending.id,
         pending.streamedAs ??
           (at === undefined ? undefined : awaited![at]!.streamedAs),
-        { kind: "pending", key: `pending:${pending.id}`, pending },
+        {
+          kind: "pending",
+          key: `${clientOwner}:pending:${pending.id}`,
+          pending,
+        },
       );
     }
     while (next < unrowed.length) entryRow(unrowed[next++]!);
@@ -2530,7 +2504,10 @@ function ChatBody({
     echo &&
     waitingFor &&
     !state.unreadReplies?.some((id) => byId.has(id))
-      ? { kind: "placeholder", key: `live:${live.current.owners.size}` }
+      ? {
+          kind: "placeholder",
+          key: `${clientOwner}:live:${live.current.owners.size}`,
+        }
       : undefined;
   if (placeholderRow) tail.push(placeholderRow);
   const shownMessages = drawnLater.size
@@ -2559,11 +2536,12 @@ function ChatBody({
     shownIds,
     position.pinned,
     position.anchorId(),
+    period,
   );
-  const [pageTarget, setPageTarget] = useState<{
+  const [pageTarget, setPageTarget] = useOwnedState<{
     id: string;
     onReveal: () => void;
-  }>();
+  }>(period);
   useEffect(() => {
     if (!pageTarget || !messageIds.includes(pageTarget.id)) return;
     transcriptWindow.reveal(pageTarget.id, pageTarget.onReveal);
@@ -2692,6 +2670,11 @@ function ChatBody({
       focusFor(chatFocus.value, position.toMessage(id), { origin, owner }),
     );
   };
+  const replacementFocus = useHandoff(
+    () => [transcript.current],
+    undefined,
+    client,
+  );
   // F6: the message, outline link or Back to latest that had focus, so its
   // removal can hand focus on within the same shown conversation; under
   // client-message-ids also the placeholder, and a message not read back
@@ -2962,7 +2945,7 @@ function ChatBody({
   const seenWhenUnpinned = useRef<
     { owner: string; ids: ReadonlySet<string> } | undefined
   >(undefined);
-  const shownOwner = chatFocus.value.owner();
+  const shownOwner = ownerKey(client, state.conversationId);
   if (position.pinned || !messages.length) seenWhenUnpinned.current = undefined;
   else if (seenWhenUnpinned.current?.owner !== shownOwner)
     seenWhenUnpinned.current = {
@@ -3062,73 +3045,6 @@ function ChatBody({
         "revision" in message ? excerpt(message.text) : excerptOf(message),
       )
     : [];
-  // The filter reads each message's whole visible text, folded once per
-  // source in idle slices while the outline is open.
-  const search = useRef(new SearchIndex<TranscriptEntry>()).current;
-  const searchSourceOf = (message: TranscriptEntry): unknown =>
-    "revision" in message
-      ? message.text
-      : visibilityUnknown
-        ? message
-        : message.content;
-  // The raw source is not what a loaded message shows while the parser is on
-  // its way, so that text waits rather than list the message for markup the
-  // parser hides. The host's own text, and the plain text of a message not
-  // loaded yet, need no parser.
-  const searchWaits = markdownPending && !visibilityUnknown;
-  const searched = useMemo(
-    () =>
-      outlineMessages.map((message) => ({
-        id: message.id,
-        source:
-          "revision" in message
-            ? message.text
-            : visibilityUnknown
-              ? message
-              : message.content,
-        message,
-        waits: searchWaits && !("revision" in message),
-      })),
-    [outlineMessages, visibilityUnknown, searchWaits],
-  );
-  // Its inputs: each message's version (its source), the chat's language,
-  // the parser being ready and what it is told. The host's excerpt is read
-  // once per message object, not per function identity, so an inline
-  // function does not rebuild the index on every render.
-  search.sync(
-    ownerKey(client, shownId ?? ""),
-    [
-      visibilityUnknown,
-      Boolean(provider.messageExcerpt),
-      markdownModule,
-      provider.markdownImages?.origin,
-      imagePolicyKey,
-      Boolean(provider.markdownImages?.allow),
-      provider.extraUrlSchemes?.join(" "),
-      provider.lang,
-    ],
-    searched,
-    (message) =>
-      foldForSearch(
-        "revision" in message
-          ? message.text
-          : visibilityUnknown
-            ? (provider.messageExcerpt?.(message) ?? "")
-            : markdownModule
-              ? visibleOf(message, markdownModule)
-              : message.content,
-        provider.lang,
-      ),
-  );
-  useEffect(() => {
-    if (!outlineOpen) return;
-    if (searchWaits) markdownChunk.request();
-    search.start();
-  });
-  useEffect(
-    () => (outlineOpen ? () => search.stop() : undefined),
-    [outlineOpen, search],
-  );
   const failurePresentations = useMemo(
     () =>
       (state.replyFailures ?? []).map((record): FailurePresentation => ({
@@ -3175,7 +3091,7 @@ function ChatBody({
   );
   const liveRegion = useRef<HTMLDivElement>(null);
   const announcement = useAnnouncements(
-    client,
+    period,
     state.conversation,
     excerptOf,
     t,
@@ -3208,30 +3124,24 @@ function ChatBody({
   }, [showsFlows]);
   // A failed run's Retry sends the same logical run: its own copy of the
   // values, its run id, and the document they were reviewed against.
-  const [failedFlow, setFailedFlow] = useState<
-    | {
-        id: string;
-        owner: string;
-        values: Record<string, unknown>;
-        runId: string;
-        reviewed?: Flow;
-      }
-    | undefined
-  >(undefined);
+  const [failedFlow, setFailedFlow] = useOwnedState<{
+    id: string;
+    owner: string;
+    values: Record<string, unknown>;
+    runId: string;
+    reviewed?: Flow;
+  }>(period);
   // A Retry refused because the document changed opens the flow's drawer
   // again with the kept values.
   // It belongs to the client and conversation it was pressed in: shown
   // only there, and dropped once either changes, even while the panel is
   // hidden.
-  const [reconfirm, setReconfirm] = useState<
-    | {
-        id: string;
-        values: Record<string, unknown>;
-        token: object;
-        owner: string;
-      }
-    | undefined
-  >(undefined);
+  const [reconfirm, setReconfirm] = useOwnedState<{
+    id: string;
+    values: Record<string, unknown>;
+    token: object;
+    owner: string;
+  }>(period);
   const currentOwner = chatFocus.value.owner();
   useEffect(() => {
     if (reconfirm && reconfirm.owner !== currentOwner) setReconfirm(undefined);
@@ -3311,7 +3221,7 @@ function ChatBody({
     (last.status === "failed" || last.status === "unavailable");
   // Held while a modal drawer makes the row inert; said once it is live.
   const replyRow = useRef<HTMLDivElement>(null);
-  const heldRow = useHeldWhileInert(row, replyRow);
+  const heldRow = useHeldWhileInert(row, replyRow, period);
   const rowView = replyRowView(heldRow, {
     presentation: state.replyPresentation,
   });
@@ -3389,7 +3299,7 @@ function ChatBody({
   // Rule: only the record shown is confirmed. The press checks, before any
   // await, that the client's current record still has the token rendered.
   const confirmShown = (token: string) => {
-    if (confirming) return;
+    if (confirming || isReplaced(period)) return;
     const now = client.getSnapshot();
     if (confirmationOf(now.plan, now.conversationId)?.token !== token) {
       setChanged(token);
@@ -3538,11 +3448,12 @@ function ChatBody({
   respondNow.current = respond;
   const rows = useMemo<RowEvents>(
     () => ({
-      respond: (block, messageId) => (reply) =>
-        respondNow.current(block, messageId)(reply),
+      respond: (block, messageId) => (reply) => {
+        if (!isReplaced(period)) respondNow.current(block, messageId)(reply);
+      },
       parses,
     }),
-    [parses],
+    [parses, period],
   );
   const answeredOf = (message: Message) =>
     message.blocks
@@ -3614,6 +3525,14 @@ function ChatBody({
           } as CSSProperties
         }
         {...chatFocus.captureProps}
+        onFocusCapture={(event) => {
+          const target = deepTarget(event.nativeEvent) as Element;
+          if (
+            ownsShortcut(event.currentTarget, event.nativeEvent) ||
+            !composedContains(event.currentTarget, target)
+          )
+            replacementFocus({ target });
+        }}
         onFocus={(event) =>
           setKeysHeld(keepsKeys(deepTarget(event.nativeEvent)))
         }
@@ -3728,9 +3647,12 @@ function ChatBody({
                     onQuery={(query) =>
                       setOutline({ conversationId: shownId, open: true, query })
                     }
-                    search={search}
-                    sourceOf={searchSourceOf}
-                    lang={provider.lang}
+                    owner={clientOwner}
+                    visibilityUnknown={visibilityUnknown}
+                    markdownModule={markdownModule}
+                    markdownPending={markdownPending}
+                    visibleOf={visibleOf}
+                    requestMarkdown={() => markdownChunk.request()}
                     onNavigate={(messageId) => {
                       const origin = chatFocus.value.originFor("outline");
                       const owner = chatFocus.value.owner();
@@ -3998,7 +3920,7 @@ function ChatBody({
                                 </p>
                               ) : null}
                               <PendingProblemText
-                                key={`problem-${state.pendingRestoration?.visit ?? 0}`}
+                                key={`${clientOwner}:problem-${state.pendingRestoration?.visit ?? 0}`}
                                 id={
                                   filesLost
                                     ? `${pendingId}-${pending.id}-files`
@@ -4162,7 +4084,11 @@ function ChatBody({
             </Part>
             {narrow ? planPanel : null}
             {actionsAfterPlan ? (
-              <RowActions slots={slots} message={actionsAfterPlan} />
+              <RowActions
+                key={clientOwner}
+                slots={slots}
+                message={actionsAfterPlan}
+              />
             ) : null}
             {enabled("flows") ? (
               <Part name="flowTabs" slots={slots}>
@@ -4347,6 +4273,7 @@ function ChatBody({
               state.conversation?.mode !== "form-fill" ? (
                 <>
                   <ComposerAttachments
+                    key={clientOwner}
                     client={client}
                     files={ownFiles}
                     onFiles={changeFiles}

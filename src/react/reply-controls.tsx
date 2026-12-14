@@ -13,6 +13,7 @@ import {
 import { conversationTail } from "../core/reply-recovery";
 import { replyEnglish, replySimplifiedChinese } from "./reply-messages";
 import { context, replyInFlight } from "./ui";
+import { isReplaced } from "./headless";
 
 addMessages(replyEnglish, replySimplifiedChinese);
 const STATUS = {
@@ -76,7 +77,7 @@ export function ReplyControls({
   // The host-busy words' id, so the feed's placeholder can point to them.
   busyId?: string;
 }) {
-  const { format: t, primitives } = context();
+  const { format: t, primitives, period } = context();
   const B = primitives.button;
   const focus = useContext(ChatFocusContext);
   const snapshot = client.getSnapshot();
@@ -131,21 +132,17 @@ export function ReplyControls({
   // flight, as the host stop beside it does. A failed send's Retry keeps
   // the native disabled it has while a send is in flight.
   const gated = snapshot.replying !== undefined && replyInFlight(snapshot);
-  const press = (action: ReplyRowAction) =>
-    action.id === "stop"
-      ? () => void client.stopReply()
-      : action.id === "hostStop"
-        ? () => {
-            if (!expectedReplyStop?.disabled && !expectedReplyStop?.busy)
-              void expectedReplyStop?.onPress();
-          }
-        : action.id === "retry" && gated
-          ? () => {}
-          : then(() =>
-              action.id === "retry"
-                ? client.retryReply()
-                : client.keepWaiting(),
-            );
+  const press = (action: ReplyRowAction) => () => {
+    if (isReplaced(period)) return;
+    if (action.id === "stop") void client.stopReply();
+    else if (action.id === "hostStop") {
+      if (!expectedReplyStop?.disabled && !expectedReplyStop?.busy)
+        void expectedReplyStop?.onPress();
+    } else if (action.id !== "retry" || !gated)
+      then(() =>
+        action.id === "retry" ? client.retryReply() : client.keepWaiting(),
+      )();
+  };
   const button = (action: ReplyRowAction) => (
     <B
       key={action.id}

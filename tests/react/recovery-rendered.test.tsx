@@ -68,8 +68,11 @@ const overlay = (extra: Partial<IntentOverlay>): IntentOverlay =>
     ownRun: false,
     ...extra,
   }) as IntentOverlay;
-const fakeClient = () =>
-  ({ subscribe: () => () => {}, getSnapshot: () => ({}) }) as never;
+const tableClient = {
+  subscribe: () => () => {},
+  getSnapshot: () => ({}),
+} as never;
+const fakeClient = () => tableClient;
 const sealedPlan = () => {
   const plan = stoppedReadback();
   return resolve(plan, intent(plan, "keep")).plan;
@@ -497,4 +500,44 @@ describe("messages and parts on the chat", () => {
     );
     client.dispose();
   });
+});
+
+it("a replacement client does not inherit an earlier recovery panel announcement", async () => {
+  await import("../../src/react/recovery-panel");
+  const first = createWaypointClient(config());
+  const second = createWaypointClient({
+    ...config(),
+    accountId: "another-account",
+  });
+  try {
+    await Promise.all([first.ready, second.ready]);
+    const initial = planView(base)!;
+    const sending = planView({
+      ...base,
+      overlay: overlay({ kind: "leave", delivery: "sending" }),
+    })!;
+    const draw = (client: typeof first, value = initial) => (
+      <WaypointProvider client={client}>
+        <RecoveryPanel
+          view={value}
+          onPress={() => view.rerender(draw(first, sending))}
+        />
+      </WaypointProvider>
+    );
+    const view = render(draw(first));
+    await waitFor(() => expect(control("leave")).not.toBeNull());
+    fireEvent.click(control("leave")!);
+    await waitFor(() =>
+      expect(
+        panel()?.querySelector("[data-announcement]")?.textContent ?? "",
+      ).not.toBe(""),
+    );
+    view.rerender(draw(second));
+    expect(
+      panel()?.querySelector("[data-announcement]")?.textContent ?? "",
+    ).toBe("");
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
 });

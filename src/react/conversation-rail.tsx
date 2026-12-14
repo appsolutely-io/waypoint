@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type {
   ConversationSource,
   ConversationSummary,
 } from "../core/form-fill";
-import { focusFor, useChatFocus } from "./chat-focus";
+import { focusFor, ownerKey, useChatFocus } from "./chat-focus";
+import { deepTarget, FOCUSABLE, useHandoff } from "./focus";
 import { context } from "./ui";
 import { isSafeUrl } from "./urls";
 export interface ConversationRailProps {
@@ -13,11 +14,57 @@ export interface ConversationRailProps {
   /** Called in the press of a choice, before its switch starts. */
   onChoose?(): void;
 }
-export function ConversationRail({
-  conversations,
-  source,
-  onChoose,
-}: ConversationRailProps) {
+export function ConversationRail(input: ConversationRailProps) {
+  const { client, format: t } = context();
+  const scope = ownerKey(
+    client,
+    input.source ? ownerKey(input.source, "") : "",
+  );
+  const box = useRef<HTMLElement>(null);
+  const position = useRef(0);
+  const focus = useChatFocus();
+  const controls = () => [
+    ...(box.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []),
+  ];
+  const handoff = useHandoff(
+    (removed) => {
+      const current = controls();
+      return [
+        current.find(
+          (element) =>
+            element.tagName === removed.tagName &&
+            element.closest("li")?.dataset.conversationId ===
+              removed.closest("li")?.dataset.conversationId,
+        ),
+        ...current.slice(position.current),
+        ...current.slice(0, position.current).reverse(),
+        focus?.transcript(),
+        box.current,
+      ];
+    },
+    undefined,
+    scope,
+  );
+  return (
+    <nav
+      ref={box}
+      className="wp-rail"
+      aria-label={t("chat.rail")}
+      tabIndex={-1}
+      onFocusCapture={(event) => {
+        const target = deepTarget(event.nativeEvent) as Element;
+        position.current = Math.max(
+          0,
+          controls().indexOf(target as HTMLElement),
+        );
+        handoff({ target });
+      }}
+    >
+      <Rail key={scope} {...input} />
+    </nav>
+  );
+}
+function Rail({ conversations, source, onChoose }: ConversationRailProps) {
   const { client, format: t, primitives, extraUrlSchemes } = context();
   const { conversationId } = useSyncExternalStore(
     client.subscribe,
@@ -111,7 +158,7 @@ export function ConversationRail({
     </>
   );
   return (
-    <nav className="wp-rail" aria-label={t("chat.rail")} tabIndex={-1}>
+    <>
       {topics.size > 0 && (
         <label>
           {t("form.filter")}
@@ -169,6 +216,6 @@ export function ConversationRail({
           </section>
         );
       })}
-    </nav>
+    </>
   );
 }

@@ -10,7 +10,7 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   WaypointChat,
   WaypointProvider,
@@ -118,20 +118,26 @@ const sealedPlan = () => {
 };
 const cancelled = () =>
   resolve(fresh(), intent(fresh(), "cancel-initial")).plan;
+function TestProvider({
+  children,
+  primitives,
+}: {
+  children: ReactNode;
+  primitives?: typeof antdPrimitives;
+}) {
+  const [client] = useState(fakeClient);
+  return (
+    <WaypointProvider client={client} primitives={primitives}>
+      {children}
+    </WaypointProvider>
+  );
+}
 const skins: [string, (children: ReactNode) => ReactNode, object][] = [
-  [
-    "neutral",
-    (children) => (
-      <WaypointProvider client={fakeClient()}>{children}</WaypointProvider>
-    ),
-    {},
-  ],
+  ["neutral", (children) => <TestProvider>{children}</TestProvider>, {}],
   [
     "antd",
     (children) => (
-      <WaypointProvider client={fakeClient()} primitives={antdPrimitives}>
-        {children}
-      </WaypointProvider>
+      <TestProvider primitives={antdPrimitives}>{children}</TestProvider>
     ),
     { primitives: antdPrimitives },
   ],

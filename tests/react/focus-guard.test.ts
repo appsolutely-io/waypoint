@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   composedContains,
   deepActiveElement,
+  focusable,
   moveFocus,
   recordOrigin,
   rememberModalRemoval,
@@ -37,6 +38,38 @@ const pressOn = (element: Element) => {
   element.dispatchEvent(event);
   return seen!;
 };
+
+it("fallback focus uses the element's own computed visibility", () => {
+  const parent = document.createElement("div");
+  parent.style.visibility = "hidden";
+  const control = document.createElement("button");
+  control.style.visibility = "visible";
+  parent.append(control);
+  document.body.append(parent);
+  expect(focusable(control)).toBe(true);
+});
+
+it("native rendered visibility remains authoritative for focus", () => {
+  const control = document.createElement("button");
+  let visible = true;
+  const asked: unknown[] = [];
+  Object.defineProperty(control, "checkVisibility", {
+    value: (options: unknown) => {
+      asked.push(options);
+      return visible;
+    },
+  });
+  document.body.append(control);
+  control.style.display = "none";
+  expect(focusable(control)).toBe(true);
+  visible = false;
+  control.style.display = "";
+  expect(focusable(control)).toBe(false);
+  expect(asked).toEqual([
+    { visibilityProperty: true },
+    { visibilityProperty: true },
+  ]);
+});
 
 describe("moveFocus with an origin", () => {
   it("an origin from an in-chat press moves focus", () => {

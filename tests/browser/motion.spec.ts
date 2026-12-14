@@ -308,6 +308,7 @@ test("a host asking for smooth scrolling: the chat's scrolls land at once", asyn
     content: "html, .wp-transcript { scroll-behavior: smooth !important; }",
   });
   await page.getByRole("button", { name: "Message outline" }).click();
+  await expect(page.locator('[data-outline-link="m3"]')).toBeVisible();
   const offset = await page.evaluate(() => {
     document.querySelector<HTMLElement>('[data-outline-link="m3"]')!.click();
     const row = document.querySelector('article[data-message-id="m3"]')!;

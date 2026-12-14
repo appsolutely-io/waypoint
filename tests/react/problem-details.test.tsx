@@ -416,3 +416,69 @@ it("failedSendControls receives an independent host detail copy", async () => {
   );
   client.dispose();
 });
+
+for (const transition of ["reselection", "atomic"] as const)
+  it(`a restored pending failure stays quiet through ${transition} without a new alert`, async () => {
+    const base = config();
+    const underlying = createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        send: async () => {
+          throw { code: "retryable" };
+        },
+      },
+    });
+    await underlying.ready;
+    let snapshot: ReturnType<typeof underlying.getSnapshot> | undefined;
+    const listeners = new Set<() => void>();
+    const client = {
+      ...underlying,
+      getSnapshot: () => snapshot ?? underlying.getSnapshot(),
+      subscribe: (notify: () => void) => {
+        listeners.add(notify);
+        const stop = underlying.subscribe(notify);
+        return () => {
+          listeners.delete(notify);
+          stop();
+        };
+      },
+    };
+    render(<WaypointChat client={client} />);
+    try {
+      await act(async () => {
+        await underlying.setDraft("Pending message");
+        await underlying.send();
+      });
+      const alert = await waitFor(() => {
+        const element = document.querySelector(
+          'article[data-role="pending"] [role="alert"]',
+        );
+        expect(element).not.toBeNull();
+        return element!;
+      });
+      if (transition === "reselection")
+        await act(() => underlying.switchConversation("conversation-a"));
+      else
+        act(() => {
+          const current = underlying.getSnapshot();
+          snapshot = {
+            ...current,
+            pendingRestoration: {
+              ids: current.pending.map((item) => item.id),
+              visit: (current.pendingRestoration?.visit ?? 0) + 1,
+            },
+          };
+          for (const notify of listeners) notify();
+        });
+      const pending = document.querySelector('article[data-role="pending"]')!;
+      expect(pending).not.toBeNull();
+      expect(pending.querySelector('[role="alert"]')).toBeNull();
+      if (transition === "atomic") {
+        expect(alert.isConnected).toBe(false);
+        expect(pending.contains(alert)).toBe(false);
+      }
+    } finally {
+      underlying.dispose();
+    }
+  });

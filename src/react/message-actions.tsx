@@ -10,7 +10,7 @@ import { rateable } from "../core/reply-recovery";
 import { addMessages } from "./i18n";
 import { replyEnglish, replySimplifiedChinese } from "./reply-messages";
 import { context } from "./ui";
-import { useWaypointSelector } from "./headless";
+import { isReplaced, useWaypointSelector } from "./headless";
 
 addMessages(replyEnglish, replySimplifiedChinese);
 type Rating = "positive" | "negative";
@@ -21,7 +21,7 @@ export function MessageActions({
   client: WaypointClient;
   message: Message;
 }) {
-  const { format: t, primitives: ui } = context();
+  const { format: t, primitives: ui, period } = context();
   const canRegenerate = useWaypointSelector(
     () => client.canRegenerate?.(message.id) ?? client.canChangeVersions(),
     Object.is,
@@ -59,7 +59,7 @@ export function MessageActions({
   // A reply still being written has nothing to act on yet.
   if (message.status === "writing") return null;
   const act = (call: () => Promise<unknown>) => {
-    if (busy) return;
+    if (busy || isReplaced(period)) return;
     setBusy(true);
     // The client reports a failed call itself; this only ends the wait.
     void call()
@@ -153,6 +153,7 @@ export function MessageActions({
         <B
           onPress={() => {
             // A missing clipboard or a refused write is said, never silent.
+            if (isReplaced(period)) return;
             const write = navigator.clipboard?.writeText(message.content);
             if (!write) setCopied("copyFailed");
             else

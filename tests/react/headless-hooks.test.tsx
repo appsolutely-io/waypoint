@@ -2,13 +2,33 @@
 // The plan presses and the one-answer-per-card lock, used through the
 // renderer-neutral entry without a provider, as a React Native host would.
 import { describe, it, expect, afterEach, vi } from "vitest";
-import type { ReactNode } from "react";
+import * as React from "react";
+import {
+  Activity,
+  StrictMode,
+  Suspense,
+  startTransition,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import samples from "../protocol/samples.json";
 import { createSseTransport } from "../../src/core/transports";
 import { protectedHost } from "../support/protected";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  fireEvent,
+  screen,
+  renderHook,
+  waitFor,
+} from "@testing-library/react";
 import { usePlanView, useBlockReply, cardReplyId } from "../../src/hooks/index";
 import * as react from "../../src/react/index";
+import { useOwnedState } from "../../src/react/headless";
 import { createWaypointClient } from "../../src/core/client";
 import type { Block, PlanRecord } from "../../src/protocol/generated";
 import { config, createManualClock, flush, platform } from "../support/client";
@@ -27,6 +47,411 @@ const card: Block = {
   fallback: "Answer",
   body: { actions: [{ id: "accept", label: "Accept" }] },
 };
+
+it("a custom renderer delivers its layout-effect answer through the replacement client", async () => {
+  const first = createWaypointClient(config());
+  const second = createWaypointClient(config());
+  const oldReply = vi
+    .spyOn(first, "replyOutcome")
+    .mockResolvedValue({ accepted: true });
+  const newReply = vi
+    .spyOn(second, "replyOutcome")
+    .mockResolvedValue({ accepted: true });
+  function Answer({ send }: { send: boolean }) {
+    const answers = react.useBlockReply();
+    useLayoutEffect(() => {
+      if (send) void answers.reply(card, accept, "m");
+    }, [answers.reply, send]);
+    return null;
+  }
+  try {
+    await Promise.all([first.ready, second.ready]);
+    const view = render(
+      <react.WaypointProvider client={first}>
+        <Answer send={false} />
+      </react.WaypointProvider>,
+    );
+    view.rerender(
+      <react.WaypointProvider client={second}>
+        <Answer send />
+      </react.WaypointProvider>,
+    );
+    expect(
+      newReply,
+      "the replacement client's layout answer must be delivered",
+    ).toHaveBeenCalledTimes(1);
+    expect(newReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "action",
+        actionId: "accept",
+        clientReplyId: cardReplyId("conversation-a", "m", card.id, accept),
+        blockId: card.id,
+      }),
+    );
+    expect(oldReply).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+    first.dispose();
+    second.dispose();
+  }
+});
+
+// React has Activity since 19.2; the supported range starts at 19.0.
+const hidingWays = (["suspense", "activity"] as const).filter(
+  (way) => way === "suspense" || "Activity" in React,
+);
+
+describe.each([false, true])(
+  "committed card callbacks, strict=%s",
+  (strict) => {
+    const wrap = (children: ReactNode) =>
+      strict ? <StrictMode>{children}</StrictMode> : children;
+    const placements = [
+      "same",
+      "child",
+      "grandchild",
+      "before",
+      "after",
+    ] as const;
+    const phases = ["layout", "passive", "ref"] as const;
+    const changes = ["mount", "client", "visit"] as const;
+    const cases = placements.flatMap((place) =>
+      phases.flatMap((phase) =>
+        changes.map((change) => ({ place, phase, change })),
+      ),
+    );
+
+    it.each(cases)(
+      "delivers $place $phase answers on $change",
+      async ({ place, phase, change }) => {
+        const first = createWaypointClient(config());
+        const second = createWaypointClient(config());
+        await Promise.all([first.ready, second.ready]);
+        let snapshot = first.getSnapshot();
+        const oldSend = vi.fn().mockResolvedValue({ accepted: true });
+        const newSend = vi.fn().mockResolvedValue({ accepted: true });
+        const client = {
+          ...first,
+          getSnapshot: () => snapshot,
+          replyOutcome: oldSend,
+        };
+        const replacement = { ...second, replyOutcome: newSend };
+        let latest!: ReturnType<typeof useBlockReply>["reply"];
+        let retired!: typeof latest;
+        function Probe({
+          read,
+          enabled,
+          epoch,
+        }: {
+          read: () => typeof latest;
+          enabled: boolean;
+          epoch: number;
+        }) {
+          const answer = useCallback(() => {
+            if (enabled) void read()(card, accept, "commit");
+          }, [read, enabled, epoch]);
+          useLayoutEffect(() => {
+            if (phase === "layout") answer();
+          }, [answer]);
+          useEffect(() => {
+            if (phase === "passive") answer();
+          }, [answer]);
+          return (
+            <button
+              ref={useCallback(
+                (node: HTMLButtonElement | null) => {
+                  if (node && phase === "ref") answer();
+                },
+                [answer],
+              )}
+            >
+              Answer
+            </button>
+          );
+        }
+        function Grandchild({ children }: { children: ReactNode }) {
+          return children;
+        }
+        function Owner({
+          enabled,
+          epoch,
+        }: {
+          enabled: boolean;
+          epoch: number;
+        }) {
+          const answers = react.useBlockReply();
+          latest = answers.reply;
+          const answer = useCallback(() => {
+            if (enabled && place === "same")
+              void answers.reply(card, accept, "commit");
+          }, [answers.reply, enabled]);
+          useLayoutEffect(() => {
+            if (phase === "layout") answer();
+          }, [answer]);
+          useEffect(() => {
+            if (phase === "passive") answer();
+          }, [answer]);
+          const ref = useCallback(
+            (node: HTMLButtonElement | null) => {
+              if (node && phase === "ref") answer();
+            },
+            [answer],
+          );
+          if (place === "same") return <button ref={ref}>Answer</button>;
+          const child = (
+            <Probe read={() => answers.reply} enabled={enabled} epoch={epoch} />
+          );
+          if (place === "child") return child;
+          if (place === "grandchild") return <Grandchild>{child}</Grandchild>;
+          return null;
+        }
+        function Scene({
+          current,
+          enabled,
+          epoch,
+        }: {
+          current: typeof client;
+          enabled: boolean;
+          epoch: number;
+        }) {
+          return (
+            <react.WaypointProvider client={current}>
+              {place === "before" ? (
+                <Probe read={() => latest} enabled={enabled} epoch={epoch} />
+              ) : null}
+              <Owner enabled={enabled} epoch={epoch} />
+              {place === "after" ? (
+                <Probe read={() => latest} enabled={enabled} epoch={epoch} />
+              ) : null}
+            </react.WaypointProvider>
+          );
+        }
+        try {
+          const view = render(
+            wrap(
+              <Scene current={client} enabled={change === "mount"} epoch={0} />,
+            ),
+          );
+          retired = latest;
+          if (change === "visit")
+            snapshot = {
+              ...snapshot,
+              pendingRestoration: {
+                visit: (snapshot.pendingRestoration?.visit ?? 0) + 1,
+                ids: [],
+              },
+            };
+          if (change !== "mount")
+            view.rerender(
+              wrap(
+                <Scene
+                  current={change === "client" ? replacement : client}
+                  enabled
+                  epoch={1}
+                />,
+              ),
+            );
+          const sending = change === "client" ? newSend : oldSend;
+          expect(
+            sending,
+            "the committed owner's answer must be delivered",
+          ).toHaveBeenCalledTimes(1);
+          expect(sending).toHaveBeenCalledWith(
+            expect.objectContaining({
+              kind: "action",
+              actionId: "accept",
+              blockId: card.id,
+            }),
+          );
+          if (change === "client") expect(oldSend).not.toHaveBeenCalled();
+          if (change !== "mount") {
+            await act(() => retired({ id: "retired" }, accept, "old"));
+            expect(sending).toHaveBeenCalledTimes(change === "visit" ? 2 : 1);
+            if (change === "client") expect(oldSend).not.toHaveBeenCalled();
+          }
+          const unmounted = latest;
+          view.unmount();
+          await act(() => unmounted({ id: "unmounted" }, accept, "gone"));
+          expect(
+            sending,
+            "unmounting with its client retires nothing",
+          ).toHaveBeenCalledTimes(change === "visit" ? 3 : 2);
+        } finally {
+          cleanup();
+          first.dispose();
+          second.dispose();
+        }
+      },
+    );
+
+    it.each(hidingWays)(
+      "keeps committed answers alive while %s hides and reveals the renderer",
+      async (kind) => {
+        const client = createWaypointClient(config());
+        await client.ready;
+        const send = vi
+          .spyOn(client, "replyOutcome")
+          .mockResolvedValue({ accepted: true });
+        let current!: ReturnType<typeof useBlockReply>["reply"];
+        let suspend = false;
+        let exposure = 0;
+        const held = new Promise<void>(() => {});
+        function Child({ reply }: { reply: typeof current }) {
+          useLayoutEffect(() => {
+            void reply({ id: `shown-${exposure}` }, accept);
+          });
+          return <button>Visible renderer</button>;
+        }
+        function Answer() {
+          const answers = react.useBlockReply();
+          current = answers.reply;
+          if (kind === "suspense" && suspend) throw held;
+          return <Child reply={answers.reply} />;
+        }
+        function Scene({ hidden }: { hidden: boolean }) {
+          return (
+            <react.WaypointProvider client={client}>
+              {kind === "activity" ? (
+                <Activity mode={hidden ? "hidden" : "visible"}>
+                  <Answer />
+                </Activity>
+              ) : (
+                <Suspense fallback={<p>Hidden renderer</p>}>
+                  <Answer />
+                </Suspense>
+              )}
+            </react.WaypointProvider>
+          );
+        }
+        try {
+          const view = render(wrap(<Scene hidden={false} />));
+          expect(send).toHaveBeenCalledTimes(1);
+          const committed = current;
+          suspend = true;
+          view.rerender(wrap(<Scene hidden />));
+          expect(
+            screen.queryByRole("button", { name: "Visible renderer" }),
+          ).toBeNull();
+          await act(() => committed({ id: "while-hidden" }, accept));
+          expect(
+            send,
+            "a hidden committed renderer still handles its message",
+          ).toHaveBeenCalledTimes(2);
+          suspend = false;
+          exposure++;
+          view.rerender(wrap(<Scene hidden={false} />));
+          expect(
+            screen.getByRole("button", { name: "Visible renderer" }),
+          ).toBeDefined();
+          expect(
+            send,
+            "the revealed child's layout answer must be delivered",
+          ).toHaveBeenCalledTimes(3);
+          await act(() => current({ id: "revealed" }, accept));
+          expect(send).toHaveBeenCalledTimes(4);
+        } finally {
+          cleanup();
+          client.dispose();
+        }
+      },
+    );
+
+    it("refuses speculative callbacks while the old screen stays actionable through an abandoned transition", async () => {
+      const clients = [
+        createWaypointClient(config()),
+        createWaypointClient(config()),
+      ];
+      await Promise.all(clients.map((client) => client.ready));
+      const sends = clients.map((client) =>
+        vi.spyOn(client, "replyOutcome").mockResolvedValue({ accepted: true }),
+      );
+      const captured = new Map<
+        (typeof clients)[number],
+        ReturnType<typeof useBlockReply>["reply"]
+      >();
+      const held = new Promise<void>(() => {});
+      function Answer({ client }: { client: (typeof clients)[number] }) {
+        const answers = react.useBlockReply();
+        captured.set(client, answers.reply);
+        if (client === clients[1]) throw held;
+        return <p>Original owner</p>;
+      }
+      function Host() {
+        const [client, setClient] = useState(clients[0]!);
+        return (
+          <>
+            <button
+              onClick={() => startTransition(() => setClient(clients[1]!))}
+            >
+              Replace owner
+            </button>
+            <button onClick={() => setClient(clients[0]!)}>Keep owner</button>
+            <Suspense fallback={<p>Waiting</p>}>
+              <react.WaypointProvider client={client}>
+                <Answer client={client} />
+              </react.WaypointProvider>
+            </Suspense>
+          </>
+        );
+      }
+      try {
+        render(wrap(<Host />));
+        const old = captured.get(clients[0]!)!;
+        fireEvent.click(screen.getByRole("button", { name: "Replace owner" }));
+        expect(captured.has(clients[1]!)).toBe(true);
+        expect(screen.getByText("Original owner")).toBeDefined();
+        expect(screen.queryByText("Waiting")).toBeNull();
+        await act(() =>
+          captured.get(clients[1]!)!({ id: "speculative" }, accept),
+        );
+        expect(sends[1]).not.toHaveBeenCalled();
+        await act(() => old({ id: "still-visible" }, accept));
+        expect(sends[0]).toHaveBeenCalledTimes(1);
+        fireEvent.click(screen.getByRole("button", { name: "Keep owner" }));
+        await act(() =>
+          captured.get(clients[1]!)!({ id: "abandoned" }, accept),
+        );
+        expect(sends[1]).not.toHaveBeenCalled();
+        await act(() => old({ id: "retained" }, accept));
+        expect(sends[0]).toHaveBeenCalledTimes(2);
+      } finally {
+        cleanup();
+        for (const client of clients) client.dispose();
+      }
+    });
+
+    it("a callback captured from a suspended first mount still sends: nothing replaced its client", async () => {
+      const client = createWaypointClient(config());
+      await client.ready;
+      const send = vi
+        .spyOn(client, "replyOutcome")
+        .mockResolvedValue({ accepted: true });
+      let speculative!: ReturnType<typeof useBlockReply>["reply"];
+      const held = new Promise<void>(() => {});
+      function Answer(): never {
+        speculative = react.useBlockReply().reply;
+        throw held;
+      }
+      try {
+        render(
+          wrap(
+            <Suspense fallback={<p>Not mounted</p>}>
+              <react.WaypointProvider client={client}>
+                <Answer />
+              </react.WaypointProvider>
+            </Suspense>,
+          ),
+        );
+        expect(screen.getByText("Not mounted")).toBeDefined();
+        await act(() => speculative(card, accept));
+        expect(send).toHaveBeenCalledTimes(1);
+      } finally {
+        cleanup();
+        client.dispose();
+      }
+    });
+  },
+);
 
 it("the React entry exports the same hooks", () => {
   expect(react.usePlanView).toBe(usePlanView);
@@ -763,6 +1188,44 @@ it("usePlanView does not revive confirmation expiry across clock samples", async
   }
 });
 
+it("usePlanView keeps no observed expiry from a client that was replaced", async () => {
+  const manual = createManualClock(100);
+  const make = async () => {
+    const base = config();
+    const client = createWaypointClient({
+      ...base,
+      platform: { ...base.platform, clock: manual.clock },
+    });
+    await client.ready;
+    const record = structuredClone(samples.PlanRecord) as PlanRecord;
+    record.state = "awaiting-confirmation";
+    record.confirmation!.expiresAt = new Date(200).toISOString();
+    client.setPlan(record);
+    return client;
+  };
+  const first = await make();
+  const second = await make();
+  try {
+    const { result, rerender } = renderHook(
+      ({ client }) => usePlanView(client),
+      { initialProps: { client: first } },
+    );
+    const confirm = () =>
+      result.current.view!.actions.find((entry) => entry.id === "confirm")!;
+    await act(() => manual.advance(100));
+    expect(confirm().available).toBe(false);
+    await act(() => manual.advance(-150));
+    rerender({ client: first });
+    expect(confirm().available).toBe(false);
+    rerender({ client: second });
+    expect(confirm().available).toBe(true);
+  } finally {
+    cleanup();
+    first.dispose();
+    second.dispose();
+  }
+});
+
 it("useBlockReply sends one answer per card at a time, frees a refused card and keeps an accepted one", async () => {
   const base = config();
   let release: (accepted: boolean) => void = () => {};
@@ -1164,4 +1627,218 @@ it("a card id with a lone surrogate gets a reply id and is sent", async () => {
     cardReplyId("a", "", "\ufffdx", accept),
   );
   client.dispose();
+});
+
+it("usePlanView keeps pending presses with their client even when plan ids match", async () => {
+  const host = await protectedHost();
+  const first = await host.open(),
+    second = await host.open();
+  let finishOld!: () => void, finishNew!: () => void;
+  vi.spyOn(first, "declinePlan").mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        finishOld = resolve;
+      }),
+  );
+  vi.spyOn(second, "declinePlan").mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        finishNew = resolve;
+      }),
+  );
+  try {
+    const { result, rerender } = renderHook(
+      ({ client }) => usePlanView(client),
+      { initialProps: { client: first } },
+    );
+    act(() => result.current.press("decline"));
+    expect(result.current.view!.pending).toContain("cancel-initial");
+    rerender({ client: second });
+    expect(result.current.view!.pending).toEqual([]);
+    act(() => result.current.press("decline"));
+    await act(async () => finishOld());
+    expect(result.current.view!.pending).toContain("cancel-initial");
+    await act(async () => finishNew());
+    expect(result.current.view!.pending).toEqual([]);
+  } finally {
+    first.dispose();
+    second.dispose();
+    await host.close();
+  }
+});
+
+it("useBlockReply keeps a pending card reserved when the same conversation is reselected", async () => {
+  const client = createWaypointClient(config());
+  await client.ready;
+  const held: (() => void)[] = [];
+  const reply = vi
+    .spyOn(client, "replyOutcome")
+    .mockImplementation(
+      () =>
+        new Promise((resolve) => held.push(() => resolve({ accepted: false }))),
+    );
+  try {
+    const { result } = renderHook(() => useBlockReply(client));
+    act(() => void result.current.reply(card, accept));
+    expect(reply).toHaveBeenCalledTimes(1);
+    await act(() => client.switchConversation("conversation-a"));
+    expect(result.current.isAnswered(card)).toBe(true);
+    act(() => void result.current.reply(card, decline));
+    expect(reply).toHaveBeenCalledTimes(1);
+    await act(async () => held[0]!());
+    expect(result.current.isAnswered(card)).toBe(false);
+    act(() => void result.current.reply(card, decline));
+    expect(reply).toHaveBeenCalledTimes(2);
+    await act(async () => held[1]!());
+    expect(result.current.isAnswered(card)).toBe(false);
+  } finally {
+    client.dispose();
+  }
+});
+
+it("usePlanView does not share expired confirmations between clients using one clock", async () => {
+  const manual = createManualClock(100);
+  const base = config();
+  const options = {
+    ...base,
+    platform: { ...base.platform, clock: manual.clock },
+  };
+  const first = createWaypointClient(options);
+  const second = createWaypointClient({
+    ...options,
+    accountId: "another-account",
+  });
+  try {
+    await Promise.all([first.ready, second.ready]);
+    const record = structuredClone(samples.PlanRecord) as PlanRecord;
+    record.state = "awaiting-confirmation";
+    record.confirmation!.expiresAt = new Date(200).toISOString();
+    first.setPlan(record);
+    second.setPlan(structuredClone(record));
+    const { result, rerender } = renderHook(
+      ({ client }) => usePlanView(client),
+      {
+        initialProps: { client: first },
+      },
+    );
+    const confirm = () =>
+      result.current.view!.actions.find((entry) => entry.id === "confirm")!;
+    await act(() => manual.advance(101));
+    expect(confirm().available).toBe(false);
+    await act(() => manual.advance(-150));
+    rerender({ client: second });
+    expect(confirm().available).toBe(true);
+  } finally {
+    cleanup();
+    first.dispose();
+    second.dispose();
+  }
+});
+
+it("an uncommitted client replacement does not retire the visible client's card press", async () => {
+  const first = createWaypointClient(config());
+  const second = createWaypointClient({
+    ...config(),
+    accountId: "another-account",
+  });
+  const oldReply = vi
+    .spyOn(first, "replyOutcome")
+    .mockResolvedValue({ accepted: true });
+  const newReply = vi
+    .spyOn(second, "replyOutcome")
+    .mockResolvedValue({ accepted: true });
+  const held = new Promise<void>(() => {});
+  let attempted = false;
+  function Answer({ client }: { client: typeof first }) {
+    const answers = useBlockReply(client);
+    if (client === second) {
+      attempted = true;
+      throw held;
+    }
+    return (
+      <button
+        onClick={() =>
+          void answers.reply(card, { kind: "action", actionId: "accept" }, "m1")
+        }
+      >
+        Answer
+      </button>
+    );
+  }
+  function Host() {
+    const [client, setClient] = useState(first);
+    return (
+      <>
+        <button onClick={() => startTransition(() => setClient(second))}>
+          Replace
+        </button>
+        <Suspense fallback={<p>Loading</p>}>
+          <Answer client={client} />
+        </Suspense>
+      </>
+    );
+  }
+  try {
+    await Promise.all([first.ready, second.ready]);
+    render(<Host />);
+    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    expect(attempted).toBe(true);
+    expect(screen.queryByText("Loading")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Answer" }));
+    expect(oldReply).toHaveBeenCalledTimes(1);
+    expect(newReply).not.toHaveBeenCalled();
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+});
+
+it("an owned setter stays retired after returning to its earlier owner object", () => {
+  const first = {},
+    second = {};
+  const { result, rerender } = renderHook(
+    ({ owner }) => useOwnedState(owner, "initial"),
+    { initialProps: { owner: first } },
+  );
+  const old = result.current[1];
+  act(() => old("earlier"));
+  rerender({ owner: second });
+  rerender({ owner: first });
+  act(() => old("retired"));
+  expect(result.current[0]).toBe("initial");
+  act(() => result.current[1]("current"));
+  expect(result.current[0]).toBe("current");
+});
+
+it("keeps a card callback usable when its client's restoration stamp changes", async () => {
+  const underlying = createWaypointClient(config());
+  await underlying.ready;
+  let snapshot = underlying.getSnapshot();
+  const send = vi.fn().mockResolvedValue({ accepted: true });
+  const client = {
+    ...underlying,
+    getSnapshot: () => snapshot,
+    replyOutcome: send,
+  };
+  const { result, rerender } = renderHook(() => useBlockReply(client));
+  try {
+    const earlier = result.current.reply;
+    snapshot = {
+      ...snapshot,
+      pendingRestoration: {
+        ...snapshot.pendingRestoration,
+        ids: snapshot.pendingRestoration?.ids ?? [],
+        visit: (snapshot.pendingRestoration?.visit ?? 0) + 1,
+      },
+    };
+    await act(() => earlier({ ...card, id: "before-render" }, accept, "m"));
+    expect(send).toHaveBeenCalledTimes(1);
+    rerender();
+    await act(() =>
+      result.current.reply({ ...card, id: "after-render" }, accept, "m"),
+    );
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally {
+    underlying.dispose();
+  }
 });

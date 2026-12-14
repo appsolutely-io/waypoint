@@ -66,7 +66,7 @@ export function createPopupMaterial(retire: () => void) {
     retire();
     void removeImages(files);
   };
-  const check = () => {
+  const check = (cleared = false) => {
     if (!client) return;
     const at = client.getSnapshot();
     const confirmed = readConfirmation(client);
@@ -92,7 +92,7 @@ export function createPopupMaterial(retire: () => void) {
           confirmed !== rejected.read))
     ) {
       const value = at.conversation.subject?.key ?? null;
-      if (!bound || value !== subject) clear();
+      if ((!bound || value !== subject) && !cleared) clear();
       subject = value;
       bound = true;
       continuity = at.conversationId;
@@ -120,8 +120,11 @@ export function createPopupMaterial(retire: () => void) {
       };
     },
     bind(nextSession: FormSession, nextClient: WaypointClient) {
+      const cleared =
+        (session !== undefined && session !== nextSession) ||
+        (client !== undefined && client !== nextClient);
+      if (cleared) clear();
       if (session !== nextSession) {
-        if (session !== undefined) clear();
         session = nextSession;
         cursor = nextClient.getSnapshot().conversationId;
       }
@@ -131,7 +134,7 @@ export function createPopupMaterial(retire: () => void) {
         client = nextClient;
         cursor = nextClient.getSnapshot().conversationId;
       }
-      check();
+      check(cleared);
     },
     check,
     invalidate(revision: number) {

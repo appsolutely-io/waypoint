@@ -1,17 +1,32 @@
 // The client a renderer reads: from the argument, else from the provider.
 // React only, with nothing that needs a DOM, so the plan and card hooks
 // work under any renderer (React Native included).
-import { createContext, useContext, useRef, useSyncExternalStore } from "react";
+import {
+  createContext,
+  useContext,
+  useCallback,
+  useInsertionEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import type { ClientSnapshot, WaypointClient } from "../core/client";
 import type { Message } from "../protocol/generated";
 
-/** The provider's client; set by `WaypointProvider` (internal). */
-export const ClientContext = createContext<WaypointClient | null>(null);
+/**
+ * A period of a client: from the render that shows it until another client
+ * is committed in its place, even when the same client returns later.
+ */
+export type Period = { client: WaypointClient; line: { current?: Period } };
+/** The provider's period, and so its client (internal). */
+export const PeriodContext = createContext<Period | null>(null);
 
 /** The client from the argument or the provider (internal). */
 export function clientOf(client?: WaypointClient): WaypointClient {
-  const inherited = useContext(ClientContext);
-  const store = client ?? inherited;
+  const inherited = useContext(PeriodContext);
+  const store = client ?? inherited?.client;
   if (!store) throw new Error("A client is required");
   return store;
 }
@@ -96,4 +111,85 @@ export function shallowEqual<T extends object>(a: T, b: T): boolean {
     keys.length === Object.keys(b).length &&
     keys.every((key) => Object.is(a[key], b[key]))
   );
+}
+
+/**
+ * `make()` once for each `owner`, kept while the owner is the same. The
+ * value is state, which React does not drop; a memo is only a hint and its
+ * cache may be discarded.
+ */
+export function useOwnedValue<T>(owner: unknown, make: () => T): T {
+  const [kept, setKept] = useState(() => ({ owner, value: make() }));
+  let shown = kept;
+  if (kept.owner !== owner) {
+    shown = { owner, value: make() };
+    setKept(shown);
+  }
+  return shown.value;
+}
+
+/**
+ * The period work here belongs to: for a client given here, this
+ * component's own, whatever client a provider around it shows; else the
+ * provider's. Unmounting replaces nothing, so what a host kept still acts
+ * until another client is committed.
+ */
+export function usePeriod(client?: WaypointClient): Period {
+  const provided = useContext(PeriodContext);
+  const line = useRef<Period>(undefined);
+  const own = useOwnedValue(client, () => client && { client, line });
+  const period = own ?? provided;
+  if (!period) throw new Error("A client is required");
+  useInsertionEffect(() => {
+    line.current = period;
+  });
+  return period;
+}
+
+/**
+ * Whether work begun in a period has lost it to another client. A line
+ * that has committed no period yet replaces nothing.
+ */
+export const isReplaced = (period: Period) =>
+  (period.line.current ?? period) !== period;
+
+type OwnedState<T> = [T, Dispatch<SetStateAction<T>>];
+export function useOwnedState<T>(owner: unknown): OwnedState<T | undefined>;
+export function useOwnedState<T>(
+  owner: unknown,
+  initial: T | (() => T),
+): OwnedState<T>;
+export function useOwnedState<T>(
+  owner: unknown,
+  initial?: T | (() => T),
+): OwnedState<T | undefined> {
+  const token = useOwnedValue(owner, () => ({}));
+  const make = () => ({
+    owner: token,
+    value: typeof initial === "function" ? (initial as () => T)() : initial,
+  });
+  const [kept, setKept] = useState(make);
+  let shown = kept;
+  if (kept.owner !== token) {
+    shown = make();
+    setKept(shown);
+  }
+  const set: Dispatch<SetStateAction<T | undefined>> = useCallback(
+    (update) =>
+      setKept((current) =>
+        current.owner !== token
+          ? current
+          : {
+              owner: token,
+              value:
+                typeof update === "function"
+                  ? (update as (value: T | undefined) => T | undefined)(
+                      current.value,
+                    )
+                  : update,
+            },
+      ),
+    [token],
+  );
+  return [shown.value, set];
 }

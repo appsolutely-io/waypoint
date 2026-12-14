@@ -1,7 +1,7 @@
 // The hook every renderer uses to read the current plan's view and press
 // its actions. What is shown is computed by plan-view; every press goes
 // through the client.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { confirmationOf } from "../core/confirmation";
 import type { KeepChangesReview, WaypointClient } from "../core/client";
 import type { IntentKind } from "../protocol/generated";
@@ -11,7 +11,13 @@ import {
   type ActionId,
   type ViewMessage,
 } from "./plan-view";
-import { clientOf, shallowEqual, useWaypointSelector } from "./headless";
+import {
+  shallowEqual,
+  useWaypointSelector,
+  isReplaced,
+  usePeriod,
+  useOwnedState,
+} from "./headless";
 import { useClockDeadline } from "./clock";
 import { deprecatedPress } from "./missing-message";
 
@@ -27,10 +33,13 @@ const NO_KEEP_REVIEW = { disabled: "keepNoDecision" } as const;
 /**
  * The plan view of the current plan and its presses, for every renderer.
  * Presses go through the client; this hook only tracks a press that has no
- * overlay yet, so the view can show it as pending.
+ * overlay yet, so the view can show it as pending. Below a provider of the
+ * same client, leave `client` out: the provider then knows when it is
+ * replaced, even if this component is removed with it.
  */
 export function usePlanView(client?: WaypointClient) {
-  const store = clientOf(client);
+  const period = usePeriod(client);
+  const store = period.client;
   // What the view is made from, so a delta of a reply renders nothing here.
   const snapshot = useWaypointSelector(
     (current) => ({
@@ -53,9 +62,12 @@ export function usePlanView(client?: WaypointClient) {
     store,
   );
   const plan = snapshot.plan;
-  const [pending, setPending] = useState<IntentKind[]>([]);
-  const [captured, setCaptured] = useState<KeepChangesReview | null>(null);
   const planId = plan?.id;
+  const [pending, setPending] = useOwnedState<IntentKind[]>(period, []);
+  const [captured, setCaptured] = useOwnedState<KeepChangesReview | null>(
+    period,
+    null,
+  );
   useEffect(() => {
     setPending([]);
     setCaptured(null);
@@ -84,6 +96,7 @@ export function usePlanView(client?: WaypointClient) {
     store.clock,
     expiresAt === undefined ? undefined : Date.parse(expiresAt),
     {
+      owner: period,
       identity: JSON.stringify([snapshot.conversationId, planId]),
       version: confirmation
         ? JSON.stringify([confirmation.revision, confirmation.token])
@@ -109,19 +122,22 @@ export function usePlanView(client?: WaypointClient) {
     conversationId: snapshot.conversationId,
     readOnly: snapshot.planReadOnly,
   });
-  const hold = useCallback((kind: IntentKind, work: Promise<unknown>) => {
-    setPending((current) => [...current, kind]);
-    void work.finally(() =>
-      setPending((current) => current.filter((item) => item !== kind)),
-    );
-  }, []);
+  const hold = useCallback(
+    (kind: IntentKind, work: Promise<unknown>) => {
+      setPending((current) => [...current, kind]);
+      void work.finally(() =>
+        setPending((current) => current.filter((item) => item !== kind)),
+      );
+    },
+    [setPending],
+  );
   const press = useCallback(
     (id: ActionId | "retry") => {
       if (id === "undoSelected" || id === "continue") {
         deprecatedPress(id);
         return;
       }
-      if (!planId) return;
+      if (!planId || isReplaced(period)) return;
       switch (id) {
         case "confirm":
           void store.confirmPlan();
@@ -154,13 +170,14 @@ export function usePlanView(client?: WaypointClient) {
           return;
       }
     },
-    [planId, store, hold],
+    [planId, store, hold, period, setCaptured],
   );
   const sheet: KeepSheet | null =
     captured && view
       ? {
           ...keepSheet(captured, view),
           onProceed: () => {
+            if (isReplaced(period)) return;
             const review = captured;
             setCaptured(null);
             hold("keep", store.keepChanges(review));

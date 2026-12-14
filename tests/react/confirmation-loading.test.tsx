@@ -8,7 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import type { WaypointChatProps } from "../../src/react/index";
+import type { ButtonProps, WaypointChatProps } from "../../src/react/index";
 import type { PlanRecord } from "../../src/protocol/generated";
 import { config } from "../support/client";
 import {
@@ -363,8 +363,8 @@ it(
   },
   queryTestTimeout,
 );
-it.each(["plan", "conversation", "client", "unmount"] as const)(
-  "retires a pending confirmation Retry after a %s change",
+it.each(["plan", "conversation", "atomic", "client", "unmount"] as const)(
+  "a held Retry does not apply to the confirmation that replaces it after a %s change",
   async (change) => {
     modules.confirmation.fail = 1;
     const { view, client, panel, WaypointChat } = await open();
@@ -408,6 +408,23 @@ it.each(["plan", "conversation", "client", "unmount"] as const)(
           held = false;
           subscriptions.forEach((listener) => listener());
         });
+      } else if (change === "atomic") {
+        act(() => {
+          held = true;
+          client.setPlan(next);
+          const snapshot = client.getSnapshot();
+          vi.spyOn(client, "getSnapshot").mockReturnValue({
+            ...snapshot,
+            pendingRestoration: {
+              ids: snapshot.pendingRestoration?.ids ?? [],
+              visit: (snapshot.pendingRestoration?.visit ?? 0) + 1,
+            },
+          });
+          held = false;
+          subscriptions.forEach((listener) => listener());
+        });
+        expect(retry.isConnected).toBe(true);
+        expect(document.activeElement).toBe(retry);
       } else if (change === "client") {
         const { createWaypointClient } = await import("../../src/core/client");
         const replacement = createWaypointClient(config());
@@ -436,7 +453,7 @@ it.each(["plan", "conversation", "client", "unmount"] as const)(
         view.container
           .querySelector("[data-plan]")
           ?.contains(document.activeElement) ?? false,
-      ).toBe(false);
+      ).toBe(change === "atomic");
     } finally {
       await act(async () => {
         release();
@@ -445,6 +462,71 @@ it.each(["plan", "conversation", "client", "unmount"] as const)(
     }
   },
 );
+
+it("a shared chunk Retry preserves focus in another current plan", async () => {
+  modules.confirmation.fail = 1;
+  const first = await open();
+  const firstRetry = await first
+    .panel()
+    .findByRole("button", { name: "Retry" });
+  const second = await open();
+  const secondRetry = await second
+    .panel()
+    .findByRole("button", { name: "Retry" });
+  firstRetry.focus();
+  expect(document.activeElement).toBe(firstRetry);
+  await act(async () => {
+    fireEvent.click(secondRetry);
+    await vi.dynamicImportSettled();
+  });
+  expect(firstRetry.isConnected).toBe(false);
+  expect(
+    first.view.container
+      .querySelector("[data-plan]")
+      ?.contains(document.activeElement),
+  ).toBe(true);
+});
+
+it("a retained confirmation Retry stays usable when only the restoration stamp changes", async () => {
+  modules.confirmation.fail = 1;
+  const { defaults } = await import("../../src/react/ui");
+  let captured: (() => void) | undefined;
+  function HostButton(props: ButtonProps) {
+    if (props.children === "Retry") captured = props.onPress;
+    return <defaults.button {...props} />;
+  }
+  const primitives = { button: HostButton };
+  const { view, client, panel, WaypointChat } = await open(undefined, {
+    primitives,
+  });
+  const retry = await panel().findByRole("button", { name: "Retry" });
+  const retired = captured!;
+  expect(retired).toBeTypeOf("function");
+  retry.focus();
+  const snapshot = client.getSnapshot();
+  vi.spyOn(client, "getSnapshot").mockReturnValue({
+    ...snapshot,
+    pendingRestoration: {
+      ids: snapshot.pendingRestoration?.ids ?? [],
+      visit: (snapshot.pendingRestoration?.visit ?? 0) + 1,
+    },
+  });
+  view.rerender(<WaypointChat client={client} primitives={primitives} />);
+  expect(panel().getByRole("button", { name: "Retry" })).toBe(retry);
+  expect(document.activeElement).toBe(retry);
+  const release = hold("confirmation");
+  try {
+    act(() => retired());
+    expect(retry.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(retry);
+    expect(retry.getAttribute("aria-busy")).toBe("true");
+  } finally {
+    await act(async () => {
+      release();
+      await vi.dynamicImportSettled();
+    });
+  }
+});
 
 it.each(["steps", "confirmation"] as const)(
   "a pending %s Retry never hands focus to a replacement plan",
@@ -569,6 +651,154 @@ it("replacing an announced confirmation retains the focused Refresh node", async
   expect(panel().getByRole("button", { name: "Refresh" })).toBe(refresh);
   expect(document.activeElement).toBe(refresh);
 });
+it.each(["loading", "failed", "shown"] as const)(
+  "a client replacement retires a %s confirmation without carrying readiness or focus",
+  async (state) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const release = state === "loading" ? hold("confirmation") : () => {};
+    modules.confirmation.fail = state === "failed" ? 1 : 0;
+    let observer: MutationObserver | undefined;
+    try {
+      const earlier = presentationRecord();
+      earlier.confirmation!.heading = "Earlier changes";
+      const { panel, view, confirm, WaypointChat } = await open(earlier);
+      await waitFor(() =>
+        expect(
+          view.container.querySelectorAll('[data-part="stepRow"]'),
+        ).toHaveLength(2),
+      );
+      if (state !== "loading")
+        await act(async () => {
+          await vi.dynamicImportSettled();
+        });
+      const oldControl =
+        state === "loading"
+          ? view.container.querySelector<HTMLElement>(
+              '[data-part="confirmation"] [tabindex="-1"]',
+            )!
+          : state === "failed"
+            ? panel().getByRole("button", { name: "Retry" })
+            : panel().getByRole("button", { name: applyName });
+      if (state === "shown")
+        expect(oldControl.getAttribute("aria-disabled")).toBeNull();
+      act(() => oldControl.focus());
+      expect(document.activeElement).toBe(oldControl);
+      const { createWaypointClient } = await import("../../src/core/client");
+      const replacement = createWaypointClient(config());
+      dispose.push(() => replacement.dispose());
+      await replacement.ready;
+      const currentConfirm = vi
+        .spyOn(replacement, "confirmPlan")
+        .mockResolvedValue();
+      const said: string[] = [];
+      observer = new MutationObserver(() => {
+        for (const status of view.container.querySelectorAll(
+          "[data-confirmation] [role=status]",
+        ))
+          if (status.textContent) said.push(status.textContent);
+      });
+      observer.observe(view.container, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+      });
+      view.rerender(<WaypointChat client={replacement} />);
+      expect(view.container.querySelector("[data-plan]")).toBeNull();
+      const transcript = view.container.querySelector(".wp-transcript");
+      expect(document.activeElement === transcript).toBe(true);
+      expect(oldControl.isConnected).toBe(false);
+      await act(async () => {
+        release();
+        await vi.dynamicImportSettled();
+      });
+      expect(view.container.querySelector("[data-confirmation]")).toBeNull();
+      modules.steps.broken = true;
+      const current = presentationRecord([{ label: "Current item" }]);
+      current.confirmation!.heading = "Current changes";
+      current.confirmation!.token = "current-token";
+      act(() => replacement.setPlan(current));
+      if (state === "failed") {
+        const confirmation = within(
+          view.container.querySelector<HTMLElement>(
+            '[data-part="confirmation"]',
+          )!,
+        );
+        fireEvent.click(confirmation.getByRole("button", { name: "Retry" }));
+      }
+      await act(async () => {
+        await vi.dynamicImportSettled();
+      });
+      const apply = await panel().findByRole("button", { name: applyName });
+      expect(apply.getAttribute("aria-disabled")).toBe("true");
+      expect(view.container.querySelector("[data-plan-values]")).toBeNull();
+      expect(panel().getByText("Current changes")).toBeTruthy();
+      expect(view.container.textContent).not.toContain("Earlier changes");
+      expect(document.activeElement === transcript).toBe(true);
+      fireEvent.click(apply);
+      expect(currentConfirm).not.toHaveBeenCalled();
+      expect(confirm).not.toHaveBeenCalled();
+      expect(said).toEqual([]);
+    } finally {
+      observer?.disconnect();
+      await act(async () => {
+        release();
+        await vi.dynamicImportSettled();
+      });
+    }
+  },
+  queryTestTimeout,
+);
+
+it(
+  "direct client replacement retires a failed renderer with the same plan and token",
+  async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    modules.confirmation.broken = true;
+    const earlier = presentationRecord();
+    const { client, view, panel, confirm, WaypointChat } = await open(earlier);
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    expect(panel().getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(view.container.querySelector("[data-confirmation]")).toBeNull();
+    const { createWaypointClient } = await import("../../src/core/client");
+    const current = structuredClone(earlier);
+    current.confirmation!.heading = "Current renderer works";
+    const replacement = createWaypointClient(
+      config({
+        plans: {
+          read: async () => structuredClone(current),
+          request: async () => {},
+          heartbeat: async () => {},
+        },
+      }),
+    );
+    dispose.push(() => replacement.dispose());
+    await replacement.ready;
+    await replacement.readPlan(current.id);
+    expect(replacement.getSnapshot().plan!.id).toBe(
+      client.getSnapshot().plan!.id,
+    );
+    expect(replacement.getSnapshot().plan!.confirmation!.token).toBe(
+      client.getSnapshot().plan!.confirmation!.token,
+    );
+    const currentConfirm = vi
+      .spyOn(replacement, "confirmPlan")
+      .mockResolvedValue();
+    modules.confirmation.broken = false;
+    view.rerender(<WaypointChat client={replacement} />);
+    expect(view.container.querySelector("[data-plan]")).not.toBeNull();
+    const apply = panel().getByRole("button", { name: applyName });
+    expect(panel().getByText("Current renderer works")).toBeTruthy();
+    expect(apply.getAttribute("aria-disabled")).toBeNull();
+    expect(panel().queryByRole("button", { name: "Retry" })).toBeNull();
+    fireEvent.click(apply);
+    expect(currentConfirm).toHaveBeenCalledTimes(1);
+    expect(confirm).not.toHaveBeenCalled();
+  },
+  queryTestTimeout,
+);
+
 it.each(["slot", "part"] as const)(
   "keeps host confirmation %s suppression behavior",
   async (kind) => {

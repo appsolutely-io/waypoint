@@ -17,6 +17,12 @@ import { outlineIds, outlineStatus } from "./outline-dom";
 
 export { outlineIds, outlineStatus };
 
+export async function waitForOutline(): Promise<void> {
+  await act(async () => {
+    await import("../../src/react/transcript-outline");
+  });
+}
+
 /** Shows messages `m1`, `m2`, … with these texts and opens their outline. */
 export async function showOutline(contents: readonly string[]) {
   const messages = contents.map(

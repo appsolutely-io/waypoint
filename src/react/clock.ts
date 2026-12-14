@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { PlatformPorts } from "../core/client";
 import { MAX_TIMEOUT_MS, type RetryWait } from "../core/retry-wait";
+import { useOwnedValue } from "./headless";
 
 const MAX_EXPIRED_DEADLINES: number = 64;
 
@@ -9,22 +10,27 @@ export function useClockDeadline(
   target: number | Pick<RetryWait, "deadline"> | undefined,
   {
     latchExpiry = true,
+    owner,
     identity,
     version,
   }: {
     latchExpiry?: boolean;
+    owner?: object;
     identity?: string;
     version?: string;
   } = {},
 ): { now: number; expired: boolean } {
   const [, rerender] = useState(0);
-  const history = useRef({
-    clock,
-    latchExpiry,
-    identity,
-    version,
-    expired: new Set<string>(),
-  });
+  // The expiries seen belong to their owner: another owner starts afresh.
+  const history = useOwnedValue(owner, () => ({
+    current: {
+      clock,
+      latchExpiry,
+      identity,
+      version,
+      expired: new Set<string>(),
+    },
+  }));
   const currentVersion =
     version ??
     (history.current.identity === identity

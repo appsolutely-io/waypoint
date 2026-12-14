@@ -564,6 +564,7 @@ for (const skin of ["neutral", "antd"]) {
   }) => {
     await open(page, skin);
     await page.getByRole("button", { name: "Message outline" }).click();
+    await expect(page.locator("nav[data-outline] a").nth(4)).toBeVisible();
     const boxes = await page
       .locator("nav[data-outline] a")
       .evaluateAll((links) =>

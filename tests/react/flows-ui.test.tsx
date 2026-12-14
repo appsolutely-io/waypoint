@@ -9,13 +9,15 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { StrictMode } from "react";
+import { StrictMode, useLayoutEffect } from "react";
+import { createRoot } from "react-dom/client";
 import { FlowDrawer, FlowPanel } from "../../src/react/flows-panel";
 import { WaypointProvider, WaypointChat } from "../../src/react/ui";
 import {
   createWaypointClient,
   type FlowSource,
   type FlowSummary,
+  type WaypointClient,
 } from "../../src/core/client";
 import type { Flow } from "../../src/protocol/generated";
 import { config } from "../support/client";
@@ -75,6 +77,9 @@ async function chat(
   });
   await client.ready;
   const view = render(<WaypointChat client={client} />);
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
   await screen
     .findByRole("button", { name: flows[0]?.title ?? "x" })
     .catch(() => undefined);
@@ -1307,6 +1312,31 @@ describe("Retry after the request changed", () => {
     client.dispose();
   });
 
+  it.each(["reselection", "return"])(
+    "a refusal kept while the panel is hidden follows the panel's visibility after %s",
+    async (navigation) => {
+      const h = await refusedWhileHidden(async (h) => {
+        await act(async () => {
+          if (navigation === "return")
+            await h.client.switchConversation("conversation-b");
+          await h.client.switchConversation("conversation-a");
+        });
+      });
+      try {
+        if (navigation === "reselection") {
+          expect(
+            within(screen.getByRole("dialog")).getByText(CHANGED),
+          ).toBeDefined();
+        } else {
+          expect(screen.queryByRole("dialog")).toBeNull();
+          expect(screen.queryByText(CHANGED)).toBeNull();
+        }
+      } finally {
+        h.client.dispose();
+      }
+    },
+  );
+
   it("a refusal kept while the panel is hidden is dropped by a conversation switch", async () => {
     const h = await refusedWhileHidden(async (h) => {
       await act(async () => {
@@ -1577,13 +1607,80 @@ describe("a replaced client", () => {
     expect(b.run).not.toHaveBeenCalled();
     expect(forgetA).toHaveBeenCalledWith();
     expect(forgetB).not.toHaveBeenCalled();
-    expect([
-      screen.queryByRole("button", { name: "Rename" }),
-      screen.getByRole("tabpanel"),
-    ]).toContain(document.activeElement);
+    expect(document.activeElement).toBe(
+      view.container.querySelector(".wp-transcript"),
+    );
     a.client.dispose();
     b.client.dispose();
   });
+
+  // React runs a removed drawer's effect cleanup after the commit, and may
+  // give way to other work first: a document that loads in that gap finds
+  // the drawer still open, though its client is already replaced.
+  it("runs nothing for a document that loads as its client is replaced", async () => {
+    const make = (load: () => Promise<Flow>) => {
+      const base = config();
+      const run = vi.fn(async () => ({ conversationId: "conversation-a" }));
+      const client = createWaypointClient({
+        ...base,
+        tabs: ["presets"],
+        transport: { ...base.transport, read: async (id) => conversation(id) },
+        flowSource: {
+          list: () => [{ id: "flow-a", title: "Rename" }],
+          setFavourite: () => {},
+          run,
+          load,
+        },
+      });
+      return { client, run };
+    };
+    let release!: (flow: Flow) => void;
+    const a = make(() => new Promise((resolve) => (release = resolve)));
+    const b = make(async () => flowDocument([]));
+    await a.client.ready;
+    await b.client.ready;
+    function LoadsOnReplacement({ client }: { client: WaypointClient }) {
+      useLayoutEffect(() => {
+        if (client === a.client) return;
+        release(flowDocument([]));
+        // Longer than React keeps the thread, so it gives way here.
+        const until = performance.now() + 20;
+        while (performance.now() < until);
+      }, [client]);
+      return null;
+    }
+    const tree = (client: WaypointClient) => (
+      <>
+        <WaypointChat client={client} />
+        <LoadsOnReplacement client={client} />
+      </>
+    );
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    act(() => root.render(tree(a.client)));
+    fireEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "Rename" },
+        { timeout: 20_000 },
+      ),
+    );
+    await waitFor(() => expect(release).toBeDefined());
+    // Outside act, which would run the cleanup with the commit.
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+    try {
+      root.render(tree(b.client));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(a.run).not.toHaveBeenCalled();
+    expect(b.run).not.toHaveBeenCalled();
+    act(() => root.unmount());
+    container.remove();
+    a.client.dispose();
+    b.client.dispose();
+  }, 30_000);
 
   it("leaves focus that already left the drawer where it is", async () => {
     const make = () => {
@@ -1816,4 +1913,87 @@ describe("a list refresh while rows are shown", () => {
     expect(client.getSnapshot().flowsLoad).toBe("done");
     client.dispose();
   });
+});
+
+it("a favourite write cannot reserve or fail a replacement client's row", async () => {
+  const first = createWaypointClient(config()),
+    second = createWaypointClient({
+      ...config(),
+      accountId: "another-account",
+    });
+  await Promise.all([first.ready, second.ready]);
+  let fail!: (error: unknown) => void;
+  let finish!: () => void;
+  const oldWrite = vi.spyOn(first, "setFavourite").mockImplementation(
+    () =>
+      new Promise<void>((_, reject) => {
+        fail = reject;
+      }),
+  );
+  const newWrite = vi.spyOn(second, "setFavourite").mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const rows = [{ id: "flow-a", title: "Rename" }];
+  const draw = (client: typeof first) => (
+    <WaypointProvider client={client}>
+      <FlowPanel
+        id="requests"
+        labelledBy="heading"
+        flows={rows}
+        all={rows}
+        list="done"
+        onRetryList={() => {}}
+        onRunFlow={() => {}}
+      />
+    </WaypointProvider>
+  );
+  try {
+    const view = render(draw(first));
+    const toggle = () =>
+      screen.getByRole("button", { name: "Favourite: Rename" });
+    fireEvent.click(toggle());
+    expect(oldWrite).toHaveBeenCalledTimes(1);
+    view.rerender(draw(second));
+    expect(toggle().getAttribute("aria-busy")).not.toBe("true");
+    fireEvent.click(toggle());
+    expect(newWrite).toHaveBeenCalledTimes(1);
+    await act(async () => fail(new Error("Earlier write failed")));
+    expect(screen.queryByRole("alert")?.textContent ?? "").toBe("");
+    expect(toggle().getAttribute("aria-busy")).toBe("true");
+    await act(async () => finish());
+    expect(toggle().getAttribute("aria-busy")).not.toBe("true");
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+});
+
+it("keeps a pending drawer after reselection until the core retires its load", async () => {
+  let finish!: (flow: Flow) => void;
+  const h = await chat({
+    load: () =>
+      new Promise<Flow>((resolve) => {
+        finish = resolve;
+      }),
+  });
+  try {
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Rename" }, { timeout: 5000 }),
+    );
+    const drawer = screen.getByRole("dialog");
+    await act(() => h.client.switchConversation("conversation-a"));
+    expect(screen.getByRole("dialog")).toBe(drawer);
+    expect(within(drawer).getByRole("status").textContent).toBe(
+      "Loading request…",
+    );
+    await act(async () => finish(flowDocument([])));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(h.run).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")?.textContent ?? "").toBe("");
+  } finally {
+    h.client.dispose();
+  }
 });

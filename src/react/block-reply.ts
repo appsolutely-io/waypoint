@@ -11,7 +11,7 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { ReplyInput, ReplyOutcome, WaypointClient } from "../core/client";
 import type { Block, Reply } from "../protocol/generated";
-import { clientOf, useWaypointSelector } from "./headless";
+import { isReplaced, usePeriod, useWaypointSelector } from "./headless";
 
 /** An answer to a card, without the ids the hook fills in. */
 export type BlockAnswer = Pick<Reply, "kind"> & Record<string, unknown>;
@@ -125,9 +125,14 @@ export function cardReplyId(
   return id.length <= MAX_REPLY_ID ? id : `card~${digest(id)}`;
 }
 
-/** The card answer lock every renderer uses. */
+/**
+ * The card answer lock every renderer uses. Below a provider of the same
+ * client, leave `client` out: the provider then knows when it is replaced,
+ * even if this component is removed with it.
+ */
 export function useBlockReply(client?: WaypointClient): BlockReply {
-  const store = clientOf(client);
+  const period = usePeriod(client);
+  const store = period.client;
   // The lock follows the conversation shown, not each delta of a reply.
   const conversationId = useWaypointSelector(
     (snapshot) => snapshot.conversationId,
@@ -160,7 +165,7 @@ export function useBlockReply(client?: WaypointClient): BlockReply {
   const reply = useCallback(
     (block: Pick<Block, "id">, answer: BlockAnswer, messageId = "") => {
       const key = cardKey(conversationId, messageId, block.id);
-      if (locks.cards.has(key)) return Promise.resolve();
+      if (isReplaced(period) || locks.cards.has(key)) return Promise.resolve();
       // Built before the lock is taken, so nothing below it can throw.
       const sending = {
         ...answer,
@@ -178,7 +183,7 @@ export function useBlockReply(client?: WaypointClient): BlockReply {
         return outcome;
       }, free);
     },
-    [store, locks, conversationId],
+    [store, locks, conversationId, period],
   );
   const isAnswered = useCallback(
     (block: Pick<Block, "id" | "answered">, messageId = "") =>

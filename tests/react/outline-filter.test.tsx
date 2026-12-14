@@ -11,6 +11,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { WaypointChat } from "../../src/react/index";
 import { createFormatter, english } from "../../src/react/i18n";
@@ -105,6 +106,88 @@ const filter = () =>
   screen.getByRole("searchbox", { name: english["chat.outlineFilter"] });
 const status = () =>
   document.querySelector("nav[data-outline] [role=status]")?.textContent ?? "";
+
+it("simultaneous outlines retain their own matches under different filters", async () => {
+  const make = (text: string) => {
+    const base = config();
+    return createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        read: async (id) => ({
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages: conversation([text, "Unrelated message"]),
+        }),
+      },
+    });
+  };
+  const first = make("alpha matching row");
+  const second = make("beta matching row");
+  try {
+    await Promise.all([first.ready, second.ready]);
+    await import("../../src/react/transcript-outline");
+    await import("../../src/react/markdown");
+    render(
+      <>
+        <section aria-label="First chat">
+          <WaypointChat client={first} />
+        </section>
+        <section aria-label="Second chat">
+          <WaypointChat client={second} />
+        </section>
+      </>,
+    );
+    const a = within(screen.getByRole("region", { name: "First chat" }));
+    const b = within(screen.getByRole("region", { name: "Second chat" }));
+    await act(async () => {
+      a.getByRole("button", {
+        name: english["chat.outline"],
+      }).click();
+      b.getByRole("button", {
+        name: english["chat.outline"],
+      }).click();
+    });
+    const outlineA = within(
+      a.getByRole("navigation", { name: english["chat.outline"] }),
+    );
+    const outlineB = within(
+      b.getByRole("navigation", { name: english["chat.outline"] }),
+    );
+    fireEvent.change(outlineA.getByRole("searchbox"), {
+      target: { value: "alpha" },
+    });
+    fireEvent.change(outlineB.getByRole("searchbox"), {
+      target: { value: "beta" },
+    });
+    await waitFor(() => {
+      expect(
+        outlineA.queryAllByRole("link"),
+        "the first outline must retain its matching row",
+      ).toHaveLength(1);
+      expect(
+        outlineB.queryAllByRole("link"),
+        "the second outline must retain its matching row",
+      ).toHaveLength(1);
+    });
+    expect(
+      outlineA.queryAllByRole("link"),
+      "the first outline must retain its matching row",
+    ).toHaveLength(1);
+    expect(outlineA.getByRole("link").textContent).toContain(
+      "alpha matching row",
+    );
+    expect(outlineB.queryAllByRole("link")).toHaveLength(1);
+    expect(outlineB.getByRole("link").textContent).toContain(
+      "beta matching row",
+    );
+  } finally {
+    cleanup();
+    first.dispose();
+    second.dispose();
+  }
+});
 
 it("the transcript windows only from about 500 messages", () => {
   expect(WINDOW_FROM).toBe(500);
@@ -605,6 +688,68 @@ describe("the search index is rebuilt on every input it depends on", () => {
       client.dispose();
     },
   );
+
+  it("a replacement client searches its own projection of shared message objects", async () => {
+    const messages = conversation(["A shared message"]);
+    const base = config();
+    const make = () =>
+      createWaypointClient({
+        ...base,
+        conversationId: "a",
+        transport: {
+          ...base.transport,
+          read: async (id) => ({ protocol: "1.0", id, title: id, messages }),
+        },
+      });
+    const first = make();
+    const second = make();
+    try {
+      await Promise.all([first.ready, second.ready]);
+      const shared = first.getSnapshot().conversation!.messages;
+      const next = second.getSnapshot();
+      vi.spyOn(second, "getSnapshot").mockReturnValue({
+        ...next,
+        conversation: { ...next.conversation!, messages: shared },
+      });
+      expect(first.getSnapshot().conversation!.messages[0]).toBe(shared[0]);
+      expect(second.getSnapshot().conversation!.messages[0]).toBe(shared[0]);
+      let keyword = "orchard";
+      const Plain = () => <p>{keyword}</p>;
+      const renderers = { markdown: Plain };
+      const messageExcerpt = () => keyword;
+      const host = (client: typeof first) => (
+        <WaypointChat
+          client={client}
+          renderers={renderers}
+          messageExcerpt={messageExcerpt}
+        />
+      );
+      const view = render(host(first));
+      await act(async () => {
+        screen.getByRole("button", { name: english["chat.outline"] }).click();
+        await vi.dynamicImportSettled();
+      });
+      await type("orchard");
+      expect(status()).toBe("1 message matches");
+      expect(links()).toEqual(["m1"]);
+
+      keyword = "harbor";
+      view.rerender(host(second));
+      await act(async () => {
+        screen.getByRole("button", { name: english["chat.outline"] }).click();
+        await vi.dynamicImportSettled();
+      });
+      await type("orchard");
+      expect(status()).toBe("No messages match");
+      expect(links()).toEqual([]);
+      await type("harbor");
+      expect(status()).toBe("1 message matches");
+      expect(links()).toEqual(["m1"]);
+    } finally {
+      first.dispose();
+      second.dispose();
+    }
+  });
 
   it("a host's excerpt function made anew on each render", async () => {
     const messages = conversation(twelve);

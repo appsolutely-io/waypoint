@@ -93,7 +93,7 @@ async function releaseChunk(): Promise<void> {
   await flush();
 }
 
-async function lazyWriter(extra: Partial<ClientConfig> = {}) {
+async function lazyWriter(extra: Partial<ClientConfig> = {}, versioned = true) {
   const base = config(extra);
   const manual = createManualClock(1000);
   const current: Conversation = {
@@ -134,11 +134,13 @@ async function lazyWriter(extra: Partial<ClientConfig> = {}) {
   const client = await load({
     ...base,
     platform: { ...base.platform, clock: manual.clock },
-    versions: {
-      regenerate,
-      edit: vi.fn(async () => {}),
-      select: vi.fn(async () => {}),
-    },
+    ...(versioned && {
+      versions: {
+        regenerate,
+        edit: vi.fn(async () => {}),
+        select: vi.fn(async () => {}),
+      },
+    }),
     transport: {
       ...base.transport,
       negotiate: async () => {
@@ -1850,6 +1852,47 @@ it("keeps what a read of the pressed version showed before the hand-off", async 
     status: "stopped",
     content: "Partial and more",
   });
+});
+
+it.each([true, false])(
+  "does not hand off a press when a direct Stop is sent, so a newer start still withdraws it (numbered %s)",
+  async (numbered) => {
+    const h = await lazyWriter({}, numbered);
+    if (!numbered) {
+      h.end("completed");
+      h.set({ status: "writing", content: "" });
+      h.start();
+      h.delta("Second");
+    }
+    h.holdChunk();
+    const stopping = h.client.stopReply();
+    await vi.waitFor(() => expect(chunk.loads).toBe(1));
+    expect(await directStop(h)).toBe(true);
+    expect(h.shown().status).toBe("writing");
+    expect(h.client.isStoppingReply()).toBe(true);
+    h.start(numbered ? 3 : undefined);
+    h.delta("Next");
+    expect(h.client.isStoppingReply()).toBe(false);
+    await releaseChunk();
+    await stopping;
+    expect(h.sent.mock.calls.map(([reply]) => reply)).toMatchObject([
+      { kind: "stop", clientReplyId: "direct" },
+    ]);
+    expect(h.shown()).toMatchObject({ status: "writing", content: "Next" });
+  },
+);
+
+it("drops a press whose reply ends after a direct Stop is sent", async () => {
+  const h = await lazyWriter();
+  h.holdChunk();
+  const stopping = h.client.stopReply();
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  await directStop(h);
+  h.end("completed");
+  await releaseChunk();
+  await stopping;
+  expect(h.sent).toHaveBeenCalledOnce();
+  expect(h.shown().status).toBe("completed");
 });
 
 it.each([2, undefined])(

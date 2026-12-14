@@ -1919,7 +1919,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       promise: Promise<void>;
       abort(): void;
       live(): boolean;
-      handOff(): void;
+      handOff(sending: string): void;
     }
   >();
   // The version of each reply that started on the stream: a message keeps
@@ -4211,7 +4211,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         promise: Promise.resolve(),
         abort: owner.abort,
         live,
-        handOff() {
+        handOff(sending: string) {
+          // Another Stop for this reply, sent directly, is not this press.
+          if (sending !== replyId) return;
           stopping.delete(message.id);
           stopped.set(message.id, { replyId, content, version });
           patch(message.id, () => ({ status: "stopped", content }));
@@ -4393,7 +4395,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       // A reply observer may have left, disposed or ended the reply; a pressed
       // Stop that is no longer live was withdrawn then, which aborted its owner.
       if (reply.kind === "stop" && !current()) return notSent;
-      if (reply.kind === "stop") stopping.get(reply.messageId)?.handOff();
+      if (reply.kind === "stop")
+        stopping.get(reply.messageId)?.handOff(reply.clientReplyId);
       try {
         const delivery = await config.transport.send(
           { ...reply, protocol: state.protocol! },

@@ -2537,12 +2537,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (frame.type === "message.start" && frame.role === "assistant") {
       const stop = stopped.get(frame.messageId);
       if (
-        stop?.version !== undefined &&
-        frame.versionIndex !== undefined &&
-        frame.versionIndex <= stop.version
-      )
-        return;
-      if (
         shown &&
         (shown.role !== "assistant" ||
           (frame.versionIndex !== undefined &&
@@ -2550,6 +2544,26 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             frame.versionIndex < versionOf(shown)!))
       )
         return;
+      if (
+        stop?.version !== undefined &&
+        frame.versionIndex !== undefined &&
+        frame.versionIndex <= stop.version
+      ) {
+        // The host restarted the version: what a withdrawal restores
+        // starts over too.
+        if (!stop.sent) {
+          stop.host = {
+            ...stop.host,
+            status: "writing",
+            content: "",
+            blocks: [],
+            steps: [],
+            versionIndex: frame.versionIndex,
+          };
+          stop.at = readGeneration;
+        }
+        return;
+      }
       starting = frame.messageId;
       for (const record of failureMemory.values()) record.retired = true;
       const cleared = {

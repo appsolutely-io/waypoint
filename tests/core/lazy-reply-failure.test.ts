@@ -598,6 +598,46 @@ it("withdraws an unsent Stop when the conversation becomes restricted", async ()
   expect(h.client.canStopReply()).toBe(true);
 });
 
+it.each(
+  (["dispose", "refusal"] as const).flatMap((cause) =>
+    ([2, undefined] as const).map((number) => [cause, number] as const),
+  ),
+)(
+  "restores the text of a same-version restart after %s withdraws Stop (start %s)",
+  async (cause, number) => {
+    const h = await lazyWriter();
+    h.holdChunk();
+    const stopping = h.client.stopReply();
+    await vi.waitFor(() => expect(chunk.loads).toBe(1));
+    h.set({ content: "" });
+    h.start(number);
+    h.delta("x");
+    await flush();
+    let go!: () => void;
+    if (cause === "dispose") h.client.dispose();
+    else {
+      h.holdNegotiation(
+        new Promise<void>((resolve) => {
+          go = resolve;
+        }),
+      );
+      await h.beginRenew();
+      await flush();
+    }
+    try {
+      expect(h.shown()).toMatchObject({
+        status: "writing",
+        content: "x",
+        versionIndex: 2,
+      });
+    } finally {
+      go?.();
+      chunk.release!();
+      await stopping;
+    }
+  },
+);
+
 it("keeps suppressed text when an older read lands before withdrawal", async () => {
   const h = await lazyWriter();
   h.holdChunk();

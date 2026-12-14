@@ -4228,6 +4228,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         );
         const now = shown && versionOf(shown);
         return (
+          !!shown &&
           (version === undefined || now === undefined || now <= version) &&
           attemptOf(message.id) === generation
         );

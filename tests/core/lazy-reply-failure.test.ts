@@ -638,6 +638,18 @@ it.each(
   },
 );
 
+it("sends no Stop for a reply that a read no longer shows", async () => {
+  const h = await lazyWriter();
+  h.holdChunk();
+  const stopping = h.client.stopReply();
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  h.set({ id: "other", content: "Other", status: "completed" });
+  await h.client.refresh();
+  await releaseChunk();
+  await stopping;
+  expect(h.sent).not.toHaveBeenCalled();
+});
+
 it("keeps suppressed text when an older read lands before withdrawal", async () => {
   const h = await lazyWriter();
   h.holdChunk();

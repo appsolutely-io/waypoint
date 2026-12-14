@@ -680,6 +680,24 @@ describe.each(skins)("the form-fill popup's focus (%s)", (_, skin) => {
     await wait(10);
     expect(adornmentShown()).toBe(false);
   });
+  it("a popup the host opens, its opener gone, leaves focus on the page and not on the host's main", async () => {
+    const control: Control = {};
+    const view = (opener: boolean) => (
+      <main tabIndex={-1}>
+        {opener ? <button type="button">Opener</button> : null}
+        <FormHost skin={skin} control={control} />
+      </main>
+    );
+    const { rerender } = render(view(true));
+    screen.getByRole("button", { name: "Opener" }).focus();
+    act(() => control.open!(true));
+    await wait(0);
+    expect(dialog()!.contains(deepActiveElement(document))).toBe(true);
+    rerender(view(false));
+    act(() => control.open!(false));
+    await wait(0);
+    expect(document.activeElement).toBe(document.body);
+  });
   it("a popup closed after a host focus ends the hold and the adornment hides", async () => {
     const control: Control = {};
     render(<FormHost skin={skin} control={control} />);
@@ -936,4 +954,38 @@ it("a sheet opened over a composer that is gone when it closes leaves focus in t
   rerender(view(false));
   await wait(0);
   expect(document.activeElement).toBe(document.querySelector(".wp-transcript"));
+});
+
+it("a chat the host unmounts under an open sheet leaves focus on the page, not on the host's main", async () => {
+  const client = ownedClient();
+  await client.ready;
+  const view = (open: boolean, chat = true) => (
+    <main tabIndex={-1}>
+      {chat ? (
+        <WaypointChat
+          client={client}
+          slots={{
+            flowTabs: () =>
+              open ? (
+                <ConfirmSheet
+                  title="Leave"
+                  body="Leave this page?"
+                  onProceed={() => {}}
+                  onCancel={() => {}}
+                />
+              ) : null,
+          }}
+        />
+      ) : null}
+    </main>
+  );
+  const { rerender } = render(view(false));
+  (await screen.findByRole("textbox", { name: "Message" })).focus();
+  rerender(view(true));
+  const sheet = await screen.findByRole("dialog", { name: "Leave" });
+  await wait(0);
+  expect(sheet.contains(document.activeElement)).toBe(true);
+  rerender(view(true, false));
+  await wait(0);
+  expect(document.activeElement).toBe(document.body);
 });

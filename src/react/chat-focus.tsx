@@ -222,8 +222,9 @@ export function focusFor(
 interface ModalOpening {
   element: HTMLElement;
   opener: Element | null;
-  // What holds the opener and takes focus once the opener is gone, where the
-  // caller has no way back of its own.
+  // What holds the opener. It takes focus once the opener is gone, where the
+  // caller has no way back of its own, but only within a chat: the host's
+  // page is not this library's to move focus in.
   around: HTMLElement | null | undefined;
 }
 function enterModal(
@@ -255,7 +256,9 @@ function restoreModal(
   if (!was) return;
   queueMicrotask(() => {
     if (saved.current !== was) return;
-    const destination = fallback?.() ?? was.around;
+    const destination =
+      fallback?.() ??
+      (nearestChat(was.around ?? null) ? was.around : undefined);
     const target = focusable(was.opener) ? was.opener : destination;
     const options = {
       root: was.element,

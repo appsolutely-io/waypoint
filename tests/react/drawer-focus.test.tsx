@@ -353,6 +353,22 @@ describe.each(skins)("drawer focus (%s)", (_, skin) => {
     expect(dialog()).toBeNull();
     expect(document.activeElement).toBe(openButton());
   });
+  it("when a programmatic opener went with what held it, focus goes to the transcript box", async () => {
+    const control: Control = {};
+    render(<App skin={skin} control={control} />);
+    const group = document.createElement("div");
+    const opener = document.createElement("button");
+    group.tabIndex = -1;
+    group.append(opener);
+    screen.getByTestId("chat").append(group);
+    opener.focus();
+    act(() => control.open!(true));
+    await wait(0);
+    group.remove();
+    act(() => control.open!(false));
+    await wait(0);
+    expect(document.activeElement).toBe(screen.getByTestId("transcript"));
+  });
   it("with its opener disabled meanwhile, focus goes to the transcript box", async () => {
     const control: Control = {};
     const view = render(<App skin={skin} control={control} />);

@@ -4,6 +4,7 @@
 import { it, expect, afterEach, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { flushSync } from "react-dom";
 import {
   ConfirmSheet,
   WaypointChat,
@@ -238,6 +239,7 @@ it("takes Stop away without moving focus that is elsewhere", async () => {
 it.each([
   { outcome: "refused", after: "Writing" },
   { outcome: "newer start", after: "Writing" },
+  { outcome: "newer start in the tick that opens it", after: "Writing" },
   { outcome: "handed off", after: "" },
 ] as const)(
   "keeps saying Stopping while a modal drawer makes the reply row inert, then says the latest state once: $outcome",
@@ -317,7 +319,26 @@ it.each([
         .click(await screen.findByRole("button", { name: "Stop" }));
       expect(client.isStoppingReply()).toBe(true);
       await waitFor(() => expect(row().textContent).toBe("Stopping…"));
-      await act(async () => rerender(view(true)));
+      const newerStart = () =>
+        listener({
+          type: "frame",
+          frame: {
+            type: "message.start",
+            protocol: "1.0",
+            sequence: 1,
+            messageId: "a",
+            role: "assistant",
+            versionIndex: 2,
+          },
+        });
+      const sameTick = outcome.endsWith("opens it");
+      await act(async () => {
+        flushSync(() => rerender(view(true)));
+        if (sameTick) {
+          expect(row().closest("[inert]")).not.toBeNull();
+          newerStart();
+        }
+      });
       await waitFor(() => expect(row().closest("[inert]")).not.toBeNull());
       // The row learns of the attribute from an observer, after it is set.
       await settle();
@@ -331,21 +352,8 @@ it.each([
       if (outcome === "refused") {
         refusing = true;
         await act(async () => void client.refresh());
-      } else if (outcome === "newer start")
-        await act(async () =>
-          listener({
-            type: "frame",
-            frame: {
-              type: "message.start",
-              protocol: "1.0",
-              sequence: 1,
-              messageId: "a",
-              role: "assistant",
-              versionIndex: 2,
-            },
-          }),
-        );
-      else handOff.open();
+      } else if (outcome === "newer start") await act(async () => newerStart());
+      else if (outcome === "handed off") handOff.open();
       await settle();
       expect(client.isStoppingReply()).toBe(false);
       expect(said, "nothing is said while inert").toEqual([]);

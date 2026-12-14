@@ -236,10 +236,12 @@ export function useAnnouncements(
 /**
  * `value` while `region` is live; while a modal drawer makes it inert, the
  * value it last showed, so the latest one is said once it is live again.
+ * `atOnce` also holds a change that comes in the tick that makes it inert.
  */
 export function useHeldWhileInert<T>(
   value: T,
   region: { current: Element | null },
+  atOnce = false,
 ): T {
   const [inert, setInert] = useState(false);
   const kept = useRef(value);
@@ -256,6 +258,8 @@ export function useHeldWhileInert<T>(
     });
     return () => watch.disconnect();
   }, [region]);
-  if (!inert) kept.current = value;
+  // The observer tells of the attribute only after that tick.
+  if (!inert && !(atOnce && region.current?.closest("[inert]")))
+    kept.current = value;
   return kept.current;
 }

@@ -3312,7 +3312,11 @@ function ChatBody({
   // Held while a modal drawer makes the row inert; said once it is live.
   const replyRow = useRef<HTMLDivElement>(null);
   const heldRow = useHeldWhileInert(row, replyRow);
-  const heldStopping = useHeldWhileInert(client.isStoppingReply(), replyRow);
+  const heldStopping = useHeldWhileInert(
+    client.isStoppingReply(),
+    replyRow,
+    true,
+  );
   const rowView = replyRowView(heldRow, {
     presentation: state.replyPresentation,
     stopping: heldStopping,

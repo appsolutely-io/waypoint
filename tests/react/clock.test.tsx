@@ -109,6 +109,34 @@ it("clears expired deadline history when its clock or latching mode changes", as
   }
 });
 
+it("forgets a latched expiry when the deadline's owner changes", async () => {
+  const manual = createManualClock(100);
+  const first = {};
+  const second = {};
+  const { result, rerender, unmount } = renderHook(
+    ({ owner }: { owner: object }) =>
+      useClockDeadline(manual.clock, 200, {
+        owner,
+        identity: "plan-a",
+        version: "issued-a",
+      }),
+    { initialProps: { owner: first } },
+  );
+  try {
+    await act(() => manual.advance(100));
+    expect(result.current.expired).toBe(true);
+    await act(() => manual.advance(-150));
+    rerender({ owner: first });
+    expect(result.current.expired).toBe(true);
+    rerender({ owner: second });
+    expect(result.current.expired).toBe(false);
+    expect(result.current.now).toBe(50);
+    expect(manual.pending()).toBe(1);
+  } finally {
+    unmount();
+  }
+});
+
 it("retains issuance history across an absent record and resets a reissue", async () => {
   const manual = createManualClock(100);
   const { result, rerender, unmount } = renderHook(

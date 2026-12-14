@@ -17,7 +17,7 @@ import { supportsFormFill } from "../protocol/version";
 import { addMessages, type FormatMessage } from "./i18n";
 import { formEnglish, formSimplifiedChinese } from "./form-messages";
 import { useHandoff } from "./focus";
-import { isReplaced, type Period } from "./headless";
+import type { Period } from "./headless";
 import { Value } from "./value";
 import { blockEnglish, blockSimplifiedChinese } from "./block-messages";
 import { context, type ButtonProps, type PrimitiveComponents } from "./ui";
@@ -460,7 +460,9 @@ export function PopupBody({
   const recordMessage = useHandoff(() => [messageField()]);
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
-  const [problem, setProblem] = useState(false);
+  // A failed request; under a client that replaced the request's own, its
+  // period. That client's reads clear the form but not this period's alert.
+  const [problem, setProblem] = useState<Period | boolean>(false);
   // What the popup says (one polite status), the request it sent, the one
   // the host accepted, and one whose draft could not be used.
   const [status, setStatus] = useState("");
@@ -535,7 +537,10 @@ export function PopupBody({
       say("");
       setBusy(false);
       setSending(false);
-      setProblem(interrupted && isReplaced(record.period));
+      setProblem(
+        (said) =>
+          (interrupted ? record.period !== period : said === period) && period,
+      );
       setSent(undefined);
       setAccepted(undefined);
       setUnusable(undefined);
@@ -544,7 +549,7 @@ export function PopupBody({
     return () => {
       if (retire.current === reset) retire.current = undefined;
     };
-  }, [retire]);
+  }, [retire, period]);
   const serial = useRef(0);
   const prefix = useId();
   const reason = useId();
@@ -555,6 +560,8 @@ export function PopupBody({
     attachmentActive.current = false;
     setBusy(false);
     setSending(false);
+    // A drawer may keep its content while it is closed.
+    if (!open) setProblem((said) => said === true);
     // A new scope enables Generate at once; an old send's "Sending" goes
     // with it even if its reply never settles.
     if (saying.current) {

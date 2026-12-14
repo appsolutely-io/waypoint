@@ -4716,7 +4716,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       scheduleRetry();
     });
     rebinding = attempt;
-    // Takes the Stop control away and withdraws a Stop not yet handed off.
+    // Tells the view that Stop is not offered while this lasts.
     if (offered) update({});
     return attempt;
   };

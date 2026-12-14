@@ -348,7 +348,7 @@ it("sends the captured Stop version after a lower replica read", async () => {
     messageId: "assistant",
     versionIndex: 2,
   });
-  expect(h.shown()).toMatchObject({ status: "stopped", content: "Replica" });
+  expect(h.shown()).toMatchObject({ status: "stopped", content: "Partial" });
   const kept = structuredClone(h.shown());
   h.start(1);
   h.start(2);
@@ -1803,6 +1803,53 @@ it("starts no negotiation answer's work when the view told of a refusal disposes
   negotiation.release();
   await flush();
   expect(h.reads()).toBe(reads + 1);
+});
+
+it.each(["read", "numbered start", "inferred start"] as const)(
+  "keeps the stopped version's own text when a read shows a lower version before the hand-off (%s)",
+  async (source) => {
+    const h = await lazyWriter();
+    const version = source === "read" ? 2 : 3;
+    if (source === "numbered start") h.start(3);
+    if (source === "inferred start") {
+      h.set({ versionCount: 2 });
+      await h.client.refresh();
+      h.end("completed");
+      h.start();
+    }
+    h.holdChunk();
+    const stopping = h.client.stopReply();
+    await vi.waitFor(() => expect(chunk.loads).toBe(1));
+    h.delta("own");
+    const own = h.shown().content;
+    h.set({ status: "writing", versionIndex: version - 1, content: "Lower" });
+    await h.client.refresh();
+    expect(h.shown().content).toBe("Lower");
+    await releaseChunk();
+    await stopping;
+    expect(h.sent.mock.calls[0]?.[0]).toMatchObject({ versionIndex: version });
+    expect(h.shown()).toMatchObject({ status: "stopped", content: own });
+    h.set({ versionIndex: version, content: `${own} and more` });
+    await h.client.refresh();
+    expect(h.shown()).toMatchObject({ status: "stopped", content: own });
+  },
+);
+
+it("keeps what a read of the pressed version showed before the hand-off", async () => {
+  const h = await lazyWriter();
+  h.holdChunk();
+  const stopping = h.client.stopReply();
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  h.set({ versionIndex: 1, content: "Lower" });
+  await h.client.refresh();
+  h.set({ versionIndex: 2, content: "Partial and more" });
+  await h.client.refresh();
+  await releaseChunk();
+  await stopping;
+  expect(h.shown()).toMatchObject({
+    status: "stopped",
+    content: "Partial and more",
+  });
 });
 
 it.each([2, undefined])(

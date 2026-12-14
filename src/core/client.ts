@@ -4206,20 +4206,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           attemptOf(message.id) === generation
         );
       };
-      let sent = false;
+      let content = message.content;
       const entry = {
         promise: Promise.resolve(),
         abort: owner.abort,
         live,
         handOff() {
-          sent = true;
           stopping.delete(message.id);
-          stopped.set(message.id, {
-            replyId,
-            content: stoppable()!.content,
-            version,
-          });
-          setStatus(message.id, "stopped");
+          stopped.set(message.id, { replyId, content, version });
+          patch(message.id, () => ({ status: "stopped", content }));
         },
       };
       const withdraw = () => {
@@ -4228,7 +4223,17 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         update({});
       };
       const detach = client.subscribe(() => {
-        if (!sent && !live()) owner.abort();
+        if (stopping.get(message.id) !== entry) return;
+        if (!live()) return owner.abort();
+        // A read of a lower version shows its own text, but the version a
+        // numbered start named stays the one being written.
+        const shown = stoppable()!;
+        const written =
+          startedAt.get(shown.id)?.version === undefined
+            ? versionOf(shown)
+            : (shown.versionIndex ?? 1);
+        if (version === undefined || written === version)
+          content = shown.content;
       });
       let cancel!: () => void;
       const canceled = new Promise<void>((resolve) => {

@@ -4412,6 +4412,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             ...(held ? [scope] : []),
           );
         } catch (error) {
+          if (reply.kind !== "stop") throw error;
           // The transport was asked all the same, and nobody knows what it
           // did: as a send that fails later.
           sending = Promise.reject(error);

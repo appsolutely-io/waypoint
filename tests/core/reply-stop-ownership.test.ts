@@ -2364,3 +2364,22 @@ it.each(["rejects", "throws at once"] as const)(
     expect(h.client.canStopReply()).toBe(true);
   },
 );
+
+it("reports at once that a reply other than Stop could not be sent when send throws", async () => {
+  const h = await lazyWriter();
+  let next: unknown;
+  h.sent.mockImplementationOnce((() => {
+    queueMicrotask(() => (next = h.client.getSnapshot().problem?.code));
+    throw new Error("not sent");
+  }) as never);
+  expect(
+    await h.client.reply({
+      kind: "action",
+      protocol: "1.0",
+      clientReplyId: "answer",
+      blockId: "block",
+      actionId: "action",
+    }),
+  ).toBe(false);
+  expect(next).toBe("in-doubt");
+});

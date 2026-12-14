@@ -3324,10 +3324,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
                 (stop.version === undefined ||
                   asked === undefined ||
                   stop.version <= asked)
-              ) {
-                if (!stop.sent) stop.abort();
+              )
                 stopped.delete(id);
-              }
             };
           },
           refusedPending,
@@ -4321,8 +4319,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const stopAllowed = () =>
     !disposing &&
     !stopBindingLost &&
-    !state.conversationUnavailable &&
-    !restricted() &&
     !!agreement &&
     state.capabilities.includes("reply-stop");
   // A reply owned by a connection (a tool or planning result) is dropped, and
@@ -4473,7 +4469,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       return { kind: "superseded", conversationId: id };
     const sameConversation = id === state.conversationId;
     livePendingIds.clear();
-    for (const stop of stopped.values()) if (!stop.sent) stop.abort();
     failureMemory.clear();
     replySteps.clear();
     startGenerations.clear();

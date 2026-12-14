@@ -1958,7 +1958,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     for (const message of conversation.messages) {
       const stop = stopped.get(message.id);
       const at = tokens?.get(message.id) ?? token;
-      if (stop && !stop.sent && at > stop.at) {
+      if (stop && at > stop.at) {
         stop.host.status = message.status;
         stop.at = at;
       }
@@ -4214,7 +4214,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         );
         const now = shown && versionOf(shown);
         return (
-          !!shown &&
           (version === undefined || now === undefined || now <= version) &&
           attemptOf(message.id) === generation
         );
@@ -4238,7 +4237,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         }
       };
       const detach = client.subscribe(() => {
-        if (!attempt.sent && (!current() || !stopAllowed())) owner.abort();
+        if (!attempt.sent && !current()) owner.abort();
       });
       let cancel!: () => void;
       const canceled = new Promise<void>((resolve) => {

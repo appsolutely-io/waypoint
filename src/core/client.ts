@@ -4199,8 +4199,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     stopReply() {
       const message = stoppable();
       if (!message || !stopAllowed()) return Promise.resolve();
-      const visit = conversationScope.signal;
-      const owner = createScope("reply-stop", visit);
+      const owner = createScope("reply-stop", conversationScope.signal);
       const replyId = config.platform.ids();
       const version = versionOf(message);
       const generation = startGenerations.get(message.id) ?? 0;
@@ -4225,12 +4224,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         abort: owner.abort,
       };
       stopped.set(message.id, attempt);
-      let withdrawn = false;
       const withdraw = () => {
         if (attempt.sent || stopped.get(message.id) !== attempt) return;
         stopped.delete(message.id);
         if (current()) {
-          withdrawn = true;
           markAs(message.id, attempt.host.status, attempt.host.status);
           framePatch(message.id, () => attempt.host);
         }
@@ -4257,16 +4254,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         detachAbort();
         owner.end();
         withdraw();
-        if (
-          withdrawn &&
-          !isDisposed() &&
-          !visit.aborted &&
-          current() &&
-          !bindingStalled
-        ) {
-          report({ code: "refused", id: replyId });
-          void refresh();
-        }
       });
     },
     prepareFlow(id) {

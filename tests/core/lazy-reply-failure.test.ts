@@ -122,6 +122,7 @@ async function lazyWriter(extra: Partial<ClientConfig> = {}) {
   let expired = false;
   let refuse = false;
   let sequence = 0;
+  let reads = 0;
   const sent = vi.fn(
     async (_reply: Reply, _id: string, context?: { agreementId: string }) => {
       if (expired || context?.agreementId !== `binding-${issued}`)
@@ -152,6 +153,7 @@ async function lazyWriter(extra: Partial<ClientConfig> = {}) {
         };
       },
       read: vi.fn(async (id) => {
+        reads++;
         if (expired || (rejectReads && issued > 1)) {
           const { ConversationReadError } =
             await import("../../src/core/client");
@@ -180,6 +182,7 @@ async function lazyWriter(extra: Partial<ClientConfig> = {}) {
     client,
     manual,
     sent,
+    reads: () => reads,
     holdRead(wait: Promise<void>) {
       readWait = wait;
     },
@@ -584,11 +587,14 @@ it("withdraws an unsent Stop when the conversation becomes restricted", async ()
   await vi.waitFor(() => expect(chunk.loads).toBe(1));
   h.mode("form-fill");
   await h.client.refresh();
+  const reads = h.reads();
   chunk.release!();
   await stopping;
+  await flush();
+  expect(h.reads()).toBe(reads);
   expect(h.sent).not.toHaveBeenCalled();
   expect(h.shown().status).toBe("writing");
-  expect(h.client.getSnapshot().problem?.code).toBe("refused");
+  expect(h.client.getSnapshot().problem).toBeNull();
   expect(h.client.canStopReply()).toBe(true);
 });
 
@@ -764,13 +770,16 @@ it("withdraws Stop on capability removal without waiting for its action import",
   await vi.waitFor(() => expect(chunk.loads).toBe(1));
   h.delta(" middle");
   await h.renew([]);
+  const reads = h.reads();
   try {
     await vi.waitFor(() => expect(done).toBe(true));
+    await flush();
+    expect(h.reads()).toBe(reads);
     expect(h.shown()).toMatchObject({
       status: "writing",
       content: "Partial middle",
     });
-    expect(h.client.getSnapshot().problem?.code).toBe("refused");
+    expect(h.client.getSnapshot().problem).toBeNull();
     expect(h.sent).not.toHaveBeenCalled();
   } finally {
     chunk.release!();
@@ -918,7 +927,7 @@ it.each(["completed", "failed", "unavailable", "stopped"] as const)(
     await stopping;
     expect(h.sent).not.toHaveBeenCalled();
     expect(h.shown().status).toBe(status);
-    expect(h.client.getSnapshot().problem).not.toBeNull();
+    expect(h.client.getSnapshot().problem).toBeNull();
   },
 );
 

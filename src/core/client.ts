@@ -4253,7 +4253,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         cancel();
       });
       stopping.set(message.id, entry);
-      update({});
       entry.promise = Promise.race([
         later((actions) =>
           actions.stopReply(owner.signal, message.id, replyId, version),
@@ -4265,6 +4264,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         owner.end();
         withdraw();
       });
+      // Told last: a listener may press again, or throw, which ends this call.
+      update({});
       return entry.promise;
     },
     prepareFlow(id) {

@@ -2437,3 +2437,45 @@ it.each([
     expect(uncaught).toEqual([]);
   },
 );
+
+it("sends a Stop whose press made a subscriber throw, and tells the caller of the error", async () => {
+  const h = await lazyWriter();
+  h.holdChunk();
+  throwOnce(h, () => h.client.isStoppingReply());
+  expect(() => h.client.stopReply()).toThrow("subscriber");
+  expect(h.client.isStoppingReply()).toBe(true);
+  const again = h.client.stopReply();
+  await releaseChunk();
+  await again;
+  expect(stopsSent(h)).toHaveLength(1);
+  expect(h.shown().status).toBe("stopped");
+  expect(h.client.isStoppingReply()).toBe(false);
+});
+
+it.each(["presses again", "disposes", "switches"] as const)(
+  "has one Stop under way when a subscriber %s as it hears of the press",
+  async (action) => {
+    const h = await lazyWriter();
+    h.holdChunk();
+    let inner: Promise<unknown> | undefined;
+    h.client.subscribe(() => {
+      if (inner || !h.client.isStoppingReply()) return;
+      inner = Promise.resolve();
+      if (action === "presses again") inner = h.client.stopReply();
+      else if (action === "disposes") h.client.dispose();
+      else inner = h.client.switchConversation("another");
+    });
+    const outer = h.client.stopReply();
+    if (action === "presses again") expect(inner).toBe(outer);
+    await releaseChunk();
+    await outer;
+    await inner;
+    await flush();
+    expect(stopsSent(h)).toHaveLength(action === "presses again" ? 1 : 0);
+    expect(h.client.isStoppingReply()).toBe(false);
+    expect(h.client.getSnapshot().problem).toBeNull();
+    expect(h.shown().status).toBe(
+      action === "presses again" ? "stopped" : "writing",
+    );
+  },
+);

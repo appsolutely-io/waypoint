@@ -215,6 +215,28 @@ it.each([2, undefined])(
   },
 );
 
+it.each(["completed", "failed", "unavailable", "stopped"] as const)(
+  "shows the host's %s ending under an agreement without reply-stop",
+  async (status) => {
+    const { client, delta, frame, shown, sent } = await setup([]);
+    try {
+      expect(client.canStopReply()).toBe(false);
+      await client.stopReply();
+      delta(" more");
+      frame({ type: "message.end", status });
+      await flush();
+      expect(shown()).toMatchObject({
+        status,
+        content: `${writing.content} more`,
+      });
+      expect(sent).toEqual([]);
+      expect(client.getSnapshot().problem).toBeNull();
+    } finally {
+      client.dispose();
+    }
+  },
+);
+
 it("starts a newer numbered version normally after Stop", async () => {
   const { client, frame, shown, sent } = await setup(["reply-stop"]);
   try {

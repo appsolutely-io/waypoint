@@ -1311,7 +1311,7 @@ describe("Retry after the request changed", () => {
   });
 
   it.each(["reselection", "return"])(
-    "a refusal kept while the panel is hidden follows baseline visibility after %s",
+    "a refusal kept while the panel is hidden follows the panel's visibility after %s",
     async (navigation) => {
       const h = await refusedWhileHidden(async (h) => {
         await act(async () => {

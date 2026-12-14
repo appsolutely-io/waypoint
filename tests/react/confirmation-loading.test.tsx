@@ -364,7 +364,7 @@ it(
   queryTestTimeout,
 );
 it.each(["plan", "conversation", "atomic", "client", "unmount"] as const)(
-  "preserves the base pending confirmation Retry behavior after a %s change",
+  "a held Retry does not apply to the confirmation that replaces it after a %s change",
   async (change) => {
     modules.confirmation.fail = 1;
     const { view, client, panel, WaypointChat } = await open();

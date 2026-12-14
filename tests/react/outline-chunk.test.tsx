@@ -420,7 +420,7 @@ it("cached outline code reopens and remounts without a loading status", async ()
     await h.close();
   }
 }, 30000);
-it("closed and loaded outlines expose exactly the base chat status regions", async () => {
+it("closed and loaded outlines add no status region beyond the chat's own and the filter's", async () => {
   let release!: () => void;
   loading.gate = new Promise<void>((resolve) => {
     release = resolve;

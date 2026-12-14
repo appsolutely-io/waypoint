@@ -329,7 +329,7 @@ describe.each([false, true])(
           await act(() => committed({ id: "while-hidden" }, accept));
           expect(
             send,
-            "a hidden committed renderer matches the base",
+            "a hidden committed renderer still handles its message",
           ).toHaveBeenCalledTimes(2);
           suspend = false;
           exposure++;

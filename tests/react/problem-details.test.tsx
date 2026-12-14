@@ -418,7 +418,7 @@ it("failedSendControls receives an independent host detail copy", async () => {
 });
 
 for (const transition of ["reselection", "atomic"] as const)
-  it(`a restored pending failure stays quiet through ${transition} with the base alert lifecycle`, async () => {
+  it(`a restored pending failure stays quiet through ${transition} without a new alert`, async () => {
     const base = config();
     const underlying = createWaypointClient({
       ...base,

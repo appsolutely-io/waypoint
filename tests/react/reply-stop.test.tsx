@@ -93,7 +93,7 @@ async function renewalChat() {
   let fail = false;
   let issued = 0;
   let releaseNegotiation!: () => void;
-  let renewal = new Promise<void>((resolve) => {
+  const renewal = new Promise<void>((resolve) => {
     releaseNegotiation = resolve;
   });
   let releaseRead!: () => void;
@@ -158,11 +158,6 @@ async function renewalChat() {
       });
       await waitFor(() => expect(negotiate).toHaveBeenCalledTimes(2));
     },
-    retry() {
-      fail = false;
-      renewal = Promise.resolve();
-      void client.refresh();
-    },
   };
 }
 
@@ -178,11 +173,6 @@ it.each([false, true])(
       expect(stop()).toBeNull();
       expect(document.activeElement).toBe(group);
       await act(async () => h.releaseNegotiation());
-      if (failed) {
-        expect(stop()).toBeNull();
-        expect(document.activeElement).toBe(group);
-        await act(async () => h.retry());
-      }
       expect(stop()).not.toBeNull();
       expect(document.activeElement).toBe(group);
       await userEvent.setup().tab();

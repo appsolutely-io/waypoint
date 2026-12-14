@@ -2227,7 +2227,7 @@ function ChatBody({
   // Message bodies whose stock rendering failed, said once below. Kept in
   // place, with a version to render again, so many reports stay linear.
   const failedBodies = useOwnedValue(period, () => new Set<string>());
-  const [, setFailureVersion] = useOwnedState(period, 0);
+  const [, setFailureVersion] = useState(0);
   const [renderRetry, setRenderRetry] = useState(0);
   const renderFailures = useMemo(
     () => ({
@@ -2255,7 +2255,7 @@ function ChatBody({
   const checking = useOwnedValue(period, () => ({
     current: new Set<string>(),
   }));
-  const [settledCards, settleCard] = useOwnedState(period, 0);
+  const [settledCards, settleCard] = useState(0);
   const [confirming, setConfirming] = useOwnedState(period, false);
   const [shownConfirmation, showConfirmation] = useState<ConfirmationRecord>();
   // The token this window found replaced at its press.

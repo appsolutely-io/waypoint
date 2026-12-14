@@ -1,0 +1,259 @@
+// @vitest-environment jsdom
+// A press or card answer a host kept belongs to the client it was made for.
+// Unmounting the chat, or remounting it under a new key, with the same
+// client changes nothing: what was kept still acts. Only replacing the
+// client retires it.
+import { it, expect, afterEach, vi } from "vitest";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { useBlockReply, type BlockAnswer } from "../../src/hooks/index";
+import { createWaypointClient } from "../../src/core/client";
+import type { WaypointClient } from "../../src/core/client";
+import type { Message } from "../../src/protocol/generated";
+import { WaypointChat } from "../../src/react/index";
+import { defaults, type ButtonProps } from "../../src/react/ui";
+import { config } from "../support/client";
+afterEach(cleanup);
+
+const card = { id: "card" };
+const answer: BlockAnswer = { kind: "action", actionId: "accept" };
+
+function stub() {
+  const sent: unknown[] = [];
+  const snapshot = { conversationId: "c1" };
+  const client = {
+    subscribe: () => () => {},
+    getSnapshot: () => snapshot,
+    replyOutcome: (input: unknown) => {
+      sent.push(input);
+      return Promise.resolve({ accepted: true });
+    },
+  } as unknown as WaypointClient;
+  return { client, sent };
+}
+
+type Reply = ReturnType<typeof useBlockReply>["reply"];
+
+it("a card answer through a reply kept from before an unmount is sent", async () => {
+  const { client, sent } = stub();
+  let reply!: Reply;
+  function Host() {
+    reply = useBlockReply(client).reply;
+    return null;
+  }
+  render(<Host />).unmount();
+  await act(() => reply(card, answer, "m1"));
+  expect(sent).toHaveLength(1);
+});
+
+it("after a remount under a new key, the earlier and the later reply both send", async () => {
+  const { client, sent } = stub();
+  let reply!: Reply;
+  function Host() {
+    reply = useBlockReply(client).reply;
+    return null;
+  }
+  const view = render(<Host key="a" />);
+  const earlier = reply;
+  view.rerender(<Host key="b" />);
+  await act(() => earlier(card, answer, "m1"));
+  await act(() => reply({ id: "other" }, answer, "m1"));
+  expect(sent).toHaveLength(2);
+});
+
+it("a reply kept from before its client was replaced sends nothing", async () => {
+  const first = stub();
+  const second = stub();
+  let reply!: Reply;
+  function Host({ client }: { client: WaypointClient }) {
+    reply = useBlockReply(client).reply;
+    return null;
+  }
+  const view = render(<Host client={first.client} />);
+  const earlier = reply;
+  view.rerender(<Host client={second.client} />);
+  await act(() => earlier(card, answer, "m1"));
+  expect(first.sent).toHaveLength(0);
+  expect(second.sent).toHaveLength(0);
+});
+
+// A host button that keeps the press it was last given, by its name.
+const kept = new Map<string, () => void>();
+function KeepingButton(props: ButtonProps) {
+  const name =
+    typeof props.children === "string" ? props.children : props.label;
+  if (name && props.onPress) kept.set(name, props.onPress);
+  return <defaults.button {...props} />;
+}
+const keep = (name: string) => {
+  const press = kept.get(name);
+  if (!press) throw new Error(`no ${name} press`);
+  return press;
+};
+
+const messages: Message[] = [
+  { id: "u1", role: "user", content: "Hello", blocks: [], createdAt: 1 },
+  {
+    id: "a1",
+    role: "assistant",
+    content: "Hi, how can I help?",
+    blocks: [],
+    createdAt: 2,
+  },
+];
+async function chatClient(
+  shown: Message[],
+  versions?: { regenerate: () => Promise<void> },
+) {
+  const base = config();
+  const client = createWaypointClient({
+    ...base,
+    ...(versions && {
+      versions: { ...versions, edit: async () => {}, select: async () => {} },
+    }),
+    accountId: `account-${Math.random()}`,
+    transport: {
+      ...base.transport,
+      read: async (id) => ({
+        protocol: "1.0",
+        id,
+        title: "Chat",
+        messages: structuredClone(shown),
+      }),
+    },
+  });
+  await client.ready;
+  return client;
+}
+const chat = (client: WaypointClient, key = "chat") => (
+  <WaypointChat
+    key={key}
+    client={client}
+    primitives={{ button: KeepingButton }}
+  />
+);
+
+function clipboard() {
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", {
+    value: { writeText },
+    configurable: true,
+  });
+  return writeText;
+}
+async function copyShown() {
+  await screen.findByText("Hi, how can I help?", {}, { timeout: 5000 });
+  return keep("Copy");
+}
+
+it("a Copy press kept from before an unmount still copies", async () => {
+  const writeText = clipboard();
+  const client = await chatClient(messages);
+  try {
+    const view = render(chat(client));
+    const copy = await copyShown();
+    view.unmount();
+    act(() => copy());
+    expect(writeText).toHaveBeenCalledTimes(1);
+  } finally {
+    client.dispose();
+  }
+});
+
+it("after a remount under a new key, the earlier and the later Copy both copy", async () => {
+  const writeText = clipboard();
+  const client = await chatClient(messages);
+  try {
+    const view = render(chat(client, "a"));
+    const earlier = await copyShown();
+    view.rerender(chat(client, "b"));
+    const later = await copyShown();
+    expect(later).not.toBe(earlier);
+    act(() => earlier());
+    act(() => later());
+    expect(writeText).toHaveBeenCalledTimes(2);
+  } finally {
+    client.dispose();
+  }
+});
+
+it("a Copy press kept from before its client was replaced copies nothing", async () => {
+  const writeText = clipboard();
+  const first = await chatClient(messages);
+  const second = await chatClient(messages);
+  try {
+    const view = render(chat(first));
+    const copy = await copyShown();
+    view.rerender(chat(second));
+    await screen.findByText("Hi, how can I help?", {}, { timeout: 5000 });
+    act(() => copy());
+    expect(writeText).not.toHaveBeenCalled();
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+});
+
+const failed: Message[] = [
+  { id: "u", role: "user", content: "Hi", blocks: [], createdAt: 0 },
+  {
+    id: "a",
+    role: "assistant",
+    content: "I started reading the orders, and then ",
+    blocks: [],
+    createdAt: 1,
+    status: "failed",
+  },
+];
+async function retryShown() {
+  await screen.findByRole("button", { name: "Retry" }, { timeout: 5000 });
+  return keep("Retry");
+}
+
+it("a Retry press kept from before an unmount still asks again", async () => {
+  const regenerate = vi.fn(async () => {});
+  const client = await chatClient(failed, { regenerate });
+  try {
+    const view = render(chat(client));
+    const retry = await retryShown();
+    view.unmount();
+    act(() => retry());
+    await waitFor(() => expect(regenerate).toHaveBeenCalledTimes(1));
+  } finally {
+    client.dispose();
+  }
+});
+
+it("after a remount under a new key, the earlier Retry still asks again", async () => {
+  const regenerate = vi.fn(async () => {});
+  const client = await chatClient(failed, { regenerate });
+  try {
+    const view = render(chat(client, "a"));
+    const earlier = await retryShown();
+    view.rerender(chat(client, "b"));
+    expect(await retryShown()).not.toBe(earlier);
+    act(() => earlier());
+    await waitFor(() => expect(regenerate).toHaveBeenCalledTimes(1));
+  } finally {
+    client.dispose();
+  }
+});
+
+it("a Retry press kept from before its client was replaced asks nothing", async () => {
+  const regenerate = vi.fn(async () => {});
+  const later = vi.fn(async () => {});
+  const first = await chatClient(failed, { regenerate });
+  const second = await chatClient(failed, { regenerate: later });
+  try {
+    const view = render(chat(first));
+    const retry = await retryShown();
+    view.rerender(chat(second));
+    await retryShown();
+    act(() => retry());
+    await new Promise((settle) => setTimeout(settle, 20));
+    expect(regenerate).not.toHaveBeenCalled();
+    expect(later).not.toHaveBeenCalled();
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+});

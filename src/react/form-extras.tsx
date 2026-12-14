@@ -528,7 +528,7 @@ export function PopupBody({
     const reset = () => {
       const record = retry.current;
       const interrupted =
-        !!record &&
+        record &&
         isCurrent(record.request.requestId, record.session.getSnapshot());
       if (interrupted) record.session.failRequest(record.request.requestId);
       retry.current = undefined;
@@ -538,9 +538,10 @@ export function PopupBody({
       say("");
       setBusy(false);
       setSending(false);
-      setProblem(
-        (said) =>
-          (interrupted ? record.period !== period : said === period) && period,
+      setProblem((said) =>
+        interrupted
+          ? record.period !== period && period
+          : said === period && said,
       );
       setSent(undefined);
       setAccepted(undefined);

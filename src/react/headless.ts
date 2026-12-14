@@ -75,11 +75,10 @@ export function useWaypointSelector<T>(
 const indexes = new WeakMap<readonly Message[], Map<string, Message>>();
 function messageIn(messages: readonly Message[], id: string) {
   let index = indexes.get(messages);
-  if (!index)
-    indexes.set(
-      messages,
-      (index = new Map(messages.map((message) => [message.id, message]))),
-    );
+  if (!index) {
+    index = new Map(messages.map((message) => [message.id, message]));
+    indexes.set(messages, index);
+  }
   return index.get(id);
 }
 
@@ -119,7 +118,10 @@ export function shallowEqual<T extends object>(a: T, b: T): boolean {
 export function useOwnedValue<T>(owner: unknown, make: () => T): T {
   const [kept, setKept] = useState(() => ({ owner, value: make() }));
   let shown = kept;
-  if (kept.owner !== owner) setKept((shown = { owner, value: make() }));
+  if (kept.owner !== owner) {
+    shown = { owner, value: make() };
+    setKept(shown);
+  }
   return shown.value;
 }
 

@@ -7,3 +7,12 @@ Bind Stop to the conversation visit and reply version where it was pressed, requ
 Adds `client.isStoppingReply()`, true from a Stop press until it is handed off or withdrawn; a `stopping` option on `replyRowView` whose stop action is marked `pending` and whose writing row key is `reply.stopping`; and the `chat.reply.stopping` and `reply.stopping` labels, shown on a busy, not pressable Stop button and said by the reply row's status. A host with its own message catalogue adds both labels, since a key the catalogue lacks shows as the key itself; a custom reply row passes `stopping: client.isStoppingReply()` to `replyRowView`.
 
 A `ConfirmSheet` outside a chat, or a form popup, that opens without a press on its control, and whose previously focused control is gone when it closes, returns focus to the nearest focusable ancestor that control had instead of leaving it on the page body. A drawer in a chat still returns it to its own destination, otherwise to the transcript.
+
+### Upgrading
+
+- A host that answers `reply-stop` issues an `agreementId` in its negotiation answer. Without one the chat shows no Stop, and nothing reports why.
+- Custom `WaypointClient` implementations, wrappers and typed test doubles add the required `isStoppingReply(): boolean`; one that marks a reply stopped at once returns `false`.
+- `client.reply({ kind: "stop", … })` is no longer sent without an agreement that includes `reply-stop`, nor while a replacement agreement is negotiated. It resolves to `false` (`replyOutcome` to `{ accepted: false }`) and reports no problem, so code that sends Stop itself checks `client.canStopReply()` first.
+- A reply turns `stopped` when the Stop is handed to the transport, not before `stopReply()` returns. Code and tests that read the status right after the call wait for it, for example by awaiting the promise `stopReply()` returns.
+- A custom reply row passes `stopping: client.isStoppingReply()` to `replyRowView` and draws an action whose `pending` is `true` as busy and not pressable (`aria-busy`, `aria-disabled`).
+- Complete catalogues and formatters add the keys `chat.reply.stopping` and `reply.stopping`, both "Stopping…" in English.

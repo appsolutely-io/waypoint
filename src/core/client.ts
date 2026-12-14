@@ -737,7 +737,10 @@ export interface WaypointClient {
   flowRunId(): string;
   /** Whether `prepareFlow` can read a flow's document (the source has `load`). */
   canPrepareFlow(): boolean;
-  /** Whether the reply being written can be stopped (`reply-stop`). */
+  /**
+   * Whether the reply being written can be stopped: the agreement held
+   * includes `reply-stop`, and no replacement for it is being negotiated.
+   */
   canStopReply(): boolean;
   /**
    * Whether Stop was pressed for the reply being written and has not yet
@@ -749,8 +752,10 @@ export interface WaypointClient {
    * Stops the reply being written. Until the Stop is handed to the
    * transport the reply stays as the host writes it; then its text so far
    * stays, marked `stopped`, and the host is asked once to stop writing it.
-   * Text that still arrives for it is dropped. Does nothing without
-   * `reply-stop`.
+   * Text that still arrives for it is dropped. Does nothing while
+   * `canStopReply()` is false: without an agreement that includes
+   * `reply-stop`, or while a replacement for it is being negotiated. The
+   * start of such a negotiation withdraws a Stop not yet handed over.
    */
   stopReply(): Promise<void>;
   /**

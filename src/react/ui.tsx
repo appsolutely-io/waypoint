@@ -110,6 +110,7 @@ import {
   clientOf,
   shallowEqual,
   useOwnedState,
+  useOwnedValue,
   useClientOwner,
   useWaypointMessage,
   useWaypointSelector,
@@ -998,7 +999,7 @@ export function ActionButton({
 export function useRefresh(run: () => Promise<unknown>) {
   const { client } = context();
   const clientLifetime = useClientOwner(context().client);
-  const running = useMemo(() => ({ current: false }), [client]);
+  const running = useOwnedValue(client, () => ({ current: false }));
   const [busy, setBusy] = useOwnedState(client, false);
   const done = () => {
     running.current = false;
@@ -2110,10 +2111,9 @@ function ChatBody({
     client,
     [],
   );
-  const filesRef = useMemo(
-    () => ({ current: [] as readonly AttachmentUpload[] }),
-    [client],
-  );
+  const filesRef = useOwnedValue(client, () => ({
+    current: [] as readonly AttachmentUpload[],
+  }));
   // The conversation the files were picked in.
   const [pickedIn, setPickedIn] = useOwnedState<string>(client);
   const changeFiles = (
@@ -2132,7 +2132,7 @@ function ChatBody({
   // Files dropped because the conversation turned out to take a form are
   // said, not silently lost.
   const [formDropped, setFormDropped] = useOwnedState(client, false);
-  const wasForm = useMemo(() => ({ current: false }), [client]);
+  const wasForm = useOwnedValue(client, () => ({ current: false }));
   // The conversation a read started in: the files it reads belong to it,
   // and a notice about them belongs to it too.
   const [readIn, setReadIn] = useOwnedState<string>(client);
@@ -2222,7 +2222,7 @@ function ChatBody({
   const transcriptContent = useRef<HTMLDivElement>(null);
   // Message bodies whose stock rendering failed, said once below. Kept in
   // place, with a version to render again, so many reports stay linear.
-  const failedBodies = useMemo(() => new Set<string>(), [client]);
+  const failedBodies = useOwnedValue(client, () => new Set<string>());
   const [, setFailureVersion] = useOwnedState(client, 0);
   const [renderRetry, setRenderRetry] = useOwnedState(client, 0);
   const renderFailures = useMemo(
@@ -2241,18 +2241,18 @@ function ChatBody({
   // The answer pressed on a card loses focus while the card waits for the
   // host. Once the card shows what the host holds, focus goes back to it
   // when the card is open, or on to the composer when it is answered.
-  const pressedAnswer = useMemo(
-    () => ({ current: null as Element | null }),
-    [client],
-  );
-  const answeredElsewhere = useMemo(
-    () => ({ current: null as Problem | null }),
-    [client],
-  );
+  const pressedAnswer = useOwnedValue(client, () => ({
+    current: null as Element | null,
+  }));
+  const answeredElsewhere = useOwnedValue(client, () => ({
+    current: null as Problem | null,
+  }));
   // Card answers sent here, by reply id, until the read after them settles:
   // a problem one of them caused waits for that read, so the alert says
   // only what it shows.
-  const checking = useMemo(() => ({ current: new Set<string>() }), [client]);
+  const checking = useOwnedValue(client, () => ({
+    current: new Set<string>(),
+  }));
   const [settledCards, settleCard] = useOwnedState(client, 0);
   const [confirming, setConfirming] = useOwnedState(client, false);
   const [shownConfirmation, showConfirmation] =
@@ -2412,7 +2412,7 @@ function ChatBody({
   // client render it hydrates, end at the user's message.
   const [mountedFeed, setMountedFeed] = useState(false);
   useLayoutEffect(() => setMountedFeed(true), []);
-  const live = useMemo(() => ({ current: liveKeys(shownId) }), [client]);
+  const live = useOwnedValue(client, () => ({ current: liveKeys(shownId) }));
   if (live.current.visit !== shownId) live.current = liveKeys(shownId);
   const byId = new Map(messages.map((message) => [message.id, message]));
   {

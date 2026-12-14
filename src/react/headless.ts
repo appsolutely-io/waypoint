@@ -6,7 +6,6 @@ import {
   useContext,
   useCallback,
   useInsertionEffect,
-  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -109,8 +108,23 @@ export function shallowEqual<T extends object>(a: T, b: T): boolean {
   );
 }
 
+/**
+ * `make()` once for each `owner`, kept for as long as the owner is the same.
+ * The value is state, which React does not drop; a memo is only a hint and
+ * its cache may be discarded.
+ */
+export function useOwnedValue<T>(owner: unknown, make: () => T): T {
+  const [kept, setKept] = useState(() => ({ owner, value: make() }));
+  let shown = kept;
+  if (kept.owner !== owner) {
+    shown = { owner, value: make() };
+    setKept(shown);
+  }
+  return shown.value;
+}
+
 export function useClientOwner(client: WaypointClient) {
-  const owner = useMemo(() => ({ current: false }), [client]);
+  const owner = useOwnedValue(client, () => ({ current: false }));
   useInsertionEffect(() => {
     owner.current = true;
     return () => {
@@ -130,7 +144,7 @@ export function useOwnedState<T>(
   owner: object,
   initial?: T | (() => T),
 ): OwnedState<T | undefined> {
-  const token = useMemo(() => ({}), [owner]);
+  const token = useOwnedValue(owner, () => ({}));
   const make = () => ({
     owner: token,
     value: typeof initial === "function" ? (initial as () => T)() : initial,

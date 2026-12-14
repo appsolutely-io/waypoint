@@ -7,6 +7,7 @@ import {
 } from "react";
 import type { Message, OutlineMessage } from "../protocol/generated";
 import { context } from "./ui";
+import { useOwnedValue } from "./headless";
 import { senderName } from "./sender";
 import { foldForSearch, SearchIndex } from "./outline-search";
 export type TranscriptEntry = Message | OutlineMessage;
@@ -56,7 +57,7 @@ export default function OutlineContent({
   const statusId = `outline-status-${useId()}`;
   // The filter reads each message's whole visible text, folded once per
   // source in idle slices while the outline is open.
-  const search = useMemo(() => new SearchIndex<TranscriptEntry>(), [owner]);
+  const search = useOwnedValue(owner, () => new SearchIndex<TranscriptEntry>());
   const searchSourceOf = (message: TranscriptEntry): unknown =>
     "revision" in message
       ? message.text

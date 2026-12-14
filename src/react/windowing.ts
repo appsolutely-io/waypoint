@@ -6,12 +6,11 @@ import {
   createContext,
   useContext,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type RefObject,
 } from "react";
-import { useOwnedState } from "./headless";
+import { useOwnedState, useOwnedValue } from "./headless";
 
 /**
  * From this many messages the transcript mounts only a window of them.
@@ -143,9 +142,9 @@ export function useTranscriptWindow(
   const windowed = ids.length >= threshold;
   // Rows are measured and the box read at every length, so the render
   // that first mounts only a window already knows where the reader is.
-  const owner = useMemo(() => ({}), [scope]);
-  const measured = useMemo(() => new Map<string, number>(), [owner]);
-  const view = useMemo(() => ({ current: { top: 0, height: 0 } }), [owner]);
+  const owner = useOwnedValue(scope, () => ({}));
+  const measured = useOwnedValue(scope, () => new Map<string, number>());
+  const view = useOwnedValue(scope, () => ({ current: { top: 0, height: 0 } }));
   const windowedNow = useRef(windowed);
   windowedNow.current = windowed;
   const [, viewChanged] = useState(0);

@@ -109,44 +109,56 @@ export function shallowEqual<T extends object>(a: T, b: T): boolean {
 }
 
 /**
- * `make()` once for each `owner`, kept for as long as the owner is the same.
+ * A period of a client: from the render that shows it until another client
+ * is committed in its place, even when the same client returns later.
+ */
+export type Period = { client: WaypointClient; line: { current?: Period } };
+/** The provider's period (internal). */
+export const PeriodContext = createContext<Period | null>(null);
+
+/**
+ * `make(owner)` once for each `owner`, kept while the owner is the same.
+ * For the provider's client the owner is its period, which `make` gets.
  * The value is state, which React does not drop; a memo is only a hint and
  * its cache may be discarded.
  */
-export function useOwnedValue<T>(owner: unknown, make: () => T): T {
-  const [kept, setKept] = useState(() => ({ owner, value: make() }));
+export function useOwnedValue<T>(
+  owner: unknown,
+  make: (owner: unknown) => T,
+): T {
+  const period = useContext(PeriodContext);
+  if (period?.client === owner) owner = period;
+  const [kept, setKept] = useState(() => ({ owner, value: make(owner) }));
   let shown = kept;
   if (kept.owner !== owner) {
-    shown = { owner, value: make() };
+    shown = { owner, value: make(owner) };
     setKept(shown);
   }
   return shown.value;
 }
 
-/** The client the provider last committed (internal). */
-export const CommittedClient = createContext<{
-  current: WaypointClient;
-} | null>(null);
+/**
+ * The period a client is shown in: the provider's, or for a client of its
+ * own, this component's. Unmounting replaces nothing, so what a host kept
+ * still acts until another client is committed.
+ */
+export function usePeriod(client: WaypointClient): Period {
+  const line = useRef<Period>(undefined);
+  const shown = useOwnedValue(client, (owner) =>
+    owner === client ? { client, line } : (owner as Period),
+  );
+  useInsertionEffect(() => {
+    line.current = shown;
+  });
+  return shown;
+}
 
 /**
- * Whether work started for a client has lost it: the chat (or, with a
- * client of its own, this component) has since committed another client.
- * Unmounting replaces nothing, so what a host kept still acts on the
- * client it was made for.
+ * Whether work begun in a period has lost it to another client. A line
+ * that has committed no period yet replaces nothing.
  */
-export function useReplaced(client: WaypointClient) {
-  const chat = useContext(CommittedClient);
-  const provided = useContext(ClientContext);
-  const own = useRef(client);
-  useInsertionEffect(() => {
-    own.current = client;
-  });
-  const committed = chat && provided === client ? chat : own;
-  return useCallback(
-    (startedFor: WaypointClient) => startedFor !== committed.current,
-    [committed],
-  );
-}
+export const isReplaced = (period: Period) =>
+  (period.line.current ?? period) !== period;
 
 type OwnedState<T> = [T, Dispatch<SetStateAction<T>>];
 export function useOwnedState<T>(owner: object): OwnedState<T | undefined>;

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { PlatformPorts } from "../core/client";
 import { MAX_TIMEOUT_MS, type RetryWait } from "../core/retry-wait";
+import { useOwnedValue } from "./headless";
 
 const MAX_EXPIRED_DEADLINES: number = 64;
 
@@ -20,21 +21,22 @@ export function useClockDeadline(
   } = {},
 ): { now: number; expired: boolean } {
   const [, rerender] = useState(0);
-  const history = useRef({
-    clock,
-    owner,
-    latchExpiry,
-    identity,
-    version,
-    expired: new Set<string>(),
-  });
+  // What was observed belongs to its owner: another owner starts afresh.
+  const history = useOwnedValue(owner, () => ({
+    current: {
+      clock,
+      latchExpiry,
+      identity,
+      version,
+      expired: new Set<string>(),
+    },
+  }));
   const currentVersion =
     version ??
-    (history.current.owner === owner && history.current.identity === identity
+    (history.current.identity === identity
       ? history.current.version
       : undefined);
   const currentHistory =
-    history.current.owner === owner &&
     history.current.clock === clock &&
     history.current.latchExpiry === latchExpiry
       ? history.current.expired
@@ -44,17 +46,17 @@ export function useClockDeadline(
   const sampled = clock.now();
   const deadline =
     typeof target === "object" ? target.deadline(sampled) : target;
-  const observed = useRef({
-    clock,
-    owner,
-    deadline,
-    latchExpiry,
-    identity,
-    version: currentVersion,
-    invalid: false,
-  });
+  const observed = useOwnedValue(owner, () => ({
+    current: {
+      clock,
+      deadline,
+      latchExpiry,
+      identity,
+      version: currentVersion,
+      invalid: false,
+    },
+  }));
   const previous =
-    observed.current.owner === owner &&
     observed.current.clock === clock &&
     Object.is(observed.current.deadline, deadline) &&
     observed.current.latchExpiry === latchExpiry &&
@@ -90,7 +92,6 @@ export function useClockDeadline(
       (!Number.isFinite(currentDeadline) || nextInvalid || nextPassed);
     history.current = {
       clock,
-      owner,
       latchExpiry,
       identity,
       version: currentVersion,
@@ -112,7 +113,6 @@ export function useClockDeadline(
     }
     observed.current = {
       clock,
-      owner,
       deadline: currentDeadline,
       latchExpiry,
       identity,

@@ -17,7 +17,7 @@ import { supportsFormFill } from "../protocol/version";
 import { addMessages, type FormatMessage } from "./i18n";
 import { formEnglish, formSimplifiedChinese } from "./form-messages";
 import { useHandoff } from "./focus";
-import { useReplaced } from "./headless";
+import { isReplaced, type Period } from "./headless";
 import { Value } from "./value";
 import { blockEnglish, blockSimplifiedChinese } from "./block-messages";
 import { context, type ButtonProps, type PrimitiveComponents } from "./ui";
@@ -442,7 +442,7 @@ export function PopupBody({
   upload: bindUpload,
   messageField,
 }: PopupBodyProps) {
-  const { client, format: t, primitives } = context();
+  const { client, format: t, primitives, period } = context();
   const state = useSyncExternalStore(
     client.subscribe,
     client.getSnapshot,
@@ -464,10 +464,10 @@ export function PopupBody({
   // What the popup says (one polite status), the request it sent, the one
   // the host accepted, and one whose draft could not be used.
   const [status, setStatus] = useState("");
-  // The send whose "Sending" the status still shows: its scope, client and
-  // visit. Any later message takes the status over.
+  // The send whose "Sending" the status still shows: its scope, client
+  // period and visit. Any later message takes the status over.
   const saying = useRef<
-    { token: number; client: typeof client; visit: string } | undefined
+    { token: number; period: Period; visit: string } | undefined
   >(undefined);
   const say = (text: string) => {
     saying.current = undefined;
@@ -479,17 +479,14 @@ export function PopupBody({
   const active = useRef(false);
   const attachmentActive = useRef(false);
   const creation = creationsFor(client);
-  // The client the popup renders with now: an operation started on another
-  // one no longer owns the popup.
-  const isReplaced = useReplaced(client);
   const origin = useRef<ChildCreationAttempt | undefined>(undefined);
-  // The popup's last send: the request, the client and conversation visit
+  // The popup's last send: the request, the client period and visit
   // it was sent in, and whether it failed or a Retry of it is under way.
   const retry = useRef<
     | {
         request: ReturnType<FormSession["begin"]>;
         session: FormSession;
-        client: typeof client;
+        period: Period;
         visit: string;
         creationKey?: string;
         creationAttempt?: ChildCreationAttempt;
@@ -513,7 +510,7 @@ export function PopupBody({
   type RetryRecord = NonNullable<typeof retry.current>;
   // A failed send's record still belongs to this client and visit.
   const belongsHere = (record: RetryRecord, at = client.getSnapshot()) =>
-    record.client === client && record.visit === visitOf(at);
+    record.visit === visitOf(at) && record.period === period;
   // Its Retry may run now: failed, not already resending, still here, and
   // its request still the pending one.
   const retryable = (
@@ -539,7 +536,7 @@ export function PopupBody({
       say("");
       setBusy(false);
       setSending(false);
-      setProblem(interrupted && isReplaced(record.client));
+      setProblem(interrupted && isReplaced(record.period));
       setSent(undefined);
       setAccepted(undefined);
       setUnusable(undefined);
@@ -577,7 +574,7 @@ export function PopupBody({
     // A send whose visit or client is gone is no longer said to be under
     // way, even if its reply never settles.
     const said = saying.current;
-    if (said && (said.client !== client || said.visit !== visitOf())) {
+    if (said && (said.period !== period || said.visit !== visitOf())) {
       say("");
     }
     const record = retry.current;
@@ -586,9 +583,9 @@ export function PopupBody({
       if (isCurrent(record.request.requestId))
         session.failRequest(record.request.requestId);
     }
-    // `client` for a swapped client; `sending` for a send under way at the
+    // `period` for a replaced client; `sending` for a send under way at the
     // swap, whose own check reads the client it started on.
-  }, [state.pendingRestoration?.visit, state.conversationId, client, sending]);
+  }, [state.pendingRestoration?.visit, state.conversationId, period, sending]);
   useEffect(() => {
     if (state.conversation?.mode === "form-fill")
       for (const message of state.conversation.messages)
@@ -639,7 +636,7 @@ export function PopupBody({
     // way is said to have failed. True when the caller must return.
     const stopUnlessOwned = (want = expected) => {
       if (token !== scope.current || !material.current(revision)) return true;
-      if (!isReplaced(client) && visitOf() === want) return false;
+      if (!isReplaced(period) && visitOf() === want) return false;
       retry.current = undefined;
       if (own !== undefined && isCurrent(own)) session.failRequest(own);
       if (sendInFlight) setProblem(true);
@@ -804,8 +801,8 @@ export function PopupBody({
             attachments: currentMaterial.files.map((file) => file.reference),
           }),
           session,
-          client,
           visit: expected,
+          period,
           creationKey,
           creationAttempt,
         });
@@ -818,7 +815,7 @@ export function PopupBody({
       // failure alert, or an empty status when the scope, visit or client
       // changes before the reply settles.
       say(t("chat.sending"));
-      saying.current = { token, client, visit: expected };
+      saying.current = { token, visit: expected, period };
       // A rejected reply is a reply not accepted: the host may hold it, so
       // it is retried with the same identity, or voided with its visit.
       let delivered: boolean;

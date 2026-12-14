@@ -1933,11 +1933,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const startedAt = new Map<string, { at: number; version?: number }>();
   const startGenerations = new Map<string, number>();
   let nextStart = 0;
-  // A start publishes before it is counted: what is pressed then belongs
-  // to that start.
-  let starting: string | undefined;
-  const attemptOf = (id: string) =>
-    starting === id ? nextStart + 1 : (startGenerations.get(id) ?? 0);
+  // The last start of each reply, noted before it is first told of: a Stop
+  // pressed then belongs to that start.
+  const attempts = new Map<string, object>();
   const versionOf = (message: Message) =>
     started.has(message.id)
       ? started.get(message.id)
@@ -2556,7 +2554,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         frame.versionIndex <= stop.version
       )
         return;
-      starting = frame.messageId;
+      attempts.set(frame.messageId, {});
       for (const record of failureMemory.values()) record.retired = true;
       const cleared = {
         replyFailure: undefined,
@@ -2606,7 +2604,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       });
       lastStartRead = readGeneration;
       startGenerations.set(frame.messageId, ++nextStart);
-      starting = undefined;
       const stop = stopped.get(frame.messageId);
       if (
         stop &&
@@ -4198,7 +4195,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const owner = createScope("reply-stop", conversationScope.signal);
       const replyId = config.platform.ids();
       const version = versionOf(message);
-      const generation = attemptOf(message.id);
+      const attempt = attempts.get(message.id);
       // Still offered, on the reply it was pressed on: the one test for
       // showing Stop as stopping and for handing it off.
       const live = () => {
@@ -4208,7 +4205,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           stopOffered() &&
           shown?.id === message.id &&
           (version === undefined || now! <= version) &&
-          attemptOf(message.id) === generation
+          attempts.get(message.id) === attempt
         );
       };
       let content = message.content;
@@ -4495,6 +4492,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     failureMemory.clear();
     replySteps.clear();
     startGenerations.clear();
+    attempts.clear();
     started.clear();
     startedAt.clear();
     stopped.clear();

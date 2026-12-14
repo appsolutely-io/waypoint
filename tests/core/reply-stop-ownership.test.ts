@@ -5,6 +5,7 @@ import type {
   WaypointClient,
 } from "../../src/core/client";
 import type { Conversation, Reply } from "../../src/protocol/generated";
+import { REPLY_STALL_MS } from "../../src/core/reply-state";
 import { config, createManualClock, flush } from "../support/client";
 
 const chunk: {
@@ -2365,6 +2366,21 @@ it.each(["rejects", "throws at once"] as const)(
   },
 );
 
+it.each([undefined, 2, 3])(
+  "keeps a held wait through the first view of a start that nobody stops (version %s)",
+  async (version) => {
+    const h = await lazyWriter();
+    await h.manual.advance(REPLY_STALL_MS);
+    expect(h.client.getSnapshot().replyState).toBe("overdue");
+    h.client.keepWaiting();
+    const states: string[] = [];
+    h.client.subscribe(() => states.push(h.client.getSnapshot().replyState));
+    h.start(version);
+    expect(states.length).toBeGreaterThan(0);
+    expect(new Set(states)).toEqual(new Set(["writing"]));
+  },
+);
+
 // A host's subscriber that throws once, at the first view `when` picks. It
 // subscribes before any press, so it runs before the client's own listeners.
 const throwOnce = (
@@ -2477,5 +2493,53 @@ it.each(["presses again", "disposes", "switches"] as const)(
     expect(h.shown().status).toBe(
       action === "presses again" ? "stopped" : "writing",
     );
+  },
+);
+
+it.each([undefined, 2, 3])(
+  "keeps a Stop off the next start when a subscriber threw at the start before it (version %s)",
+  async (version) => {
+    const h = await lazyWriter();
+    h.holdChunk();
+    let starting = true;
+    const thrown = throwOnce(h, () => starting);
+    expect(() => h.start(version)).toThrow("subscriber");
+    starting = false;
+    expect(thrown()).toBe(true);
+    const stopping = h.client.stopReply();
+    expect(h.client.isStoppingReply()).toBe(true);
+    h.start(version);
+    h.delta("Next");
+    expect(h.client.isStoppingReply()).toBe(false);
+    await releaseChunk();
+    await stopping;
+    expect(stopsSent(h)).toHaveLength(0);
+    expect(h.shown()).toMatchObject({ status: "writing", content: "Next" });
+  },
+);
+
+it.each([
+  [undefined, false, 1],
+  [undefined, true, 0],
+  [2, false, 1],
+  [2, true, 0],
+] as const)(
+  "counts a Stop pressed as a start is first told of as one of that start (version %s, started again %s)",
+  async (version, again, sends) => {
+    const h = await lazyWriter();
+    h.holdChunk();
+    let stopping: Promise<void> | undefined;
+    h.client.subscribe(() => {
+      stopping ??= h.client.stopReply();
+    });
+    h.start(version);
+    h.delta("Next");
+    expect(h.client.isStoppingReply()).toBe(true);
+    if (again) h.start(version);
+    expect(h.client.isStoppingReply()).toBe(!again);
+    await releaseChunk();
+    await stopping;
+    expect(stopsSent(h)).toHaveLength(sends);
+    expect(h.shown().status).toBe(sends ? "stopped" : "writing");
   },
 );

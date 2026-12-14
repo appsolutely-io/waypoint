@@ -222,6 +222,8 @@ export function focusFor(
 interface ModalOpening {
   element: HTMLElement;
   opener: Element | null;
+  // What holds the opener and can take focus once the opener is gone.
+  around: HTMLElement | null | undefined;
 }
 function enterModal(
   element: HTMLElement,
@@ -230,11 +232,11 @@ function enterModal(
   beforeFocus?: () => void,
 ) {
   // A skin unmounts on close, so the same element is the same opening.
-  if (saved.current?.element !== element)
-    saved.current = {
-      element,
-      opener: deepActiveElement(element.ownerDocument),
-    };
+  if (saved.current?.element !== element) {
+    const opener = deepActiveElement(element.ownerDocument);
+    const around = opener?.parentElement?.closest<HTMLElement>("[tabindex]");
+    saved.current = { element, opener, around };
+  }
   beforeFocus?.();
   moveFocus(element, {
     root: element,
@@ -252,7 +254,9 @@ function restoreModal(
   if (!was) return;
   queueMicrotask(() => {
     if (saved.current !== was) return;
-    const destination = fallback?.();
+    const destination = focusable(was.around ?? null)
+      ? was.around
+      : fallback?.();
     const target = focusable(was.opener) ? was.opener : destination;
     const options = {
       root: was.element,

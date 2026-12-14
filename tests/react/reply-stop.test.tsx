@@ -4,7 +4,11 @@
 import { it, expect, afterEach, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { WaypointChat, WaypointProvider } from "../../src/react/index";
+import {
+  ConfirmSheet,
+  WaypointChat,
+  WaypointProvider,
+} from "../../src/react/index";
 import { FormFillPopup } from "../../src/react/form-fill";
 import { createFormSession } from "../../src/core/form-session";
 import {
@@ -184,6 +188,36 @@ it.each([false, true])(
     }
   },
 );
+
+it("returns focus to the group of a Stop that went while a sheet opened by host code outside the chat was on screen", async () => {
+  const h = await renewalChat();
+  const stop = screen.getByRole("button", { name: "Stop" });
+  const group = stop.closest("[data-reply-recovery]");
+  try {
+    stop.focus();
+    const sheet = render(
+      <ConfirmSheet
+        title="Leave"
+        body="Leave this page?"
+        onProceed={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Leave" });
+    await waitFor(() =>
+      expect(dialog.contains(document.activeElement)).toBe(true),
+    );
+    await h.expire();
+    await act(async () => h.releaseNegotiation());
+    expect(stop.isConnected).toBe(false);
+    await act(async () => sheet.unmount());
+    expect(document.activeElement).toBe(group);
+  } finally {
+    h.releaseNegotiation();
+    h.releaseRead();
+    h.client.dispose();
+  }
+});
 
 it("takes Stop away without moving focus that is elsewhere", async () => {
   const h = await renewalChat();

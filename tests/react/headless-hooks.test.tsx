@@ -1182,6 +1182,44 @@ it("usePlanView does not revive confirmation expiry across clock samples", async
   }
 });
 
+it("usePlanView keeps no observed expiry from a client that was replaced", async () => {
+  const manual = createManualClock(100);
+  const make = async () => {
+    const base = config();
+    const client = createWaypointClient({
+      ...base,
+      platform: { ...base.platform, clock: manual.clock },
+    });
+    await client.ready;
+    const record = structuredClone(samples.PlanRecord) as PlanRecord;
+    record.state = "awaiting-confirmation";
+    record.confirmation!.expiresAt = new Date(200).toISOString();
+    client.setPlan(record);
+    return client;
+  };
+  const first = await make();
+  const second = await make();
+  try {
+    const { result, rerender } = renderHook(
+      ({ client }) => usePlanView(client),
+      { initialProps: { client: first } },
+    );
+    const confirm = () =>
+      result.current.view!.actions.find((entry) => entry.id === "confirm")!;
+    await act(() => manual.advance(100));
+    expect(confirm().available).toBe(false);
+    await act(() => manual.advance(-150));
+    rerender({ client: first });
+    expect(confirm().available).toBe(false);
+    rerender({ client: second });
+    expect(confirm().available).toBe(true);
+  } finally {
+    cleanup();
+    first.dispose();
+    second.dispose();
+  }
+});
+
 it("useBlockReply sends one answer per card at a time, frees a refused card and keeps an accepted one", async () => {
   const base = config();
   let release: (accepted: boolean) => void = () => {};

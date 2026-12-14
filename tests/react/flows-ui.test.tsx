@@ -9,13 +9,15 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { StrictMode } from "react";
+import { StrictMode, useLayoutEffect } from "react";
+import { createRoot } from "react-dom/client";
 import { FlowDrawer, FlowPanel } from "../../src/react/flows-panel";
 import { WaypointProvider, WaypointChat } from "../../src/react/ui";
 import {
   createWaypointClient,
   type FlowSource,
   type FlowSummary,
+  type WaypointClient,
 } from "../../src/core/client";
 import type { Flow } from "../../src/protocol/generated";
 import { config } from "../support/client";
@@ -1611,6 +1613,74 @@ describe("a replaced client", () => {
     a.client.dispose();
     b.client.dispose();
   });
+
+  // React runs a removed drawer's effect cleanup after the commit, and may
+  // give way to other work first: a document that loads in that gap finds
+  // the drawer still open, though its client is already replaced.
+  it("runs nothing for a document that loads as its client is replaced", async () => {
+    const make = (load: () => Promise<Flow>) => {
+      const base = config();
+      const run = vi.fn(async () => ({ conversationId: "conversation-a" }));
+      const client = createWaypointClient({
+        ...base,
+        tabs: ["presets"],
+        transport: { ...base.transport, read: async (id) => conversation(id) },
+        flowSource: {
+          list: () => [{ id: "flow-a", title: "Rename" }],
+          setFavourite: () => {},
+          run,
+          load,
+        },
+      });
+      return { client, run };
+    };
+    let release!: (flow: Flow) => void;
+    const a = make(() => new Promise((resolve) => (release = resolve)));
+    const b = make(async () => flowDocument([]));
+    await a.client.ready;
+    await b.client.ready;
+    function LoadsOnReplacement({ client }: { client: WaypointClient }) {
+      useLayoutEffect(() => {
+        if (client === a.client) return;
+        release(flowDocument([]));
+        // Longer than React keeps the thread, so it gives way here.
+        const until = performance.now() + 20;
+        while (performance.now() < until);
+      }, [client]);
+      return null;
+    }
+    const tree = (client: WaypointClient) => (
+      <>
+        <WaypointChat client={client} />
+        <LoadsOnReplacement client={client} />
+      </>
+    );
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    act(() => root.render(tree(a.client)));
+    fireEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "Rename" },
+        { timeout: 20_000 },
+      ),
+    );
+    await waitFor(() => expect(release).toBeDefined());
+    // Outside act, which would run the cleanup with the commit.
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+    try {
+      root.render(tree(b.client));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(a.run).not.toHaveBeenCalled();
+    expect(b.run).not.toHaveBeenCalled();
+    act(() => root.unmount());
+    container.remove();
+    a.client.dispose();
+    b.client.dispose();
+  }, 30_000);
 
   it("leaves focus that already left the drawer where it is", async () => {
     const make = () => {

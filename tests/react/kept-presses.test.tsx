@@ -30,6 +30,8 @@ import {
 } from "../../src/react/ui";
 import { config } from "../support/client";
 afterEach(cleanup);
+// The chat's parts load on demand: the first test waits for them.
+vi.setConfig({ testTimeout: 30_000 });
 
 const card = { id: "card" };
 const answer: BlockAnswer = { kind: "action", actionId: "accept" };
@@ -393,6 +395,137 @@ it("a plan press kept from A before B replaced it does nothing after A returns",
     expect(confirmed).toEqual([]);
     act(() => result.current.press("confirm"));
     expect(confirmed).toEqual([first]);
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+});
+
+// What each kept press would do for a client that is no longer shown. A
+// card press calls the current render's own answer, so without its check
+// the answer given to A's card is sent to B.
+const withCard: Message[] = [
+  messages[0]!,
+  {
+    ...messages[1]!,
+    blocks: [
+      {
+        id: "card",
+        type: "buttons",
+        fallback: "Go",
+        body: { actions: [{ id: "go", label: "Go" }] },
+      },
+    ],
+  },
+];
+/** Clients A and B with the same card and plan, and the calls each got. */
+async function recorded() {
+  const calls: string[] = [];
+  const named = async (name: string) => {
+    const client = await chatClient(withCard, { regenerate: async () => {} });
+    const record = structuredClone(samples.PlanRecord) as PlanRecord;
+    record.state = "awaiting-confirmation";
+    record.confirmation!.expiresAt = "2999-01-01T00:00:00Z";
+    record.confirmation!.items = [{ label: "Title", before: "x", after: "y" }];
+    client.setPlan(record);
+    client.keepChangesReview = () =>
+      ({
+        review: "end-retention",
+        remaining: 1,
+        acknowledgment: {},
+      }) as unknown as ReturnType<WaypointClient["keepChangesReview"]>;
+    const note = (call: string) => async () => {
+      calls.push(`${name}.${call}`);
+      return { accepted: true } as never;
+    };
+    client.regenerate = note("regenerate");
+    client.confirmPlan = note("confirmPlan");
+    client.keepChanges = note("keepChanges");
+    client.replyOutcome = note("replyOutcome");
+    return client;
+  };
+  return { first: await named("A"), second: await named("B"), calls };
+}
+const confirmLabel = (samples.PlanRecord as PlanRecord).confirmation!
+  .actionLabel!;
+it.each([
+  ["a card answer", "Go", "replyOutcome"],
+  ["a Regenerate press", "Regenerate", "regenerate"],
+  ["a plan's confirm press", confirmLabel, "confirmPlan"],
+])(
+  "%s kept from A reaches neither client after B replaced A",
+  async (_, name, call) => {
+    const { first, second, calls } = await recorded();
+    try {
+      kept.clear();
+      const view = render(chat(first));
+      await waitFor(() => keep(name), { timeout: 5000 });
+      const earlier = keep(name);
+      kept.clear();
+      view.rerender(chat(second));
+      await waitFor(() => keep(name), { timeout: 5000 });
+      await act(async () => earlier());
+      expect(calls).toEqual([]);
+      await act(async () => keep(name)());
+      expect(calls).toEqual([`B.${call}`]);
+    } finally {
+      first.dispose();
+      second.dispose();
+    }
+  },
+);
+
+it("a Keep sheet's proceed kept from A keeps nothing after B replaced A", async () => {
+  const { first, second, calls } = await recorded();
+  try {
+    const { result, rerender } = renderHook(
+      ({ client }) => usePlanView(client),
+      { initialProps: { client: first } },
+    );
+    act(() => result.current.press("keep"));
+    const proceed = result.current.sheet!.onProceed;
+    rerender({ client: second });
+    act(() => proceed());
+    expect(calls).toEqual([]);
+    act(() => result.current.press("keep"));
+    act(() => result.current.sheet!.onProceed());
+    expect(calls).toEqual(["B.keepChanges"]);
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+});
+
+it("a refresh belongs to its client: B is not busy with A's, and A's kept press is retired", async () => {
+  const first = await chatClient(messages);
+  const second = await chatClient(messages);
+  const runs: WaypointClient[] = [];
+  let refresh!: ReturnType<typeof useRefresh>;
+  function Refresh({ client }: { client: WaypointClient }) {
+    refresh = useRefresh(() => {
+      runs.push(client);
+      return new Promise<void>(() => {});
+    });
+    return null;
+  }
+  const shown = (client: WaypointClient) => (
+    <WaypointProvider client={client}>
+      <Refresh client={client} />
+    </WaypointProvider>
+  );
+  try {
+    const view = render(shown(first));
+    const earlier = refresh.press;
+    view.rerender(shown(second));
+    act(() => earlier());
+    expect(runs).toEqual([]);
+    view.rerender(shown(first));
+    act(() => refresh.press());
+    expect(refresh.busy).toBe(true);
+    view.rerender(shown(second));
+    expect(refresh.busy).toBe(false);
+    act(() => refresh.press());
+    expect(runs).toEqual([first, second]);
   } finally {
     first.dispose();
     second.dispose();

@@ -4403,12 +4403,19 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (reply.kind === "stop" && !(current() && stopOffered()))
         return notSent;
       try {
-        const sending = config.transport.send(
-          { ...reply, protocol: state.protocol! },
-          conversationId,
-          requestContext(bound),
-          ...(held ? [scope] : []),
-        );
+        let sending: Promise<ReplyDelivery>;
+        try {
+          sending = config.transport.send(
+            { ...reply, protocol: state.protocol! },
+            conversationId,
+            requestContext(bound),
+            ...(held ? [scope] : []),
+          );
+        } catch (error) {
+          // The transport was asked all the same, and nobody knows what it
+          // did: as a send that fails later.
+          sending = Promise.reject(error);
+        }
         // Marked only now, so nothing a listener does about the mark comes
         // between that check and the Stop.
         if (reply.kind === "stop")

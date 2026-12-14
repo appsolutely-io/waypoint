@@ -2244,7 +2244,7 @@ it.each(["dispose", "refresh", "switch"] as const)(
 );
 
 it.each([
-  ["throws", { status: "writing", content: "Partial", versionIndex: 2 }, true],
+  ["throws", { status: "stopped", content: "Partial", versionIndex: 2 }, false],
   ["ends the reply", { status: "completed", content: "Partial" }, false],
   ["starts a newer version", { status: "writing", versionIndex: 3 }, true],
   ["writes on", { status: "stopped", content: "Partial more" }, false],
@@ -2274,6 +2274,69 @@ it.each([
     expect(h.client.getSnapshot().problem?.code).toBe(
       what === "throws" ? "in-doubt" : undefined,
     );
+  },
+);
+
+const failSend = (
+  h: Awaited<ReturnType<typeof lazyWriter>>,
+  failure: "rejects" | "throws at once",
+) =>
+  h.sent.mockImplementationOnce((() => {
+    if (failure === "throws at once") throw new Error("not sent");
+    return Promise.reject(new Error("not sent"));
+  }) as never);
+
+it.each(["rejects", "throws at once"] as const)(
+  "shows a Stop as handed off, not as stopping, while the read after its failure is under way (send %s)",
+  async (failure) => {
+    const h = await lazyWriter();
+    const read = held();
+    failSend(h, failure);
+    const reads = h.reads();
+    h.holdRead(read.wait);
+    const stopping = h.client.stopReply();
+    try {
+      await vi.waitFor(() => expect(h.reads()).toBe(reads + 1));
+      const check = () => {
+        expect(h.shown()).toMatchObject({
+          status: "stopped",
+          content: "Partial",
+        });
+        expect(h.client.isStoppingReply()).toBe(false);
+        expect(h.client.canStopReply()).toBe(false);
+        expect(h.client.getSnapshot().problem?.code).toBe("in-doubt");
+        expect(stopsSent(h)).toHaveLength(1);
+      };
+      check();
+      read.release();
+      await stopping;
+      check();
+    } finally {
+      read.release();
+    }
+  },
+);
+
+it.each(["rejects", "throws at once"] as const)(
+  "leaves a pressed Stop waiting when a Stop sent directly fails (send %s)",
+  async (failure) => {
+    const h = await lazyWriter();
+    h.holdChunk();
+    const stopping = h.client.stopReply();
+    failSend(h, failure);
+    await directStop(h);
+    expect(h.client.getSnapshot().problem?.code).toBe("in-doubt");
+    expect(h.client.isStoppingReply()).toBe(true);
+    expect(hostView(h)).toEqual({
+      status: "writing",
+      content: "Partial",
+      versionIndex: 2,
+    });
+    await releaseChunk();
+    await stopping;
+    expect(stopsSent(h)).toHaveLength(2);
+    expect(h.shown().status).toBe("stopped");
+    expect(h.client.isStoppingReply()).toBe(false);
   },
 );
 

@@ -125,7 +125,11 @@ export function cardReplyId(
   return id.length <= MAX_REPLY_ID ? id : `card~${digest(id)}`;
 }
 
-/** The card answer lock every renderer uses. */
+/**
+ * The card answer lock every renderer uses. Below a provider of the same
+ * client, leave `client` out: the provider then knows when it is replaced,
+ * even if this component is removed with it.
+ */
 export function useBlockReply(client?: WaypointClient): BlockReply {
   const period = usePeriod(client);
   const store = period.client;

@@ -33,7 +33,9 @@ const NO_KEEP_REVIEW = { disabled: "keepNoDecision" } as const;
 /**
  * The plan view of the current plan and its presses, for every renderer.
  * Presses go through the client; this hook only tracks a press that has no
- * overlay yet, so the view can show it as pending.
+ * overlay yet, so the view can show it as pending. Below a provider of the
+ * same client, leave `client` out: the provider then knows when it is
+ * replaced, even if this component is removed with it.
  */
 export function usePlanView(client?: WaypointClient) {
   const period = usePeriod(client);

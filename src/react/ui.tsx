@@ -2255,7 +2255,8 @@ function ChatBody({
   const checking = useOwnedValue(period, () => ({
     current: new Set<string>(),
   }));
-  const [settledCards, settleCard] = useState(0);
+  // A replaced client's late answer must not run the focus move below.
+  const [settledCards, settleCard] = useOwnedState(period, 0);
   const [confirming, setConfirming] = useOwnedState(period, false);
   const [shownConfirmation, showConfirmation] = useState<ConfirmationRecord>();
   // The token this window found replaced at its press.

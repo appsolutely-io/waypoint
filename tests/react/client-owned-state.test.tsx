@@ -279,6 +279,31 @@ it("A's late refusal does not change what B says about an answered card", async 
   expect(alerts()).toContain("This question was already answered.");
 });
 
+// Behind a host's modal the transcript takes no focus when the pressed card
+// goes, so focus stays on the body and A's press could still hand it on.
+it("A's late card answer asks for no focus under B", async () => {
+  const read = held<void>();
+  const [A, B] = await cardClients(
+    { hold: (number) => (number > 1 ? read.promise : undefined) },
+    {},
+  );
+  const tree = (client: WaypointClient, inert: boolean) => (
+    <div inert={inert}>{chat(client)}</div>
+  );
+  const view = render(tree(A, false));
+  await settle();
+  const accept = await shown("Accept");
+  accept.focus();
+  await step(() => fireEvent.click(accept));
+  await step(() => view.rerender(tree(B, true)));
+  expect(accept.isConnected).toBe(false);
+  expect(document.activeElement).toBe(document.body);
+  const focus = vi.spyOn(HTMLElement.prototype, "focus");
+  await step(() => read.end());
+  expect(focus).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(document.body);
+});
+
 /** Every file read waits for its own end(), in the order they started. */
 function holdReads() {
   const ends: (() => void)[] = [];

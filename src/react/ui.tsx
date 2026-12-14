@@ -106,7 +106,6 @@ import {
 import { isSafeUrl } from "./urls";
 import { usePlanView, type KeepSheet } from "./recovery";
 import {
-  ClientContext,
   PeriodContext,
   type Period,
   clientOf,
@@ -582,7 +581,7 @@ export interface ContextValue extends Omit<WaypointProviderProps, "children"> {
   lang: string;
   tokens: Theme;
   primitives: PrimitiveComponents;
-  /** The client's period, as `usePeriod` reads it below the provider. */
+  /** The provider's period of its client, as `usePeriod()` reads it. */
   period: Period;
 }
 const Context = createContext<ContextValue | null>(null);
@@ -826,11 +825,9 @@ export function WaypointProvider(props: WaypointProviderProps) {
   );
   const Wrapper = props.wrapper;
   const content = (
-    <ClientContext.Provider value={props.client}>
-      <PeriodContext.Provider value={period}>
-        <Context.Provider value={value}>{children}</Context.Provider>
-      </PeriodContext.Provider>
-    </ClientContext.Provider>
+    <PeriodContext.Provider value={period}>
+      <Context.Provider value={value}>{children}</Context.Provider>
+    </PeriodContext.Provider>
   );
   return Wrapper ? (
     <Wrapper
@@ -1006,8 +1003,7 @@ export function ActionButton({
  * released on every outcome.
  */
 export function useRefresh(run: () => Promise<unknown>) {
-  const { client } = context();
-  const period = usePeriod(client);
+  const { client, period } = context();
   // The clients refreshing: still one at a time for a client shown again
   // after another replaced it.
   const [running] = useState(() => new Set<WaypointClient>());
@@ -1519,11 +1515,10 @@ function PlanChunk<Module>({
   resetKey: string;
   children(module: Module): ReactNode;
 }) {
-  const { client, format: t } = context();
+  const { client, format: t, period } = context();
   const load = useChunk(chunk);
   useEffect(() => chunk.request(), [chunk]);
   const [attempt, retry] = useState(0);
-  const period = usePeriod(client);
   const box = useRef<HTMLDivElement>(null);
   const handoff = useHandoff(() => [
     box.current?.querySelector("h3, button"),
@@ -2109,9 +2104,8 @@ function ChatBody({
   const slots = useStable(givenSlots);
   const instanceId = useId();
   const provider = context();
-  const { client, format: t, tokens } = provider;
+  const { client, format: t, tokens, period } = provider;
   const state = useWaypointSnapshot();
-  const period = usePeriod(client);
   const clientOwner = ownerKey(client, "");
   const root = useRef<HTMLElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -2119,14 +2113,14 @@ function ChatBody({
   // until it is sent, and the message that carries them keeps them. The
   // mirror lets the picker read, in the same tick, what its change kept.
   const [files, setFiles] = useOwnedState<readonly AttachmentUpload[]>(
-    client,
+    period,
     [],
   );
-  const filesRef = useOwnedValue(client, () => ({
+  const filesRef = useOwnedValue(period, () => ({
     current: [] as readonly AttachmentUpload[],
   }));
   // The conversation the files were picked in.
-  const [pickedIn, setPickedIn] = useOwnedState<string>(client);
+  const [pickedIn, setPickedIn] = useOwnedState<string>(period);
   const changeFiles = (
     update: (
       current: readonly AttachmentUpload[],
@@ -2137,16 +2131,16 @@ function ChatBody({
     setPickedIn(state.conversationId);
   };
   // A file is still being read: the composer's send waits for it.
-  const [reading, setReading] = useOwnedState(client, false);
+  const [reading, setReading] = useOwnedState(period, false);
   // The picker forgets what it said when the composer sends.
-  const [sent, setSent] = useOwnedState(client, 0);
+  const [sent, setSent] = useOwnedState(period, 0);
   // Files dropped because the conversation turned out to take a form are
   // said, not silently lost.
-  const [formDropped, setFormDropped] = useOwnedState(client, false);
-  const wasForm = useOwnedValue(client, () => ({ current: false }));
+  const [formDropped, setFormDropped] = useOwnedState(period, false);
+  const wasForm = useOwnedValue(period, () => ({ current: false }));
   // The conversation a read started in: the files it reads belong to it,
   // and a notice about them belongs to it too.
-  const [readIn, setReadIn] = useOwnedState<string>(client);
+  const [readIn, setReadIn] = useOwnedState<string>(period);
   // The files belong to the conversation they were picked in.
   useEffect(() => {
     filesRef.current = [];
@@ -2233,9 +2227,9 @@ function ChatBody({
   const transcriptContent = useRef<HTMLDivElement>(null);
   // Message bodies whose stock rendering failed, said once below. Kept in
   // place, with a version to render again, so many reports stay linear.
-  const failedBodies = useOwnedValue(client, () => new Set<string>());
-  const [, setFailureVersion] = useOwnedState(client, 0);
-  const [renderRetry, setRenderRetry] = useOwnedState(client, 0);
+  const failedBodies = useOwnedValue(period, () => new Set<string>());
+  const [, setFailureVersion] = useOwnedState(period, 0);
+  const [renderRetry, setRenderRetry] = useOwnedState(period, 0);
   const renderFailures = useMemo(
     () => ({
       retry: renderRetry,
@@ -2248,32 +2242,32 @@ function ChatBody({
     }),
     [renderRetry, failedBodies],
   );
-  const { isAnswered, reply: answerCard } = useBlockReply(client);
+  const { isAnswered, reply: answerCard } = useBlockReply();
   // The answer pressed on a card loses focus while the card waits for the
   // host. Once the card shows what the host holds, focus goes back to it
   // when the card is open, or on to the composer when it is answered.
-  const pressedAnswer = useOwnedValue(client, () => ({
+  const pressedAnswer = useOwnedValue(period, () => ({
     current: null as Element | null,
   }));
-  const answeredElsewhere = useOwnedValue(client, () => ({
+  const answeredElsewhere = useOwnedValue(period, () => ({
     current: null as Problem | null,
   }));
   // Card answers sent here, by reply id, until the read after them settles:
   // a problem one of them caused waits for that read, so the alert says
   // only what it shows.
-  const checking = useOwnedValue(client, () => ({
+  const checking = useOwnedValue(period, () => ({
     current: new Set<string>(),
   }));
-  const [settledCards, settleCard] = useOwnedState(client, 0);
-  const [confirming, setConfirming] = useOwnedState(client, false);
+  const [settledCards, settleCard] = useOwnedState(period, 0);
+  const [confirming, setConfirming] = useOwnedState(period, false);
   const [shownConfirmation, showConfirmation] =
-    useOwnedState<ConfirmationRecord>(client);
+    useOwnedState<ConfirmationRecord>(period);
   // The token this window found replaced at its press.
-  const [changed, setChanged] = useOwnedState<string>(client);
+  const [changed, setChanged] = useOwnedState<string>(period);
   const reload = useRefresh(() => client.refresh());
   // The problem's Retry: owned here, so a new problem keeps it reserved.
   const retrying = useRefresh(() => client.refresh());
-  const recovery = usePlanView(client);
+  const recovery = usePlanView();
   const B = provider.primitives.button;
   const T = provider.primitives.textarea;
   // A host's own panels, beside the transcript: only when it gives some.
@@ -2351,7 +2345,7 @@ function ChatBody({
     conversationId?: string;
     open: boolean;
     query: string;
-  }>(client, { open: false, query: "" });
+  }>(period, { open: false, query: "" });
   if (outline.conversationId !== shownId)
     setOutline({ conversationId: shownId, open: false, query: "" });
   const outlineOpen = outline.conversationId === shownId && outline.open;
@@ -2423,7 +2417,7 @@ function ChatBody({
   // client render it hydrates, end at the user's message.
   const [mountedFeed, setMountedFeed] = useState(false);
   useLayoutEffect(() => setMountedFeed(true), []);
-  const live = useOwnedValue(client, () => ({ current: liveKeys(shownId) }));
+  const live = useOwnedValue(period, () => ({ current: liveKeys(shownId) }));
   if (live.current.visit !== shownId) live.current = liveKeys(shownId);
   const byId = new Map(messages.map((message) => [message.id, message]));
   {
@@ -2545,12 +2539,12 @@ function ChatBody({
     shownIds,
     position.pinned,
     position.anchorId(),
-    client,
+    period,
   );
   const [pageTarget, setPageTarget] = useOwnedState<{
     id: string;
     onReveal: () => void;
-  }>(client);
+  }>(period);
   useEffect(() => {
     if (!pageTarget || !messageIds.includes(pageTarget.id)) return;
     transcriptWindow.reveal(pageTarget.id, pageTarget.onReveal);
@@ -2854,7 +2848,7 @@ function ChatBody({
     !!slots?.rail ||
     !!provider.parts?.rail;
   const [narrow, setNarrow] = useState(false);
-  const [railOpen, setRailOpen] = useOwnedState(client, false);
+  const [railOpen, setRailOpen] = useOwnedState(period, false);
   const railId = useDomId("rail");
   const railRetired = useRetiredOnSwitch(
     railOpen,
@@ -3102,7 +3096,7 @@ function ChatBody({
   );
   const liveRegion = useRef<HTMLDivElement>(null);
   const announcement = useAnnouncements(
-    client,
+    period,
     state.conversation,
     excerptOf,
     t,
@@ -3141,7 +3135,7 @@ function ChatBody({
     values: Record<string, unknown>;
     runId: string;
     reviewed?: Flow;
-  }>(client);
+  }>(period);
   // A Retry refused because the document changed opens the flow's drawer
   // again with the kept values.
   // It belongs to the client and conversation it was pressed in: shown
@@ -3152,7 +3146,7 @@ function ChatBody({
     values: Record<string, unknown>;
     token: object;
     owner: string;
-  }>(client);
+  }>(period);
   const currentOwner = chatFocus.value.owner();
   useEffect(() => {
     if (reconfirm && reconfirm.owner !== currentOwner) setReconfirm(undefined);
@@ -3232,7 +3226,7 @@ function ChatBody({
     (last.status === "failed" || last.status === "unavailable");
   // Held while a modal drawer makes the row inert; said once it is live.
   const replyRow = useRef<HTMLDivElement>(null);
-  const heldRow = useHeldWhileInert(row, replyRow, client);
+  const heldRow = useHeldWhileInert(row, replyRow, period);
   const rowView = replyRowView(heldRow, {
     presentation: state.replyPresentation,
   });

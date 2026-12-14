@@ -10,7 +10,7 @@ import { rateable } from "../core/reply-recovery";
 import { addMessages } from "./i18n";
 import { replyEnglish, replySimplifiedChinese } from "./reply-messages";
 import { context } from "./ui";
-import { isReplaced, usePeriod, useWaypointSelector } from "./headless";
+import { isReplaced, useWaypointSelector } from "./headless";
 
 addMessages(replyEnglish, replySimplifiedChinese);
 type Rating = "positive" | "negative";
@@ -21,13 +21,12 @@ export function MessageActions({
   client: WaypointClient;
   message: Message;
 }) {
-  const { format: t, primitives: ui } = context();
+  const { format: t, primitives: ui, period } = context();
   const canRegenerate = useWaypointSelector(
     () => client.canRegenerate?.(message.id) ?? client.canChangeVersions(),
     Object.is,
     client,
   );
-  const period = usePeriod(client);
   const B = ui.button;
   const id = `wp${useId().replace(/[^\w-]/g, "")}`;
   const field = useRef<HTMLTextAreaElement>(null);

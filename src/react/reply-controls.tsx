@@ -13,7 +13,7 @@ import {
 import { conversationTail } from "../core/reply-recovery";
 import { replyEnglish, replySimplifiedChinese } from "./reply-messages";
 import { context, replyInFlight } from "./ui";
-import { isReplaced, usePeriod } from "./headless";
+import { isReplaced } from "./headless";
 
 addMessages(replyEnglish, replySimplifiedChinese);
 const STATUS = {
@@ -77,8 +77,7 @@ export function ReplyControls({
   // The host-busy words' id, so the feed's placeholder can point to them.
   busyId?: string;
 }) {
-  const { format: t, primitives } = context();
-  const period = usePeriod(client);
+  const { format: t, primitives, period } = context();
   const B = primitives.button;
   const focus = useContext(ChatFocusContext);
   const snapshot = client.getSnapshot();

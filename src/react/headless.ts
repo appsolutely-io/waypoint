@@ -15,13 +15,18 @@ import {
 import type { ClientSnapshot, WaypointClient } from "../core/client";
 import type { Message } from "../protocol/generated";
 
-/** The provider's client; set by `WaypointProvider` (internal). */
-export const ClientContext = createContext<WaypointClient | null>(null);
+/**
+ * A period of a client: from the render that shows it until another client
+ * is committed in its place, even when the same client returns later.
+ */
+export type Period = { client: WaypointClient; line: { current?: Period } };
+/** The provider's period, and so its client (internal). */
+export const PeriodContext = createContext<Period | null>(null);
 
 /** The client from the argument or the provider (internal). */
 export function clientOf(client?: WaypointClient): WaypointClient {
-  const inherited = useContext(ClientContext);
-  const store = client ?? inherited;
+  const inherited = useContext(PeriodContext);
+  const store = client ?? inherited?.client;
   if (!store) throw new Error("A client is required");
   return store;
 }
@@ -109,48 +114,36 @@ export function shallowEqual<T extends object>(a: T, b: T): boolean {
 }
 
 /**
- * A period of a client: from the render that shows it until another client
- * is committed in its place, even when the same client returns later.
+ * `make()` once for each `owner`, kept while the owner is the same. The
+ * value is state, which React does not drop; a memo is only a hint and its
+ * cache may be discarded.
  */
-export type Period = { client: WaypointClient; line: { current?: Period } };
-/** The provider's period (internal). */
-export const PeriodContext = createContext<Period | null>(null);
-
-/**
- * `make(owner)` once for each `owner`, kept while the owner is the same.
- * For the provider's client the owner is its period, which `make` gets.
- * The value is state, which React does not drop; a memo is only a hint and
- * its cache may be discarded.
- */
-export function useOwnedValue<T>(
-  owner: unknown,
-  make: (owner: unknown) => T,
-): T {
-  const period = useContext(PeriodContext);
-  if (period?.client === owner) owner = period;
-  const [kept, setKept] = useState(() => ({ owner, value: make(owner) }));
+export function useOwnedValue<T>(owner: unknown, make: () => T): T {
+  const [kept, setKept] = useState(() => ({ owner, value: make() }));
   let shown = kept;
   if (kept.owner !== owner) {
-    shown = { owner, value: make(owner) };
+    shown = { owner, value: make() };
     setKept(shown);
   }
   return shown.value;
 }
 
 /**
- * The period a client is shown in: the provider's, or for a client of its
- * own, this component's. Unmounting replaces nothing, so what a host kept
- * still acts until another client is committed.
+ * The period work here belongs to: for a client given here, this
+ * component's own, whatever client a provider around it shows; else the
+ * provider's. Unmounting replaces nothing, so what a host kept still acts
+ * until another client is committed.
  */
-export function usePeriod(client: WaypointClient): Period {
+export function usePeriod(client?: WaypointClient): Period {
+  const provided = useContext(PeriodContext);
   const line = useRef<Period>(undefined);
-  const shown = useOwnedValue(client, (owner) =>
-    owner === client ? { client, line } : (owner as Period),
-  );
+  const own = useOwnedValue(client, () => client && { client, line });
+  const period = own ?? provided;
+  if (!period) throw new Error("A client is required");
   useInsertionEffect(() => {
-    line.current = shown;
+    line.current = period;
   });
-  return shown;
+  return period;
 }
 
 /**
@@ -161,13 +154,13 @@ export const isReplaced = (period: Period) =>
   (period.line.current ?? period) !== period;
 
 type OwnedState<T> = [T, Dispatch<SetStateAction<T>>];
-export function useOwnedState<T>(owner: object): OwnedState<T | undefined>;
+export function useOwnedState<T>(owner: unknown): OwnedState<T | undefined>;
 export function useOwnedState<T>(
-  owner: object,
+  owner: unknown,
   initial: T | (() => T),
 ): OwnedState<T>;
 export function useOwnedState<T>(
-  owner: object,
+  owner: unknown,
   initial?: T | (() => T),
 ): OwnedState<T | undefined> {
   const token = useOwnedValue(owner, () => ({}));

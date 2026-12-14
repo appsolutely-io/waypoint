@@ -10,7 +10,7 @@ import { Submit } from "./submit";
 import { blockEnglish, blockSimplifiedChinese } from "./block-messages";
 import { addMessages } from "./i18n";
 import { context, LoadFailure, useWaypointSnapshot } from "./ui";
-import { isReplaced, useOwnedState, usePeriod } from "./headless";
+import { isReplaced, useOwnedState } from "./headless";
 // The form words (required, Run) are the blocks' own.
 addMessages(blockEnglish, blockSimplifiedChinese);
 
@@ -63,20 +63,19 @@ export function FlowPanel({
   reconfirm,
   onReconfirmed,
 }: FlowPanelProps) {
-  const { client, format: t, primitives } = context();
+  const { client, format: t, primitives, period } = context();
   const { conversationUnavailable } = useWaypointSnapshot();
   const B = primitives.button;
   const panel = useRef<HTMLDivElement>(null);
   // The flow whose parameter drawer is open (opened by the press on its
   // row), the favourite writes in flight, and the last write that failed.
-  const [drawer, setDrawer] = useOwnedState<Drawer>(client);
-  const period = usePeriod(client);
+  const [drawer, setDrawer] = useOwnedState<Drawer>(period);
   const [favouriting, setFavouriting] = useOwnedState<ReadonlySet<string>>(
-    client,
+    period,
     new Set(),
   );
   const [failed, setFailed] = useOwnedState<{ id: string; value: boolean }>(
-    client,
+    period,
   );
   const prepared = useRef(false);
   const reopened = useRef(0);
@@ -323,14 +322,13 @@ export function FlowDrawer({
   changed,
   root,
 }: FlowDrawerProps) {
-  const { client, format: t, primitives } = context();
+  const { client, format: t, primitives, period } = context();
   const snapshot = useWaypointSnapshot();
   const drawerFocus = useDrawerFocus("flow-parameters", undefined, panel);
   const notice = useId();
   const enter = drawerFocus.focusInto;
   const cancel = useRef(onCancel);
   cancel.current = onCancel;
-  const period = usePeriod(client);
   const retired = useRetiredOnSwitch(true, snapshot.conversationId, onCancel);
   const [document, setDocument] = useState<Flow | undefined>(undefined);
   // A failed load keeps its Retry, busy, while the next attempt runs.

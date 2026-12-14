@@ -12,7 +12,6 @@ import {
   type ViewMessage,
 } from "./plan-view";
 import {
-  clientOf,
   shallowEqual,
   useWaypointSelector,
   isReplaced,
@@ -37,7 +36,8 @@ const NO_KEEP_REVIEW = { disabled: "keepNoDecision" } as const;
  * overlay yet, so the view can show it as pending.
  */
 export function usePlanView(client?: WaypointClient) {
-  const store = clientOf(client);
+  const period = usePeriod(client);
+  const store = period.client;
   // What the view is made from, so a delta of a reply renders nothing here.
   const snapshot = useWaypointSelector(
     (current) => ({
@@ -60,11 +60,10 @@ export function usePlanView(client?: WaypointClient) {
     store,
   );
   const plan = snapshot.plan;
-  const period = usePeriod(store);
   const planId = plan?.id;
-  const [pending, setPending] = useOwnedState<IntentKind[]>(store, []);
+  const [pending, setPending] = useOwnedState<IntentKind[]>(period, []);
   const [captured, setCaptured] = useOwnedState<KeepChangesReview | null>(
-    store,
+    period,
     null,
   );
   useEffect(() => {
@@ -88,7 +87,7 @@ export function usePlanView(client?: WaypointClient) {
   );
   useClockDeadline(store.clock, retryWait ?? reportedOverlay?.retryAt, {
     latchExpiry: false,
-    owner: store,
+    owner: period,
   });
   const confirmation = confirmationOf(plan, snapshot.conversationId);
   const expiresAt = confirmation?.expiresAt;
@@ -96,7 +95,7 @@ export function usePlanView(client?: WaypointClient) {
     store.clock,
     expiresAt === undefined ? undefined : Date.parse(expiresAt),
     {
-      owner: store,
+      owner: period,
       identity: JSON.stringify([snapshot.conversationId, planId]),
       version: confirmation
         ? JSON.stringify([confirmation.revision, confirmation.token])

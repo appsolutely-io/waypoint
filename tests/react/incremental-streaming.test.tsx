@@ -15,7 +15,7 @@ import {
   useWaypointMessage,
   useWaypointSelector,
 } from "../../src/hooks/index";
-import { ClientContext } from "../../src/react/headless";
+import { PeriodContext } from "../../src/react/headless";
 import { createWaypointClient } from "../../src/core/client";
 import type { TransportEvent, WaypointClient } from "../../src/core/client";
 import type { Conversation, Message } from "../../src/protocol/generated";
@@ -217,9 +217,9 @@ function counted(client: WaypointClient, use: () => unknown) {
     return null;
   }
   render(
-    <ClientContext.Provider value={client}>
+    <PeriodContext.Provider value={{ client, line: {} }}>
       <Probe />
-    </ClientContext.Provider>,
+    </PeriodContext.Provider>,
   );
   return renders;
 }

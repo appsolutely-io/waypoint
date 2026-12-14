@@ -11,12 +11,7 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { ReplyInput, ReplyOutcome, WaypointClient } from "../core/client";
 import type { Block, Reply } from "../protocol/generated";
-import {
-  clientOf,
-  isReplaced,
-  usePeriod,
-  useWaypointSelector,
-} from "./headless";
+import { isReplaced, usePeriod, useWaypointSelector } from "./headless";
 
 /** An answer to a card, without the ids the hook fills in. */
 export type BlockAnswer = Pick<Reply, "kind"> & Record<string, unknown>;
@@ -132,8 +127,8 @@ export function cardReplyId(
 
 /** The card answer lock every renderer uses. */
 export function useBlockReply(client?: WaypointClient): BlockReply {
-  const store = clientOf(client);
-  const period = usePeriod(store);
+  const period = usePeriod(client);
+  const store = period.client;
   // The lock follows the conversation shown, not each delta of a reply.
   const conversationId = useWaypointSelector(
     (snapshot) => snapshot.conversationId,

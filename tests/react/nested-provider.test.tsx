@@ -336,11 +336,13 @@ describe.each(INNER)(
       for (const name of path.slice(1)) {
         view.rerender(form.shown(name));
         await settle();
+        // Said to whoever sees the form next; another change clears it.
+        if (name === "B")
+          expect(form.alert() ?? "").toContain(
+            "The request could not be completed.",
+          );
       }
       expect(form.status()).toBe("");
-      expect(form.alert() ?? "").toContain(
-        "The request could not be completed.",
-      );
     });
   },
 );

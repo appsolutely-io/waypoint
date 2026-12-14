@@ -2,6 +2,7 @@
 // The plan presses and the one-answer-per-card lock, used through the
 // renderer-neutral entry without a provider, as a React Native host would.
 import { describe, it, expect, afterEach, vi } from "vitest";
+import * as React from "react";
 import {
   Activity,
   StrictMode,
@@ -94,6 +95,11 @@ it("a custom renderer delivers its layout-effect answer through the replacement 
     second.dispose();
   }
 });
+
+// React has Activity since 19.2; the supported range starts at 19.0.
+const hidingWays = (["suspense", "activity"] as const).filter(
+  (way) => way === "suspense" || "Activity" in React,
+);
 
 describe.each([false, true])(
   "committed card callbacks, strict=%s",
@@ -278,7 +284,7 @@ describe.each([false, true])(
       },
     );
 
-    it.each(["suspense", "activity"] as const)(
+    it.each(hidingWays)(
       "keeps committed answers alive while %s hides and reveals the renderer",
       async (kind) => {
         const client = createWaypointClient(config());

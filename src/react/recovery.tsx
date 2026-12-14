@@ -15,7 +15,7 @@ import {
   clientOf,
   shallowEqual,
   useWaypointSelector,
-  useClientOwner,
+  useReplaced,
   useOwnedState,
 } from "./headless";
 import { useClockDeadline } from "./clock";
@@ -59,7 +59,7 @@ export function usePlanView(client?: WaypointClient) {
     store,
   );
   const plan = snapshot.plan;
-  const owner = useClientOwner(store);
+  const isReplaced = useReplaced(store);
   const planId = plan?.id;
   const [pending, setPending] = useOwnedState<IntentKind[]>(store, []);
   const [captured, setCaptured] = useOwnedState<KeepChangesReview | null>(
@@ -136,7 +136,7 @@ export function usePlanView(client?: WaypointClient) {
         deprecatedPress(id);
         return;
       }
-      if (!planId || !owner.current) return;
+      if (!planId || isReplaced(store)) return;
       switch (id) {
         case "confirm":
           void store.confirmPlan();
@@ -169,14 +169,14 @@ export function usePlanView(client?: WaypointClient) {
           return;
       }
     },
-    [planId, store, hold, owner, setCaptured],
+    [planId, store, hold, isReplaced, setCaptured],
   );
   const sheet: KeepSheet | null =
     captured && view
       ? {
           ...keepSheet(captured, view),
           onProceed: () => {
-            if (!owner.current) return;
+            if (isReplaced(store)) return;
             const review = captured;
             setCaptured(null);
             hold("keep", store.keepChanges(review));

@@ -13,7 +13,7 @@ import {
 import { conversationTail } from "../core/reply-recovery";
 import { replyEnglish, replySimplifiedChinese } from "./reply-messages";
 import { context, replyInFlight } from "./ui";
-import { useClientOwner } from "./headless";
+import { useReplaced } from "./headless";
 
 addMessages(replyEnglish, replySimplifiedChinese);
 const STATUS = {
@@ -78,7 +78,7 @@ export function ReplyControls({
   busyId?: string;
 }) {
   const { format: t, primitives } = context();
-  const owner = useClientOwner(client);
+  const isReplaced = useReplaced(client);
   const B = primitives.button;
   const focus = useContext(ChatFocusContext);
   const snapshot = client.getSnapshot();
@@ -134,7 +134,7 @@ export function ReplyControls({
   // the native disabled it has while a send is in flight.
   const gated = snapshot.replying !== undefined && replyInFlight(snapshot);
   const press = (action: ReplyRowAction) => () => {
-    if (!owner.current) return;
+    if (isReplaced(client)) return;
     if (action.id === "stop") void client.stopReply();
     else if (action.id === "hostStop") {
       if (!expectedReplyStop?.disabled && !expectedReplyStop?.busy)

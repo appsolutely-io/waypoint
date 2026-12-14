@@ -10,7 +10,7 @@ import { rateable } from "../core/reply-recovery";
 import { addMessages } from "./i18n";
 import { replyEnglish, replySimplifiedChinese } from "./reply-messages";
 import { context } from "./ui";
-import { useClientOwner, useWaypointSelector } from "./headless";
+import { useReplaced, useWaypointSelector } from "./headless";
 
 addMessages(replyEnglish, replySimplifiedChinese);
 type Rating = "positive" | "negative";
@@ -27,7 +27,7 @@ export function MessageActions({
     Object.is,
     client,
   );
-  const owner = useClientOwner(client);
+  const isReplaced = useReplaced(client);
   const B = ui.button;
   const id = `wp${useId().replace(/[^\w-]/g, "")}`;
   const field = useRef<HTMLTextAreaElement>(null);
@@ -42,7 +42,7 @@ export function MessageActions({
   // The press that opened or closed the editor: focus follows it there.
   const pressed = useRef<FocusOrigin>(undefined);
   const press = (action: string, value?: string) => {
-    if (!owner.current) return;
+    if (isReplaced(client)) return;
     pressed.current = focus?.originFor(action);
     setEditing(value);
   };
@@ -61,7 +61,7 @@ export function MessageActions({
   // A reply still being written has nothing to act on yet.
   if (message.status === "writing") return null;
   const act = (call: () => Promise<unknown>) => {
-    if (busy || !owner.current) return;
+    if (busy || isReplaced(client)) return;
     setBusy(true);
     // The client reports a failed call itself; this only ends the wait.
     void call()
@@ -80,7 +80,7 @@ export function MessageActions({
           if (editing.trim())
             act(async () => {
               await client.editMessage(message.id, editing);
-              if (!owner.current) return;
+              if (isReplaced(client)) return;
               pressed.current = origin;
               setEditing(undefined);
             });
@@ -156,7 +156,7 @@ export function MessageActions({
         <B
           onPress={() => {
             // A missing clipboard or a refused write is said, never silent.
-            if (!owner.current) return;
+            if (isReplaced(client)) return;
             const write = navigator.clipboard?.writeText(message.content);
             if (!write) setCopied("copyFailed");
             else

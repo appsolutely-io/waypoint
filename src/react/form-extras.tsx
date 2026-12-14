@@ -17,6 +17,7 @@ import { supportsFormFill } from "../protocol/version";
 import { addMessages, type FormatMessage } from "./i18n";
 import { formEnglish, formSimplifiedChinese } from "./form-messages";
 import { useHandoff } from "./focus";
+import { useReplaced } from "./headless";
 import { Value } from "./value";
 import { blockEnglish, blockSimplifiedChinese } from "./block-messages";
 import { context, type ButtonProps, type PrimitiveComponents } from "./ui";
@@ -480,8 +481,7 @@ export function PopupBody({
   const creation = creationsFor(client);
   // The client the popup renders with now: an operation started on another
   // one no longer owns the popup.
-  const clientNow = useRef(client);
-  clientNow.current = client;
+  const isReplaced = useReplaced(client);
   const origin = useRef<ChildCreationAttempt | undefined>(undefined);
   // The popup's last send: the request, the client and conversation visit
   // it was sent in, and whether it failed or a Retry of it is under way.
@@ -539,7 +539,7 @@ export function PopupBody({
       say("");
       setBusy(false);
       setSending(false);
-      setProblem(interrupted && record.client !== clientNow.current);
+      setProblem(interrupted && isReplaced(record.client));
       setSent(undefined);
       setAccepted(undefined);
       setUnusable(undefined);
@@ -639,7 +639,7 @@ export function PopupBody({
     // way is said to have failed. True when the caller must return.
     const stopUnlessOwned = (want = expected) => {
       if (token !== scope.current || !material.current(revision)) return true;
-      if (clientNow.current === client && visitOf() === want) return false;
+      if (!isReplaced(client) && visitOf() === want) return false;
       retry.current = undefined;
       if (own !== undefined && isCurrent(own)) session.failRequest(own);
       if (sendInFlight) setProblem(true);

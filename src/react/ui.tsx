@@ -15,6 +15,7 @@ import {
   useRef,
   useState,
   useId,
+  useInsertionEffect,
   useSyncExternalStore,
   Component,
   type ReactNode,
@@ -107,11 +108,12 @@ import { isSafeUrl } from "./urls";
 import { usePlanView, type KeepSheet } from "./recovery";
 import {
   ClientContext,
+  CommittedClient,
   clientOf,
   shallowEqual,
   useOwnedState,
   useOwnedValue,
-  useClientOwner,
+  useReplaced,
   useWaypointMessage,
   useWaypointSelector,
   useWaypointSnapshot,
@@ -817,10 +819,17 @@ export function WaypointProvider(props: WaypointProviderProps) {
     }),
     [options, format, colorScheme, tokenSource, host],
   );
+  // The client below has replaced the one before only once committed.
+  const committed = useRef(props.client);
+  useInsertionEffect(() => {
+    committed.current = props.client;
+  });
   const Wrapper = props.wrapper;
   const content = (
     <ClientContext.Provider value={props.client}>
-      <Context.Provider value={value}>{children}</Context.Provider>
+      <CommittedClient.Provider value={committed}>
+        <Context.Provider value={value}>{children}</Context.Provider>
+      </CommittedClient.Provider>
     </ClientContext.Provider>
   );
   return Wrapper ? (
@@ -998,7 +1007,7 @@ export function ActionButton({
  */
 export function useRefresh(run: () => Promise<unknown>) {
   const { client } = context();
-  const clientLifetime = useClientOwner(context().client);
+  const isReplaced = useReplaced(client);
   const running = useOwnedValue(client, () => ({ current: false }));
   const [busy, setBusy] = useOwnedState(client, false);
   const done = () => {
@@ -1006,7 +1015,7 @@ export function useRefresh(run: () => Promise<unknown>) {
     setBusy(false);
   };
   const press = () => {
-    if (running.current || !clientLifetime.current) return;
+    if (running.current || isReplaced(client)) return;
     running.current = true;
     setBusy(true);
     void run().then(done, done);
@@ -1512,7 +1521,7 @@ function PlanChunk<Module>({
   const load = useChunk(chunk);
   useEffect(() => chunk.request(), [chunk]);
   const [attempt, retry] = useState(0);
-  const clientLifetime = useClientOwner(client);
+  const isReplaced = useReplaced(client);
   const box = useRef<HTMLDivElement>(null);
   const handoff = useHandoff(() => [
     box.current?.querySelector("h3, button"),
@@ -1525,7 +1534,7 @@ function PlanChunk<Module>({
       retrying={busy}
       onFocus={handoff}
       onRetry={() => {
-        if (!clientLifetime.current) return;
+        if (isReplaced(client)) return;
         retry(attempt + 1);
         chunk.request(true);
       }}
@@ -2100,7 +2109,7 @@ function ChatBody({
   const provider = context();
   const { client, format: t, tokens } = provider;
   const state = useWaypointSnapshot();
-  const clientLifetime = useClientOwner(client);
+  const isReplaced = useReplaced(client);
   const clientOwner = ownerKey(client, "");
   const root = useRef<HTMLElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -2209,7 +2218,7 @@ function ChatBody({
     }
     const chosen = ownFiles;
     void client.send(chosen).then((queued) => {
-      if (!queued || !clientLifetime.current) return;
+      if (!queued || isReplaced(client)) return;
       // Only the files this message took leave: ones picked while it was
       // on its way stay for the next message.
       changeFiles((current) =>
@@ -2553,7 +2562,7 @@ function ChatBody({
     if (messageIds.includes(id)) transcriptWindow.reveal(id, onReveal);
     else
       void client.loadMessage(id).then((loaded) => {
-        if (!clientLifetime.current) return;
+        if (isReplaced(client)) return;
         if (loaded) setPageTarget({ id, onReveal });
         else onMissed?.();
       });
@@ -3234,7 +3243,7 @@ function ChatBody({
     const owned = !checking.current.has(id);
     checking.current.add(id);
     void answerCard(block, reply, messageId).then((outcome) => {
-      if (!clientLifetime.current) return;
+      if (isReplaced(client)) return;
       if (owned) checking.current.delete(id);
       const now = client.getSnapshot();
       // Refused, and the read after it shows the card answered: it was
@@ -3300,7 +3309,7 @@ function ChatBody({
   // Rule: only the record shown is confirmed. The press checks, before any
   // await, that the client's current record still has the token rendered.
   const confirmShown = (token: string) => {
-    if (confirming || !clientLifetime.current) return;
+    if (confirming || isReplaced(client)) return;
     const now = client.getSnapshot();
     if (confirmationOf(now.plan, now.conversationId)?.token !== token) {
       setChanged(token);
@@ -3450,11 +3459,11 @@ function ChatBody({
   const rows = useMemo<RowEvents>(
     () => ({
       respond: (block, messageId) => (reply) => {
-        if (clientLifetime.current) respondNow.current(block, messageId)(reply);
+        if (!isReplaced(client)) respondNow.current(block, messageId)(reply);
       },
       parses,
     }),
-    [parses, clientLifetime],
+    [parses, client, isReplaced],
   );
   const answeredOf = (message: Message) =>
     message.blocks

@@ -268,8 +268,8 @@ describe.each([false, true])(
           await act(() => unmounted({ id: "unmounted" }, accept, "gone"));
           expect(
             sending,
-            "unmount must retire an unlocked callback",
-          ).toHaveBeenCalledTimes(change === "visit" ? 2 : 1);
+            "unmounting with its client retires nothing",
+          ).toHaveBeenCalledTimes(change === "visit" ? 3 : 2);
         } finally {
           cleanup();
           first.dispose();
@@ -414,7 +414,7 @@ describe.each([false, true])(
       }
     });
 
-    it("refuses a callback captured from a suspended first mount", async () => {
+    it("a callback captured from a suspended first mount still sends: nothing replaced its client", async () => {
       const client = createWaypointClient(config());
       await client.ready;
       const send = vi
@@ -438,10 +438,7 @@ describe.each([false, true])(
         );
         expect(screen.getByText("Not mounted")).toBeDefined();
         await act(() => speculative(card, accept));
-        expect(
-          send,
-          "rendering alone must not admit a callback",
-        ).not.toHaveBeenCalled();
+        expect(send).toHaveBeenCalledTimes(1);
       } finally {
         cleanup();
         client.dispose();

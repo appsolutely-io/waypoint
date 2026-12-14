@@ -123,15 +123,29 @@ export function useOwnedValue<T>(owner: unknown, make: () => T): T {
   return shown.value;
 }
 
-export function useClientOwner(client: WaypointClient) {
-  const owner = useOwnedValue(client, () => ({ current: false }));
+/** The client the provider last committed (internal). */
+export const CommittedClient = createContext<{
+  current: WaypointClient;
+} | null>(null);
+
+/**
+ * Whether work started for a client has lost it: the chat (or, with a
+ * client of its own, this component) has since committed another client.
+ * Unmounting replaces nothing, so what a host kept still acts on the
+ * client it was made for.
+ */
+export function useReplaced(client: WaypointClient) {
+  const chat = useContext(CommittedClient);
+  const provided = useContext(ClientContext);
+  const own = useRef(client);
   useInsertionEffect(() => {
-    owner.current = true;
-    return () => {
-      owner.current = false;
-    };
-  }, [owner]);
-  return owner;
+    own.current = client;
+  });
+  const committed = chat && provided === client ? chat : own;
+  return useCallback(
+    (startedFor: WaypointClient) => startedFor !== committed.current,
+    [committed],
+  );
 }
 
 type OwnedState<T> = [T, Dispatch<SetStateAction<T>>];

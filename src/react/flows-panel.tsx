@@ -10,7 +10,7 @@ import { Submit } from "./submit";
 import { blockEnglish, blockSimplifiedChinese } from "./block-messages";
 import { addMessages } from "./i18n";
 import { context, LoadFailure, useWaypointSnapshot } from "./ui";
-import { useOwnedState, useClientOwner } from "./headless";
+import { useOwnedState, useReplaced } from "./headless";
 // The form words (required, Run) are the blocks' own.
 addMessages(blockEnglish, blockSimplifiedChinese);
 
@@ -70,8 +70,7 @@ export function FlowPanel({
   // The flow whose parameter drawer is open (opened by the press on its
   // row), the favourite writes in flight, and the last write that failed.
   const [drawer, setDrawer] = useOwnedState<Drawer>(client);
-  const currentClient = useRef(client);
-  currentClient.current = client;
+  const isReplaced = useReplaced(client);
   const [favouriting, setFavouriting] = useOwnedState<ReadonlySet<string>>(
     client,
     new Set(),
@@ -115,7 +114,7 @@ export function FlowPanel({
   }, [all, drawer, client]);
   useEffect(
     () => () => {
-      if (!drawer || drawer.client === currentClient.current) return;
+      if (!drawer || !isReplaced(drawer.client)) return;
       prepared.current = false;
       void drawer.client.prepareFlow();
       const row = [...(panel.current?.querySelectorAll("li[data-flow]") ?? [])]
@@ -331,7 +330,7 @@ export function FlowDrawer({
   const enter = drawerFocus.focusInto;
   const cancel = useRef(onCancel);
   cancel.current = onCancel;
-  const owner = useClientOwner(client);
+  const isReplaced = useReplaced(client);
   const retired = useRetiredOnSwitch(true, snapshot.conversationId, onCancel);
   const [document, setDocument] = useState<Flow | undefined>(undefined);
   // A failed load keeps its Retry, busy, while the next attempt runs.
@@ -351,7 +350,7 @@ export function FlowDrawer({
     let open = true;
     prepare().then(
       (prepared) => {
-        if (!open || !owner.current) return;
+        if (!open || isReplaced(client)) return;
         // The drawer opens only when documents can be read: nothing means
         // this one could not be, never that it asks for nothing.
         if (!prepared) return setFailed("failed");
@@ -368,7 +367,7 @@ export function FlowDrawer({
         else setDocument(prepared);
       },
       (error: unknown) => {
-        if (!open || !owner.current) return;
+        if (!open || isReplaced(client)) return;
         // Prepared for a conversation no longer shown: nothing to ask.
         if ((error as { id?: string } | undefined)?.id === "flow-prepare")
           cancel.current();

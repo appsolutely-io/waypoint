@@ -11,7 +11,7 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { ReplyInput, ReplyOutcome, WaypointClient } from "../core/client";
 import type { Block, Reply } from "../protocol/generated";
-import { clientOf, useClientOwner, useWaypointSelector } from "./headless";
+import { clientOf, useReplaced, useWaypointSelector } from "./headless";
 
 /** An answer to a card, without the ids the hook fills in. */
 export type BlockAnswer = Pick<Reply, "kind"> & Record<string, unknown>;
@@ -128,7 +128,7 @@ export function cardReplyId(
 /** The card answer lock every renderer uses. */
 export function useBlockReply(client?: WaypointClient): BlockReply {
   const store = clientOf(client);
-  const owner = useClientOwner(store);
+  const isReplaced = useReplaced(store);
   // The lock follows the conversation shown, not each delta of a reply.
   const conversationId = useWaypointSelector(
     (snapshot) => snapshot.conversationId,
@@ -161,7 +161,7 @@ export function useBlockReply(client?: WaypointClient): BlockReply {
   const reply = useCallback(
     (block: Pick<Block, "id">, answer: BlockAnswer, messageId = "") => {
       const key = cardKey(conversationId, messageId, block.id);
-      if (!owner.current || locks.cards.has(key)) return Promise.resolve();
+      if (isReplaced(store) || locks.cards.has(key)) return Promise.resolve();
       // Built before the lock is taken, so nothing below it can throw.
       const sending = {
         ...answer,
@@ -179,7 +179,7 @@ export function useBlockReply(client?: WaypointClient): BlockReply {
         return outcome;
       }, free);
     },
-    [store, locks, conversationId, owner],
+    [store, locks, conversationId, isReplaced],
   );
   const isAnswered = useCallback(
     (block: Pick<Block, "id" | "answered">, messageId = "") =>

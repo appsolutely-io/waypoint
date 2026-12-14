@@ -4317,10 +4317,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   let disposing = false;
   // Why the agreement carries no Stop. "refused": the host refused it, and the
-  // next answer under the current one clears that. "renewing": its replacement
-  // is being negotiated, and only that answer does, not a late one under the
-  // old agreement.
-  let stopLost: "refused" | "renewing" | undefined;
+  // next answer under the current one clears that. "answered": that answer came
+  // while the binding is stalled, which only an explicit refresh ends.
+  // "renewing": its replacement is being negotiated, and only that answer
+  // clears it, not a late one under the old agreement.
+  let stopLost: "refused" | "answered" | "renewing" | undefined;
   // Stop is offered, a press accepted, kept and sent under one test (a client
   // being disposed accepts no press).
   const stopOffered = () =>
@@ -4592,9 +4593,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // be delivered once more.
     machine?.authenticated();
     // A stalled episode ends only on an explicit refresh.
-    if (bindingStalled || bound === undefined || bound !== agreement) return;
+    if (bound === undefined || bound !== agreement) return;
+    if (bindingStalled) {
+      if (stopLost === "refused") stopLost = "answered";
+      return;
+    }
     replacementPending = false;
-    const regained = stopLost === "refused";
+    const regained = !!stopLost && stopLost !== "renewing";
     if (regained) stopLost = undefined;
     if (state.problem?.id === "agreement") update({ problem: null });
     else if (regained && !showing && client.canStopReply()) update({});
@@ -4689,7 +4694,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (isDisposed() || refused === undefined || refused !== agreement)
       return undefined;
     const offered = client.canStopReply();
-    stopLost ??= "refused";
+    if (stopLost !== "renewing") stopLost = "refused";
     // An owned refusal retires the active legacy invocation locally: no
     // further step and no remote stop or undo.
     runner?.interrupt?.();
@@ -4713,9 +4718,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const retryBinding = async (): Promise<ConversationReadResult> => {
     bindingStalled = false;
     replacementPending = false;
-    const pending = rebinding ?? bindingRefused(agreement);
+    const result = await (rebinding ?? bindingRefused(agreement));
+    // What loaded can be a newer read, applied before this refresh was asked.
+    if (result?.kind === "loaded" && stopLost === "answered") {
+      stopLost = undefined;
+      if (client.canStopReply()) update({});
+    }
     return (
-      (await pending) ?? {
+      result ?? {
         kind: "unavailable",
         conversationId: state.conversationId,
       }

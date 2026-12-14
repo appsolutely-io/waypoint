@@ -1948,6 +1948,92 @@ it.each(["while the replacement is negotiated", "after it failed"] as const)(
   },
 );
 
+it.each([
+  { since: "nothing else", offered: true },
+  { since: "another refusal before it", offered: false },
+  { since: "another refusal while it waits", offered: false },
+])(
+  "follows the newest read when a refresh after a refused replacement reports it: $since",
+  async ({ since, offered }) => {
+    const { h, read } = await renewedWithReadHeld();
+    try {
+      await refuseOnce(h);
+      expect(await formReply(h, "accepted")).toBe(true);
+      if (since.endsWith("before it")) await refuseOnce(h);
+      const views: boolean[] = [];
+      h.client.subscribe(() => views.push(h.client.canStopReply()));
+      const retried = h.client.refresh();
+      await flush();
+      if (since.endsWith("it waits")) await refuseOnce(h);
+      expect(h.client.canStopReply()).toBe(false);
+      read.release();
+      expect((await retried).kind).toBe("loaded");
+      expect(h.client.canStopReply()).toBe(offered);
+      expect(views.filter(Boolean)).toHaveLength(offered ? 1 : 0);
+      await h.client.refresh();
+      expect(h.client.canStopReply()).toBe(true);
+    } finally {
+      read.release();
+    }
+  },
+);
+
+it("offers Stop again with an answer that comes while a refresh after a refused replacement waits", async () => {
+  const { h, read } = await renewedWithReadHeld();
+  const after = held();
+  try {
+    await refuseOnce(h);
+    expect(await formReply(h, "accepted")).toBe(true);
+    void h.client.refresh();
+    await flush();
+    expect(h.client.canStopReply()).toBe(false);
+    h.holdRead(after.wait);
+    void formReply(h, "accepted-again");
+    await flush();
+    expect(h.client.canStopReply()).toBe(true);
+  } finally {
+    read.release();
+    after.release();
+  }
+});
+
+it("brings no Stop back when the refused agreement answers while a failed renewal is tried again", async () => {
+  const h = await lazyWriter();
+  const negotiation = held();
+  const answers = [held(), held(), held()];
+  for (const [index, answer] of answers.entries())
+    h.sent.mockImplementationOnce(async () => {
+      await answer.wait;
+      if (index === 0) throw { code: "agreement-expired", id: "agreement" };
+      return { id: "late" };
+    });
+  for (const index of answers.keys()) void formReply(h, `late-${index}`);
+  await flush();
+  try {
+    await h.renew(["reply-stop"], true);
+    const failed = h.negotiations();
+    h.holdNegotiation(negotiation.wait);
+    answers[0]!.release();
+    await vi.waitFor(() => expect(h.negotiations()).toBe(failed + 1));
+    const offered: boolean[] = [];
+    h.client.subscribe(() => offered.push(h.client.canStopReply()));
+    answers[1]!.release();
+    await flush();
+    const retried = h.retry(negotiation.wait);
+    await flush();
+    answers[2]!.release();
+    await flush();
+    expect(h.client.canStopReply()).toBe(false);
+    expect(offered).not.toContain(true);
+    negotiation.release();
+    await retried;
+    expect(h.client.canStopReply()).toBe(true);
+  } finally {
+    negotiation.release();
+    for (const answer of answers) answer.release();
+  }
+});
+
 it("brings no Stop back when the agreement before the refused one still answers a request", async () => {
   const h = await lazyWriter();
   const answer = held();

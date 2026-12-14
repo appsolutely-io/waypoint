@@ -470,6 +470,41 @@ it("stops the successor, not the reply an unsent Stop was pressed on", async () 
   expect(h.shown()).toMatchObject({ status: "stopped", content: "" });
 });
 
+it("withdraws an unsent Stop when a read shows another reply being written in its place", async () => {
+  const h = await lazyWriter();
+  h.holdChunk();
+  const stopping = h.client.stopReply();
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  h.set({ id: "next", content: "Next" });
+  await h.client.refresh();
+  expect(h.client.isStoppingReply()).toBe(false);
+  await releaseChunk();
+  await stopping;
+  expect(h.sent).not.toHaveBeenCalled();
+  expect(h.shown()).toMatchObject({
+    id: "next",
+    status: "writing",
+    content: "Next",
+  });
+});
+
+it("tells a view that reads first that a new attempt is no longer stopping", async () => {
+  const h = await lazyWriter();
+  const seen: boolean[] = [];
+  h.client.subscribe(() => seen.push(h.client.isStoppingReply()));
+  h.holdChunk();
+  const stopping = h.client.stopReply();
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  expect(seen.at(-1)).toBe(true);
+  seen.length = 0;
+  h.start();
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen).not.toContain(true);
+  await releaseChunk();
+  await stopping;
+  expect(h.sent).not.toHaveBeenCalled();
+});
+
 it("shows the start captured by Stop, not an older read status, after the Stop ends unsent", async () => {
   const h = await lazyWriter();
   h.set({ status: "failed", content: "Old failure" });

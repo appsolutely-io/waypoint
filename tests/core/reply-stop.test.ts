@@ -111,7 +111,12 @@ it("requires an agreement before offering or sending Stop", async () => {
   const { client, sent, shown } = await setup(["reply-stop"], {}, null);
   try {
     expect(client.canStopReply()).toBe(false);
-    await client.stopReply();
+    let published = 0;
+    client.subscribe(() => published++);
+    const pressed = client.stopReply();
+    expect(client.isStoppingReply()).toBe(false);
+    await pressed;
+    expect(published).toBe(0);
     expect(sent).toEqual([]);
     expect(shown().status).toBe("writing");
     expect(

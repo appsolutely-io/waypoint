@@ -41,7 +41,6 @@ export function MessageActions({
   // The press that opened or closed the editor: focus follows it there.
   const pressed = useRef<FocusOrigin>(undefined);
   const press = (action: string, value?: string) => {
-    if (isReplaced(period)) return;
     pressed.current = focus?.originFor(action);
     setEditing(value);
   };
@@ -79,7 +78,6 @@ export function MessageActions({
           if (editing.trim())
             act(async () => {
               await client.editMessage(message.id, editing);
-              if (isReplaced(period)) return;
               pressed.current = origin;
               setEditing(undefined);
             });

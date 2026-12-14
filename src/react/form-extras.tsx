@@ -464,11 +464,9 @@ export function PopupBody({
   // What the popup says (one polite status), the request it sent, the one
   // the host accepted, and one whose draft could not be used.
   const [status, setStatus] = useState("");
-  // The send whose "Sending" the status still shows: its scope, client
-  // period and visit. Any later message takes the status over.
-  const saying = useRef<
-    { token: number; period: Period; visit: string } | undefined
-  >(undefined);
+  // The send whose "Sending" the status still shows: its scope and visit.
+  // Any later message takes the status over.
+  const saying = useRef<{ token: number; visit: string }>(undefined);
   const say = (text: string) => {
     saying.current = undefined;
     setStatus(text);
@@ -506,11 +504,12 @@ export function PopupBody({
   // Whether a request is the session's pending one. A session that does not
   // publish `request` counts any pending request.
   const isCurrent = (id: string, at = session.getSnapshot()) =>
-    at.pending && (at.request === undefined || at.request === id);
+    at.request === undefined ? at.pending : at.request === id;
   type RetryRecord = NonNullable<typeof retry.current>;
-  // A failed send's record still belongs to this client and visit.
+  // A failed send's record still belongs to this visit. A replaced client
+  // has cleared it, with the rest of the popup's work.
   const belongsHere = (record: RetryRecord, at = client.getSnapshot()) =>
-    record.visit === visitOf(at) && record.period === period;
+    record.visit === visitOf(at);
   // Its Retry may run now: failed, not already resending, still here, and
   // its request still the pending one.
   const retryable = (
@@ -565,16 +564,16 @@ export function PopupBody({
       retry.current = undefined;
     };
   }, [open, session, field]);
-  // A failed send waiting for Retry belongs to its visit and client: once
-  // either is gone, its Retry is gone and its request ends (its failure was
-  // already said). A Retry under way is judged by its own send.
-  // Only the client and visit decide here: a record whose request another
-  // `begin` replaced is not this effect's to end.
+  // A failed send waiting for Retry belongs to its visit: once that is
+  // gone, its Retry is gone and its request ends (its failure was already
+  // said). A Retry under way is judged by its own send.
+  // Only the visit decides here: a record whose request another `begin`
+  // replaced is not this effect's to end.
   useEffect(() => {
-    // A send whose visit or client is gone is no longer said to be under
-    // way, even if its reply never settles.
+    // A send whose visit is gone is no longer said to be under way, even
+    // if its reply never settles.
     const said = saying.current;
-    if (said && (said.period !== period || said.visit !== visitOf())) {
+    if (said && said.visit !== visitOf()) {
       say("");
     }
     const record = retry.current;
@@ -583,9 +582,8 @@ export function PopupBody({
       if (isCurrent(record.request.requestId))
         session.failRequest(record.request.requestId);
     }
-    // `period` for a replaced client; `sending` for a send under way at the
-    // swap, whose own check reads the client it started on.
-  }, [state.pendingRestoration?.visit, state.conversationId, period, sending]);
+    // `sending` for a send that settles after the visit changed.
+  }, [state.pendingRestoration?.visit, state.conversationId, sending]);
   useEffect(() => {
     if (state.conversation?.mode === "form-fill")
       for (const message of state.conversation.messages)
@@ -636,7 +634,7 @@ export function PopupBody({
     // way is said to have failed. True when the caller must return.
     const stopUnlessOwned = (want = expected) => {
       if (token !== scope.current || !material.current(revision)) return true;
-      if (!isReplaced(period) && visitOf() === want) return false;
+      if (visitOf() === want) return false;
       retry.current = undefined;
       if (own !== undefined && isCurrent(own)) session.failRequest(own);
       if (sendInFlight) setProblem(true);
@@ -815,7 +813,7 @@ export function PopupBody({
       // failure alert, or an empty status when the scope, visit or client
       // changes before the reply settles.
       say(t("chat.sending"));
-      saying.current = { token, visit: expected, period };
+      saying.current = { token, visit: expected };
       // A rejected reply is a reply not accepted: the host may hold it, so
       // it is retried with the same identity, or voided with its visit.
       let delivered: boolean;

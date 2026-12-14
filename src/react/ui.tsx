@@ -1515,7 +1515,7 @@ function PlanChunk<Module>({
   resetKey: string;
   children(module: Module): ReactNode;
 }) {
-  const { client, format: t, period } = context();
+  const { client, format: t } = context();
   const load = useChunk(chunk);
   useEffect(() => chunk.request(), [chunk]);
   const [attempt, retry] = useState(0);
@@ -1531,7 +1531,6 @@ function PlanChunk<Module>({
       retrying={busy}
       onFocus={handoff}
       onRetry={() => {
-        if (isReplaced(period)) return;
         retry(attempt + 1);
         chunk.request(true);
       }}
@@ -2214,7 +2213,7 @@ function ChatBody({
     }
     const chosen = ownFiles;
     void client.send(chosen).then((queued) => {
-      if (!queued || isReplaced(period)) return;
+      if (!queued) return;
       // Only the files this message took leave: ones picked while it was
       // on its way stay for the next message.
       changeFiles((current) =>
@@ -2558,7 +2557,6 @@ function ChatBody({
     if (messageIds.includes(id)) transcriptWindow.reveal(id, onReveal);
     else
       void client.loadMessage(id).then((loaded) => {
-        if (isReplaced(period)) return;
         if (loaded) setPageTarget({ id, onReveal });
         else onMissed?.();
       });
@@ -3239,7 +3237,6 @@ function ChatBody({
     const owned = !checking.current.has(id);
     checking.current.add(id);
     void answerCard(block, reply, messageId).then((outcome) => {
-      if (isReplaced(period)) return;
       if (owned) checking.current.delete(id);
       const now = client.getSnapshot();
       // Refused, and the read after it shows the card answered: it was

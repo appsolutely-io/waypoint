@@ -1,5 +1,6 @@
 // The parts of a chat that load on their own, each able to fail, be held
 // back, and count how often its code was asked for.
+import { createElement, type ComponentType } from "react";
 import { vi } from "vitest";
 import type { Message } from "../../src/protocol/generated";
 import type { ClientConfig } from "../../src/core/client";
@@ -15,8 +16,11 @@ const modules = {
 export type LazyPart = keyof typeof modules;
 export interface Code {
   asked: number;
+  failed: number;
   broken: boolean;
   hold?: Promise<void>;
+  /** The code loads, and what it draws throws. */
+  throws?: boolean;
 }
 /** A fresh page: no part's code loaded, and `broken` ones failing. */
 export async function freshPage(broken: readonly LazyPart[]) {
@@ -25,13 +29,26 @@ export async function freshPage(broken: readonly LazyPart[]) {
   for (const part of Object.keys(modules) as LazyPart[]) {
     const own: Code = (code[part] = {
       asked: 0,
+      failed: 0,
       broken: broken.includes(part),
     });
     vi.doMock(`../../src/react/${modules[part]}`, async (original) => {
       own.asked++;
       await own.hold;
-      if (own.broken) throw new Error(`No code for ${part}`);
-      return original();
+      if (own.broken) {
+        own.failed++;
+        throw new Error(`No code for ${part}`);
+      }
+      const actual = await original<Record<string, unknown>>();
+      if (part !== "markdown") return actual;
+      const Actual = actual.default as ComponentType<object>;
+      return {
+        ...actual,
+        default: (props: object) => {
+          if (own.throws) throw new Error(`Nothing drawn for ${part}`);
+          return createElement(Actual, props);
+        },
+      };
     });
   }
   return {

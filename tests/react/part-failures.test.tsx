@@ -27,6 +27,7 @@ import {
 } from "../support/transcript-geometry";
 import { presentationRecord } from "../support/plan-presentation";
 
+const FORMAT = "Some messages can't be formatted right now.";
 const PART = "This part of the chat could not be loaded.";
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -84,6 +85,12 @@ async function open(
     </>
   );
   const view = render(tree());
+  await settle();
+  // Every broken part that was asked for, and is not held back, has failed.
+  await waitFor(() => {
+    for (const { asked, broken, failed, hold } of Object.values(page.code))
+      if (asked && broken && !hold) expect(failed).toBe(asked);
+  });
   await settle();
   return {
     ...page,
@@ -432,6 +439,15 @@ it("a host's own message actions ask for nothing and show no notice", async () =
 for (const [name, broken, messages, options, place] of [
   ["attachments", "attachments", [], { extra: { attachments } }, "composer"],
   ["reply controls", "controls", writing(), stoppable, "replyRow"],
+  ["Markdown", "markdown", [reply("a", "First")], {}, "transcript"],
+  ["message actions", "actions", [reply("a", "First")], {}, "transcript"],
+  [
+    "cards",
+    "cards",
+    [reply("a", "Pick", { blocks: [choice("x")] })],
+    { capabilities: ["widgets"] },
+    "transcript",
+  ],
 ] as const) {
   const start = async () => {
     const h = await open([broken], [...messages], {
@@ -457,8 +473,7 @@ for (const [name, broken, messages, options, place] of [
     );
     press(button);
     await act(async () => release());
-    await settle();
-    expect(alerts(root)).toHaveLength(0);
+    await waitFor(() => expect(alerts(root)).toHaveLength(0));
     expect(h.code[broken].asked).toBe(2);
   });
   it(`${name}: focus moved elsewhere during a Retry is left alone`, async () => {
@@ -466,8 +481,135 @@ for (const [name, broken, messages, options, place] of [
     const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
     elsewhere.focus();
     await act(async () => release());
-    await settle();
-    expect(alerts(root)).toHaveLength(0);
+    await waitFor(() => expect(alerts(root)).toHaveLength(0));
     expect(document.activeElement).toBe(elsewhere);
   });
 }
+
+const transcript = () => screen.getByRole("region", { name: "Messages" });
+it.each(["markdown", "actions", "cards"] as const)(
+  "the notice for %s hands its focus to the transcript",
+  async (part) => {
+    const h = await open(
+      [part],
+      [reply("a", "Pick", { blocks: [choice("x")] })],
+      { capabilities: ["widgets"] },
+    );
+    mend(h.code[part]);
+    const release = holdCode(h.code[part]);
+    const button = retryIn(notice()!);
+    press(button);
+    await settle();
+    expect(retryIn(notice()!)).toBe(button);
+    expect(document.activeElement).toBe(button);
+    await act(async () => release());
+    await waitFor(() => expect(notice()).toBeNull());
+    expect(document.activeElement).toBe(transcript());
+  },
+);
+
+it("several parts fail together: one notice, and Retry asks once for each", async () => {
+  const h = await open(
+    ["markdown", "actions"],
+    [reply("a", "First"), reply("b", "Second")],
+  );
+  expect(alerts()).toHaveLength(1);
+  expect(notice()!.textContent).toContain(FORMAT);
+  mend(h.code.markdown);
+  const release = holdCode(h.code.actions);
+  press(retryIn(notice()!));
+  // Formatted again, the messages still miss their actions, which fail again.
+  await waitFor(() =>
+    expect(document.querySelector("[data-markdown-fallback]")).toBeNull(),
+  );
+  expect(retryIn(notice()!).getAttribute("aria-busy")).toBe("true");
+  await act(async () => release());
+  await waitFor(() =>
+    expect(retryIn(notice()!).getAttribute("aria-busy")).toBeNull(),
+  );
+  expect(notice()!.textContent).toContain(PART);
+  expect(h.code.markdown.asked).toBe(2);
+  expect(h.code.actions.asked).toBe(2);
+  expect(h.code.cards.asked).toBe(0);
+  expect(h.code.controls.asked).toBe(0);
+});
+
+it("messages that did not render and actions that did not load share the notice", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const h = await open(["actions"], [reply("a", "First")], {
+    before: (code) => {
+      code.markdown.throws = true;
+    },
+  });
+  await waitFor(() => expect(notice()!.textContent).toContain(FORMAT));
+  expect(alerts()).toHaveLength(1);
+  h.code.markdown.throws = false;
+  mend(h.code.actions);
+  press(retryIn(notice()!));
+  await waitFor(() => expect(notice()).toBeNull());
+  expect(screen.getByText("First").closest("[data-markdown-fallback]")).toBe(
+    null,
+  );
+  expect(h.code.markdown.asked).toBe(1);
+  expect(h.code.actions.asked).toBe(2);
+});
+
+it("Retry with nothing but a blank message keeps the notice, the focus and the loading line", async () => {
+  const h = await open(["markdown"], [reply("a", "  \n ")]);
+  mend(h.code.markdown);
+  const release = holdCode(h.code.markdown);
+  const button = retryIn(notice()!);
+  press(button);
+  await settle();
+  expect(document.activeElement).toBe(button);
+  const message = document.querySelector("article")!;
+  expect(message.textContent).toContain("Loading message");
+  expect(message.hasAttribute("data-body-unavailable")).toBe(false);
+  await act(async () => release());
+  await waitFor(() => expect(notice()).toBeNull());
+});
+
+it("a message that asks by itself after a failure does not look like a Retry", async () => {
+  const h = await open(["markdown"], [reply("a", "First")]);
+  const release = holdCode(h.code.markdown);
+  await h.set([reply("a", "First"), reply("b", "Second")]);
+  expect(h.code.markdown.asked).toBe(2);
+  const button = retryIn(notice()!);
+  expect(button.getAttribute("aria-busy")).toBeNull();
+  expect(screen.queryByText("Loading")).toBeNull();
+  // A press meanwhile waits for the same request.
+  press(button);
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  await act(async () => release());
+  await waitFor(() => expect(button.getAttribute("aria-busy")).toBeNull());
+  expect(h.code.markdown.asked).toBe(2);
+  expect(notice()).not.toBeNull();
+});
+
+for (const [name, at] of [
+  ["its text", (text: string) => ({ content: text })],
+  [
+    "a block in it",
+    (text: string) => ({
+      content: "",
+      blocks: [
+        { type: "markdown", id: "b", fallback: "", body: { text } } as Block,
+      ],
+    }),
+  ],
+] as const)
+  it(`a reply written while Markdown is missing asks again once it ends (${name})`, async () => {
+    const part = (text: string, status: Message["status"]) => [
+      reply("a", "", { status, ...at(text) }),
+    ];
+    const h = await open(["markdown"], part("One", "writing"));
+    const before = h.code.markdown.asked;
+    await h.set(part("One two", "writing"));
+    await h.set(part("One two three", "writing"));
+    expect(h.code.markdown.asked).toBe(before);
+    expect(document.body.textContent).toContain("One two three");
+    mend(h.code.markdown);
+    await h.set(part("One two three", "completed"));
+    expect(h.code.markdown.asked).toBe(before + 1);
+    await waitFor(() => expect(notice()).toBeNull());
+  });

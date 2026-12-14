@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 // A chunk loaded on first use: idle, then loading, then ready or failed.
-// A load asked for again after a failure is `retrying`. Every chunk tells
-// the same listeners when its state changes.
+// A load a reader asked for again after a failure is `retrying`. Every chunk
+// tells the same listeners when its state changes.
 export type ChunkLoad<Module> =
   | { status: "idle" | "failed" }
   | { status: "loading"; retrying?: true }
@@ -9,8 +9,11 @@ export type ChunkLoad<Module> =
 export interface Chunk<Module> {
   load: ChunkLoad<Module>;
   // Asks for the chunk if it was never asked for, or, `again`, after it
-  // failed.
+  // failed; nobody pressed for that, so it stays failed until it loads.
   request(again?: boolean): void;
+  // A reader's Retry after a failure: loading until the answer, its own or
+  // that of a request already running.
+  retry(): void;
 }
 const chunkListeners = new Set<() => void>();
 const subscribeChunks = (listener: () => void) => {
@@ -27,19 +30,30 @@ export function lazyChunk<Module>(load: () => Promise<Module>): Chunk<Module> {
     chunk.load = next;
     for (const listener of chunkListeners) listener();
   };
+  let running = false;
+  const ask = () => {
+    if (running) return;
+    running = true;
+    load().then(
+      (module) => set({ status: "ready", module }),
+      () => {
+        running = false;
+        set({ status: "failed" });
+      },
+    );
+  };
   const chunk: Chunk<Module> = {
     load: { status: "idle" },
     request(again) {
       const { status } = chunk.load;
-      if (status !== "idle" && !(again && status === "failed")) return;
-      set({
-        status: "loading",
-        ...(status === "failed" && { retrying: true }),
-      });
-      load().then(
-        (module) => set({ status: "ready", module }),
-        () => set({ status: "failed" }),
-      );
+      if (status === "idle") set({ status: "loading" });
+      else if (!again || status !== "failed") return;
+      ask();
+    },
+    retry() {
+      if (chunk.load.status !== "failed") return;
+      set({ status: "loading", retrying: true });
+      ask();
     },
   };
   return chunk;

@@ -167,6 +167,8 @@ const RenderFailures = createContext<{
 // The message a body belongs to, so a chat can tell which messages show
 // nothing.
 const BodyOf = createContext<string | undefined>(undefined);
+// Whether the block is part of a reply still being written.
+const InWrittenReply = createContext(false);
 // Keeps the parse of the message body below it, for that message's version.
 const ParseOf = createContext<
   ((parse: () => ReactNode) => ReactNode) | undefined
@@ -180,9 +182,13 @@ function ReportFailure({ id }: { id: string }) {
   return null;
 }
 /** Tells the chat around it, returned, that a part's code did not load. */
-function useLost(chunk: Chunk<unknown>, load: ChunkLoad<unknown>) {
+function useLost(
+  chunk: Chunk<unknown>,
+  load: ChunkLoad<unknown>,
+  needed = true,
+) {
   const failures = useContext(RenderFailures);
-  const lost = notLoaded(load);
+  const lost = needed && notLoaded(load);
   useEffect(() => {
     if (lost) failures?.lose(chunk);
   }, [failures, chunk, lost]);
@@ -1199,7 +1205,7 @@ export function ChunkFailure(props: {
       retrying={retryingLoad(props.load)}
       onFocus={props.onFocus}
       onRetry={() => {
-        props.chunk.request(true);
+        props.chunk.retry();
         props.onRetry?.();
       }}
     />
@@ -1395,7 +1401,9 @@ function StockMarkdown({
 }) {
   const provider = context();
   const t = provider.format;
-  const failures = useContext(RenderFailures);
+  const load = useChunk(markdownChunk);
+  // Nothing to render yet is not a failure.
+  const failures = useLost(markdownChunk, load, text !== "");
   const own = useId();
   const id = useContext(BodyOf) ?? own;
   const cached = useContext(ParseOf);
@@ -1418,12 +1426,13 @@ function StockMarkdown({
     ) : (
       <p>{t("chat.messageUnavailable")}</p>
     );
-  const load = useChunk(markdownChunk);
+  const beingWritten = useContext(InWrittenReply) || writing;
   useEffect(() => {
-    // A message body that mounts or changes asks again after a failure;
-    // unrelated renders of the chat do not.
-    markdownChunk.request(true);
-  }, [text]);
+    // A message body that mounts or changes asks again after a failure, one
+    // being written once it is complete; unrelated renders of the chat do
+    // not.
+    markdownChunk.request(!beingWritten);
+  }, [text, beingWritten]);
   // Nothing to render yet (a reply that has not written anything): the
   // wrapper alone, so the bubble does not change shape when text arrives.
   if (text === "") return <div className="wp-markdown" />;
@@ -2161,30 +2170,32 @@ const MessageRow = memo(function MessageRow({
             {t(`reply.${message.status}`)}
           </span>
         ) : null}
-        {(message?.blocks ?? []).map((block, index) => {
-          const isAnswered = answered[index] === "1";
-          return (
-            <Part
-              key={block.id}
-              name="widgetFrame"
-              slots={slots}
-              data={{ block: blockSummary(block) }}
-            >
-              <div
-                data-open-card={
-                  block.type === "card" && !isAnswered ? "true" : undefined
-                }
+        <InWrittenReply.Provider value={writing}>
+          {(message?.blocks ?? []).map((block, index) => {
+            const isAnswered = answered[index] === "1";
+            return (
+              <Part
+                key={block.id}
+                name="widgetFrame"
+                slots={slots}
+                data={{ block: blockSummary(block) }}
               >
-                <Widget
-                  block={block}
-                  disabled={disabled || isAnswered}
-                  onReply={rows.respond(block, message!.id)}
-                />
-                {block.answered ? <Answered block={block} /> : null}
-              </div>
-            </Part>
-          );
-        })}
+                <div
+                  data-open-card={
+                    block.type === "card" && !isAnswered ? "true" : undefined
+                  }
+                >
+                  <Widget
+                    block={block}
+                    disabled={disabled || isAnswered}
+                    onReply={rows.respond(block, message!.id)}
+                  />
+                  {block.answered ? <Answered block={block} /> : null}
+                </div>
+              </Part>
+            );
+          })}
+        </InWrittenReply.Provider>
       </Part>
       {failure && message ? (
         <ReplyFailureText
@@ -2365,6 +2376,8 @@ function ChatBody({
   useChunk(messageActionsChunk);
   useChunk(blocksChunk);
   const lost = [...lostChunks].filter((chunk) => notLoaded(chunk.load));
+  // A notice that leaves hands its focus to the messages it was about.
+  const noticeHandoff = useHandoff(() => [transcript.current]);
   const { isAnswered, reply: answerCard } = useBlockReply();
   // The answer pressed on a card loses focus while the card waits for the
   // host. Once the card shows what the host holds, focus goes back to it
@@ -4138,22 +4151,21 @@ function ChatBody({
                   </RenderFailures.Provider>
                 </div>
                 {failedBodies.size || lost.length ? (
-                  <p role="alert" data-render-failure="">
-                    {t(
-                      failedBodies.size
-                        ? "chat.messagesUnavailable"
-                        : "chat.partUnavailable",
-                    )}
-                    <B
-                      onPress={() => {
-                        for (const chunk of [markdownChunk, ...lost])
-                          chunk.request(true);
+                  <div data-render-failure="">
+                    <LoadFailure
+                      message={
+                        failedBodies.size || lost.includes(markdownChunk)
+                          ? "chat.messagesUnavailable"
+                          : "chat.partUnavailable"
+                      }
+                      retrying={lost.some((chunk) => retryingLoad(chunk.load))}
+                      onFocus={noticeHandoff}
+                      onRetry={() => {
+                        for (const chunk of lost) chunk.retry();
                         setRenderRetry((count) => count + 1);
                       }}
-                    >
-                      {t("chat.retry")}
-                    </B>
-                  </p>
+                    />
+                  </div>
                 ) : null}
                 {position.pinned ? null : (
                   <div data-back-to-latest="">

@@ -44,6 +44,34 @@ test("message actions: one notice, and Retry brings Copy under each message", as
   await expect(copy).toHaveCount(4);
   await expect(alerts(page)).toHaveCount(0);
   expect(code.asked).toBe(before + 1);
+  expect(await active(page, ".wp-transcript")).toBe(true);
+});
+
+test("Markdown: Retry stays, busy, while the messages load, then hands the focus to them", async ({
+  page,
+}) => {
+  const code = await breakModule(page, "markdown");
+  await open(page);
+  await expect(alerts(page)).toHaveText(
+    /Some messages can't be formatted right now\./,
+  );
+  code.broken = false;
+  let release!: () => void;
+  const held = new Promise<void>((done) => (release = done));
+  await page.route(
+    (url) => url.pathname === "/src/react/markdown.tsx",
+    async (route) => {
+      await held;
+      await route.fallback();
+    },
+  );
+  await retry(page).press("Enter");
+  await expect(retry(page)).toHaveAttribute("aria-busy", "true");
+  await expect(retry(page)).toBeFocused();
+  release();
+  await expect(alerts(page)).toHaveCount(0);
+  await expect(page.locator("[data-markdown-fallback]")).toHaveCount(0);
+  expect(await active(page, ".wp-transcript")).toBe(true);
 });
 
 test("attachments: the composer says it, and Retry brings the picker with the focus", async ({

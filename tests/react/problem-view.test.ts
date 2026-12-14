@@ -73,13 +73,18 @@ it("names the reply row's words and its buttons", () => {
   expect(
     replyRowView("writing", { canStop: true, stopping: true }).actions,
   ).toEqual([{ id: "stop", labelKey: "chat.reply.stopping", pending: true }]);
-  expect(
+  // Stop can go at any time, so the buttons before it stay where they are.
+  const overdue = (canStop: boolean) =>
     replyRowView("overdue", {
-      canStop: true,
-      stopping: true,
+      canStop,
+      stopping: canStop,
       presentation: "writing",
-    }).actions[0],
-  ).toEqual({ id: "stop", labelKey: "chat.reply.stopping", pending: true });
+    }).actions;
+  expect(overdue(true)).toEqual([
+    ...overdue(false),
+    { id: "stop", labelKey: "chat.reply.stopping", pending: true },
+  ]);
+  expect(overdue(false).map(({ id }) => id)).toEqual(["retry", "keepWaiting"]);
   // The row's status says so too, for a writing reply only.
   expect(replyRowView("writing", { stopping: true }).key).toBe(
     "reply.stopping",

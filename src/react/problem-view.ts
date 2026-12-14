@@ -234,9 +234,11 @@ export function replyRowView(
         },
       ]
     : [];
+  // Stop comes last: it goes while the client negotiates, and no other button
+  // may then slide under a pointer already on its way to it.
   const actions: ReplyRowAction[] = writing
     ? overdue
-      ? [...stops, retry, wait]
+      ? [retry, wait, ...stops]
       : stops
     : overdue
       ? [wait, retry]

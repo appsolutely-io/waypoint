@@ -399,8 +399,8 @@ it.each(["en", "zh-CN"])(
           ? "仍在回复，等待时间比预期更长。"
           : "The reply is still being written and is taking longer than expected.",
         actions: chinese
-          ? ["停止", "重新生成", "继续等待"]
-          : ["Stop", "Regenerate", "Keep waiting"],
+          ? ["重新生成", "继续等待", "停止"]
+          : ["Regenerate", "Keep waiting", "Stop"],
       },
       {
         owner: "u",
@@ -449,9 +449,8 @@ it.each(["en", "zh-CN"])(
         expect(
           within(group)
             .getAllByRole("button")
-            .map((button) => button.textContent)
-            .sort(),
-        ).toEqual([...row.actions].sort()),
+            .map((button) => button.textContent),
+        ).toEqual(row.actions),
       );
       h.client.dispose();
       view.unmount();

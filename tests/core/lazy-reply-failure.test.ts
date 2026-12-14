@@ -1887,6 +1887,10 @@ it.each(["writing", "completed"] as const)(
       await flush();
       expect(offered).toEqual(status === "writing" ? [true] : []);
       expect(h.client.canStopReply()).toBe(status === "writing");
+      h.holdRead(after.wait);
+      void formReply(h, "accepted-again");
+      await flush();
+      expect(offered).toHaveLength(status === "writing" ? 1 : 0);
     } finally {
       read.release();
       after.release();
@@ -1943,6 +1947,38 @@ it.each(["while the replacement is negotiated", "after it failed"] as const)(
     }
   },
 );
+
+it("brings no Stop back when the agreement before the refused one still answers a request", async () => {
+  const h = await lazyWriter();
+  const answer = held();
+  const read = held();
+  h.sent.mockImplementationOnce(async () => {
+    await answer.wait;
+    return { id: "late" };
+  });
+  void formReply(h, "late");
+  await flush();
+  h.holdRead(read.wait);
+  try {
+    await h.beginRenew();
+    await flush();
+    await h.client.refresh();
+    await refuseOnce(h);
+    const offered: boolean[] = [];
+    h.client.subscribe(() => offered.push(h.client.canStopReply()));
+    h.holdRead(read.wait);
+    answer.release();
+    await flush();
+    expect(h.client.canStopReply()).toBe(false);
+    expect(offered).not.toContain(true);
+    read.release();
+    await h.client.refresh();
+    expect(h.client.canStopReply()).toBe(true);
+  } finally {
+    answer.release();
+    read.release();
+  }
+});
 
 it("offers no Stop for a request accepted after the replacement was refused, until a refresh", async () => {
   const { h, read } = await renewedWithReadHeld();

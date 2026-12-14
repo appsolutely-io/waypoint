@@ -363,7 +363,7 @@ it.each([
   "writing",
   undefined,
 ] as const)(
-  "withdraws Stop to the last authoritative %s status atomically",
+  "shows the last authoritative %s status and text while Stop waits and after it ends",
   async (status) => {
     const h = await lazyWriter();
     h.holdChunk();
@@ -376,10 +376,12 @@ it.each([
       if (status === "writing" && h.shown().status === "stopped") return;
       views.push({ status: h.shown().status, content: h.shown().content });
     });
+    expect(h.client.isStoppingReply()).toBe(status === "writing");
     chunk.fail = true;
     chunk.release!();
     await stopping;
-    expect(views.length).toBeGreaterThan(0);
+    expect(h.shown()).toMatchObject({ status, content: "Host body" });
+    expect(h.sent).not.toHaveBeenCalled();
     expect(
       views.every(
         (view) => view.status === status && view.content === "Host body",
@@ -549,7 +551,7 @@ it("restores a streamed ending before its automatic read can finish", async () =
   }
 });
 
-it("restores the host ending across a read issued before that ending", async () => {
+it("keeps the host ending across a read issued before that ending while Stop waits", async () => {
   const h = await lazyWriter();
   h.holdChunk();
   const stopping = h.client.stopReply();
@@ -566,11 +568,11 @@ it("restores the host ending across a read issued before that ending", async () 
   h.end("failed");
   release();
   await reading;
-  const restored: Array<{ status?: string; content: string }> = [];
-  h.client.subscribe(() => {
-    if (h.shown().status !== "stopped")
-      restored.push({ status: h.shown().status, content: h.shown().content });
-  });
+  const views: Array<{ status?: string; content: string }> = [];
+  h.client.subscribe(() =>
+    views.push({ status: h.shown().status, content: h.shown().content }),
+  );
+  expect(h.client.isStoppingReply()).toBe(false);
   chunk.fail = true;
   chunk.release!();
   await stopping;
@@ -578,9 +580,9 @@ it("restores the host ending across a read issued before that ending", async () 
     status: "failed",
     content: "Partial kept",
   });
-  expect(restored.length).toBeGreaterThan(0);
+  expect(h.sent).not.toHaveBeenCalled();
   expect(
-    restored.every(
+    views.every(
       (view) => view.status === "failed" && view.content === "Partial kept",
     ),
   ).toBe(true);
@@ -1578,15 +1580,16 @@ it("leaves the reply as the host writes it until Stop is handed off", async () =
 });
 
 it.each(["frame", "read"] as const)(
-  "keeps the host's ending from a %s when the reply ends before Stop is handed off",
+  "drops a Stop whose reply ends by a %s before the hand-off",
   async (source) => {
     const h = await lazyWriter();
-    const seen: boolean[] = [];
-    const statuses: Array<string | undefined> = [];
-    h.client.subscribe(() => {
-      seen.push(h.client.isStoppingReply());
-      statuses.push(h.shown().status);
-    });
+    const views: Array<{ stopping: boolean; status?: string }> = [];
+    h.client.subscribe(() =>
+      views.push({
+        stopping: h.client.isStoppingReply(),
+        status: h.shown().status,
+      }),
+    );
     h.holdChunk();
     const stopping = h.client.stopReply();
     await vi.waitFor(() => expect(chunk.loads).toBe(1));
@@ -1595,29 +1598,46 @@ it.each(["frame", "read"] as const)(
       h.set({ status: "completed" });
       await h.client.refresh();
     }
-    let answer!: () => void;
-    const answered = new Promise<void>((resolve) => {
-      answer = resolve;
-    });
-    h.sent.mockImplementationOnce(async () => {
-      await answered;
-      return { id: "sent" };
-    });
+    expect(h.client.isStoppingReply()).toBe(false);
     await releaseChunk();
-    await vi.waitFor(() => expect(h.sent).toHaveBeenCalledOnce());
-    expect(seen.at(-1), "published while the transport has not answered").toBe(
-      false,
-    );
-    answer();
     await stopping;
+    expect(h.sent).not.toHaveBeenCalled();
+    expect(h.client.getSnapshot().problem).toBeNull();
     expect(hostView(h)).toEqual({
       status: "completed",
       content: "Partial",
       versionIndex: 2,
     });
+    expect(
+      views.filter((view) => view.stopping && view.status !== "writing"),
+      "stopping shown for a reply that is no longer written",
+    ).toEqual([]);
+    expect(views.map((view) => view.status)).not.toContain("stopped");
+  },
+);
+
+it.each(["completed", "failed", "unavailable", "stopped"] as const)(
+  "shows a same-version restart after a Stop pressed before the %s ending",
+  async (status) => {
+    const h = await lazyWriter();
+    h.holdChunk();
+    const stopping = h.client.stopReply();
+    await vi.waitFor(() => expect(chunk.loads).toBe(1));
+    h.end(status);
+    await releaseChunk();
+    await stopping;
+    expect(h.sent).not.toHaveBeenCalled();
+    h.set({ content: "", status: "writing" });
+    h.start(2);
+    h.delta("x");
+    await flush();
+    expect(hostView(h)).toEqual({
+      status: "writing",
+      content: "x",
+      versionIndex: 2,
+    });
+    expect(h.client.getSnapshot().replyState).toBe("writing");
     expect(h.client.isStoppingReply()).toBe(false);
-    expect(seen.at(-1)).toBe(false);
-    expect(statuses).not.toContain("stopped");
   },
 );
 

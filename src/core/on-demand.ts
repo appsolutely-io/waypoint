@@ -295,10 +295,11 @@ export function createOnDemand(context: OnDemandContext) {
       feedbackAttempts.set(key, attempt);
       return attempt;
     },
-    // Asks the host to stop writing a reply the client already shows
-    // stopped. The reply id is that version's stop, so a repeat of it is a
-    // replay and the stop of a later version is a new request. Naming the
-    // version keeps a stop that arrives late off the version after it.
+    // Asks the host to stop writing a reply, which the client marks stopped
+    // as it hands the request to the transport. The reply id is that
+    // version's stop, so a repeat of it is a replay and the stop of a later
+    // version is a new request. Naming the version keeps a stop that arrives
+    // late off the version after it.
     async stopReply(
       scope: ScopeSignal,
       messageId: string,

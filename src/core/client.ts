@@ -1915,7 +1915,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // stays as the host writes it; only the Stop control says it is stopping.
   const stopping = new Map<
     string,
-    { promise: Promise<void>; abort(): void; handOff(): void }
+    {
+      promise: Promise<void>;
+      abort(): void;
+      live(): boolean;
+      handOff(): void;
+    }
   >();
   // The version of each reply that started on the stream: a message keeps
   // the previous version's number until a read shows the new one.
@@ -4179,7 +4184,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       !!stoppable() && !!agreement && state.capabilities.includes("reply-stop"),
     isStoppingReply: () => {
       const message = stoppable();
-      return !!message && stopping.has(message.id);
+      return !!message && !!stopping.get(message.id)?.live();
     },
     // Marked stopped once it is handed to the transport, not before.
     stopReply() {
@@ -4191,13 +4196,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const replyId = config.platform.ids();
       const version = versionOf(message);
       const generation = attemptOf(message.id);
-      const shownNow = () =>
-        state.conversation?.messages.find((m) => m.id === message.id);
-      const current = () => {
-        const shown = shownNow();
+      // Still the reply it was pressed on, and still being written: the one
+      // test for showing Stop as stopping and for handing it off.
+      const live = () => {
+        const shown = stoppable();
         const now = shown && versionOf(shown);
         return (
-          !!shown &&
+          shown?.id === message.id &&
           (version === undefined || now === undefined || now <= version) &&
           attemptOf(message.id) === generation
         );
@@ -4206,16 +4211,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const entry = {
         promise: Promise.resolve(),
         abort: owner.abort,
+        live,
         handOff() {
           sent = true;
           stopping.delete(message.id);
-          const shown = shownNow();
           stopped.set(message.id, {
             replyId,
-            content: shown?.content ?? message.content,
+            content: stoppable()!.content,
             version,
           });
-          if (shown?.status === "writing") setStatus(message.id, "stopped");
+          setStatus(message.id, "stopped");
         },
       };
       const withdraw = () => {
@@ -4224,7 +4229,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         update({});
       };
       const detach = client.subscribe(() => {
-        if (!sent && !current()) owner.abort();
+        if (!sent && !live()) owner.abort();
       });
       let cancel!: () => void;
       const canceled = new Promise<void>((resolve) => {
@@ -4381,7 +4386,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (reply.kind === "stop" && (!current() || !stopAllowed()))
         return notSent;
       const bound = agreement;
-      if (reply.kind === "stop") stopping.get(reply.messageId)?.handOff();
+      if (reply.kind === "stop") {
+        const stop = stopping.get(reply.messageId);
+        if (!stop?.live()) return notSent;
+        stop.handOff();
+      }
       try {
         const delivery = await config.transport.send(
           { ...reply, protocol: state.protocol! },

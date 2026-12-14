@@ -4,13 +4,30 @@
 // client changes nothing: what was kept still acts. Only replacing the
 // client retires it.
 import { it, expect, afterEach, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { useBlockReply, type BlockAnswer } from "../../src/hooks/index";
+import {
+  act,
+  cleanup,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import {
+  useBlockReply,
+  usePlanView,
+  type BlockAnswer,
+} from "../../src/hooks/index";
 import { createWaypointClient } from "../../src/core/client";
 import type { WaypointClient } from "../../src/core/client";
-import type { Message } from "../../src/protocol/generated";
+import type { Message, PlanRecord } from "../../src/protocol/generated";
+import samples from "../protocol/samples.json";
 import { WaypointChat } from "../../src/react/index";
-import { defaults, type ButtonProps } from "../../src/react/ui";
+import {
+  defaults,
+  useRefresh,
+  WaypointProvider,
+  type ButtonProps,
+} from "../../src/react/ui";
 import { config } from "../support/client";
 afterEach(cleanup);
 
@@ -252,6 +269,130 @@ it("a Retry press kept from before its client was replaced asks nothing", async 
     await new Promise((settle) => setTimeout(settle, 20));
     expect(regenerate).not.toHaveBeenCalled();
     expect(later).not.toHaveBeenCalled();
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+});
+
+// Showing client A, then B, then the same A again: B replaced A, so what
+// was started or kept under A before B stays retired after A returns.
+it("a refresh still running from A before B replaced it is not started again after A returns", async () => {
+  const first = await chatClient(messages);
+  const second = await chatClient(messages);
+  let runs = 0;
+  const run = () => {
+    runs++;
+    return new Promise<void>(() => {});
+  };
+  let press!: () => void;
+  function Refresh() {
+    press = useRefresh(run).press;
+    return null;
+  }
+  const shown = (client: WaypointClient) => (
+    <WaypointProvider client={client}>
+      <Refresh />
+    </WaypointProvider>
+  );
+  try {
+    const view = render(shown(first));
+    act(() => press());
+    const earlier = press;
+    view.rerender(shown(second));
+    view.rerender(shown(first));
+    act(() => press());
+    act(() => earlier());
+    expect(runs).toBe(1);
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+});
+
+it("a card reply kept from A before B replaced it sends nothing after A returns", async () => {
+  const first = stub();
+  const second = stub();
+  let reply!: Reply;
+  function Host({ client }: { client: WaypointClient }) {
+    reply = useBlockReply(client).reply;
+    return null;
+  }
+  const view = render(<Host client={first.client} />);
+  const earlier = reply;
+  view.rerender(<Host client={second.client} />);
+  view.rerender(<Host client={first.client} />);
+  await act(() => earlier(card, answer, "m1"));
+  expect(first.sent).toHaveLength(0);
+  await act(() => reply(card, answer, "m1"));
+  expect(first.sent).toHaveLength(1);
+});
+
+it("a Copy press kept from A before B replaced it copies nothing after A returns", async () => {
+  const writeText = clipboard();
+  const first = await chatClient(messages);
+  const second = await chatClient(messages);
+  try {
+    const view = render(chat(first));
+    const copy = await copyShown();
+    view.rerender(chat(second));
+    await copyShown();
+    view.rerender(chat(first));
+    await copyShown();
+    act(() => copy());
+    expect(writeText).not.toHaveBeenCalled();
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+});
+
+it("a Retry press kept from A before B replaced it asks nothing after A returns", async () => {
+  const regenerate = vi.fn(async () => {});
+  const first = await chatClient(failed, { regenerate });
+  const second = await chatClient(failed, { regenerate: async () => {} });
+  try {
+    const view = render(chat(first));
+    const retry = await retryShown();
+    view.rerender(chat(second));
+    await retryShown();
+    view.rerender(chat(first));
+    await retryShown();
+    act(() => retry());
+    await new Promise((settle) => setTimeout(settle, 20));
+    expect(regenerate).not.toHaveBeenCalled();
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+});
+
+it("a plan press kept from A before B replaced it does nothing after A returns", async () => {
+  const first = await chatClient(messages);
+  const second = await chatClient(messages);
+  const confirmed: WaypointClient[] = [];
+  for (const client of [first, second]) {
+    const record = structuredClone(samples.PlanRecord) as PlanRecord;
+    record.state = "awaiting-confirmation";
+    record.confirmation!.expiresAt = "2999-01-01T00:00:00Z";
+    client.setPlan(record);
+    client.confirmPlan = async () => {
+      confirmed.push(client);
+    };
+  }
+  try {
+    const { result, rerender } = renderHook(
+      ({ client }) => usePlanView(client),
+      { initialProps: { client: first } },
+    );
+    await waitFor(() => expect(result.current.view).not.toBeNull());
+    const earlier = result.current.press;
+    rerender({ client: second });
+    rerender({ client: first });
+    act(() => earlier("confirm"));
+    expect(confirmed).toEqual([]);
+    act(() => result.current.press("confirm"));
+    expect(confirmed).toEqual([first]);
   } finally {
     first.dispose();
     second.dispose();

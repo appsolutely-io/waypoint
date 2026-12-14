@@ -2365,6 +2365,32 @@ it.each(["rejects", "throws at once"] as const)(
   },
 );
 
+// A host's subscriber that throws once, at the first view `when` picks. It
+// subscribes before any press, so it runs before the client's own listeners.
+const throwOnce = (
+  h: Awaited<ReturnType<typeof lazyWriter>>,
+  when: () => boolean,
+) => {
+  let thrown = false;
+  h.client.subscribe(() => {
+    if (thrown || !when()) return;
+    thrown = true;
+    throw new Error("subscriber");
+  });
+  return () => thrown;
+};
+const uncaught: unknown[] = [];
+const note = (error: unknown) => uncaught.push(error);
+const watchUncaught = () => {
+  uncaught.length = 0;
+  process.on("unhandledRejection", note);
+  process.on("uncaughtException", note);
+};
+afterEach(() => {
+  process.off("unhandledRejection", note);
+  process.off("uncaughtException", note);
+});
+
 it("reports at once that a reply other than Stop could not be sent when send throws", async () => {
   const h = await lazyWriter();
   let next: unknown;
@@ -2383,3 +2409,31 @@ it("reports at once that a reply other than Stop could not be sent when send thr
   ).toBe(false);
   expect(next).toBe("in-doubt");
 });
+
+it.each([
+  ["accepts", undefined],
+  ["rejects", "refused"],
+  ["throws at once", "refused"],
+] as const)(
+  "keeps what the transport said of a Stop when a subscriber throws at the stopped mark (send %s)",
+  async (what, problem) => {
+    watchUncaught();
+    const h = await lazyWriter();
+    const refusal = { code: "refused", id: "host" };
+    h.sent.mockImplementationOnce((() => {
+      if (what === "throws at once") throw refusal;
+      return what === "rejects"
+        ? Promise.reject(refusal)
+        : Promise.resolve({ id: "sent" });
+    }) as never);
+    const thrown = throwOnce(h, () => h.shown().status === "stopped");
+    await h.client.stopReply();
+    await flush();
+    expect(thrown()).toBe(true);
+    expect(stopsSent(h)).toHaveLength(1);
+    expect(h.client.getSnapshot().problem?.code).toBe(problem);
+    expect(h.shown()).toMatchObject({ status: "stopped", content: "Partial" });
+    expect(h.client.isStoppingReply()).toBe(false);
+    expect(uncaught).toEqual([]);
+  },
+);

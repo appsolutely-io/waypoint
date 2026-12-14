@@ -4420,7 +4420,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         // Marked only now, so nothing a listener does about the mark comes
         // between that check and the Stop.
         if (reply.kind === "stop")
-          stopping.get(reply.messageId)?.handOff(reply.clientReplyId);
+          try {
+            stopping.get(reply.messageId)?.handOff(reply.clientReplyId);
+          } catch {
+            // A listener's error says nothing about the delivery under way.
+          }
         const delivery = await sending;
         // An answer after the conversation was left is not this attempt's.
         if (!current()) return notSent;

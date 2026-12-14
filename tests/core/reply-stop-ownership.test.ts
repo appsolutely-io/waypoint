@@ -2248,16 +2248,30 @@ it.each([
   ["throws", { status: "stopped", content: "Partial", versionIndex: 2 }, false],
   ["ends the reply", { status: "completed", content: "Partial" }, false],
   ["starts a newer version", { status: "writing", versionIndex: 3 }, true],
+  ["starts the version again", { status: "writing", versionIndex: 2 }, true],
+  ["starts it unnumbered", { status: "writing", versionIndex: 2 }, true],
+  ["starts a negotiation", { status: "writing", versionIndex: 2 }, true],
   ["writes on", { status: "stopped", content: "Partial more" }, false],
 ] as const)(
   "marks a reply stopped only when it is still being written after the transport took the Stop (send %s)",
   async (what, shown, offered) => {
     const h = await lazyWriter();
     const statuses: unknown[] = [];
+    if (what === "starts a negotiation") {
+      // After a failed renewal the next refresh negotiates at once.
+      await h.beginRenew(["reply-stop"], true);
+      await flush();
+      h.honour();
+      h.refuseNegotiation(false);
+    }
+    const asked = h.negotiations();
     h.sent.mockImplementationOnce(((): Promise<{ id: string }> => {
       if (what === "throws") throw new Error("not sent");
       if (what === "ends the reply") h.end("completed");
       else if (what === "writes on") h.delta(" more");
+      else if (what === "starts the version again") h.start(2);
+      else if (what === "starts it unnumbered") h.start();
+      else if (what === "starts a negotiation") void h.client.refresh();
       else {
         h.set({ versionIndex: 3, content: "" });
         h.start(3);
@@ -2268,6 +2282,9 @@ it.each([
     await h.client.stopReply();
     await flush();
     expect(stopsSent(h)).toHaveLength(1);
+    expect(h.negotiations() - asked).toBe(
+      what === "starts a negotiation" ? 1 : 0,
+    );
     expect(h.shown()).toMatchObject(shown);
     expect(statuses.includes("stopped")).toBe(shown.status === "stopped");
     expect(h.client.isStoppingReply()).toBe(false);

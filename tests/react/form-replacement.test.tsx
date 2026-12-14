@@ -28,6 +28,7 @@ afterEach(() => {
 function formClient({
   loading = false,
   accepts = false,
+  rejects = false,
   conversationId = "conversation-a",
 } = {}) {
   const base = config();
@@ -51,9 +52,11 @@ function formClient({
         capabilities: ["form-fill"],
       }),
       send: (reply) =>
-        accepts
-          ? Promise.resolve({ id: reply.clientReplyId })
-          : new Promise(() => {}),
+        rejects
+          ? Promise.reject(new Error("unavailable"))
+          : accepts
+            ? Promise.resolve({ id: reply.clientReplyId })
+            : new Promise(() => {}),
       read: async (id) => {
         if (reads++ === 0) await gate;
         return {
@@ -76,8 +79,11 @@ function formClient({
   opened.push(client);
   return { client, land: () => land(), fail: () => fail() };
 }
-const loaded = async (accepts = false) => {
-  const made = formClient({ accepts });
+const loaded = async (
+  accepts = false,
+  options: Parameters<typeof formClient>[0] = {},
+) => {
+  const made = formClient({ accepts, ...options });
   await made.client.ready;
   return made.client;
 };
@@ -241,3 +247,13 @@ it.each([
     expect(alert()).toBeUndefined();
   },
 );
+
+it("the client's own failure is still said when a drawer that keeps its content opens again", async () => {
+  const A = await loaded(false, { rejects: true });
+  const form = await popup(A, { drawer: HidingDrawer });
+  await send();
+  expect(alert()).toBe(FAILED);
+  await form.show(A, false);
+  await form.show(A, true);
+  expect(alert()).toBe(FAILED);
+});

@@ -1,0 +1,148 @@
+// Parts that say it in the chat when the server could not give their code:
+// a real press of Retry asks for the same address and brings the part.
+import { expect, test, type Page } from "@playwright/test";
+
+declare const window: {
+  fixture: { stops(): number; end(): Promise<void> };
+};
+const PART = "This part of the chat could not be loaded.";
+const alerts = (page: Page) =>
+  page.locator('[role="alert"]').filter({ hasText: /./ });
+const retry = (page: Page) =>
+  page.getByRole("button", { name: "Retry", exact: true });
+const active = (page: Page, selector: string) =>
+  page.evaluate((css) => !!document.activeElement?.closest(css), selector);
+/** Breaks one module until `mend`, counting how often it is asked for. */
+async function breakModule(page: Page, module: string) {
+  const state = { asked: 0, broken: true };
+  await page.route(
+    (url) => url.pathname === `/src/react/${module}.tsx`,
+    async (route) => {
+      state.asked++;
+      if (state.broken) await route.fulfill({ status: 404, body: "" });
+      else await route.continue();
+    },
+  );
+  return state;
+}
+const open = (page: Page, query = "") =>
+  page.goto(`/tests/browser/part-failures.html${query}`);
+
+test("message actions: one notice, and Retry brings Copy under each message", async ({
+  page,
+}) => {
+  const code = await breakModule(page, "message-actions");
+  await open(page);
+  await expect(alerts(page)).toHaveCount(1);
+  await expect(alerts(page)).toContainText(PART);
+  await page.getByRole("textbox", { name: "Message" }).fill("Still usable");
+  const copy = page.getByRole("button", { name: "Copy", exact: true });
+  await expect(copy).toHaveCount(0);
+  const before = code.asked;
+  code.broken = false;
+  await retry(page).press("Enter");
+  await expect(copy).toHaveCount(4);
+  await expect(alerts(page)).toHaveCount(0);
+  expect(code.asked).toBe(before + 1);
+});
+
+test("attachments: the composer says it, and Retry brings the picker with the focus", async ({
+  page,
+}) => {
+  const code = await breakModule(page, "composer-attachments");
+  await open(page);
+  const composer = page.locator('[data-part="composer"]');
+  await expect(composer.getByRole("alert")).toContainText(PART);
+  const field = page.getByRole("textbox", { name: "Message" });
+  await field.fill("A draft");
+  code.broken = false;
+  await retry(page).press("Enter");
+  await expect(composer.locator('input[type="file"]')).toHaveCount(1);
+  await expect(alerts(page)).toHaveCount(0);
+  expect(await active(page, '[data-part="composer"] button')).toBe(true);
+  await expect(field).toHaveValue("A draft");
+});
+
+test("cards: the fallback stays, and Retry brings the card", async ({
+  page,
+}) => {
+  const code = await breakModule(page, "blocks");
+  await open(page);
+  await expect(page.getByText("A choice between one and two")).toBeVisible();
+  await expect(alerts(page)).toHaveCount(1);
+  code.broken = false;
+  await retry(page).press("Enter");
+  await expect(page.getByRole("radio")).toHaveCount(2);
+  await expect(alerts(page)).toHaveCount(0);
+});
+
+test("reply controls: Enter pressed twice brings Stop and does not stop the reply", async ({
+  page,
+}) => {
+  const code = await breakModule(page, "reply-controls");
+  await open(page, "?writing");
+  const row = page.locator('[data-part="replyRow"]');
+  await expect(row.getByRole("alert")).toContainText(PART);
+  code.broken = false;
+  await retry(page).press("Enter");
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  await expect(stop).toBeVisible();
+  expect(await active(page, "[data-reply-recovery]")).toBe(true);
+  await expect(stop).not.toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  expect(await page.evaluate(() => window.fixture.stops())).toBe(0);
+});
+
+test("reply controls: a reply that ends takes its failure with it", async ({
+  page,
+}) => {
+  await breakModule(page, "reply-controls");
+  await open(page, "?writing");
+  await retry(page).focus();
+  await page.evaluate(() => window.fixture.end());
+  await expect(alerts(page)).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
+});
+
+test("a failed card scrolled out of the transcript keeps the notice and the focus on Retry", async ({
+  page,
+}) => {
+  await breakModule(page, "blocks");
+  await open(page, "?messages=600&page");
+  await expect(alerts(page)).toHaveCount(1);
+  await retry(page).focus();
+  await page.locator(".wp-transcript").hover();
+  await page.mouse.wheel(0, -1000000);
+  await expect(page.getByText("A choice between one and two")).toHaveCount(0);
+  await expect(page.getByText("Message 0", { exact: true })).toBeVisible();
+  await expect(alerts(page)).toHaveCount(1);
+  await expect(retry(page)).toBeFocused();
+});
+
+test("the composer and the reply row keep their boxes when nothing fails", async ({
+  page,
+}) => {
+  await open(page, "?writing");
+  await expect(page.locator('input[type="file"]')).toHaveCount(1);
+  await expect(
+    page.getByRole("button", { name: "Stop", exact: true }),
+  ).toBeVisible();
+  // The picker starts where the composer does, and the controls fill the row.
+  const boxes = await page.evaluate(() => {
+    const box = (css: string) => {
+      const { top, bottom } = document
+        .querySelector(css)!
+        .getBoundingClientRect();
+      return { top, bottom };
+    };
+    return {
+      composer: box('[data-part="composer"]').top,
+      picker: box('[data-part="composer"] button').top,
+      row: box('[data-part="replyRow"]'),
+      controls: box("[data-reply-recovery]"),
+    };
+  });
+  expect(boxes.picker).toBeCloseTo(boxes.composer, 0);
+  expect(boxes.controls).toEqual(boxes.row);
+});

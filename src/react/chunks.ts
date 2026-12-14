@@ -2,11 +2,11 @@ import { useSyncExternalStore } from "react";
 // A chunk loaded on first use: idle, then loading, then ready or failed.
 // A load asked for again after a failure is `retrying`. Every chunk tells
 // the same listeners when its state changes.
-type ChunkLoad<Module> =
+export type ChunkLoad<Module> =
   | { status: "idle" | "failed" }
   | { status: "loading"; retrying?: true }
   | { status: "ready"; module: Module };
-interface Chunk<Module> {
+export interface Chunk<Module> {
   load: ChunkLoad<Module>;
   // Asks for the chunk if it was never asked for, or, `again`, after it
   // failed.
@@ -17,6 +17,11 @@ const subscribeChunks = (listener: () => void) => {
   chunkListeners.add(listener);
   return () => chunkListeners.delete(listener);
 };
+export const retryingLoad = (load: ChunkLoad<unknown>) =>
+  load.status === "loading" && !!load.retrying;
+/** Failed, or asked for again after it failed. */
+export const notLoaded = (load: ChunkLoad<unknown>) =>
+  load.status === "failed" || retryingLoad(load);
 export function lazyChunk<Module>(load: () => Promise<Module>): Chunk<Module> {
   const set = (next: ChunkLoad<Module>) => {
     chunk.load = next;

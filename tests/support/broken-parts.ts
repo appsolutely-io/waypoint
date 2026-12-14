@@ -1,0 +1,89 @@
+// The parts of a chat that load on their own, each able to fail, be held
+// back, and count how often its code was asked for.
+import { vi } from "vitest";
+import type { Message } from "../../src/protocol/generated";
+import type { ClientConfig } from "../../src/core/client";
+import { config } from "./client";
+
+const modules = {
+  actions: "message-actions",
+  attachments: "composer-attachments",
+  cards: "blocks",
+  controls: "reply-controls",
+  markdown: "markdown",
+};
+export type LazyPart = keyof typeof modules;
+export interface Code {
+  asked: number;
+  broken: boolean;
+  hold?: Promise<void>;
+}
+/** A fresh page: no part's code loaded, and `broken` ones failing. */
+export async function freshPage(broken: readonly LazyPart[]) {
+  vi.resetModules();
+  const code = {} as Record<LazyPart, Code>;
+  for (const part of Object.keys(modules) as LazyPart[]) {
+    const own: Code = (code[part] = {
+      asked: 0,
+      broken: broken.includes(part),
+    });
+    vi.doMock(`../../src/react/${modules[part]}`, async (original) => {
+      own.asked++;
+      await own.hold;
+      if (own.broken) throw new Error(`No code for ${part}`);
+      return original();
+    });
+  }
+  return {
+    code,
+    ...(await import("../../src/react/index")),
+    ...(await import("../../src/core/client")),
+  };
+}
+/** Holds a part's next load until the returned function is called. */
+export function holdCode(code: Code): () => void {
+  let release!: () => void;
+  code.hold = new Promise<void>((done) => {
+    release = () => {
+      code.hold = undefined;
+      done();
+    };
+  });
+  return release;
+}
+export const reply = (
+  id: string,
+  content: string,
+  extra: Partial<Message> = {},
+): Message => ({
+  id,
+  role: "assistant",
+  content,
+  blocks: [],
+  createdAt: 1,
+  status: "completed",
+  ...extra,
+});
+/** A host whose conversations hold what `shown` says for each id. */
+export function host(
+  shown: Record<string, Message[]>,
+  capabilities: string[] = [],
+  extra: Partial<ClientConfig> = {},
+): ClientConfig {
+  const base = config();
+  return {
+    ...base,
+    ...extra,
+    transport: {
+      ...base.transport,
+      negotiate: async () => ({ protocol: "1.0", capabilities }),
+      read: async (id) => ({
+        protocol: "1.0",
+        id,
+        title: id,
+        messages: shown[id] ?? [],
+      }),
+      ...extra.transport,
+    },
+  };
+}

@@ -9,8 +9,8 @@ import {
   type ReactNode,
 } from "react";
 import type { ConversationSource, FormSession } from "../core/form-fill";
-import { context, LoadFailure, useColorScheme, type Slots } from "./ui";
-import { lazyChunk, useChunk } from "./chunks";
+import { ChunkFailure, context, useColorScheme, type Slots } from "./ui";
+import { lazyChunk, notLoaded, useChunk } from "./chunks";
 import { FieldAdornment } from "./field-adornment";
 import { createPopupMaterial } from "./form-material";
 import { deepActiveElement, FOCUSABLE, moveFocus, useHandoff } from "./focus";
@@ -369,13 +369,8 @@ export function FormFillPopup({
         />
       ) : (
         <>
-          {extras.status === "failed" ||
-          (extras.status === "loading" && extras.retrying) ? (
-            <LoadFailure
-              retrying={extras.status === "loading"}
-              onRetry={() => extrasChunk.request(true)}
-              onFocus={handoff}
-            />
+          {notLoaded(extras) ? (
+            <ChunkFailure chunk={extrasChunk} load={extras} onFocus={handoff} />
           ) : null}
           <span onFocus={handoff}>
             <Button aria-disabled aria-describedby={reason}>

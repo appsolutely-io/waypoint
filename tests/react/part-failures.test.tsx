@@ -1,0 +1,473 @@
+// @vitest-environment jsdom
+// A part of the chat whose code did not load says so once, where it
+// belongs, with a Retry that asks for that code again; the rest of the chat
+// stays usable.
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import type { Block, Message } from "../../src/protocol/generated";
+import {
+  freshPage,
+  holdCode,
+  host,
+  reply,
+  type Code,
+  type LazyPart,
+} from "../support/broken-parts";
+import {
+  installResizeObserver,
+  notifyResize,
+} from "../support/transcript-geometry";
+import { presentationRecord } from "../support/plan-presentation";
+
+const PART = "This part of the chat could not be loaded.";
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  cleanup();
+  for (const undo of cleanups.splice(0)) undo();
+  vi.restoreAllMocks();
+});
+const settle = (ms = 20) =>
+  act(() => new Promise((done) => setTimeout(done, ms)));
+const choice = (id: string, extra: Partial<Block> = {}): Block =>
+  ({
+    type: "choice",
+    id,
+    fallback: `Pick for ${id}`,
+    body: { mode: "single", options: ["One"] },
+    ...extra,
+  }) as Block;
+const attachments = { upload: async () => ({ id: "file" }) };
+const alerts = (root: ParentNode = document) =>
+  [...root.querySelectorAll<HTMLElement>('[role="alert"]')].filter(
+    (alert) => alert.textContent,
+  );
+const notice = (root: ParentNode = document) =>
+  root.querySelector<HTMLElement>("[data-render-failure]");
+const retryIn = (root: HTMLElement) =>
+  within(root).getByRole("button", { name: "Retry" });
+// Enter on the focused button, as a reader presses it.
+const press = (button: HTMLElement) => {
+  button.focus();
+  fireEvent.click(button);
+};
+const composer = () => screen.getByRole("textbox", { name: "Message" });
+async function open(
+  broken: LazyPart[],
+  messages: Message[],
+  options: {
+    capabilities?: string[];
+    extra?: Parameters<typeof host>[2];
+    props?: object;
+    before?(code: Record<LazyPart, Code>): void;
+  } = {},
+) {
+  const page = await freshPage(broken);
+  options.before?.(page.code);
+  const shown: Record<string, Message[]> = { "conversation-a": messages };
+  const client = page.createWaypointClient(
+    host(shown, options.capabilities, options.extra),
+  );
+  cleanups.push(() => client.dispose());
+  await client.ready;
+  const tree = (shownClient = client) => (
+    <>
+      <button>Elsewhere</button>
+      <page.WaypointChat client={shownClient} {...options.props} />
+    </>
+  );
+  const view = render(tree());
+  await settle();
+  return {
+    ...page,
+    client,
+    show: (next: typeof client) => view.rerender(tree(next)),
+    shown,
+    set: async (next: Message[]) => {
+      shown["conversation-a"] = next;
+      await act(() => client.refresh());
+      await settle();
+    },
+  };
+}
+const mend = (code: Code) => {
+  code.broken = false;
+};
+
+it("message actions: one notice for many messages, and Retry brings Copy back", async () => {
+  const h = await open(
+    ["actions"],
+    [
+      reply("a", "First"),
+      reply("b", "Second"),
+      reply("c", "", { status: "writing" }),
+    ],
+  );
+  expect(alerts()).toHaveLength(1);
+  expect(notice()!.textContent).toContain(PART);
+  await waitFor(() => expect(document.body.textContent).toContain("First"));
+  // A reply that has not written anything keeps its bubble.
+  expect(document.querySelector("[data-body-unavailable]")).toBeNull();
+  fireEvent.change(composer(), { target: { value: "Still usable" } });
+  expect(h.client.getSnapshot().draft).toBe("Still usable");
+  expect(h.code.actions.asked).toBe(1);
+  mend(h.code.actions);
+  press(retryIn(notice()!));
+  await waitFor(() =>
+    expect(screen.getAllByRole("button", { name: "Copy" })).toHaveLength(2),
+  );
+  expect(notice()).toBeNull();
+  expect(h.code.actions.asked).toBe(2);
+});
+
+it("attachments: the composer says it, keeps the draft and sends; Retry brings the picker", async () => {
+  const h = await open(["attachments"], [], { extra: { attachments } });
+  const box = document.querySelector<HTMLElement>('[data-part="composer"]')!;
+  expect(alerts()).toHaveLength(1);
+  expect(alerts(box)[0]!.textContent).toContain(PART);
+  fireEvent.change(composer(), { target: { value: "Without a file" } });
+  mend(h.code.attachments);
+  press(retryIn(box));
+  const picker = await waitFor(() => {
+    const found = document.activeElement as HTMLElement;
+    expect(found.tagName).toBe("BUTTON");
+    expect(found.textContent).toMatch(/file/i);
+    return found;
+  });
+  expect(box.contains(picker)).toBe(true);
+  expect(alerts()).toHaveLength(0);
+  expect(h.client.getSnapshot().draft).toBe("Without a file");
+});
+
+it("attachments: a message without files is sent while the picker is missing", async () => {
+  const h = await open(["attachments"], [], { extra: { attachments } });
+  fireEvent.change(composer(), { target: { value: "Without a file" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(h.client.getSnapshot().draft).toBe(""));
+  expect(h.client.getSnapshot().problem).toBeFalsy();
+});
+
+it("cards: the fallback stays, one notice for several, and Retry brings them", async () => {
+  const h = await open(
+    ["cards"],
+    [reply("a", "Pick", { blocks: [choice("x"), choice("y")] })],
+    { capabilities: ["widgets"] },
+  );
+  expect(document.body.textContent).toContain("Pick for x");
+  expect(document.body.textContent).toContain("Pick for y");
+  expect(alerts()).toHaveLength(1);
+  expect(notice()!.textContent).toContain(PART);
+  mend(h.code.cards);
+  press(retryIn(notice()!));
+  await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(2));
+  expect(notice()).toBeNull();
+  expect(h.code.cards.asked).toBe(2);
+});
+
+it("an answered line that could not load is enough for the notice", async () => {
+  await open(
+    ["cards"],
+    [
+      reply("a", "Done", {
+        blocks: [
+          {
+            type: "buttons",
+            id: "x",
+            fallback: "Buttons",
+            answered: true,
+            body: { actions: [{ id: "go", label: "Go" }] },
+          } as Block,
+        ],
+      }),
+    ],
+    { capabilities: ["widgets"] },
+  );
+  expect(notice()!.textContent).toContain(PART);
+});
+
+it("cards and plan steps share their code: either Retry brings both", async () => {
+  for (const from of ["notice", "steps"] as const) {
+    const h = await open(
+      ["cards"],
+      [reply("a", "Pick", { blocks: [choice("x")] })],
+      { capabilities: ["plans", "widgets"] },
+    );
+    act(() => h.client.setPlan(presentationRecord()));
+    await settle();
+    const steps = () =>
+      alerts().find((alert) => alert.textContent!.includes("plan's steps"))!;
+    expect(notice()!.textContent).toContain(PART);
+    expect(steps()).toBeTruthy();
+    mend(h.code.cards);
+    press(retryIn(from === "notice" ? notice()! : steps()));
+    await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(1));
+    await waitFor(() =>
+      expect(document.querySelector('[data-part="stepRow"]')).not.toBeNull(),
+    );
+    expect(notice()).toBeNull();
+    expect(h.code.cards.asked).toBe(2);
+    cleanup();
+  }
+});
+
+it("a card outside a chat says it in its place and takes focus when it loads", async () => {
+  const page = await freshPage(["cards"]);
+  const client = page.createWaypointClient(host({}));
+  cleanups.push(() => client.dispose());
+  await client.ready;
+  render(
+    <page.WaypointProvider client={client}>
+      <div data-testid="card">
+        <page.Widget block={choice("x")} disabled={false} onReply={() => {}} />
+      </div>
+    </page.WaypointProvider>,
+  );
+  await settle();
+  const card = screen.getByTestId("card");
+  expect(card.textContent).toContain("Pick for x");
+  expect(alerts(card)).toHaveLength(1);
+  expect(alerts(card)[0]!.textContent).toContain(PART);
+  mend(page.code.cards);
+  press(retryIn(card));
+  await waitFor(() => expect(within(card).getByRole("radio")).toBeTruthy());
+  expect(alerts()).toHaveLength(0);
+  expect(document.activeElement).not.toBe(document.body);
+  expect(card.contains(document.activeElement)).toBe(true);
+});
+
+const row = () =>
+  document.querySelector<HTMLElement>('[data-part="replyRow"]')!;
+const writing = () => [reply("a", "So far", { status: "writing" })];
+const stoppable = { capabilities: ["reply-stop"] };
+const stop = () => screen.queryByRole("button", { name: "Stop" });
+
+it("reply controls: Retry brings Stop and focuses the group around it, not Stop", async () => {
+  const h = await open(["controls"], writing(), stoppable);
+  const stopped = vi.spyOn(h.client, "stopReply");
+  expect(alerts(row())).toHaveLength(1);
+  expect(alerts(row())[0]!.textContent).toContain(PART);
+  mend(h.code.controls);
+  press(retryIn(row()));
+  await waitFor(() => expect(stop()).not.toBeNull());
+  expect(document.activeElement).toBe(stop()!.closest('[role="group"]'));
+  // Enter pressed once more lands on the group and does not stop the reply.
+  fireEvent.click(document.activeElement!);
+  expect(stopped).not.toHaveBeenCalled();
+});
+
+it("reply controls: nothing is said once the reply ended, and focus goes to the composer", async () => {
+  const h = await open(["controls"], writing(), stoppable);
+  retryIn(row()).focus();
+  await h.set([reply("a", "All of it")]);
+  expect(alerts(row())).toHaveLength(0);
+  expect(document.activeElement).toBe(composer());
+  // The next reply says it again, and does not take the focus.
+  const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+  elsewhere.focus();
+  await h.set([
+    reply("a", "All of it"),
+    reply("b", "More", { status: "writing" }),
+  ]);
+  expect(alerts(row())).toHaveLength(1);
+  mend(h.code.controls);
+  fireEvent.click(retryIn(row()));
+  await waitFor(() => expect(stop()).not.toBeNull());
+  expect(document.activeElement).toBe(elsewhere);
+});
+
+it("reply controls: without a composer to go to, no later reply takes the focus", async () => {
+  const h = await open(["controls"], writing(), {
+    ...stoppable,
+    props: { slots: { composer: () => <p>The host's own</p> } },
+  });
+  retryIn(row()).focus();
+  await h.set([reply("a", "All of it")]);
+  expect(document.activeElement).toBe(document.body);
+  mend(h.code.controls);
+  await h.set([reply("b", "More", { status: "writing" })]);
+  fireEvent.click(retryIn(row()));
+  await waitFor(() => expect(stop()).not.toBeNull());
+  expect(document.activeElement).toBe(document.body);
+});
+
+it("reply controls: a load that ends with the reply leaves focus in the composer", async () => {
+  const h = await open(["controls"], writing(), stoppable);
+  mend(h.code.controls);
+  const release = holdCode(h.code.controls);
+  press(retryIn(row()));
+  h.shown["conversation-a"] = [reply("a", "All of it")];
+  await act(async () => {
+    release();
+    await h.client.refresh();
+  });
+  await settle();
+  expect(stop()).toBeNull();
+  expect(document.activeElement).toBe(composer());
+});
+
+it("actions drawn after the plan report to the same notice", async () => {
+  const restore = installResizeObserver();
+  cleanups.push(restore);
+  let release!: () => void;
+  const h = await open(
+    ["actions"],
+    [
+      reply("a", "A plan", {
+        blocks: [
+          {
+            type: "plan",
+            id: "b",
+            fallback: "The plan",
+            body: { planId: presentationRecord().id },
+          } as Block,
+        ],
+      }),
+    ],
+    {
+      capabilities: ["plans"],
+      before: (code) => {
+        release = holdCode(code.actions);
+      },
+    },
+  );
+  act(() => h.client.setPlan(presentationRecord()));
+  const root = document.querySelector<HTMLElement>(".waypoint")!;
+  Object.defineProperty(root, "getBoundingClientRect", {
+    configurable: true,
+    value: () => DOMRect.fromRect({ width: 300, height: 600 }),
+  });
+  act(() => notifyResize());
+  // The code fails once the actions are there, so only they can report it.
+  await act(async () => release());
+  await settle();
+  const actions = document.querySelector('[data-part="messageActions"]')!;
+  expect(actions.closest("article")).toBeNull();
+  expect(alerts()).toHaveLength(1);
+  expect(notice()!.textContent).toContain(PART);
+  mend(h.code.actions);
+  press(retryIn(notice()!));
+  await waitFor(() =>
+    expect(screen.getAllByRole("button", { name: "Copy" })).toHaveLength(1),
+  );
+  expect(notice()).toBeNull();
+});
+
+it("two chats: a notice is about the parts its own chat shows", async () => {
+  const page = await freshPage(["actions", "cards"]);
+  const chats = [
+    [reply("a", "No card")],
+    [reply("b", "Card", { role: "user", blocks: [choice("x")] })],
+  ].map((messages, index) => {
+    const client = page.createWaypointClient(
+      host({ [`c${index}`]: messages }, ["widgets"], {
+        conversationId: `c${index}`,
+      }),
+    );
+    cleanups.push(() => client.dispose());
+    return client;
+  });
+  await Promise.all(chats.map((client) => client.ready));
+  const hosts = { parts: { messageActions: () => null } };
+  render(
+    <>
+      <div data-testid="actions">
+        <page.WaypointChat client={chats[0]!} />
+      </div>
+      <div data-testid="cards">
+        <page.WaypointChat client={chats[1]!} {...hosts} />
+      </div>
+    </>,
+  );
+  await settle();
+  const [first, second] = ["actions", "cards"].map((id) =>
+    screen.getByTestId(id),
+  ) as [HTMLElement, HTMLElement];
+  expect(alerts(first)).toHaveLength(1);
+  expect(alerts(second)).toHaveLength(1);
+  mend(page.code.actions);
+  mend(page.code.cards);
+  press(retryIn(notice(first)!));
+  await waitFor(() => expect(notice(first)).toBeNull());
+  expect(page.code.actions.asked).toBe(2);
+  expect(page.code.cards.asked).toBe(1);
+  expect(notice(second)).not.toBeNull();
+});
+
+it("the notice outlives its message, and leaves with the conversation or the client", async () => {
+  const h = await open(["actions"], [reply("a", "First")]);
+  h.shown["conversation-b"] = [];
+  await h.set([]);
+  expect(notice()).not.toBeNull();
+  await act(() => h.client.switchConversation("conversation-b"));
+  await settle();
+  expect(notice()).toBeNull();
+  h.shown["conversation-a"] = [reply("a", "First")];
+  await act(() => h.client.switchConversation("conversation-a"));
+  await settle();
+  expect(notice()).not.toBeNull();
+  const next = h.createWaypointClient(host({}));
+  cleanups.push(() => next.dispose());
+  await next.ready;
+  h.show(next);
+  await settle();
+  expect(notice()).toBeNull();
+});
+
+it("a host's own message actions ask for nothing and show no notice", async () => {
+  const h = await open(["actions"], [reply("a", "First")], {
+    props: { parts: { messageActions: () => <button>Mine</button> } },
+  });
+  expect(screen.getByRole("button", { name: "Mine" })).toBeTruthy();
+  expect(h.code.actions.asked).toBe(0);
+  expect(notice()).toBeNull();
+});
+
+for (const [name, broken, messages, options, place] of [
+  ["attachments", "attachments", [], { extra: { attachments } }, "composer"],
+  ["reply controls", "controls", writing(), stoppable, "replyRow"],
+] as const) {
+  const start = async () => {
+    const h = await open([broken], [...messages], {
+      ...options,
+      capabilities: [
+        ...("capabilities" in options ? options.capabilities : []),
+      ],
+    });
+    const root = document.querySelector<HTMLElement>(`[data-part="${place}"]`)!;
+    mend(h.code[broken]);
+    const release = holdCode(h.code[broken]);
+    const button = retryIn(root);
+    press(button);
+    return { h, root, button, release };
+  };
+  it(`${name}: Retry stays focused and busy, and pressed twice asks once`, async () => {
+    const { h, root, button, release } = await start();
+    expect(document.activeElement).toBe(button);
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(within(root).getByText("Loading").getAttribute("role")).toBe(
+      "status",
+    );
+    press(button);
+    await act(async () => release());
+    await settle();
+    expect(alerts(root)).toHaveLength(0);
+    expect(h.code[broken].asked).toBe(2);
+  });
+  it(`${name}: focus moved elsewhere during a Retry is left alone`, async () => {
+    const { root, release } = await start();
+    const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+    elsewhere.focus();
+    await act(async () => release());
+    await settle();
+    expect(alerts(root)).toHaveLength(0);
+    expect(document.activeElement).toBe(elsewhere);
+  });
+}

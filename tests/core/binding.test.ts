@@ -291,6 +291,92 @@ describe("agreement refusal", () => {
     expect(host.log.subscribes).toEqual(["agreement-1", "agreement-2"]);
     client.dispose();
   });
+  it.each(["answers"] as ("answers" | "fails")[])(
+    "keeps a running renegotiation when one started inside it ends first, and follows it when it %s",
+    async (outcome) => {
+      const host = bindingHost();
+      let failing = false;
+      let reenter = false;
+      let negotiations = 0;
+      let release!: () => void;
+      const outer = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const client = createWaypointClient({
+        ...config(),
+        transport: {
+          ...host.transport,
+          negotiate: async (supported, offer) => {
+            const nth = ++negotiations;
+            if (reenter) {
+              reenter = false;
+              void client.refresh();
+            }
+            if (failing) throw new Error("negotiation unavailable");
+            if (nth === 3) {
+              await outer;
+              if (outcome === "fails")
+                throw new Error("negotiation unavailable");
+            }
+            return {
+              ...(await host.transport.negotiate(supported, offer)),
+              capabilities: ["reply-stop"],
+            };
+          },
+          read: async (id, context) => ({
+            ...(await host.transport.read(id, context)),
+            messages: [
+              {
+                id: "a",
+                role: "assistant",
+                content: "Partial",
+                blocks: [],
+                createdAt: 1,
+                status: "writing",
+              },
+            ],
+          }),
+        },
+      });
+      const form = (id: string) =>
+        client.reply({
+          kind: "form",
+          clientReplyId: id,
+          blockId: "details",
+          values: {},
+        });
+      try {
+        await client.ready;
+        host.expire("agreement-1");
+        failing = true;
+        await form("first");
+        await flush();
+        expect(negotiations).toBe(2);
+        failing = false;
+        reenter = true;
+        await form("second");
+        await flush();
+        expect(negotiations).toBe(4);
+        await client.refresh();
+        expect(client.canStopReply()).toBe(true);
+        if (outcome === "answers") host.expire("agreement-2");
+        await form("third");
+        await flush();
+        expect(negotiations).toBe(4);
+        expect(client.canStopReply()).toBe(outcome === "fails");
+        release();
+        await flush();
+        expect(client.canStopReply()).toBe(outcome === "answers");
+        if (outcome === "fails") {
+          await client.refresh();
+          expect(client.canStopReply()).toBe(true);
+        }
+      } finally {
+        release();
+        client.dispose();
+      }
+    },
+  );
   it("a late refusal of a superseded agreement does not renegotiate again", async () => {
     let releaseSend!: () => void;
     const held = new Promise<void>((resolve) => {

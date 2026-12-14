@@ -4687,10 +4687,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       stallBinding("unavailable");
       return undefined;
     }
-    rebinding ??= rebind().finally(() => {
-      rebinding = undefined;
-      scheduleRetry();
-    });
+    if (!rebinding) {
+      // The transport may call back into the client while it is asked to
+      // negotiate, which can start another renewal before this one is stored.
+      const attempt = rebind().finally(() => {
+        if (rebinding === attempt) rebinding = undefined;
+        scheduleRetry();
+      });
+      rebinding = attempt;
+    }
     // Takes the Stop control away and withdraws a Stop not yet handed off.
     if (offered) update({});
     return rebinding;

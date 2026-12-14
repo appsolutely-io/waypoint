@@ -1940,9 +1940,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   const withStops = (message: Message): Message => {
     const stop = stopped.get(message.id);
-    if (stop && !stop.sent) {
-      stop.host = { ...message, status: stop.host.status };
-    }
+    if (stop) stop.host = { ...message, status: stop.host.status };
     return stop &&
       message.status === "writing" &&
       (stop.version === undefined ||
@@ -2592,7 +2590,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     }
     if (frame.type === "message.end") {
       const stop = stopOf(frame.messageId);
-      if (stop && !stop.sent) {
+      if (stop) {
         stop.host.status = frame.status;
         stop.at = readGeneration;
       }

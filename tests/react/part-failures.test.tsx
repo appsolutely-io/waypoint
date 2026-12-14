@@ -29,6 +29,7 @@ import { presentationRecord } from "../support/plan-presentation";
 
 const FORMAT = "Some messages can't be formatted right now.";
 const PART = "This part of the chat could not be loaded.";
+const RELOAD = "If it keeps failing, reload the page.";
 const cleanups: (() => void)[] = [];
 afterEach(() => {
   cleanup();
@@ -59,6 +60,9 @@ const press = (button: HTMLElement) => {
   button.focus();
   fireEvent.click(button);
 };
+// A Retry shows that it is loading before it reports a failure.
+const saysReload = (status: HTMLElement) =>
+  waitFor(() => expect(status.textContent).toBe(RELOAD), { timeout: 3000 });
 const composer = () => screen.getByRole("textbox", { name: "Message" });
 async function open(
   broken: LazyPart[],
@@ -449,7 +453,7 @@ for (const [name, broken, messages, options, place] of [
     "transcript",
   ],
 ] as const) {
-  const start = async () => {
+  const fail = async () => {
     const h = await open([broken], [...messages], {
       ...options,
       capabilities: [
@@ -457,6 +461,10 @@ for (const [name, broken, messages, options, place] of [
       ],
     });
     const root = document.querySelector<HTMLElement>(`[data-part="${place}"]`)!;
+    return { h, root };
+  };
+  const start = async () => {
+    const { h, root } = await fail();
     mend(h.code[broken]);
     const release = holdCode(h.code[broken]);
     const button = retryIn(root);
@@ -476,6 +484,28 @@ for (const [name, broken, messages, options, place] of [
     await waitFor(() => expect(alerts(root)).toHaveLength(0));
     expect(h.code[broken].asked).toBe(2);
   });
+  it(`${name}: every Retry that fails says to reload the page, and the alert keeps its words`, async () => {
+    const { h, root } = await fail();
+    const button = retryIn(root);
+    const alert = button.closest('[role="alert"]')!;
+    const words = alert.textContent;
+    // The first failure does not say it.
+    expect(root.textContent).not.toContain(RELOAD);
+    for (const asked of [2, 3, 4]) {
+      press(button);
+      const status = within(root).getByText("Loading");
+      expect(status.getAttribute("role")).toBe("status");
+      await saysReload(status);
+      expect(retryIn(root)).toBe(button);
+      expect(alert.textContent).toBe(words);
+      expect(document.activeElement).toBe(button);
+      expect(h.code[broken].asked).toBe(asked);
+    }
+    mend(h.code[broken]);
+    press(button);
+    await waitFor(() => expect(alerts(root)).toHaveLength(0));
+    expect(root.textContent).not.toContain(RELOAD);
+  }, 20_000);
   it(`${name}: focus moved elsewhere during a Retry is left alone`, async () => {
     const { root, release } = await start();
     const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
@@ -524,8 +554,9 @@ it("several parts fail together: one notice, and Retry asks once for each", asyn
   );
   expect(retryIn(notice()!).getAttribute("aria-busy")).toBe("true");
   await act(async () => release());
-  await waitFor(() =>
-    expect(retryIn(notice()!).getAttribute("aria-busy")).toBeNull(),
+  await waitFor(
+    () => expect(retryIn(notice()!).getAttribute("aria-busy")).toBeNull(),
+    { timeout: 5000 },
   );
   expect(notice()!.textContent).toContain(PART);
   expect(h.code.markdown.asked).toBe(2);
@@ -581,9 +612,53 @@ it("a message that asks by itself after a failure does not look like a Retry", a
   press(button);
   expect(button.getAttribute("aria-busy")).toBe("true");
   await act(async () => release());
-  await waitFor(() => expect(button.getAttribute("aria-busy")).toBeNull());
+  await waitFor(() => expect(button.getAttribute("aria-busy")).toBeNull(), {
+    timeout: 5000,
+  });
   expect(h.code.markdown.asked).toBe(2);
   expect(notice()).not.toBeNull();
+});
+
+it("only a Retry brings the reload sentence, and a request of the chat's own leaves it", async () => {
+  const h = await open(["markdown"], [reply("a", "First")]);
+  const next = async (id: string) => {
+    const { asked } = h.code.markdown;
+    await h.set([...h.shown["conversation-a"]!, reply(id, id)]);
+    await waitFor(() => expect(h.code.markdown.failed).toBe(asked + 1));
+    await settle();
+  };
+  await next("b");
+  expect(notice()!.textContent).not.toContain(RELOAD);
+  press(retryIn(notice()!));
+  const status = within(notice()!).getByText("Loading");
+  await saysReload(status);
+  const changes: MutationRecord[] = [];
+  const observer = new MutationObserver((seen) => void changes.push(...seen));
+  observer.observe(notice()!, {
+    childList: true,
+    characterData: true,
+    subtree: true,
+  });
+  await next("c");
+  observer.disconnect();
+  expect(changes).toHaveLength(0);
+  expect(status.isConnected).toBe(true);
+  expect(status.textContent).toBe(RELOAD);
+});
+
+it("messages that still do not render do not say to reload the page", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const h = await open([], [reply("a", "First")], {
+    before: (code) => {
+      code.markdown.throws = true;
+    },
+  });
+  await waitFor(() => expect(notice()!.textContent).toContain(FORMAT));
+  press(retryIn(notice()!));
+  await settle(600);
+  expect(notice()!.textContent).toContain(FORMAT);
+  expect(notice()!.textContent).not.toContain(RELOAD);
+  expect(h.code.markdown.asked).toBe(1);
 });
 
 for (const [name, at] of [

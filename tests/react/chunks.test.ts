@@ -61,3 +61,43 @@ it("a Retry during an automatic request joins it", async () => {
   await answer("code");
   expect(chunk.load.status).toBe("ready");
 });
+
+it("a Retry that fails at once is loading for half a second, then failed again", async () => {
+  const { chunk, answer } = await failed();
+  chunk.retry();
+  await answer();
+  await vi.advanceTimersByTimeAsync(450);
+  expect(chunk.load).toEqual({ status: "loading", retrying: true });
+  await vi.advanceTimersByTimeAsync(100);
+  expect(chunk.load).toEqual({ status: "failed", again: true });
+});
+
+it("a Retry that failed stays so through automatic requests, until the code loads", async () => {
+  const { chunk, load, answer } = await failed();
+  chunk.retry();
+  await vi.advanceTimersByTimeAsync(600);
+  await answer();
+  const before = chunk.load;
+  expect(before).toEqual({ status: "failed", again: true });
+  chunk.request(true);
+  expect(chunk.load).toBe(before);
+  await answer();
+  expect(chunk.load).toBe(before);
+  // It can be asked for again, and what loads is not kept back.
+  chunk.retry();
+  expect(load).toHaveBeenCalledTimes(4);
+  await answer("code");
+  expect(chunk.load).toEqual({ status: "ready", module: "code" });
+});
+
+it("an automatic request that fails does not count as a failed Retry", async () => {
+  const { chunk, answer } = await failed();
+  chunk.request(true);
+  await answer();
+  expect(chunk.load).toEqual({ status: "failed" });
+  chunk.request(true);
+  chunk.retry();
+  await answer();
+  await vi.advanceTimersByTimeAsync(600);
+  expect(chunk.load).toEqual({ status: "failed", again: true });
+});

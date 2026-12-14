@@ -397,6 +397,7 @@ describe("the stock renderer while its chunk is not there", () => {
       fireEvent.click(retry());
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
+    await waitFor(() => expect(retry().getAttribute("aria-busy")).toBeNull());
     expect(unavailable()).toHaveLength(1);
     expect(bodies()).toBe(`${asWritten} Also failed`);
     await act(async () => {
@@ -595,6 +596,7 @@ describe("the stock renderer while its chunk is not there", () => {
       await waitFor(() => {
         // Both failures used: the Retry did ask for the chunk.
         expect(chunk.fail).toBe(0);
+        expect(retry().getAttribute("aria-busy")).toBeNull();
         expect(unavailable()).toHaveLength(1);
         expect(bodies()).toBe(`${asWritten} Also failed`);
       });

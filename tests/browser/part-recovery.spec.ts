@@ -2,6 +2,7 @@
 // at the same address, in the same document.
 import { expect, test, type Page } from "@playwright/test";
 
+const RELOAD = "If it keeps failing, reload the page.";
 const chunkPage = (part: string) =>
   `/tests/browser/chunk-loading.html?part=${part}`;
 const outline = (page: Page) =>
@@ -91,11 +92,17 @@ for (const part of parts)
       await expect(retry).toBeVisible();
       await expect(page.locator(part.shown)).toHaveCount(0);
       const before = asked.length;
+      const region = page.locator(part.region);
+      const alert = retry.locator("xpath=ancestor::*[@role='alert']");
+      const words = await alert.textContent();
+      await expect(region.getByText(RELOAD)).toHaveCount(0);
       // A Retry that fails leaves the next one working.
       await retry.press("Enter");
       await expect.poll(() => asked.length).toBe(before + 1);
       await expect(retry).not.toHaveAttribute("aria-busy", "true");
       await expect(retry).toBeVisible();
+      await expect(region.getByText(RELOAD)).toBeVisible();
+      await expect(alert).toHaveText(words!);
       broken = false;
       await retry.press("Enter");
       await expect(page.locator(part.shown).first()).toBeVisible();

@@ -67,6 +67,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.conversationsFailed": "Your conversations could not be loaded.",
   "chat.messagesUnavailable": "Some messages can't be formatted right now.",
   "chat.partUnavailable": "This part of the chat could not be loaded.",
+  "chat.reloadPage": "If it keeps failing, reload the page.",
   unsupportedContent:
     "Some content cannot be shown here. Contact the site administrator.",
   "chat.failure": "The request could not be completed.",

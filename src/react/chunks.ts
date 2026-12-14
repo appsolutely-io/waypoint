@@ -1,9 +1,11 @@
 import { useSyncExternalStore } from "react";
 // A chunk loaded on first use: idle, then loading, then ready or failed.
-// A load a reader asked for again after a failure is `retrying`. Every chunk
-// tells the same listeners when its state changes.
+// A load a reader asked for again after a failure is `retrying`, and has
+// failed `again` if that fails too. Every chunk tells the same listeners when
+// its state changes.
 export type ChunkLoad<Module> =
-  | { status: "idle" | "failed" }
+  | { status: "idle" }
+  | { status: "failed"; again?: boolean }
   | { status: "loading"; retrying?: true }
   | { status: "ready"; module: Module };
 export interface Chunk<Module> {
@@ -25,20 +27,27 @@ export const retryingLoad = (load: ChunkLoad<unknown>) =>
 /** Failed, or asked for again after it failed. */
 export const notLoaded = (load: ChunkLoad<unknown>) =>
   load.status === "failed" || retryingLoad(load);
+/** A reader's Retry failed, and the code has not loaded since. */
+export const failedAgain = (load: ChunkLoad<unknown>) =>
+  load.status === "failed" && !!load.again;
 export function lazyChunk<Module>(load: () => Promise<Module>): Chunk<Module> {
   const set = (next: ChunkLoad<Module>) => {
     chunk.load = next;
     for (const listener of chunkListeners) listener();
   };
   let running = false;
+  // Settles once a reader had time to see that a Retry is loading.
+  let seen = Promise.resolve();
   const ask = () => {
     if (running) return;
     running = true;
     load().then(
       (module) => set({ status: "ready", module }),
-      () => {
+      async () => {
+        if (retryingLoad(chunk.load)) await seen;
         running = false;
-        set({ status: "failed" });
+        if (chunk.load.status === "loading")
+          set({ status: "failed", again: chunk.load.retrying });
       },
     );
   };
@@ -52,6 +61,7 @@ export function lazyChunk<Module>(load: () => Promise<Module>): Chunk<Module> {
     },
     retry() {
       if (chunk.load.status !== "failed") return;
+      seen = new Promise((done) => setTimeout(done, 500));
       set({ status: "loading", retrying: true });
       ask();
     },

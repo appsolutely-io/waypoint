@@ -4,7 +4,9 @@ import { expect, test, type Page } from "@playwright/test";
 
 declare const window: {
   fixture: { stops(): number; end(): Promise<void> };
+  said: [text: string, at: number][];
 };
+const RELOAD = "If it keeps failing, reload the page.";
 const PART = "This part of the chat could not be loaded.";
 const alerts = (page: Page) =>
   page.locator('[role="alert"]').filter({ hasText: /./ });
@@ -73,6 +75,70 @@ test("Markdown: Retry stays, busy, while the messages load, then hands the focus
   await expect(page.locator("[data-markdown-fallback]")).toHaveCount(0);
   expect(await active(page, ".wp-transcript")).toBe(true);
 });
+
+// The server answers at once; a browser that does not ask again for an
+// address that failed, or a module that throws, answers as fast.
+for (const [how, answer] of [
+  ["could not be loaded", { status: 404, body: "" }],
+  [
+    "threw while it started",
+    {
+      contentType: "text/javascript",
+      body: 'throw new Error("Broken on start");',
+    },
+  ],
+] as const)
+  test(`each Retry of code that ${how} shows loading, then says to reload the page`, async ({
+    page,
+  }) => {
+    let asked = 0;
+    await page.route(
+      (url) => url.pathname === "/src/react/composer-attachments.tsx",
+      async (route) => {
+        asked++;
+        await route.fulfill(answer);
+      },
+    );
+    await open(page);
+    const composer = page.locator('[data-part="composer"]');
+    await expect(composer.getByRole("alert")).toContainText(PART);
+    await expect(page.getByText(RELOAD)).toHaveCount(0);
+    await page.evaluate(() => {
+      const status = document.querySelector(
+        '[data-part="composer"] [role="alert"] + [role="status"]',
+      )!;
+      window.said = [];
+      new MutationObserver(() =>
+        window.said.push([status.textContent!, performance.now()]),
+      ).observe(status, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+    });
+    for (const times of [1, 2]) {
+      await retry(page).press("Enter");
+      await expect
+        .poll(() => page.evaluate(() => window.said.length))
+        .toBe(times * 2);
+      await expect(composer.getByText(RELOAD)).toBeVisible();
+      await expect(retry(page)).toBeFocused();
+    }
+    const said = await page.evaluate(() => window.said);
+    expect(said.map(([text]) => text)).toEqual([
+      "Loading",
+      RELOAD,
+      "Loading",
+      RELOAD,
+    ]);
+    expect(said[1]![1] - said[0]![1]).toBeGreaterThan(400);
+    expect(said[3]![1] - said[2]![1]).toBeGreaterThan(400);
+    expect(asked).toBeGreaterThan(0);
+    const field = page.getByRole("textbox", { name: "Message" });
+    await field.fill("Still usable");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(field).toHaveValue("");
+  });
 
 test("attachments: the composer says it, and Retry brings the picker with the focus", async ({
   page,

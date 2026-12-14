@@ -76,6 +76,7 @@ export const english = {
   "chat.conversationsFailed": "Your conversations could not be loaded.",
   "chat.messagesUnavailable": "Some messages can't be formatted right now.",
   "chat.partUnavailable": "This part of the chat could not be loaded.",
+  "chat.reloadPage": "If it keeps failing, reload the page.",
   unsupportedContent:
     "Some content cannot be shown here. Contact the site administrator.",
   "chat.failure": "The request could not be completed.",
@@ -270,6 +271,7 @@ export const simplifiedChinese: Record<keyof typeof english, string> = {
   "chat.conversationsFailed": "无法加载你的对话列表。",
   "chat.messagesUnavailable": "部分消息暂时无法排版显示。",
   "chat.partUnavailable": "无法加载对话的这一部分。",
+  "chat.reloadPage": "如果一直失败，请重新加载页面。",
   unsupportedContent: "此处无法显示部分内容。请联系站点管理员。",
   "chat.failure": "无法完成请求。",
   "chat.update": "此对话需要更新后才能继续使用。",

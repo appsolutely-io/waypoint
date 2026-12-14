@@ -135,6 +135,7 @@ import { SenderAvatar, senderName } from "./sender";
 export type { MarkdownImagePolicy } from "./image-policy";
 type MarkdownModule = typeof import("./markdown");
 import {
+  failedAgain,
   lazyChunk,
   notLoaded,
   retryingLoad,
@@ -1154,6 +1155,8 @@ function ProblemDetails({ problem }: { problem: Problem }) {
  */
 export function LoadFailure(props: {
   retrying?: boolean;
+  // A Retry has failed: the page may need a reload.
+  again?: boolean;
   onRetry(): void;
   onFocus?(event: { target: EventTarget }): void;
   unavailable?: boolean;
@@ -1186,7 +1189,9 @@ export function LoadFailure(props: {
       {props.unavailable ? (
         <span id={reasonId}>{t("chat.conversationUnavailable")}</span>
       ) : null}
-      <span role="status">{busy ? t("chat.loading") : ""}</span>
+      <span role="status">
+        {busy ? t("chat.loading") : props.again ? t("chat.reloadPage") : ""}
+      </span>
     </>
   );
 }
@@ -1203,6 +1208,7 @@ export function ChunkFailure(props: {
     <LoadFailure
       message={props.message}
       retrying={retryingLoad(props.load)}
+      again={failedAgain(props.load)}
       onFocus={props.onFocus}
       onRetry={() => {
         props.chunk.retry();
@@ -4159,6 +4165,7 @@ function ChatBody({
                           : "chat.partUnavailable"
                       }
                       retrying={lost.some((chunk) => retryingLoad(chunk.load))}
+                      again={lost.some((chunk) => failedAgain(chunk.load))}
                       onFocus={noticeHandoff}
                       onRetry={() => {
                         for (const chunk of lost) chunk.retry();

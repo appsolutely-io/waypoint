@@ -2449,8 +2449,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         step &&
         tail?.id === frame.messageId &&
         tail.role === "assistant" &&
-        tail.status === "writing" &&
-        !stopOf(tail.id)
+        tail.status === "writing"
       )
         framePatch(tail.id, (message) => ({
           steps: upsertStep(message.steps ?? [], step),

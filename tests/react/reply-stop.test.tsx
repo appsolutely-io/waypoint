@@ -190,35 +190,39 @@ it.each([false, true])(
   },
 );
 
-it("returns focus to the group of a Stop that went while a sheet opened by host code outside the chat was on screen", async () => {
-  const h = await renewalChat();
-  const stop = screen.getByRole("button", { name: "Stop" });
-  const group = stop.closest("[data-reply-recovery]");
-  try {
-    stop.focus();
-    const sheet = render(
-      <ConfirmSheet
-        title="Leave"
-        body="Leave this page?"
-        onProceed={() => {}}
-        onCancel={() => {}}
-      />,
-    );
-    const dialog = await screen.findByRole("dialog", { name: "Leave" });
-    await waitFor(() =>
-      expect(dialog.contains(document.activeElement)).toBe(true),
-    );
-    await h.expire();
-    await act(async () => h.releaseNegotiation());
-    expect(stop.isConnected).toBe(false);
-    await act(async () => sheet.unmount());
-    expect(document.activeElement).toBe(group);
-  } finally {
-    h.releaseNegotiation();
-    h.releaseRead();
-    h.client.dispose();
-  }
-});
+it.each([false, true])(
+  "returns focus to the group of a Stop that went while a sheet opened by host code outside the chat was on screen (own tabindex %s)",
+  async (own) => {
+    const h = await renewalChat();
+    const stop = screen.getByRole("button", { name: "Stop" });
+    const group = stop.closest("[data-reply-recovery]");
+    try {
+      if (own) stop.tabIndex = 0;
+      stop.focus();
+      const sheet = render(
+        <ConfirmSheet
+          title="Leave"
+          body="Leave this page?"
+          onProceed={() => {}}
+          onCancel={() => {}}
+        />,
+      );
+      const dialog = await screen.findByRole("dialog", { name: "Leave" });
+      await waitFor(() =>
+        expect(dialog.contains(document.activeElement)).toBe(true),
+      );
+      await h.expire();
+      await act(async () => h.releaseNegotiation());
+      expect(stop.isConnected).toBe(false);
+      await act(async () => sheet.unmount());
+      expect(document.activeElement).toBe(group);
+    } finally {
+      h.releaseNegotiation();
+      h.releaseRead();
+      h.client.dispose();
+    }
+  },
+);
 
 it("takes Stop away without moving focus that is elsewhere", async () => {
   const h = await renewalChat();

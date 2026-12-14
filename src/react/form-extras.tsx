@@ -461,7 +461,8 @@ export function PopupBody({
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
   // A failed request; under a client that replaced the request's own, its
-  // period. That client's reads clear the form but not this period's alert.
+  // period. That client's reads clear the form but not this period's alert;
+  // a close, another session or another conversation ends it.
   const [problem, setProblem] = useState<Period | boolean>(false);
   // What the popup says (one polite status), the request it sent, the one
   // the host accepted, and one whose draft could not be used.
@@ -548,8 +549,10 @@ export function PopupBody({
     retire.current = reset;
     return () => {
       if (retire.current === reset) retire.current = undefined;
+      // Only this period's alert: at a replacement the next one is kept.
+      setProblem((said) => said !== period && said);
     };
-  }, [retire, period]);
+  }, [retire, period, open, session, state.conversationId]);
   const serial = useRef(0);
   const prefix = useId();
   const reason = useId();
@@ -560,8 +563,6 @@ export function PopupBody({
     attachmentActive.current = false;
     setBusy(false);
     setSending(false);
-    // A drawer may keep its content while it is closed.
-    if (!open) setProblem((said) => said === true);
     // A new scope enables Generate at once; an old send's "Sending" goes
     // with it even if its reply never settles.
     if (saying.current) {

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // What the form popup says about a request its replaced client had under
-// way: the alert stays until the next send, the close or the next
-// replacement. A form with nothing under way says nothing.
+// way: the alert stays until the next send, the close, the next
+// replacement, or a change of conversation or session. A form with nothing
+// under way says nothing.
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { WaypointProvider } from "../../src/react/index";
@@ -24,7 +25,11 @@ afterEach(() => {
 });
 
 /** A form client whose next read waits, and can then load or fail. */
-function formClient({ loading = false, accepts = false } = {}) {
+function formClient({
+  loading = false,
+  accepts = false,
+  conversationId = "conversation-a",
+} = {}) {
   const base = config();
   let land = () => {};
   let fail = () => {};
@@ -38,6 +43,7 @@ function formClient({ loading = false, accepts = false } = {}) {
   const client = createWaypointClient({
     ...base,
     accountId: `account-${Math.random()}`,
+    conversationId,
     transport: {
       ...base.transport,
       negotiate: async () => ({
@@ -101,13 +107,15 @@ const HidingDrawer = ({ open, children }: DrawerProps) => (
 /** The popup under A, and what shows it under another client. */
 async function popup(client: WaypointClient, primitives = {}) {
   let request = 0;
-  const session = createFormSession({
-    fields: [{ name: "title", label: "Title", tier: "low", value: "" }],
-    ids: () => `fill-${++request}`,
-  });
-  const tree = (shown: WaypointClient, open = true) => (
+  const newSession = () =>
+    createFormSession({
+      fields: [{ name: "title", label: "Title", tier: "low", value: "" }],
+      ids: () => `fill-${++request}`,
+    });
+  const session = newSession();
+  const tree = (shown: WaypointClient, open = true, form = session) => (
     <WaypointProvider client={shown} primitives={primitives}>
-      <FormFillPopup session={session} open={open} onClose={() => {}} />
+      <FormFillPopup session={form} open={open} onClose={() => {}} />
     </WaypointProvider>
   );
   const view = render(tree(client));
@@ -117,6 +125,8 @@ async function popup(client: WaypointClient, primitives = {}) {
     session,
     show: (next: WaypointClient, open?: boolean) =>
       step(() => view.rerender(tree(next, open))),
+    showNewSession: (next: WaypointClient) =>
+      step(() => view.rerender(tree(next, true, newSession()))),
   };
 }
 
@@ -200,3 +210,34 @@ it("a form with no request under way says nothing before or after the next clien
   await step(B.land);
   expect(alert()).toBeUndefined();
 });
+
+it.each([
+  ["a conversation change", "loaded", "conversation-a"],
+  ["a conversation change", "still loading", "conversation-a"],
+  [
+    "a conversation change",
+    "loaded, on another conversation",
+    "conversation-b",
+  ],
+  ["a session change", "loaded", "conversation-a"],
+  ["a session change", "still loading", "conversation-a"],
+  ["a session change", "loaded, on another conversation", "conversation-b"],
+])(
+  "the alert ends with %s under the next client (%s)",
+  async (change, state, conversationId) => {
+    const form = await popup(await loaded());
+    await send();
+    const B = formClient({ loading: true, conversationId });
+    await form.show(B.client);
+    if (state !== "still loading") await step(B.land);
+    expect(alert()).toBe(FAILED);
+    if (change === "a session change") await form.showNewSession(B.client);
+    else await step(() => void B.client.switchConversation("conversation-c"));
+    // A switch asked for during the first read waits for it.
+    const waits =
+      state === "still loading" && change === "a conversation change";
+    expect(alert()).toBe(waits ? FAILED : undefined);
+    await step(B.land);
+    expect(alert()).toBeUndefined();
+  },
+);

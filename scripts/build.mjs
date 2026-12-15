@@ -7,6 +7,7 @@ const entry = {
   conformance: "src/conformance/run.ts",
   intent: "src/core/intent.ts",
   "on-demand": "src/core/on-demand.ts",
+  "version-display": "src/core/version-display.ts",
   "stream-reads": "src/core/reads-impl.ts",
   "storage-commit": "src/core/storage-commit.ts",
   "attachment-upload": "src/core/attachment-upload.ts",

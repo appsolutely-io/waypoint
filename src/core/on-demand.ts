@@ -98,7 +98,7 @@ export interface OnDemandContext {
   formMode(): boolean;
   report(problem: Problem): void;
   emit(event: WaypointEvent): void;
-  refresh(): Promise<unknown>;
+  refresh(selectedMessageId?: string): Promise<unknown>;
   stopped(planId: string): boolean;
   // A new version of the message was asked for: a stop of the version
   // before it no longer describes the reply.
@@ -264,7 +264,7 @@ export function createOnDemand(context: OnDemandContext) {
     ): Promise<boolean> {
       await context.ready;
       if (!context.live() || scope.aborted || !config.feedback) return false;
-      const state = context.state();
+      const state = context.client.getSnapshot();
       const message = state.conversation?.messages.find(
         (message) => message.id === messageId,
       );
@@ -326,7 +326,7 @@ export function createOnDemand(context: OnDemandContext) {
     ): Promise<void> {
       await context.ready;
       if (!context.live() || context.formMode() || scope.aborted) return;
-      const state = context.state();
+      const state = context.client.getSnapshot();
       const message = state.conversation?.messages.find(
         (message) => message.id === messageId,
       );
@@ -372,7 +372,10 @@ export function createOnDemand(context: OnDemandContext) {
             await config.versions!.edit({ ...input, content: content ?? "" });
           else await config.versions!.select({ ...input, index: index! });
           versionAttempts.delete(key);
-          if (!scope.aborted) await context.refresh();
+          if (!scope.aborted)
+            await context.refresh(
+              operation === "select" ? messageId : undefined,
+            );
         } catch (error) {
           if (!scope.aborted) report(asProblem(error, input.clientReplyId));
         } finally {

@@ -290,6 +290,56 @@ for (const [locale, specific] of [
       expect(renderToString(tree)).toBe(html);
     });
 
+for (const [locale, specific] of [
+  ["en", "Something went wrong for a moment. Try again."],
+  ["zh-CN", "刚才出了点问题，请重试。"],
+] as const)
+  for (const strict of [false, true])
+    it(`${locale}, StrictMode=${strict}: a cold host delegate hydrates with its specific problem sentence`, async () => {
+      const page = await freshPage([]);
+      const client = page.createWaypointClient(config());
+      clients.push(client);
+      await client.ready;
+      client.report({ code: "retryable", id: "problem-reference" });
+      const packageFormat = page.createFormatter(locale);
+      const format: typeof packageFormat = (key, values) =>
+        packageFormat(key, values);
+      const Mode = strict ? StrictMode : Fragment;
+      const tree = (
+        <Mode>
+          <page.WaypointChat client={client} locale={locale} format={format} />
+        </Mode>
+      );
+      const box = document.createElement("div");
+      boxes.push(box);
+      box.innerHTML = renderToString(tree);
+      document.body.append(box);
+      const sentence = () =>
+        box.querySelector("[data-announcement] > span")?.firstChild
+          ?.textContent;
+      const serverSentence = sentence();
+      const textarea = box.querySelector("textarea");
+      const otherBox = document.createElement("div");
+      boxes.push(otherBox);
+      document.body.append(otherBox);
+      const otherRoot = createRoot(otherBox);
+      roots.push(otherRoot);
+      await act(async () => otherRoot.render(<p>Another root</p>));
+      const errors: unknown[] = [];
+      await act(async () => {
+        roots.push(
+          hydrateRoot(box, tree, {
+            onRecoverableError: (error) => errors.push(error),
+          }),
+        );
+        await vi.dynamicImportSettled();
+      });
+      expect(errors).toEqual([]);
+      expect(serverSentence).toBe(specific);
+      expect(sentence()).toBe(specific);
+      expect(box.querySelector("textarea")).toBe(textarea);
+    });
+
 const parts: LazyPart[] = [
   "actions",
   "attachments",

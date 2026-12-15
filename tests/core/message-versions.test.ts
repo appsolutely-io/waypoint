@@ -349,6 +349,92 @@ it("identical edits and selects in flight share one request", async () => {
   ]);
 });
 
+it.each([
+  "newer",
+  "same",
+  "unnumbered",
+  "dispose",
+  "switch",
+  "unchanged",
+] as const)(
+  "regenerate rechecks its press after a reply observer acts (%s)",
+  async (action) => {
+    const h = harness([user, assistant]);
+    await h.client.ready;
+    let switching: Promise<unknown> | undefined;
+    let replies = 0;
+    h.client.on((event) => {
+      if (event.type !== "reply") return;
+      replies++;
+      if (action === "dispose") h.client.dispose();
+      if (action === "switch")
+        switching = h.client.switchConversation("conversation-b");
+      if (["newer", "same", "unnumbered"].includes(action))
+        h.frame({
+          type: "message.start",
+          messageId: "a",
+          role: "assistant",
+          ...(action !== "unnumbered" && {
+            versionIndex: action === "newer" ? 2 : 1,
+          }),
+        });
+    });
+    expect(await h.client.regenerate("a")).toBeUndefined();
+    await switching;
+    expect(replies).toBe(1);
+    expect(h.versions.regenerate).toHaveBeenCalledTimes(
+      action === "unchanged" ? 1 : 0,
+    );
+    expect(h.problems()).toBe(0);
+    if (action === "unchanged")
+      expect(h.versions.regenerate.mock.calls[0]![0]).toMatchObject({
+        conversationId: "conversation-a",
+        messageId: "a",
+      });
+  },
+);
+
+it.each(["dispose", "switch", "newer", "unchanged"] as const)(
+  "host-selected regeneration rechecks its press after a reply observer acts (%s)",
+  async (action) => {
+    const h = harness([user, { ...assistant, status: "failed" }], {
+      replies: true,
+      fields: {
+        replyStatus: "failed",
+        replyFailure: {
+          id: "failure",
+          recovery: { kind: "regenerate", messageId: "a" },
+        },
+      },
+    });
+    await h.client.ready;
+    let switching: Promise<unknown> | undefined;
+    let replies = 0;
+    h.client.on((event) => {
+      if (event.type !== "reply") return;
+      replies++;
+      if (action === "dispose") h.client.dispose();
+      if (action === "switch")
+        switching = h.client.switchConversation("conversation-b");
+      if (action === "newer")
+        h.frame({
+          type: "message.start",
+          messageId: "a",
+          role: "assistant",
+          versionIndex: 2,
+        });
+    });
+    expect(await h.client.regenerate("a")).toBeUndefined();
+    await switching;
+    expect(replies).toBe(1);
+    expect(h.replies.recover).toHaveBeenCalledTimes(
+      action === "unchanged" ? 1 : 0,
+    );
+    expect(h.versions.regenerate).not.toHaveBeenCalled();
+    expect(h.problems()).toBe(0);
+  },
+);
+
 it("a failed edit keeps its id and a succeeded one gives the next request a new id", async () => {
   const h = harness([user, assistant]);
   await h.client.ready;

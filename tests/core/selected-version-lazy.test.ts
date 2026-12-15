@@ -58,6 +58,54 @@ it("failed display loading reports through the action boundary without adopting 
   expect(h.shown().content).toBe("Live");
 });
 
+it.each([undefined, 2, 3])(
+  "regenerate rechecks a live start after asynchronous preparation (version %s)",
+  async (versionIndex) => {
+    vi.resetModules();
+    const gate = deferred<void>();
+    release = () => gate.resolve();
+    let preparing = false;
+    vi.doMock("../../src/core/on-demand", async (original) => {
+      const module =
+        await original<typeof import("../../src/core/on-demand")>();
+      return {
+        ...module,
+        createOnDemand(context: Parameters<typeof module.createOnDemand>[0]) {
+          const actions = module.createOnDemand(context);
+          return {
+            ...actions,
+            async recover(...args: Parameters<typeof actions.recover>) {
+              preparing = true;
+              await gate.promise;
+              return actions.recover(...args);
+            },
+          };
+        },
+      };
+    });
+    const { harness } = await import("../support/reply-version");
+    const h = await harness();
+    client = h.client;
+    const replies = vi.fn();
+    client.on((event) => {
+      if (event.type === "reply") replies();
+    });
+    const recovery = client.regenerate("a");
+    await vi.waitFor(() => expect(preparing).toBe(true));
+    h.frame({
+      type: "message.start",
+      role: "assistant",
+      ...(versionIndex !== undefined && { versionIndex }),
+    });
+    gate.resolve();
+    expect(await recovery).toBeUndefined();
+    expect(replies).not.toHaveBeenCalled();
+    expect(h.regenerate).not.toHaveBeenCalled();
+    await client.regenerate("a");
+    expect(h.regenerate).toHaveBeenCalledTimes(1);
+  },
+);
+
 it("recovery rechecks the selected version after its asynchronous action preparation", async () => {
   vi.resetModules();
   const gate = deferred<void>();

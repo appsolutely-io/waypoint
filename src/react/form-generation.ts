@@ -12,18 +12,13 @@ export interface PopupGeneration {
   attachment?: object;
   work?: PopupWork;
 }
-const concurrentAnonymous = new WeakMap<
-  Set<PopupGeneration>,
-  WeakSet<FormSession>
->();
-export const createPopupGenerations = () => {
-  const generations = new Set<PopupGeneration>();
-  concurrentAnonymous.set(generations, new WeakSet());
-  return generations;
-};
-export const PopupGenerations = createContext<Set<PopupGeneration> | null>(
-  null,
-);
+export const createPopupGenerations = () => ({
+  records: new Set<PopupGeneration>(),
+  concurrentAnonymous: new WeakSet<FormSession>(),
+});
+export const PopupGenerations = createContext<ReturnType<
+  typeof createPopupGenerations
+> | null>(null);
 
 export function usePopupGeneration(
   session: FormSession,
@@ -31,7 +26,8 @@ export function usePopupGeneration(
   field?: string,
   instanceKey?: string,
 ): PopupGeneration {
-  const generations = useContext(PopupGenerations)!;
+  const registry = useContext(PopupGenerations)!;
+  const generations = registry.records;
   const identity = instanceKey ?? session;
   const owner = useMemo(
     () => ({}),
@@ -45,7 +41,7 @@ export function usePopupGeneration(
   }));
   useLayoutEffect(() => {
     const active = [...generations].filter((item) => item.attachment);
-    const anonymous = concurrentAnonymous.get(generations)!;
+    const anonymous = registry.concurrentAnonymous;
     if (
       instanceKey === undefined &&
       active.some(
@@ -99,6 +95,7 @@ export function usePopupGeneration(
       });
     };
   }, [
+    registry,
     generations,
     session,
     open,

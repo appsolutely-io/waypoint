@@ -18,8 +18,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function registry(strict: boolean, identified: boolean) {
-  const states = createAnnouncementStates();
+function registry(strict: boolean, identified: boolean, paired = true) {
+  const owner = createAnnouncementStates();
+  const states = owner.records;
+  let sibling = paired;
   const client = {};
   const format = createFormatter();
   let conversation: Conversation = {
@@ -43,9 +45,9 @@ function registry(strict: boolean, identified: boolean) {
   }
   const tree = (present = true) => {
     const content = (
-      <AnnouncementContext.Provider value={states}>
+      <AnnouncementContext.Provider value={owner}>
         {present &&
-          ["first", "second"].map((id) => (
+          (sibling ? ["first", "second"] : ["first"]).map((id) => (
             <Chat
               key={`${id}-${epoch}`}
               instanceKey={identified ? id : undefined}
@@ -57,9 +59,14 @@ function registry(strict: boolean, identified: boolean) {
   };
   const view = render(tree());
   return {
+    owner,
     states,
     client,
     view,
+    setSibling: (present: boolean) => {
+      sibling = present;
+      view.rerender(tree());
+    },
     remount: () => {
       epoch++;
       view.rerender(tree());
@@ -75,7 +82,38 @@ function registry(strict: boolean, identified: boolean) {
   };
 }
 
+it("keeps announcement records and concurrency metadata in independent owners", () => {
+  const first = createAnnouncementStates();
+  const second = createAnnouncementStates();
+  expect(first).toHaveProperty("records", expect.any(Set));
+  expect(first).toHaveProperty("concurrentAnonymous", false);
+  expect(second).toHaveProperty("concurrentAnonymous", false);
+  expect(first).not.toBe(second);
+});
+
 for (const strict of [false, true]) {
+  it(`remembers anonymous overlap after a sibling is removed, StrictMode=${strict}`, async () => {
+    vi.useFakeTimers();
+    const h = registry(strict, false, false);
+    h.setSibling(true);
+    h.setSibling(false);
+    h.complete();
+    h.remount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ANNOUNCEMENT_BATCH_MS + 50);
+    });
+    expect(
+      [...h.view.container.querySelectorAll("output")].map(
+        (node) => node.textContent,
+      ),
+    ).toEqual([""]);
+    expect(h.owner).toHaveProperty("concurrentAnonymous", true);
+    expect(createAnnouncementStates()).toHaveProperty(
+      "concurrentAnonymous",
+      false,
+    );
+    stopAnnouncements(h.states);
+  });
   for (const stage of ["batch", "frame"] as const)
     it(`bounds anonymous records after repeated remounts and releases ${stage} work, StrictMode=${strict}`, async () => {
       vi.useFakeTimers();

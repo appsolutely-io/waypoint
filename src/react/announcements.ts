@@ -63,11 +63,13 @@ export function createAnnouncementState() {
   };
 }
 export type AnnouncementState = ReturnType<typeof createAnnouncementState>;
-export const createAnnouncementStates = () => new Set<AnnouncementState>();
-const concurrentAnonymous = new WeakSet<Set<AnnouncementState>>();
-export const AnnouncementContext = createContext<Set<AnnouncementState> | null>(
-  null,
-);
+export const createAnnouncementStates = () => ({
+  records: new Set<AnnouncementState>(),
+  concurrentAnonymous: false,
+});
+export const AnnouncementContext = createContext<ReturnType<
+  typeof createAnnouncementStates
+> | null>(null);
 export function stopAnnouncements(states: Set<AnnouncementState>): void {
   for (const state of states) {
     clearTimeout(state.timer);
@@ -95,7 +97,8 @@ export function useAnnouncements(
 ): string {
   const owner = useMemo(() => ({}), [client, instanceKey, chatClient]);
   const [text, setText] = useOwnedState(owner, "");
-  const states = useContext(AnnouncementContext)!;
+  const registry = useContext(AnnouncementContext)!;
+  const states = registry.records;
   const identity = instanceKey ?? chatClient;
   const attachment = useOwnedValue(owner, () => ({
     current: createAnnouncementState(),
@@ -231,10 +234,10 @@ export function useAnnouncements(
       instanceKey === undefined &&
       active.some((entry) => typeof entry.identity !== "string")
     )
-      concurrentAnonymous.add(states);
+      registry.concurrentAnonymous = true;
     const claimed = active.some((entry) => entry.identity === identity);
     const owned =
-      claimed || (instanceKey === undefined && concurrentAnonymous.has(states))
+      claimed || (instanceKey === undefined && registry.concurrentAnonymous)
         ? owner
         : identity;
     const previous = [...states].find(
@@ -255,7 +258,7 @@ export function useAnnouncements(
         states.delete(state);
       }
     };
-  }, [states, attachment, setText, identity, owner, instanceKey]);
+  }, [registry, states, attachment, setText, identity, owner, instanceKey]);
   useEffect(() => {
     if (!conversation) {
       // A switch or a held read: the next shown read sets a new baseline.

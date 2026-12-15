@@ -867,7 +867,10 @@ export function WaypointProvider(props: WaypointProviderProps) {
   );
   const announcements = useOwnedValue(props.client, createAnnouncementStates);
   const generations = useOwnedValue(props.client, createPopupGenerations);
-  useEffect(() => () => stopAnnouncements(announcements), [announcements]);
+  useEffect(
+    () => () => stopAnnouncements(announcements.records),
+    [announcements],
+  );
   return (
     <PendingProblemHistory.Provider value={problems}>
       <AnnouncementContext.Provider value={announcements}>

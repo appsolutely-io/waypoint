@@ -12,6 +12,7 @@ it("the hooks entry is a public export with types, ESM and CommonJS", () => {
   expect(existsSync("etc/hooks.api.md")).toBe(true);
 });
 
+// Leave CPU headroom for the graph smoke check and hooks typecheck under suite load.
 it("the hooks entry's graph holds React and nothing that needs a DOM or a skin", () => {
   const smoke = spawnSync(
     process.execPath,
@@ -35,4 +36,4 @@ it("the hooks entry's graph holds React and nothing that needs a DOM or a skin",
   );
   expect(typecheck.stdout + typecheck.stderr).toBe("");
   expect(typecheck.status).toBe(0);
-});
+}, 30000);

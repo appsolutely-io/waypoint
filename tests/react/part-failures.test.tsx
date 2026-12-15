@@ -55,8 +55,13 @@ const alerts = (root: ParentNode = document) =>
   );
 const notice = (root: ParentNode = document) =>
   root.querySelector<HTMLElement>("[data-render-failure]");
-const retryIn = (root: HTMLElement) =>
-  within(root).getByRole("button", { name: "Retry" });
+const retryIn = (root: HTMLElement) => {
+  expect(
+    root.matches('[role="alert"]') || alerts(root).length > 0,
+    "a failed-load notice must exist before looking up Retry",
+  ).toBe(true);
+  return within(root).getByRole("button", { name: "Retry" });
+};
 // Enter on the focused button, as a reader presses it.
 const press = (button: HTMLElement) => {
   button.focus();
@@ -113,6 +118,56 @@ async function open(
 const mend = (code: Code) => {
   code.broken = false;
 };
+
+it.each(["before original()", "inside original()"] as const)(
+  "a pending Markdown import %s cannot replace the next page's failed mock",
+  async (where) => {
+    const earlier = await freshPage([]);
+    let release!: () => void;
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
+    let entered = false;
+    if (where === "before original()") earlier.code.markdown.hold = held;
+    else
+      vi.doMock("../../src/react/gfm", async (original) => {
+        entered = true;
+        await held;
+        return original();
+      });
+    const pending = import("../../src/react/markdown");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await waitFor(() => {
+        if (where === "before original()")
+          expect(earlier.code.markdown.asked).toBe(1);
+        else expect(entered).toBe(true);
+      });
+      timer = setTimeout(release, 100);
+      const page = await freshPage(["markdown"]);
+      await pending;
+      const client = page.createWaypointClient(
+        host({ "conversation-a": [reply("a", "First")] }),
+      );
+      cleanups.push(() => client.dispose());
+      await client.ready;
+      render(<page.WaypointChat client={client} />);
+      await waitFor(() =>
+        expect(
+          notice(),
+          "the next page must show its own failed Markdown load",
+        ).not.toBeNull(),
+      );
+      expect(notice()?.textContent).toContain(FORMAT);
+      expect(page.code.markdown.failed).toBe(1);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      release();
+      await pending;
+      if (where === "inside original()") vi.doUnmock("../../src/react/gfm");
+    }
+  },
+);
 
 it("message actions: one notice for many messages, and Retry brings Copy back", async () => {
   const h = await open(
@@ -547,9 +602,9 @@ for (const [name, broken, messages, options, place] of [
   };
   const start = async () => {
     const { h, root } = await fail();
+    const button = retryIn(root);
     mend(h.code[broken]);
     const release = holdCode(h.code[broken]);
-    const button = retryIn(root);
     press(button);
     return { h, root, button, release };
   };

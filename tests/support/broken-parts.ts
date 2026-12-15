@@ -22,8 +22,14 @@ export interface Code {
   /** The code loads, and what it draws throws. */
   throws?: boolean;
 }
+const pendingLoads = new Set<Promise<unknown>>();
 /** A fresh page: no part's code loaded, and `broken` ones failing. */
 export async function freshPage(broken: readonly LazyPart[]) {
+  // A factory waiting before original() is outside Vitest's tracked import graph.
+  do {
+    await Promise.allSettled(pendingLoads);
+    await vi.dynamicImportSettled();
+  } while (pendingLoads.size);
   vi.resetModules();
   const code = {} as Record<LazyPart, Code>;
   for (const part of Object.keys(modules) as LazyPart[]) {
@@ -32,23 +38,27 @@ export async function freshPage(broken: readonly LazyPart[]) {
       failed: 0,
       broken: broken.includes(part),
     });
-    vi.doMock(`../../src/react/${modules[part]}`, async (original) => {
-      own.asked++;
-      await own.hold;
-      if (own.broken) {
-        own.failed++;
-        throw new Error(`No code for ${part}`);
-      }
-      const actual = await original<Record<string, unknown>>();
-      if (part !== "markdown") return actual;
-      const Actual = actual.default as ComponentType<object>;
-      return {
-        ...actual,
-        default: (props: object) => {
-          if (own.throws) throw new Error(`Nothing drawn for ${part}`);
-          return createElement(Actual, props);
-        },
-      };
+    vi.doMock(`../../src/react/${modules[part]}`, (original) => {
+      const loading = (async () => {
+        own.asked++;
+        await own.hold;
+        if (own.broken) {
+          own.failed++;
+          throw new Error(`No code for ${part}`);
+        }
+        const actual = await original<Record<string, unknown>>();
+        if (part !== "markdown") return actual;
+        const Actual = actual.default as ComponentType<object>;
+        return {
+          ...actual,
+          default: (props: object) => {
+            if (own.throws) throw new Error(`Nothing drawn for ${part}`);
+            return createElement(Actual, props);
+          },
+        };
+      })();
+      pendingLoads.add(loading);
+      return loading.finally(() => pendingLoads.delete(loading));
     });
   }
   return {

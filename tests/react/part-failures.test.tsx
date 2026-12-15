@@ -504,6 +504,15 @@ it("the notice outlives its message, and leaves with the conversation or the cli
   expect(notice()).toBeNull();
 });
 
+it("the formatting notice outlives the last message whose Markdown failed", async () => {
+  const h = await open(["markdown"], [reply("a", "First")]);
+  expect(notice()?.textContent).toContain(FORMAT);
+  await h.set([]);
+  expect(document.querySelector("[data-message-id]")).toBeNull();
+  expect(notice()?.textContent).toContain(FORMAT);
+  expect(notice()?.textContent).not.toContain(PART);
+});
+
 it("a host's own message actions ask for nothing and show no notice", async () => {
   const h = await open(["actions"], [reply("a", "First")], {
     props: { parts: { messageActions: () => <button>Mine</button> } },

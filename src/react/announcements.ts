@@ -249,6 +249,11 @@ export function useAnnouncements(
       if (state.publish === setText) state.publish = undefined;
       state.held?.disconnect();
       state.held = undefined;
+      if (owned === owner) {
+        stopAnnouncements(new Set([state]));
+        state.latest = undefined;
+        states.delete(state);
+      }
     };
   }, [states, attachment, setText, identity, owner, instanceKey]);
   useEffect(() => {

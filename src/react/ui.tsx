@@ -1808,7 +1808,7 @@ export function WaypointChat(props: WaypointChatProps) {
 }
 // What keeps its own Page Up, Page Down, Home and End inside a message.
 const OWN_KEYS =
-  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="listbox"], [role="grid"], [role="slider"], [role="spinbutton"]';
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="listbox"], [role="grid"], [role="slider"], [role="spinbutton"], [role="menu"], [role="menubar"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="tree"], [role="treeitem"]';
 // A field, or a widget that handles its own keys: the chat's shortcuts and
 // the feed's keys leave the key to it.
 const keepsKeys = (target: EventTarget | null) =>

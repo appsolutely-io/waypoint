@@ -373,9 +373,11 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
     widget.focus();
     expect(fireEvent.keyDown(label, { key })).toBe(true);
     expect(document.activeElement).toBe(widget);
-    const tab = screen.getAllByRole("tab")[0]!;
-    tab.focus();
-    fireEvent.keyDown(tab, { key });
+    const button = screen.getByRole("button", {
+      name: english["chat.outline"],
+    });
+    button.focus();
+    fireEvent.keyDown(button, { key });
     expect(document.activeElement).toBe(composer());
     widget.focus();
     expect(fireEvent.keyDown(label, { key: "End", ctrlKey: true })).toBe(true);

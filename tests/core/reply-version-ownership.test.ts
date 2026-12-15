@@ -306,6 +306,29 @@ it("an older start cannot withdraw a Stop pressed on a delayed newer read", asyn
   expect(h.sends[0]).toMatchObject({ kind: "stop", versionIndex: 3 });
 });
 
+it("giving up recovery publishes the saved authoritative failure after a new start", async () => {
+  const h = await harness({ ...writer, versionIndex: 7, versionCount: 9 });
+  h.frame({ type: "message.start", role: "assistant", versionIndex: 7 });
+  h.set({ ...writer, versionIndex: 7, versionCount: 9, status: "failed" });
+  await h.client.refresh();
+  await flush();
+  expect(h.shown().status).toBe("failed");
+  h.frame({ type: "message.start", role: "assistant", versionIndex: 8 });
+  await flush();
+  const publications: Message["status"][] = [];
+  h.client.subscribe(() => publications.push(h.shown().status));
+  const reads = h.reads();
+  h.failRead("unavailable");
+  h.event({ type: "status", status: "unavailable" });
+  await h.clock.advance(7750);
+  await flush();
+  expect(h.reads() - reads).toBe(5);
+  expect(h.client.getSnapshot().streamUnavailable).toBe(true);
+  expect(publications.length).toBeGreaterThan(0);
+  expect(publications.at(-1)).toBe("failed");
+  expect(h.shown().status).toBe("failed");
+});
+
 for (const versionIndex of [1, 2]) {
   it(`giving up recovery retains same and lower read status restoration: read=${versionIndex}`, async () => {
     const h = await harness();
@@ -383,6 +406,23 @@ it("a lower read after a newer read retains the original start identity", async 
   expect(h.shown().content).toBe("Lower+");
   await h.client.stopReply();
   expect(h.sends.at(-1)).toMatchObject({ kind: "stop", versionIndex: 2 });
+});
+
+it("a second terminal read publishes its own authoritative status", async () => {
+  const h = await harness({ ...writer, versionIndex: 7, versionCount: 9 });
+  h.frame({ type: "message.start", role: "assistant", versionIndex: 7 });
+  h.set({ ...writer, versionIndex: 7, versionCount: 9, status: "completed" });
+  await h.client.refresh();
+  await flush();
+  expect(h.shown().status).toBe("completed");
+  const publications: Message["status"][] = [];
+  h.client.subscribe(() => publications.push(h.shown().status));
+  h.set({ ...writer, versionIndex: 7, versionCount: 9, status: "failed" });
+  await h.client.refresh();
+  await flush();
+  expect(publications.length).toBeGreaterThan(0);
+  expect(publications.at(-1)).toBe("failed");
+  expect(h.shown().status).toBe("failed");
 });
 
 for (const versionIndex of [undefined, 1, 2]) {

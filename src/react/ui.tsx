@@ -784,18 +784,21 @@ export function WaypointProvider(props: WaypointProviderProps) {
   return props.useThemeTokens ? (
     <HostThemeProvider {...props} useThemeTokens={props.useThemeTokens} />
   ) : (
-    <ThemedProvider {...props} />
+    <ThemedProvider options={props} />
   );
 }
 function HostThemeProvider(
   props: WaypointProviderProps & { useThemeTokens: ThemeTokensHook },
 ) {
-  return <ThemedProvider {...props} host={props.useThemeTokens()} />;
+  return <ThemedProvider options={props} host={props.useThemeTokens()} />;
 }
 function ThemedProvider({
+  options: props,
   host: hostTokens,
-  ...props
-}: WaypointProviderProps & { host?: ReturnType<ThemeTokensHook> }) {
+}: {
+  options: WaypointProviderProps;
+  host?: ReturnType<ThemeTokensHook>;
+}) {
   // A `theme` prop, whatever its value, makes waypoint's tokens win. So
   // does an explicit scheme the host's theme does not paint: its colours
   // are for the other scheme, so waypoint's own for the requested one.

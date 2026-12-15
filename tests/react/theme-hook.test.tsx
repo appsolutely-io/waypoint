@@ -235,9 +235,12 @@ for (const hooked of [false, true])
 
 for (const hooked of [false, true])
   it(`hydrates the server theme without replacing its descendants, hook=${hooked}`, async () => {
-    const host = awaitedHost();
+    const host = awaitedHost({
+      messages: [assistant("hydrated", "Received before hydration")],
+    });
     opened.push(host);
     await host.ready();
+    await host.client.setDraft("Hydration draft");
     const errors: unknown[] = [];
     const tree: ReactNode = (
       <WaypointProvider
@@ -254,6 +257,19 @@ for (const hooked of [false, true])
     const html = container.innerHTML;
     let root: ReturnType<typeof hydrateRoot> | undefined;
     try {
+      expect(html, "server rendering must produce content").not.toBe("");
+      expect(
+        output,
+        "the server must render the conversation probe",
+      ).not.toBeNull();
+      expect(JSON.parse(output!.textContent!)).toMatchObject({
+        draft: "Hydration draft",
+        scheme: hooked ? "dark" : "light",
+        conversation: {
+          id: "conversation-a",
+          messages: [{ id: "hydrated", content: "Received before hydration" }],
+        },
+      });
       await act(async () => {
         root = hydrateRoot(container, tree, {
           onRecoverableError: (error) => errors.push(error),

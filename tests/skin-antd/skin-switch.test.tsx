@@ -3,7 +3,11 @@ import { StrictMode, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { ConfigProvider } from "antd";
-import { WaypointChat, WaypointProvider } from "../../src/react/index";
+import {
+  WaypointChat,
+  WaypointProvider,
+  lightTheme,
+} from "../../src/react/index";
 import { antdSkin } from "../../src/skin-antd/index";
 import { assistant, awaitedHost, flush, user } from "../support/awaited";
 
@@ -104,6 +108,73 @@ for (const strict of [false, true])
             reads: host.log.reads,
             sends: host.log.sends.length,
             offers: host.log.offers.length,
+          }).toEqual(before);
+        }
+        expect(
+          errors.mock.calls.filter(([message]) => message !== REF_WARNING),
+        ).toEqual([]);
+      });
+
+for (const strict of [false, true])
+  for (const direct of [false, true])
+    for (const antd of [false, true])
+      it(`a fixed ${antd ? "antd" : "default"} skin ignores caller configuration as theme data, direct=${direct}, StrictMode=${strict}`, async () => {
+        const errors = vi.spyOn(console, "error");
+        const host = awaitedHost({ messages: [assistant("a", "Kept answer")] });
+        opened.push(host);
+        await host.ready();
+        await host.client.setDraft("Kept draft");
+        const tree = () => {
+          const configuration = {
+            client: host.client,
+            host: { url: "https://example.test" },
+            hostTokens: { scheme: "dark", tokens: { accent: "#000000" } },
+            options: { colorScheme: "dark" },
+            props: { children: null },
+            tokenSource: "caller",
+          };
+          const skin = antd ? antdSkin : {};
+          const chat = direct ? (
+            <WaypointProvider {...configuration} {...skin}>
+              <WaypointChat />
+            </WaypointProvider>
+          ) : (
+            <WaypointChat {...configuration} {...skin} />
+          );
+          const content = (
+            <ConfigProvider
+              theme={{ token: { colorPrimary: PRIMARY, motion: false } }}
+            >
+              {chat}
+            </ConfigProvider>
+          );
+          return strict ? <StrictMode>{content}</StrictMode> : content;
+        };
+        const view = render(tree());
+        await act(async () => {
+          await vi.dynamicImportSettled();
+        });
+        const field = view.getByRole("textbox");
+        const chat = view.container.querySelector<HTMLElement>(".waypoint")!;
+        const before = { reads: host.log.reads, sends: host.log.sends.length };
+        for (let count = 0; count < 2; count++) {
+          expect(
+            () => view.rerender(tree()),
+            "caller configuration must not be interpreted as theme tokens",
+          ).not.toThrow();
+          expect(view.getByRole("textbox")).toBe(field);
+          expect((field as HTMLTextAreaElement).value).toBe("Kept draft");
+          expect(view.container.querySelector(".waypoint")).toBe(chat);
+          expect(chat.getAttribute("data-color-scheme")).toBe("light");
+          expect(chat.style.getPropertyValue("--wp-accent")).toBe(
+            antd ? PRIMARY : lightTheme.accent,
+          );
+          expect(
+            view.container.querySelector('[data-message-id="a"]')?.textContent,
+          ).toContain("Kept answer");
+          expect({
+            reads: host.log.reads,
+            sends: host.log.sends.length,
           }).toEqual(before);
         }
         expect(

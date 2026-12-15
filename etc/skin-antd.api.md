@@ -921,12 +921,17 @@ export const english: {
     readonly "chat.conversationReadFailed": "This conversation could not be loaded.";
     readonly "chat.conversationsFailed": "Your conversations could not be loaded.";
     readonly "chat.messagesUnavailable": "Some messages can't be formatted right now.";
+    readonly "chat.partUnavailable": "This part of the chat could not be loaded.";
+    readonly "chat.filePickerUnavailable": "The file picker could not be loaded.";
+    readonly "chat.replyControlsUnavailable": "Stop and the other reply controls could not be loaded.";
+    readonly "chat.reloadPage": "If it keeps failing, reload the page.";
     readonly unsupportedContent: "Some content cannot be shown here. Contact the site administrator.";
     readonly "chat.failure": "The request could not be completed.";
     readonly "chat.update": "This chat needs an update.";
     readonly "chat.conversationUnavailable": "This conversation is unavailable. Reload to continue; this does not stop a server turn.";
     readonly "chat.reload": "Reload conversation";
     readonly "chat.retry": "Retry";
+    readonly "chat.problem.refresh": "Refresh";
     readonly "chat.resend": "Resend";
     readonly "chat.withdraw": "Withdraw";
     readonly "chat.restored": "Withdrawn messages";

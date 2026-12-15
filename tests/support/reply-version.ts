@@ -42,7 +42,7 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
-async function harness(initial: Message = writer) {
+async function harness(initial: Message = writer, versioned = true) {
   const base = config();
   const clock = createManualClock(60000);
   let host: Conversation = {
@@ -55,6 +55,7 @@ async function harness(initial: Message = writer) {
   let sequence = 0;
   let reads = 0;
   let readWait: Promise<Conversation> | undefined;
+  let readFailure: { code: string; once: boolean } | undefined;
   let sendWait: Promise<ReplyDelivery> | undefined;
   let historyStatus: Message["status"] = "completed";
   const sends: Reply[] = [];
@@ -78,7 +79,9 @@ async function harness(initial: Message = writer) {
   const client = createWaypointClient({
     ...base,
     platform: { ...base.platform, clock: clock.clock },
-    versions: { select, regenerate, edit: async () => {} },
+    ...(versioned && {
+      versions: { select, regenerate, edit: async () => {} },
+    }),
     transport: {
       ...base.transport,
       negotiate: async () => ({
@@ -88,6 +91,11 @@ async function harness(initial: Message = writer) {
       }),
       read: async (id) => {
         reads++;
+        if (readFailure) {
+          const { code, once } = readFailure;
+          if (once) readFailure = undefined;
+          throw { code };
+        }
         return readWait ? await readWait : structuredClone({ ...host, id });
       },
       subscribe: (_id, next) => {
@@ -115,6 +123,12 @@ async function harness(initial: Message = writer) {
     reads: () => reads,
     set(message: Message) {
       host = { ...host, messages: [user, message] };
+    },
+    failRead(code?: string, once = false) {
+      readFailure = code === undefined ? undefined : { code, once };
+    },
+    event(event: TransportEvent) {
+      receive(event);
     },
     holdRead() {
       const wait = deferred<Conversation>();

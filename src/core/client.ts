@@ -1225,7 +1225,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       heldUntil: waitUntil,
       version:
         latest &&
-        (started.has(latest.id)
+        (started.has(latest.id) && started.get(latest.id) === versionOf(latest)
           ? startedAt.get(latest.id)?.version
           : versionOf(latest)),
       generation: streaming ? startGenerations.get(latest.id) : undefined,
@@ -1925,7 +1925,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     for (const [id, mark] of marks)
       if (mark.binding === binding) {
         marks.delete(id);
-        setStatus(id, mark.read);
+        if (
+          !state.conversation?.messages.some(
+            (message) => message.id === id && newerThanMark(message, mark),
+          )
+        )
+          setStatus(id, mark.read);
       }
   };
   // Replies the user stopped, each with the version it stopped, the id of
@@ -1958,10 +1963,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // The last start of each reply, noted before it is first told of: a Stop
   // pressed then belongs to that start.
   const attempts = new Map<string, object>();
-  const versionOf = (message: Message) =>
-    started.has(message.id)
+  const versionOf = (message: Message) => {
+    const version = started.has(message.id)
       ? started.get(message.id)
       : (message.versionIndex ?? 1);
+    return version === undefined
+      ? undefined
+      : Math.max(version, message.versionIndex ?? 1);
+  };
   // A stop that still holds: for the version being written now.
   const stopOf = (id: string) => {
     const stop = stopped.get(id);
@@ -2031,23 +2040,25 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (held?.holding(message.id)) return message;
       const token = tokens?.get(message.id) ?? readToken;
       const mark = marks.get(message.id);
-      if (!mark || mark.binding !== stream || newerThanMark(message, mark))
-        return message;
+      if (!mark || mark.binding !== stream) return message;
       if (mark.reopen !== undefined && token > mark.reopen) {
         mark.reopen = undefined;
         if (!message.status) mark.status = undefined;
       }
       if (!mark.status) return message;
+      let status: Status = mark.status;
       if (token <= mark.at) {
         const prior = before.find((shown) => shown.id === message.id);
-        return { ...message, status: prior ? prior.status : mark.status };
+        status = prior ? prior.status : mark.status;
+      } else {
+        mark.read = message.status;
+        if (message.status && message.status !== "writing") {
+          mark.status = message.status;
+          mark.at = token;
+        }
+        status = mark.status;
       }
-      mark.read = message.status;
-      if (message.status && message.status !== "writing") {
-        mark.status = message.status;
-        mark.at = token;
-      }
-      return { ...message, status: mark.status };
+      return newerThanMark(message, mark) ? message : { ...message, status };
     });
   };
   // The read handlers' code loads with the first read frame. Frames whose

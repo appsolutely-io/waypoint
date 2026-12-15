@@ -504,7 +504,7 @@ describe.each(skins)("problem text and startup (%s)", (_, skin) => {
       );
     },
   );
-  it("until the problem messages load, a problem reads as the generic failure", () => {
+  it("a host formatter returning no problem text falls back to the generic failure", () => {
     const loading = ((key: string) =>
       key === "chat.failure" ? t("chat.failure") : "") as never;
     expect(defaultProblemText({ code: "closed", id: "x" }, loading).text).toBe(

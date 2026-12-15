@@ -4,7 +4,11 @@ import { deprecatedMessage, missingMessage } from "./missing-message";
 import type { RecoveryCatalogue } from "./recovery-messages";
 import type { BlockCatalogue } from "./block-messages";
 import type { ConfirmationCatalogue } from "./confirmation-messages";
-import type { ProblemCatalogue } from "./problem-messages";
+import {
+  problemEnglish,
+  problemSimplifiedChinese,
+  type ProblemCatalogue,
+} from "./problem-messages";
 import type { ReplyCatalogue } from "./reply-messages";
 import type { FormCatalogue } from "./form-messages";
 import type { ComposerCatalogue } from "./composer-messages";
@@ -88,7 +92,6 @@ export const english = {
     "This conversation is unavailable. Reload to continue; this does not stop a server turn.",
   "chat.reload": "Reload conversation",
   "chat.retry": "Retry",
-  // The action beside a problem, which may show before the problem sentences.
   "chat.problem.refresh": "Refresh",
   "chat.resend": "Resend",
   "chat.withdraw": "Withdraw",
@@ -177,8 +180,8 @@ export type MessageKey =
   | keyof FormCatalogue
   | keyof ComposerCatalogue;
 const added: { en: Record<string, string>; zh: Record<string, string> } = {
-  en: {},
-  zh: {},
+  en: { ...problemEnglish },
+  zh: { ...problemSimplifiedChinese },
 };
 // The key namespaces of the catalogues that join with a lazy chunk. Until a
 // catalogue of a namespace has joined, a key in it that is not found is
@@ -187,7 +190,6 @@ const LAZY_NAMESPACES = [
   "chat.recovery.",
   "chat.confirmation.",
   "chat.block.",
-  "chat.problem.",
   "chat.reply.",
   "chat.tool.",
   "chat.message.",

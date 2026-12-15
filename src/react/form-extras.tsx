@@ -450,7 +450,7 @@ function createPopupWork() {
         listeners.delete(listener);
       };
     },
-    setter<K extends keyof GenerationFeedback>(key: K) {
+    set<K extends keyof GenerationFeedback>(key: K) {
       return (
         value:
           | GenerationFeedback[K]
@@ -515,12 +515,12 @@ export function PopupBody({
   const work = (generation.work ??= createPopupWork());
   const { sending, problem, status, sent, accepted, unusable } =
     useSyncExternalStore(work.subscribe, work.getSnapshot, work.getSnapshot);
-  const setSending = work.setter("sending");
-  const setProblem = work.setter("problem");
-  const setStatus = work.setter("status");
-  const setSent = work.setter("sent");
-  const setAccepted = work.setter("accepted");
-  const setUnusable = work.setter("unusable");
+  const setSending = work.set("sending");
+  const setProblem = work.set("problem");
+  const setStatus = work.set("status");
+  const setSent = work.set("sent");
+  const setAccepted = work.set("accepted");
+  const setUnusable = work.set("unusable");
   const saying = useRef<{ token: number; visit: string }>(undefined);
   const say = (text: string) => {
     saying.current = undefined;

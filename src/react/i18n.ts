@@ -1,5 +1,4 @@
 import { IntlMessageFormat } from "intl-messageformat";
-import { problemMessagesReady } from "./format-snapshot";
 import { intlLocale } from "./intl-locale";
 import { deprecatedMessage, missingMessage } from "./missing-message";
 import type { RecoveryCatalogue } from "./recovery-messages";
@@ -421,12 +420,6 @@ export function createFormatter(locale = "en"): FormatMessage {
   const formatLocale = intlLocale(chosen.lang, simplified);
   const cache = new Map<MessageKey, IntlMessageFormat>();
   return (key, values) => {
-    if (
-      !problemMessagesReady &&
-      key.startsWith("chat.problem.") &&
-      !(key in catalogue)
-    )
-      return "";
     let formatter = cache.get(key);
     if (!formatter) {
       const message = catalogue[key] ?? extra[key];

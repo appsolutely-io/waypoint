@@ -34,25 +34,32 @@ for (const [locale, catalogue] of [
   ["en", en],
   ["zh-CN", zhHans],
 ] as const) {
-  it(`${locale}: nested formatter calls restore the enclosing snapshot before cached lookup`, () => {
+  it(`${locale}: a display snapshot hides lazy sentences without calling its formatter`, () => {
     addMessages(en, zhHans);
     const format = createFormatter(locale);
     const key = "chat.problem.retryable";
-    const ready = scopeProblemMessages(format, true);
+    let calls = 0;
     const cold = scopeProblemMessages((key, values) => {
-      expect(ready(key, values)).toBe(catalogue[key]);
+      calls++;
       return format(key, values);
     }, false);
     expect(cold(key)).toBe("");
+    expect(calls).toBe(0);
     expect(format(key)).toBe(catalogue[key]);
+    expect(scopeProblemMessages(format, true)(key)).toBe(catalogue[key]);
+    expect(cold("chat.problem.refresh")).toBe(
+      catalogue["chat.problem.refresh"],
+    );
+    expect(cold("chat.message")).toBe(catalogue["chat.message"]);
+    expect(calls).toBe(2);
   });
-  it(`${locale}: a throwing host formatter restores the package snapshot`, () => {
+  it(`${locale}: a display snapshot preserves errors from eager formatting`, () => {
     addMessages(en, zhHans);
     const error = new Error("Host formatting failed");
     const cold = scopeProblemMessages(() => {
       throw error;
     }, false);
-    expect(() => cold("chat.problem.retryable")).toThrow(error);
+    expect(() => cold("chat.problem.refresh")).toThrow(error);
     expect(createFormatter(locale)("chat.problem.retryable")).toBe(
       catalogue["chat.problem.retryable"],
     );

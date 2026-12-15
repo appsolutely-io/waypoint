@@ -650,7 +650,10 @@ export interface ContextValue extends Omit<WaypointProviderProps, "children"> {
   /** The provider's period of its client, as `usePeriod()` reads it. */
   period: Period;
 }
-const Context = createContext<ContextValue | null>(null);
+interface ProviderContext extends ContextValue {
+  hostFormat?: FormatMessage;
+}
+const Context = createContext<ProviderContext | null>(null);
 function Button({
   children,
   onPress,
@@ -871,12 +874,13 @@ export function WaypointProvider(props: WaypointProviderProps) {
     [options.format, options.locale],
   );
   const period = usePeriod(props.client);
-  const value = useMemo<ContextValue>(
+  const value = useMemo<ProviderContext>(
     () => ({
       ...options,
       period,
       colorScheme,
       format,
+      hostFormat: options.format,
       // The language of the text shown: the host's own when it formats.
       lang: options.format
         ? (options.locale ?? "en")
@@ -924,7 +928,10 @@ export function context() {
   const value = useProvider();
   const ready = useChunk(problemsChunk).status === "ready";
   return useMemo(
-    () => ({ ...value, format: scopeProblemMessages(value.format, ready) }),
+    () =>
+      value.hostFormat || ready
+        ? value
+        : { ...value, format: scopeProblemMessages(value.format, ready) },
     [value, ready],
   );
 }

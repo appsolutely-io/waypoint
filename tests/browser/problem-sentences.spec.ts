@@ -6,6 +6,7 @@ declare const window: {
     releaseSend(problem: unknown): void;
   };
 };
+const GENERAL = "The request could not be completed.";
 const RETRYABLE = "Something went wrong for a moment. Try again.";
 
 test("each refused send immediately shows its specific problem sentence", async ({
@@ -28,8 +29,10 @@ test("each refused send immediately shows its specific problem sentence", async 
   await field.press("Enter");
   await fail();
   await expect(row).toContainText(RETRYABLE);
+  await expect(row).not.toContainText(GENERAL);
   await row.getByRole("button", { name: "Retry", exact: true }).press("Enter");
   await fail();
   await expect(row).toContainText(RETRYABLE);
+  await expect(row).not.toContainText(GENERAL);
   expect(errors).toEqual([]);
 });

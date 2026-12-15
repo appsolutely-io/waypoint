@@ -54,6 +54,7 @@ const budgets = [
       "./intent-*",
       "./on-demand.js",
       "./on-demand-*",
+      "./version-display.js",
       "./stream-reads.js",
       "./stream-reads-*",
       "./storage-commit.js",
@@ -80,6 +81,14 @@ const budgets = [
     // Node 22 maximum across lockfile/lowest peers: 3,970 B;
     // add 5% and round up to 100 B.
     limit: "4.2 KB",
+    gzip: true,
+    brotli: false,
+  },
+  {
+    name: "lazy version display",
+    path: "dist/version-display.js",
+    // Node 22 measurement: 1,722 B; add 5% and round up to 100 B.
+    limit: "1.9 KB",
     gzip: true,
     brotli: false,
   },

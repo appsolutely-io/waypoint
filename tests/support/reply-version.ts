@@ -2,6 +2,7 @@ import { afterEach, vi } from "vitest";
 import {
   createWaypointClient,
   type ReplyDelivery,
+  type MessageVersionInput,
   type TransportEvent,
   type WaypointClient,
 } from "../../src/core/client";
@@ -57,7 +58,7 @@ async function harness(initial: Message = writer) {
   let sendWait: Promise<ReplyDelivery> | undefined;
   let historyStatus: Message["status"] = "completed";
   const sends: Reply[] = [];
-  const regenerate = vi.fn(async () => {});
+  const regenerate = vi.fn(async (_input: MessageVersionInput) => {});
   const feedback = vi.fn(async () => {});
   const select = vi.fn(async (input: { index: number }) => {
     host = {
@@ -85,9 +86,9 @@ async function harness(initial: Message = writer) {
         capabilities: ["reply-stop"],
         agreementId: "binding",
       }),
-      read: async () => {
+      read: async (id) => {
         reads++;
-        return readWait ? await readWait : structuredClone(host);
+        return readWait ? await readWait : structuredClone({ ...host, id });
       },
       subscribe: (_id, next) => {
         receive = next;
@@ -120,6 +121,9 @@ async function harness(initial: Message = writer) {
       readWait = wait.promise;
       return wait;
     },
+    releaseReads() {
+      readWait = undefined;
+    },
     holdSend() {
       const wait = deferred<ReplyDelivery>();
       sendWait = wait.promise;
@@ -142,4 +146,4 @@ async function harness(initial: Message = writer) {
   };
 }
 
-export { harness, user, writer };
+export { harness, user, writer, deferred };

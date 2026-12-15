@@ -8,7 +8,8 @@ import {
 } from "../support/child-process";
 
 const SMOKE_TIMEOUT_MS = 10000;
-const TYPECHECK_TIMEOUT_MS = 20000;
+// Shared by both children so time the smoke run leaves unused goes to tsc.
+const CHILD_BUDGET_MS = 38000;
 
 it("the hooks entry is a public export with types, ESM and CommonJS", () => {
   expect(pkg.exports).toHaveProperty("./hooks", {
@@ -21,6 +22,7 @@ it("the hooks entry is a public export with types, ESM and CommonJS", () => {
 
 // Allow both child budgets plus setup while other suites share the CPU.
 it("the hooks entry's graph holds React and nothing that needs a DOM or a skin", () => {
+  const startedAt = Date.now();
   const smoke = spawnSync(
     process.execPath,
     ["scripts/native-smoke.mjs", "src/hooks/index.ts", "--allow-react"],
@@ -38,6 +40,7 @@ it("the hooks entry's graph holds React and nothing that needs a DOM or a skin",
   );
   expect(smoke.stdout, smokeDiagnostics).not.toContain("src/core/client.ts");
   // Typed against the ES library only: a DOM type in its graph fails here.
+  const typecheckTimeoutMs = CHILD_BUDGET_MS - (Date.now() - startedAt);
   const typecheck = spawnSync(
     process.execPath,
     [
@@ -48,13 +51,13 @@ it("the hooks entry's graph holds React and nothing that needs a DOM or a skin",
     ],
     {
       encoding: "utf8",
-      timeout: TYPECHECK_TIMEOUT_MS,
+      timeout: typecheckTimeoutMs,
       killSignal: CHILD_TIMEOUT_SIGNAL,
     },
   );
   const typecheckDiagnostics = childProcessDiagnostics(
     typecheck,
-    TYPECHECK_TIMEOUT_MS,
+    typecheckTimeoutMs,
   );
   expect(typecheck.stdout + typecheck.stderr, typecheckDiagnostics).toBe("");
   expect(typecheck.status, typecheckDiagnostics).toBe(0);

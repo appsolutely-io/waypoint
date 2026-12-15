@@ -12,6 +12,15 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
+import {
+  CHILD_TIMEOUT_SIGNAL,
+  childProcessDiagnostics,
+} from "../support/child-process";
+
+// Bound synchronous children because they block Vitest's timeout timer.
+const SIZE_CHILD_TIMEOUT_MS = 10000;
+// Allow two child budgets plus fixture work while other suites share the CPU.
+const SIZE_TEST_TIMEOUT_MS = 30000;
 
 const { checkSizeRuntime } = createRequire(import.meta.url)(
   "../../scripts/size-runtime.cjs",
@@ -70,7 +79,11 @@ it.each(["core with lazy recovery", "lazy intent client"])(
           resolve(root, ".size-limit.cjs"),
           "--json",
         ],
-        { encoding: "utf8" },
+        {
+          encoding: "utf8",
+          timeout: SIZE_CHILD_TIMEOUT_MS,
+          killSignal: CHILD_TIMEOUT_SIGNAL,
+        },
       );
     try {
       writeFileSync(
@@ -83,13 +96,19 @@ it.each(["core with lazy recovery", "lazy intent client"])(
       );
       writeFileSync(`${root}/frame-decoder.js`, 'export const value="small";');
       const small = run();
-      expect(small.status, small.stdout + small.stderr).toBe(0);
+      expect(
+        small.status,
+        childProcessDiagnostics(small, SIZE_CHILD_TIMEOUT_MS),
+      ).toBe(0);
       writeFileSync(
         `${root}/frame-decoder.js`,
         `export const value=${JSON.stringify(randomBytes(35000).toString("hex"))};`,
       );
       const oversized = run();
-      expect(oversized.status, oversized.stdout + oversized.stderr).toBe(1);
+      expect(
+        oversized.status,
+        childProcessDiagnostics(oversized, SIZE_CHILD_TIMEOUT_MS),
+      ).toBe(1);
       const checks = JSON.parse(oversized.stdout) as {
         name: string;
         passed: boolean;
@@ -107,6 +126,7 @@ it.each(["core with lazy recovery", "lazy intent client"])(
       rmSync(root, { recursive: true });
     }
   },
+  SIZE_TEST_TIMEOUT_MS,
 );
 
 // A fixture build: an entry, a lazy chunk it imports dynamically, and a
@@ -242,43 +262,54 @@ it("a build without its metafile is refused; no build at all is not", () => {
   }
 });
 
-it("the production size budget refuses an oversized shared lazy chunk", () => {
-  const { root, budgets, shared } = fixtureBuild(
-    `export const t=${JSON.stringify(randomBytes(4000).toString("hex"))};`,
-  );
-  try {
-    writeFileSync(
-      `${root}/.size-limit.cjs`,
-      `const { withSharedChunks } = require(${JSON.stringify(
-        resolve("scripts/size-budgets.cjs"),
-      )});\nmodule.exports = withSharedChunks(${JSON.stringify(
-        budgets,
-      )}, { root: __dirname, dist: "dist", shared: ${JSON.stringify(shared)} });\n`,
+it(
+  "the production size budget refuses an oversized shared lazy chunk",
+  () => {
+    const { root, budgets, shared } = fixtureBuild(
+      `export const t=${JSON.stringify(randomBytes(4000).toString("hex"))};`,
     );
-    const run = spawnSync(
-      process.execPath,
-      [
-        resolve("node_modules/size-limit/bin.js"),
-        "--config",
-        resolve(root, ".size-limit.cjs"),
-        "--json",
-      ],
-      { encoding: "utf8" },
-    );
-    expect(run.status, run.stdout + run.stderr).toBe(1);
-    const checks = JSON.parse(run.stdout) as {
-      name: string;
-      passed: boolean;
-      size: number;
-    }[];
-    expect(checks.map((check) => [check.name, check.passed])).toEqual([
-      ["entry", true],
-      ["lazy", true],
-      ["lazy messages", false],
-    ]);
-    // Each check measured its own file.
-    for (const check of checks) expect(check.size).toBeGreaterThan(0);
-  } finally {
-    rmSync(root, { recursive: true });
-  }
-});
+    try {
+      writeFileSync(
+        `${root}/.size-limit.cjs`,
+        `const { withSharedChunks } = require(${JSON.stringify(
+          resolve("scripts/size-budgets.cjs"),
+        )});\nmodule.exports = withSharedChunks(${JSON.stringify(
+          budgets,
+        )}, { root: __dirname, dist: "dist", shared: ${JSON.stringify(shared)} });\n`,
+      );
+      const run = spawnSync(
+        process.execPath,
+        [
+          resolve("node_modules/size-limit/bin.js"),
+          "--config",
+          resolve(root, ".size-limit.cjs"),
+          "--json",
+        ],
+        {
+          encoding: "utf8",
+          timeout: SIZE_CHILD_TIMEOUT_MS,
+          killSignal: CHILD_TIMEOUT_SIGNAL,
+        },
+      );
+      expect(
+        run.status,
+        childProcessDiagnostics(run, SIZE_CHILD_TIMEOUT_MS),
+      ).toBe(1);
+      const checks = JSON.parse(run.stdout) as {
+        name: string;
+        passed: boolean;
+        size: number;
+      }[];
+      expect(checks.map((check) => [check.name, check.passed])).toEqual([
+        ["entry", true],
+        ["lazy", true],
+        ["lazy messages", false],
+      ]);
+      // Each check measured its own file.
+      for (const check of checks) expect(check.size).toBeGreaterThan(0);
+    } finally {
+      rmSync(root, { recursive: true });
+    }
+  },
+  SIZE_TEST_TIMEOUT_MS,
+);

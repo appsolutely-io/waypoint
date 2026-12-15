@@ -3,6 +3,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, render, waitFor, within } from "@testing-library/react";
 import { hydrateRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
+import { Fragment, StrictMode, useLayoutEffect } from "react";
+import { config } from "../support/client";
 import type { WaypointClient } from "../../src/core/client";
 import {
   freshPage,
@@ -25,6 +27,136 @@ afterEach(async () => {
   await vi.dynamicImportSettled();
   vi.restoreAllMocks();
 });
+
+for (const skin of ["neutral", "antd"] as const)
+  for (const [locale, general, specific, details, refresh] of [
+    [
+      "en",
+      "The request could not be completed.",
+      "Something went wrong for a moment. Try again.",
+      "Details",
+      "Refresh",
+    ],
+    ["zh-CN", "无法完成请求。", "刚才出了点问题，请重试。", "详情", "刷新"],
+  ] as const)
+    for (const strict of [false, true])
+      it(`${skin}, ${locale}, StrictMode=${strict}: problem sentences wait for hydration despite another root's download`, async () => {
+        const page = await freshPage([]);
+        const { context } = await import("../../src/react/ui");
+        const skinProps =
+          skin === "antd"
+            ? (await import("../../src/skin-antd/index")).antdSkin
+            : {};
+        const makeClient = async () => {
+          const client = page.createWaypointClient(config());
+          clients.push(client);
+          await client.ready;
+          client.report({ code: "retryable", id: "problem-reference" });
+          return client;
+        };
+        const box = document.createElement("div");
+        boxes.push(box);
+        const commits: {
+          sentence: string | null;
+          details: boolean;
+          word: string;
+        }[] = [];
+        function Formatter() {
+          const { format } = context();
+          const word = format("chat.problem.retryable");
+          useLayoutEffect(() => {
+            commits.push({
+              sentence:
+                box.querySelector("[data-announcement] > span")?.firstChild
+                  ?.textContent ?? null,
+              details: !!box.querySelector("[data-problem-details]"),
+              word,
+            });
+          });
+          return (
+            <output data-problem-format="">
+              {word || format("chat.failure")}
+              <span>{format("chat.problem.refresh")}</span>
+            </output>
+          );
+        }
+        const Mode = strict ? StrictMode : Fragment;
+        const client = await makeClient();
+        const tree = (
+          <Mode>
+            <page.WaypointProvider
+              client={client}
+              locale={locale}
+              {...skinProps}
+            >
+              <page.WaypointChat />
+              <Formatter />
+            </page.WaypointProvider>
+          </Mode>
+        );
+        const html = renderToString(tree);
+        box.innerHTML = html;
+        document.body.append(box);
+        expect(
+          box.querySelector("[data-announcement] > span")?.firstChild
+            ?.textContent,
+        ).toBe(general);
+        expect(box.querySelector("[data-problem-details]")).toBeNull();
+        const textarea = box.querySelector("textarea");
+        const other = await makeClient();
+        const mounted = render(
+          <page.WaypointChat client={other} locale={locale} {...skinProps} />,
+        );
+        await act(() => vi.dynamicImportSettled());
+        await waitFor(() =>
+          expect(
+            mounted.container.querySelector("[data-announcement] > span")
+              ?.firstChild?.textContent,
+          ).toBe(specific),
+        );
+        const warm = render(
+          <page.WaypointChat
+            client={await makeClient()}
+            locale={locale}
+            {...skinProps}
+          />,
+        );
+        expect(
+          warm.container.querySelector("[data-announcement] > span")?.firstChild
+            ?.textContent,
+        ).toBe(specific);
+        const errors: unknown[] = [];
+        await act(async () => {
+          roots.push(
+            hydrateRoot(box, tree, {
+              onRecoverableError: (error) => errors.push(error),
+            }),
+          );
+        });
+        expect(errors).toEqual([]);
+        expect(commits[0]).toEqual({
+          sentence: general,
+          details: false,
+          word: "",
+        });
+        expect(box.querySelector("textarea")).toBe(textarea);
+        expect(renderToString(tree)).toBe(html);
+        await waitFor(() =>
+          expect(
+            box.querySelector("[data-announcement] > span")?.firstChild
+              ?.textContent,
+          ).toBe(specific),
+        );
+        expect(box.querySelector("[data-problem-format]")?.textContent).toBe(
+          specific + refresh,
+        );
+        expect(
+          box.querySelector("[data-problem-details] summary")?.textContent,
+        ).toBe(details);
+        expect(
+          box.querySelector("[data-problem-details]")?.textContent,
+        ).toContain("problem-reference");
+      });
 
 const parts: LazyPart[] = [
   "actions",

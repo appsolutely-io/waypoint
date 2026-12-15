@@ -87,6 +87,10 @@ const client = createWaypointClient({
   },
 });
 await client.ready;
+const skin =
+  params.get("skin") === "antd"
+    ? (await import("../../src/skin-antd/index")).antdSkin
+    : {};
 if (blocked) {
   await client.setDraft("Question");
   await client.send();
@@ -96,6 +100,8 @@ if (blocked) {
 createRoot(document.getElementById("root")!).render(
   <WaypointChat
     client={client}
+    {...skin}
+    locale={params.get("locale") ?? "en"}
     layout={params.has("page") ? "page" : "panel"}
   />,
 );

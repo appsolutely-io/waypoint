@@ -329,3 +329,63 @@ test("the composer and the reply row keep their boxes when nothing fails", async
   expect(boxes.picker).toBeCloseTo(boxes.composer, 0);
   expect(boxes.controls).toEqual(boxes.row);
 });
+
+for (const skin of ["default", "antd"])
+  for (const locale of ["en", "zh-Hans"])
+    for (const completion of ["before Retry", "held failure", "held success"])
+      test(`${skin}/${locale}: reply completion ${completion} focuses the composer`, async ({
+        page,
+      }) => {
+        const code = await breakModule(page, "reply-controls");
+        await open(page, `?writing&skin=${skin}&locale=${locale}`);
+        const row = page.locator('[data-part="replyRow"]');
+        const button = row.getByRole("button", {
+          name: locale === "en" ? "Retry" : /重\s*试/,
+          exact: true,
+        });
+        await expect(button).toBeVisible();
+        await button.focus();
+        let release!: () => void;
+        const held = new Promise<void>((done) => {
+          release = done;
+        });
+        if (completion !== "before Retry") {
+          await page.route(
+            (url) => url.pathname === "/src/react/reply-controls.tsx",
+            async (route) => {
+              await held;
+              await route.fallback();
+            },
+          );
+          await button.press("Enter");
+          await expect(button).toHaveAttribute("aria-busy", "true");
+          await expect(button).toBeFocused();
+        }
+        await page.evaluate(() => window.fixture.end());
+        await expect(button).toHaveCount(0);
+        const field = page.locator('[data-part="composer"] textarea');
+        await expect(field).toBeEnabled();
+        await expect(field).toBeFocused();
+        const answer =
+          completion === "before Retry"
+            ? undefined
+            : page.waitForResponse(
+                (response) =>
+                  new URL(response.url()).pathname ===
+                  "/src/react/reply-controls.tsx",
+              );
+        code.broken = completion !== "held success";
+        release();
+        if (answer) {
+          const response = await answer;
+          expect(response.status()).toBe(
+            completion === "held success" ? 200 : 404,
+          );
+          if (completion === "held success")
+            await expect(row.locator("[data-reply-recovery]")).toHaveCount(1);
+          // A failed Retry publishes its state after its 500 ms display interval.
+          else await page.waitForTimeout(501);
+        }
+        await expect(field).toBeFocused();
+        expect(await page.evaluate(() => window.fixture.stops())).toBe(0);
+      });

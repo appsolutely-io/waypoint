@@ -3259,11 +3259,12 @@ function ChatBody({
   const activeFailure = failurePresentations.find(
     (failure) => failure.record.active,
   );
-  const unanchoredFailure =
-    activeFailure &&
-    !messages.some((message) => message.id === activeFailure.record.messageId)
-      ? activeFailure
-      : undefined;
+  const unanchoredFailure = failurePresentations.find(
+    ({ record }) =>
+      record.failure.id === state.conversation?.replyFailure?.id &&
+      (record.active || (record.failure.reason && provider.replyFailureText)) &&
+      !messages.some((message) => message.id === record.messageId),
+  );
   const failureAnnouncements = useMemo(
     () =>
       new Map(
@@ -3696,7 +3697,8 @@ function ChatBody({
     heldRow === "expected" ||
     heldRow === "expected-overdue" ||
     endedInReply ||
-    activeFailure
+    activeFailure ||
+    unanchoredFailure
   );
   // An announced reply's words are the host-busy status, not the row's.
   const placeholderWords = rowWords
@@ -4286,7 +4288,13 @@ function ChatBody({
                 ) : null}
               </div>
               {unanchoredFailure ? (
-                <ReplyFailureText failure={unanchoredFailure} announce />
+                <ReplyFailureText
+                  failure={{
+                    ...unanchoredFailure,
+                    view: { text: unanchoredFailure.view.text },
+                  }}
+                  announce
+                />
               ) : null}
               <ReplyControls
                 client={client}

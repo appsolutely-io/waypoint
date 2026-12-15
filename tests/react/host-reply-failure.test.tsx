@@ -2,8 +2,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ConfigProvider } from "antd";
 import { WaypointChat } from "../../src/react";
 import { antdSkin } from "../../src/skin-antd";
+import { lightTheme } from "../../src/tokens";
 import { createWaypointClient } from "../../src/core/client";
 import type { Conversation, ReplyFailure } from "../../src/protocol/generated";
 import { config } from "../support/client";
@@ -44,7 +46,7 @@ const failed = (value: ReplyFailure | null = failure): Conversation => ({
 
 describe.each([
   { name: "neutral", skin: {} },
-  { name: "antd", skin: antdSkin },
+  { name: "antd", skin: { ...antdSkin, theme: lightTheme } },
 ])("hidden host failures ($name)", ({ skin }) => {
   it.each(
     ["en", "zh-Hans"].flatMap((locale) =>
@@ -78,12 +80,16 @@ describe.each([
         action: <button>Host recovery action</button>,
       }));
       render(
-        <WaypointChat
-          client={client}
-          {...skin}
-          locale={locale}
-          replyFailureText={explain}
-        />,
+        <ConfigProvider
+          theme={{ token: { colorBorder: lightTheme.controlBorder } }}
+        >
+          <WaypointChat
+            client={client}
+            {...skin}
+            locale={locale}
+            replyFailureText={explain}
+          />
+        </ConfigProvider>,
       );
       const first = await screen.findByText(words[0]!);
       const notice = first.closest("[data-reply-failure]")!;
@@ -131,7 +137,9 @@ describe.each([
         });
         expect(screen.queryByText(words[1]!)).toBeNull();
         expect(document.querySelector("[data-reply-failure]")).toBeNull();
-        expect(explain).not.toHaveBeenCalled();
+        expect(
+          explain.mock.calls.some(([value]) => value.id === "new-failure"),
+        ).toBe(false);
       }
       current = { ...current, replyFailure: null, replyStatus: undefined };
       await act(async () => {

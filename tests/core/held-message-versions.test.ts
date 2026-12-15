@@ -113,3 +113,58 @@ for (const liveFirst of [false, true]) {
     });
   }
 }
+
+for (const index of [1, 2]) {
+  for (const outcome of ["pending", "handoff", "refused", "unknown"] as const) {
+    it(`Stop never transfers its display projection to a new selection: index=${index}, outcome=${outcome}`, async () => {
+      const h = await harness({ ...writer, versionIndex: 3 });
+      h.history("writing");
+      h.frame({ type: "message.start", role: "assistant", versionIndex: 3 });
+      await h.client.selectVersion("a", 1);
+      const send = h.holdSend();
+      if (outcome === "pending") {
+        const wait = deferred<void>();
+        stopWait = wait.promise;
+        releaseStop = () => wait.resolve();
+      }
+      const stopping = h.client.stopReply();
+      if (outcome !== "pending")
+        await vi.waitFor(() => expect(h.sends).toHaveLength(1));
+      await h.client.selectVersion("a", index);
+      expect(h.shown()).toMatchObject({
+        content: `History ${index}`,
+        status: "writing",
+        versionIndex: index,
+      });
+      if (outcome === "pending") {
+        expect(h.client.isStoppingReply()).toBe(true);
+        releaseStop?.();
+        await vi.waitFor(() => expect(h.sends).toHaveLength(1));
+      }
+      if (outcome === "refused") send.reject({ code: "refused", id: "stop" });
+      else if (outcome === "unknown")
+        send.reject(new Error("Delivery unavailable"));
+      else send.resolve({ id: "stop" });
+      await stopping;
+      expect(h.shown()).toMatchObject({
+        content: `History ${index}`,
+        status: "writing",
+      });
+      expect(h.client.canStopReply()).toBe(false);
+      expect(h.sends).toHaveLength(1);
+      expect(h.sends[0]).toMatchObject({ kind: "stop", versionIndex: 3 });
+    });
+  }
+}
+
+it("a new live attempt retires the historical Stop projection", async () => {
+  const h = await harness();
+  h.history("writing");
+  h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+  await h.client.selectVersion("a", 1);
+  await h.client.stopReply();
+  expect(h.shown().status).toBe("stopped");
+  h.frame({ type: "message.start", role: "assistant", versionIndex: 3 });
+  expect(h.shown()).toMatchObject({ content: "History 1", status: "writing" });
+  expect(h.client.canStopReply()).toBe(true);
+});

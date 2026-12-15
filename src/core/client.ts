@@ -1307,9 +1307,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       replyPresentation: decision.presentation,
       replyBusy: decision.busy,
     };
-    const due = [decision.at, ...awaited.map((item) => item.at)].filter(
-      (at): at is number => at !== undefined && at > now,
-    );
+    const displayAt = held?.publish(state, input);
+    const due = [
+      displayAt,
+      decision.at,
+      ...awaited.map((item) => item.at),
+    ].filter((at): at is number => at !== undefined && at > now);
     if (due.length)
       replyTimer = config.platform.clock.setTimeout(
         () => {
@@ -1318,7 +1321,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         },
         Math.min(...due) - now,
       );
-    held?.publish(state, input);
     for (const fn of listeners) fn();
   };
   const emit = (event: WaypointEvent) => {
@@ -3338,7 +3340,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         held ??= (await import("./version-display")).createVersionDisplay(
           () => state,
           versionOf,
-          { stopped, withStops, steps: replySteps },
+          {
+            stopped,
+            withStops,
+            steps: replySteps,
+            replyDecision,
+            conversationTail,
+            normalizeSteps,
+            supportsReplySteps,
+          },
         );
         return (actionCode = module.createOnDemand({
           ready,
@@ -3453,6 +3463,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (!message || isDisposed()) return Promise.resolve();
     const version = held?.version(message) ?? versionOf(message);
     const generation = startGenerations.get(message.id) ?? 0;
+    const selected = held?.holding(message.id);
+    const current = () => {
+      const now = state.conversation?.messages.find(
+        (message) => message.id === request.messageId,
+      );
+      return (
+        !!now &&
+        (!selected || held?.holding(now.id)) &&
+        (held?.version(now) ?? versionOf(now)) === version &&
+        (startGenerations.get(now.id) ?? 0) === generation
+      );
+    };
     const key = JSON.stringify([
       state.conversationId,
       message.id,
@@ -3479,20 +3501,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       // the press on. The wait may outlast the message or the version the
       // user pressed on: then nothing is asked for.
       gated(() => {
-        const now = state.conversation?.messages.find(
-          (message) => message.id === request.messageId,
-        );
-        if (
-          !now ||
-          (held?.version(now) ?? versionOf(now)) !== version ||
-          (startGenerations.get(now.id) ?? 0) !== generation
-        )
-          return Promise.resolve<RecoverOutcome>("not-sent");
+        if (!current()) return Promise.resolve<RecoverOutcome>("not-sent");
         return later<RecoverOutcome>((actions) =>
           actions.recover(
             owner.signal,
             request,
-            offered,
+            selected ? () => (current() ? offered() : undefined) : offered,
             version === undefined ? `start:${generation}` : version,
             hooks,
           ),
@@ -4215,11 +4229,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           recoverReply(() => recoveryRequest(displayedState(), config)) ??
           Promise.resolve()
         );
-      const last = conversationTail(state.conversation?.messages ?? []);
+      const displayed = displayedState();
+      const last = conversationTail(displayed.conversation?.messages ?? []);
       const ended = endedReply();
       if (
         ended ||
-        ((state.replyState === "failed" || state.replyState === "overdue") &&
+        ((displayed.replyState === "failed" ||
+          displayed.replyState === "overdue") &&
           last?.role === "assistant")
       )
         if (config.versions) {

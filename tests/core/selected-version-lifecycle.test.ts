@@ -103,3 +103,162 @@ it("recovery shares a selected version and separates different selected versions
     gate.resolve();
   }
 });
+
+it.each([false, true])(
+  "reconnect infers the next live attempt from the store (read first: %s)",
+  async (readFirst) => {
+    const h = await harness();
+    h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+    if (readFirst) {
+      h.event({ type: "status", status: "reconnecting" });
+      h.set({ ...writer, status: undefined });
+      await h.client.refresh();
+    }
+    await h.client.selectVersion("a", 1);
+    if (!readFirst) {
+      h.event({ type: "status", status: "reconnecting" });
+      await h.client.refresh();
+    }
+    h.frame({ type: "message.start", role: "assistant" });
+    h.frame({ type: "text.delta", text: "Next" });
+    expect(h.shown().content).toBe("History 1");
+    h.set({
+      ...writer,
+      versionIndex: readFirst ? 3 : 2,
+      content: "Confirmed",
+      status: "writing",
+    });
+    await h.client.refresh();
+    const sending = h.holdSend();
+    const stopping = h.client.stopReply();
+    await vi.waitFor(() => expect(h.sends).toHaveLength(1));
+    expect(h.sends[0]).toMatchObject({
+      kind: "stop",
+      versionIndex: readFirst ? 3 : 2,
+    });
+    sending.resolve({ id: "stopped" });
+    await stopping;
+  },
+);
+
+it.each([false, true])(
+  "replacement retains the live append base once (selected: %s)",
+  async (selected) => {
+    const h = await harness();
+    h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+    h.frame({ type: "text.delta", text: "Live" });
+    if (selected) await h.client.selectVersion("a", 1);
+    const read = h.holdRead();
+    h.failRead("agreement-expired", true);
+    const refreshing = h.client.refresh();
+    await vi.waitFor(() => expect(h.subscriptions()).toBe(2));
+    h.frame({ type: "text.delta", text: "+" });
+    read.resolve({
+      protocol: "1.2",
+      id: "conversation-a",
+      title: "Chat",
+      messages: [user, { ...writer, content: "Host" }],
+    });
+    await refreshing;
+    expect(h.shown().content).toBe("Live+");
+  },
+);
+
+it("covering absence clears the selection without resurrecting it on reappearance", async () => {
+  const h = await harness();
+  h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+  await h.client.selectVersion("a", 1);
+  h.setConversation({
+    protocol: "1.2",
+    id: "conversation-a",
+    title: "Chat",
+    messages: [user],
+  });
+  await h.client.refresh();
+  expect(
+    h.client.getSnapshot().conversation?.messages.map((m) => m.id),
+  ).toEqual(["u"]);
+  h.set({ ...writer, content: "Reappeared" });
+  await h.client.refresh();
+  expect(h.shown().content).toBe("Reappeared");
+});
+
+it("writing history keeps its own inactivity deadline while hidden live text progresses", async () => {
+  const h = await harness();
+  h.history("writing");
+  h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+  await h.client.selectVersion("a", 1);
+  await h.clock.advance(10000);
+  h.frame({ type: "text.delta", text: "Live progress" });
+  await h.clock.advance(5000);
+  expect(h.client.getSnapshot().replyState).toBe("overdue");
+  h.client.keepWaiting();
+  expect(h.client.getSnapshot().replyState).toBe("writing");
+  await h.clock.advance(10000);
+  h.frame({ type: "text.delta", text: "+" });
+  await h.clock.advance(5000);
+  expect(h.client.getSnapshot().replyState).toBe("overdue");
+  await h.client.retryReply();
+  expect(h.regenerate).toHaveBeenCalledTimes(1);
+});
+
+it("a cached page body cannot establish a selection until its own body is fetched", async () => {
+  let revision = "1";
+  let selected = false;
+  const tail = {
+    ...writer,
+    id: "tail",
+    content: "Tail",
+    status: "completed" as const,
+  };
+  const page = vi.fn(async (_id, input: { aroundMessageId?: string }) => {
+    const body = selected
+      ? {
+          ...writer,
+          versionIndex: 1,
+          content: "Paged history",
+          status: "completed" as const,
+        }
+      : writer;
+    return {
+      conversation: {
+        protocol: "1.2",
+        id: "conversation-a",
+        title: "Chat",
+        messages: input.aroundMessageId
+          ? [body]
+          : selected
+            ? [tail]
+            : [body, tail],
+      },
+      snapshotId: "snapshot",
+      olderCursor: null,
+      outline: [
+        { id: "a", role: "assistant" as const, text: "Answer", revision },
+        { id: "tail", role: "assistant" as const, text: "Tail", revision: "1" },
+      ],
+      heldClientMessageIds: [],
+    };
+  });
+  const h = await harness(writer, true, page);
+  h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+  h.frame({ type: "text.delta", text: "Live" });
+  h.select.mockImplementation(async () => {
+    selected = true;
+  });
+  await h.client.selectVersion("a", 1);
+  expect(h.shown().versionIndex).toBe(2);
+  revision = "2";
+  await h.client.selectVersion("a", 1);
+  expect(h.shown()).toMatchObject({
+    content: "Paged history",
+    versionIndex: 1,
+    status: "completed",
+  });
+  expect(
+    page.mock.calls.some(([, input]) => input.aroundMessageId === "a"),
+  ).toBe(true);
+  await h.client.refresh();
+  h.frame({ type: "text.delta", text: "+" });
+  expect(h.shown().content).toBe("Paged history");
+});

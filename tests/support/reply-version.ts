@@ -3,6 +3,7 @@ import {
   createWaypointClient,
   type ReplyDelivery,
   type MessageVersionInput,
+  type ClientConfig,
   type TransportEvent,
   type WaypointClient,
 } from "../../src/core/client";
@@ -42,7 +43,11 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
-async function harness(initial: Message = writer, versioned = true) {
+async function harness(
+  initial: Message = writer,
+  versioned = true,
+  readPage?: ClientConfig["transport"]["readPage"],
+) {
   const base = config();
   const clock = createManualClock(60000);
   let host: Conversation = {
@@ -53,6 +58,7 @@ async function harness(initial: Message = writer, versioned = true) {
   };
   let receive: (event: TransportEvent) => void = () => {};
   let sequence = 0;
+  let subscriptions = 0;
   let reads = 0;
   let readWait: Promise<Conversation> | undefined;
   let readFailure: { code: string; once: boolean } | undefined;
@@ -84,6 +90,7 @@ async function harness(initial: Message = writer, versioned = true) {
     }),
     transport: {
       ...base.transport,
+      ...(readPage && { readPage }),
       negotiate: async () => ({
         protocol: "1.2",
         capabilities: ["reply-stop"],
@@ -99,6 +106,7 @@ async function harness(initial: Message = writer, versioned = true) {
         return readWait ? await readWait : structuredClone({ ...host, id });
       },
       subscribe: (_id, next) => {
+        subscriptions++;
         receive = next;
         return () => {};
       },
@@ -121,8 +129,12 @@ async function harness(initial: Message = writer, versioned = true) {
     shown: () =>
       client.getSnapshot().conversation!.messages.find((m) => m.id === "a")!,
     reads: () => reads,
+    subscriptions: () => subscriptions,
     set(message: Message) {
       host = { ...host, messages: [user, message] };
+    },
+    setConversation(conversation: Conversation) {
+      host = conversation;
     },
     failRead(code?: string, once = false) {
       readFailure = code === undefined ? undefined : { code, once };

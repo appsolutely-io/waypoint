@@ -1,9 +1,9 @@
 import type { ClientSnapshot } from "./client";
 import type { Conversation, Message } from "../protocol/generated";
-import { replyDecision, type ReplyDecisionInput } from "./reply-state";
-import { conversationTail } from "./reply-recovery";
-import { normalizeSteps, type ReplySteps } from "./reply-steps";
-import { supportsReplySteps } from "../protocol/version";
+import type { replyDecision, ReplyDecisionInput } from "./reply-state";
+import type { conversationTail } from "./reply-recovery";
+import type { normalizeSteps, ReplySteps } from "./reply-steps";
+import type { supportsReplySteps } from "../protocol/version";
 
 interface DisplayStop {
   replyId: string;
@@ -21,6 +21,10 @@ interface DisplayContext {
   stopped: ReadonlyMap<string, DisplayStop>;
   withStops(message: Message): Message;
   steps: ReplySteps;
+  replyDecision: typeof replyDecision;
+  conversationTail: typeof conversationTail;
+  normalizeSteps: typeof normalizeSteps;
+  supportsReplySteps: typeof supportsReplySteps;
 }
 
 export function createVersionDisplay(
@@ -28,8 +32,16 @@ export function createVersionDisplay(
   versionOf: (message: Message) => number | undefined,
   context: DisplayContext,
 ) {
+  const {
+    replyDecision,
+    conversationTail,
+    normalizeSteps,
+    supportsReplySteps,
+  } = context;
   const messages = new Map<string, HeldMessage>();
-  let cache: { source: ClientSnapshot; snapshot: ClientSnapshot } | undefined;
+  let cache:
+    | { source: ClientSnapshot; snapshot: ClientSnapshot; at?: number }
+    | undefined;
   const project = (message: Message): Message => {
     const held = messages.get(message.id);
     if (!held) return message;
@@ -73,7 +85,7 @@ export function createVersionDisplay(
         replyBusy: decision.busy,
       }),
     };
-    cache = { source: state, snapshot: result };
+    cache = { source: state, snapshot: result, at: decision?.at };
     return result;
   };
   return {
@@ -157,8 +169,12 @@ export function createVersionDisplay(
       return changed ? { ...conversation, messages: next } : conversation;
     },
     snapshot,
-    publish(state: ClientSnapshot, input: ReplyDecisionInput): void {
+    publish(
+      state: ClientSnapshot,
+      input: ReplyDecisionInput,
+    ): number | undefined {
       snapshot(state, input);
+      return cache?.source === state ? cache.at : undefined;
     },
     clear(): void {
       messages.clear();

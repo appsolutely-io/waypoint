@@ -12,6 +12,10 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
+import {
+  CHILD_TIMEOUT_SIGNAL,
+  childProcessDiagnostics,
+} from "../support/child-process";
 
 // Bound synchronous children because they block Vitest's timeout timer.
 const SIZE_CHILD_TIMEOUT_MS = 10000;
@@ -75,7 +79,11 @@ it.each(["core with lazy recovery", "lazy intent client"])(
           resolve(root, ".size-limit.cjs"),
           "--json",
         ],
-        { encoding: "utf8", timeout: SIZE_CHILD_TIMEOUT_MS },
+        {
+          encoding: "utf8",
+          timeout: SIZE_CHILD_TIMEOUT_MS,
+          killSignal: CHILD_TIMEOUT_SIGNAL,
+        },
       );
     try {
       writeFileSync(
@@ -88,13 +96,19 @@ it.each(["core with lazy recovery", "lazy intent client"])(
       );
       writeFileSync(`${root}/frame-decoder.js`, 'export const value="small";');
       const small = run();
-      expect(small.status, small.stdout + small.stderr).toBe(0);
+      expect(
+        small.status,
+        childProcessDiagnostics(small, SIZE_CHILD_TIMEOUT_MS),
+      ).toBe(0);
       writeFileSync(
         `${root}/frame-decoder.js`,
         `export const value=${JSON.stringify(randomBytes(35000).toString("hex"))};`,
       );
       const oversized = run();
-      expect(oversized.status, oversized.stdout + oversized.stderr).toBe(1);
+      expect(
+        oversized.status,
+        childProcessDiagnostics(oversized, SIZE_CHILD_TIMEOUT_MS),
+      ).toBe(1);
       const checks = JSON.parse(oversized.stdout) as {
         name: string;
         passed: boolean;
@@ -271,9 +285,16 @@ it(
           resolve(root, ".size-limit.cjs"),
           "--json",
         ],
-        { encoding: "utf8", timeout: SIZE_CHILD_TIMEOUT_MS },
+        {
+          encoding: "utf8",
+          timeout: SIZE_CHILD_TIMEOUT_MS,
+          killSignal: CHILD_TIMEOUT_SIGNAL,
+        },
       );
-      expect(run.status, run.stdout + run.stderr).toBe(1);
+      expect(
+        run.status,
+        childProcessDiagnostics(run, SIZE_CHILD_TIMEOUT_MS),
+      ).toBe(1);
       const checks = JSON.parse(run.stdout) as {
         name: string;
         passed: boolean;

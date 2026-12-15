@@ -326,6 +326,62 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
     expect(document.activeElement).toBe(composer());
     client.dispose();
   });
+  it.each(
+    [
+      "menu",
+      "menubar",
+      "menuitem",
+      "menuitemcheckbox",
+      "menuitemradio",
+      "tree",
+      "treeitem",
+    ].flatMap((role) => ["Home", "End", "/", "a"].map((key) => [role, key])),
+  )("a host %s inside a message keeps %s", async (role, key) => {
+    const base = config();
+    const client = createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        read: async (id) =>
+          conversation(id, [
+            { ...card("host-widget"), content: "Host widget", blocks: [] },
+          ]),
+      },
+    });
+    await client.ready;
+    const renderers = {
+      markdown: () => (
+        <div role={role} tabIndex={0}>
+          <span>Host widget</span>
+        </div>
+      ),
+    };
+    const view = render(
+      <WaypointChat client={client} {...skin} renderers={renderers} />,
+    );
+    const label = await screen.findByText("Host widget");
+    const widget = label.parentElement!;
+    expect(widget.closest("article")).not.toBeNull();
+    view.rerender(
+      <WaypointChat
+        client={client}
+        {...skin}
+        renderers={renderers}
+        shortcuts={{ focusComposer: key }}
+      />,
+    );
+    widget.focus();
+    expect(fireEvent.keyDown(label, { key })).toBe(true);
+    expect(document.activeElement).toBe(widget);
+    const tab = screen.getAllByRole("tab")[0]!;
+    tab.focus();
+    fireEvent.keyDown(tab, { key });
+    expect(document.activeElement).toBe(composer());
+    widget.focus();
+    expect(fireEvent.keyDown(label, { key: "End", ctrlKey: true })).toBe(true);
+    expect(document.activeElement).toBe(widget);
+    client.dispose();
+  });
   it("shortcuts.global no longer moves focus from the host", async () => {
     const client = createWaypointClient(config());
     render(

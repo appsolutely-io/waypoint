@@ -494,6 +494,165 @@ for (const strict of [false, true]) {
       expect(h.send).toHaveBeenCalledOnce();
     });
   }
+  for (const trigger of triggers) {
+    for (const action of ["Retry", "Generate draft"])
+      it(`${action} recovers a failed form request across ${trigger} remounts, StrictMode=${strict}`, async () => {
+        const h = await formPopup(strict, trigger);
+        fireEvent.change(h.view.getByRole("textbox", { name: "Message" }), {
+          target: { value: "Use this material" },
+        });
+        fireEvent.change(
+          h.view.getByRole("textbox", { name: "Reference links" }),
+          { target: { value: "https://example.test/reference" } },
+        );
+        h.send.mockRejectedValueOnce(new Error("Send failed"));
+        await h.generate();
+        await waitFor(() => expect(h.view.queryByRole("alert")).not.toBeNull());
+        const first = h.send.mock.calls[0];
+        for (const step of [1, 2]) await h.show(step);
+        const button = h.view.queryByRole("button", { name: action });
+        expect(
+          button,
+          "failed request retains its recovery action",
+        ).not.toBeNull();
+        fireEvent.click(button!);
+        await waitFor(() =>
+          expect(
+            h.send,
+            "one recovery press sends exactly one request",
+          ).toHaveBeenCalledTimes(2),
+        );
+        expect(
+          h.send.mock.calls[1],
+          "recovery retains request identity and material",
+        ).toEqual(first);
+        expect(h.session.getSnapshot().pending).toBe(true);
+        await h.answer();
+        expect(h.session.getSnapshot().fields.title?.value).toBe(
+          "Generated title",
+        );
+      });
+    it(`restores accepted generation status across ${trigger} remounts, StrictMode=${strict}`, async () => {
+      const h = await formPopup(strict, trigger);
+      await h.generate();
+      const status = () => document.querySelector(".wp-form-status")!;
+      await waitFor(() =>
+        expect(status().textContent).toBe("Generating draft…"),
+      );
+      for (const step of [1, 2]) {
+        await h.show(step);
+        expect(
+          status().textContent,
+          "replacement popup restores pending status",
+        ).toBe("Generating draft…");
+      }
+      const completions: string[] = [];
+      const observer = new MutationObserver(() => {
+        const text = status()?.textContent;
+        if (text?.startsWith("Draft ready")) completions.push(text);
+      });
+      observer.observe(document.body, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+      try {
+        await h.answer();
+        expect(
+          completions,
+          "replacement popup announces its own completion once",
+        ).toHaveLength(1);
+        if (trigger !== "none") {
+          await h.show(3);
+          expect(
+            status().textContent,
+            "completed status is not replayed on remount",
+          ).toBe("");
+        }
+        expect(completions).toHaveLength(1);
+      } finally {
+        observer.disconnect();
+      }
+    });
+  }
+  it(`each chat announces independently after a sibling is removed, StrictMode=${strict}`, async () => {
+    const host = awaitedHost();
+    opened.push(host);
+    await host.ready();
+    const tree = (second: boolean) =>
+      controls(
+        host.client,
+        "none",
+        0,
+        strict,
+        <>
+          <WaypointChat key="first" />
+          {second && <WaypointChat key="second" />}
+        </>,
+      );
+    const view = render(tree(true));
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    const regions = () => [
+      ...view.container.querySelectorAll("[data-announcements]"),
+    ];
+    const emissions = [[], []] as string[][];
+    const observers = regions().map((region, index) => {
+      const observer = new MutationObserver(() => {
+        if (region.textContent) emissions[index]!.push(region.textContent);
+      });
+      observer.observe(region, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+      return observer;
+    });
+    vi.useFakeTimers({
+      toFake: [
+        "setTimeout",
+        "clearTimeout",
+        "requestAnimationFrame",
+        "cancelAnimationFrame",
+      ],
+    });
+    const complete = async (id: string) => {
+      await act(async () => {
+        host.frame({ type: "message.start", messageId: id, role: "assistant" });
+        host.frame({ type: "text.delta", messageId: id, text: id });
+        host.set({
+          messages: [
+            ...host.client
+              .getSnapshot()
+              .conversation!.messages.filter((message) => message.id !== id),
+            assistant(id, id),
+          ],
+        });
+        host.frame({ type: "message.end", messageId: id, status: "completed" });
+        await flush();
+      });
+      await batch();
+    };
+    try {
+      await complete("First answer");
+      expect(
+        emissions,
+        "both mounted chats receive their own announcement",
+      ).toEqual([["New reply: ⁨First answer⁩"], ["New reply: ⁨First answer⁩"]]);
+      view.rerender(tree(false));
+      expect(regions()).toHaveLength(1);
+      await complete("Second answer");
+      expect(
+        emissions[0],
+        "removing a sibling preserves the surviving publisher",
+      ).toEqual(["New reply: ⁨First answer⁩", "New reply: ⁨Second answer⁩"]);
+      await batch();
+      expect(emissions[0]).toHaveLength(2);
+    } finally {
+      for (const observer of observers) observer.disconnect();
+    }
+  });
   it(`a new client resets queued and streaming announcements, StrictMode=${strict}`, async () => {
     const h = await announcementChat(strict, "key");
     const next = awaitedHost({

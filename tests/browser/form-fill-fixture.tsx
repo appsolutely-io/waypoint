@@ -37,7 +37,8 @@ const records = new Map<string, Conversation>([
 let serial = 0;
 // Query parameters: skin=antd, scheme=light|dark, fields=all (a number and
 // a boolean field too), attach=1 (an attachment port), attach=held (one
-// whose uploads wait for `finishUpload()`).
+// whose uploads wait for `finishUpload()`), open (the host opens the popup
+// itself).
 const params = new URLSearchParams(location.search);
 const session = createFormSession({
   fields: [
@@ -137,7 +138,7 @@ const client = createWaypointClient({
 });
 await client.ready;
 function App() {
-  const [open, setOpen] = useState(false),
+  const [open, setOpen] = useState(params.has("open")),
     [field, setField] = useState<string | undefined>();
   const scheme = params.get("scheme");
   const skin =

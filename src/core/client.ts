@@ -960,6 +960,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         (pages ??= new ConversationPages((id, input) =>
           config.transport.readPage!(id, input),
         )),
+      (error: unknown) => {
+        // The next read asks for the code again.
+        pageCode = undefined;
+        throw error;
+      },
     ));
   const navigate = () => {
     pages?.reset();

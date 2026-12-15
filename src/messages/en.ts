@@ -66,6 +66,11 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.conversationReadFailed": "This conversation could not be loaded.",
   "chat.conversationsFailed": "Your conversations could not be loaded.",
   "chat.messagesUnavailable": "Some messages can't be formatted right now.",
+  "chat.partUnavailable": "This part of the chat could not be loaded.",
+  "chat.filePickerUnavailable": "The file picker could not be loaded.",
+  "chat.replyControlsUnavailable":
+    "Stop and the other reply controls could not be loaded.",
+  "chat.reloadPage": "If it keeps failing, reload the page.",
   unsupportedContent:
     "Some content cannot be shown here. Contact the site administrator.",
   "chat.failure": "The request could not be completed.",
@@ -74,6 +79,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
     "This conversation is unavailable. Reload to continue; this does not stop a server turn.",
   "chat.reload": "Reload conversation",
   "chat.retry": "Retry",
+  "chat.problem.refresh": "Refresh",
   "chat.resend": "Resend",
   "chat.withdraw": "Withdraw",
   "chat.restored": "Withdrawn messages",
@@ -422,7 +428,6 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.problem.details": "Details",
   "chat.problem.code": "Error code: {code}",
   "chat.problem.reference": "Reference: {id}",
-  "chat.problem.refresh": "Refresh",
   "chat.reply.stop": "Stop",
   "chat.reply.stopping": "Stopping…",
   "chat.reply.keepWaiting": "Keep waiting",

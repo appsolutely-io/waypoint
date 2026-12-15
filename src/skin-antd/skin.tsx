@@ -13,7 +13,9 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useImperativeHandle,
   useSyncExternalStore,
+  type ComponentRef,
   type CSSProperties,
   type ReactNode,
 } from "react";
@@ -370,6 +372,13 @@ function Textarea({
   disabled,
   describedBy,
 }: PartProps) {
+  const control = useRef<ComponentRef<typeof Input.TextArea>>(null);
+  // antd refreshes its handle on updates; sibling focus handoffs need the DOM ref throughout that commit.
+  useImperativeHandle(
+    inputRef,
+    () => control.current!.resizableTextArea!.textArea,
+    [inputRef],
+  );
   return (
     <Input.TextArea
       disabled={disabled}
@@ -378,11 +387,7 @@ function Textarea({
       aria-label={label}
       aria-describedby={describedBy}
       onKeyDown={onKeyDown}
-      ref={(instance) => {
-        const element = instance?.resizableTextArea?.textArea ?? null;
-        if (typeof inputRef === "function") inputRef(element);
-        else if (inputRef) inputRef.current = element;
-      }}
+      ref={control}
     />
   );
 }

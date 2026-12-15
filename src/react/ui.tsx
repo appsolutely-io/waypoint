@@ -103,6 +103,7 @@ import {
   type MessageKey,
   addMessages,
 } from "./i18n";
+import { scopeProblemMessages } from "./format-snapshot";
 import { isSafeUrl } from "./urls";
 import { usePlanView, type KeepSheet } from "./recovery";
 import {
@@ -134,7 +135,15 @@ import { normalizeSender } from "../core/message-sender";
 import { SenderAvatar, senderName } from "./sender";
 export type { MarkdownImagePolicy } from "./image-policy";
 type MarkdownModule = typeof import("./markdown");
-import { lazyChunk, useChunk } from "./chunks";
+import {
+  failedAgain,
+  lazyChunk,
+  notLoaded,
+  retryingLoad,
+  useChunk,
+  type Chunk,
+  type ChunkLoad,
+} from "./chunks";
 import {
   pendingProblem,
   visibleProblem,
@@ -148,16 +157,20 @@ import { conversationTail } from "../core/reply-recovery";
 // use, and tried again after a failure when a message body next asks or a
 // Retry is pressed.
 const markdownChunk = lazyChunk(() => import("./markdown"));
-// The message bodies of one chat whose stock rendering failed: the chat
-// says so once, with one Retry, and each body shows its stored text as
-// written until it renders.
+// What the messages of one chat could not show: the bodies whose stock
+// rendering failed, and the parts whose code did not load. The chat says so
+// once, with one Retry; each body shows its stored text as written until it
+// renders.
 const RenderFailures = createContext<{
   report(id: string, failed: boolean): void;
+  lose(chunk: Chunk<unknown>): void;
   retry: number;
 } | null>(null);
 // The message a body belongs to, so a chat can tell which messages show
 // nothing.
 const BodyOf = createContext<string | undefined>(undefined);
+// Whether the block is part of a reply still being written.
+const InWrittenReply = createContext(false);
 // Keeps the parse of the message body below it, for that message's version.
 const ParseOf = createContext<
   ((parse: () => ReactNode) => ReactNode) | undefined
@@ -170,18 +183,18 @@ function ReportFailure({ id }: { id: string }) {
   }, [failures, id]);
   return null;
 }
-/**
- * The stock renderer's module once its chunk has loaded, and whether message
- * bodies still wait for it: its first load has neither finished nor failed.
- * While a failed load is retried, they show their stored text.
- */
-function useMarkdownModule(): { module?: MarkdownModule; pending: boolean } {
-  const load = useChunk(markdownChunk);
-  if (load.status === "ready") return { module: load.module, pending: false };
-  return {
-    pending:
-      load.status === "idle" || (load.status === "loading" && !load.retrying),
-  };
+/** Tells the chat around it, returned, that a part's code did not load. */
+function useLost(
+  chunk: Chunk<unknown>,
+  load: ChunkLoad<unknown>,
+  needed = true,
+) {
+  const failures = useContext(RenderFailures);
+  const lost = needed && notLoaded(load);
+  useEffect(() => {
+    if (lost) failures?.lose(chunk);
+  }, [failures, chunk, lost]);
+  return failures;
 }
 // An id for an element of this component, usable in id references.
 const useDomId = (name: string) =>
@@ -213,15 +226,34 @@ function ReplyControls(props: {
       replyControlsChunk.request();
     }
   }, [active]);
-  return requested && load.status === "ready" ? (
-    <load.module.ReplyControls key={ownerKey(props.client, "")} {...props} />
-  ) : null;
+  const focus = useContext(ChatFocusContext);
+  return (
+    <PartInPlace
+      chunk={replyControlsChunk}
+      load={load}
+      quiet={!active}
+      message="chat.replyControlsUnavailable"
+      // Beside Stop, not on it: a second press must not stop the reply.
+      targets={(box) => {
+        const group = box.querySelector("[data-reply-recovery]");
+        return [group?.querySelector("button") && group, focus?.composer()];
+      }}
+    >
+      {requested && load.status === "ready" ? (
+        <load.module.ReplyControls
+          key={ownerKey(props.client, "")}
+          {...props}
+        />
+      ) : null}
+    </PartInPlace>
+  );
 }
 // The default actions under each message, loaded with the first one.
 const messageActionsChunk = lazyChunk(() => import("./message-actions"));
 function MessageActions(props: { client: WaypointClient; message: Message }) {
   const load = useChunk(messageActionsChunk);
   useEffect(() => messageActionsChunk.request(), []);
+  useLost(messageActionsChunk, load);
   return load.status === "ready" ? (
     <load.module.MessageActions {...props} />
   ) : null;
@@ -255,9 +287,27 @@ function ComposerAttachments(props: {
 }) {
   const load = useChunk(composerAttachmentsChunk);
   useEffect(() => composerAttachmentsChunk.request(), []);
-  if (load.status !== "ready") return null;
-  return <load.module.ComposerAttachments {...props} />;
+  const focus = useContext(ChatFocusContext);
+  return (
+    <PartInPlace
+      chunk={composerAttachmentsChunk}
+      load={load}
+      message="chat.filePickerUnavailable"
+      targets={(box) => [box.querySelector("button"), focus?.composer()]}
+    >
+      {load.status === "ready" ? (
+        <load.module.ComposerAttachments {...props} />
+      ) : null}
+    </PartInPlace>
+  );
 }
+// The sentence of each problem, loaded with the chat; until then, and while
+// it cannot be loaded, a problem says the general sentence.
+const problemsChunk = lazyChunk(() =>
+  import("./problem-messages").then((messages) =>
+    addMessages(messages.problemEnglish, messages.problemSimplifiedChinese),
+  ),
+);
 // The saved requests' panel and parameter drawer, loaded with the tabs.
 const flowsChunk = lazyChunk(() => import("./flows-panel"));
 function useBlocks() {
@@ -268,6 +318,7 @@ function useBlocks() {
 // What an answered card says, from the blocks chunk.
 function Answered({ block }: { block: Block }) {
   const blocks = useBlocks();
+  useLost(blocksChunk, blocks);
   return blocks.status === "ready" ? (
     <blocks.module.Answered block={block} />
   ) : null;
@@ -276,14 +327,29 @@ function Answered({ block }: { block: Block }) {
 function ChunkBlock(props: WidgetProps) {
   const { format: t } = context();
   const blocks = useBlocks();
+  const inChat = useLost(blocksChunk, blocks);
   const fallback = <p>{props.block.fallback}</p>;
-  if (blocks.status === "failed") return fallback;
-  if (blocks.status !== "ready") return <p>{t("chat.messageLoading")}</p>;
-  const Rendered = blocks.module.default;
-  return (
-    <RenderBoundary resetKey={props.block.id} fallback={fallback}>
-      <Rendered {...props} />
-    </RenderBoundary>
+  const shown =
+    blocks.status === "ready" ? (
+      <RenderBoundary resetKey={props.block.id} fallback={fallback}>
+        <blocks.module.default {...props} />
+      </RenderBoundary>
+    ) : notLoaded(blocks) ? (
+      fallback
+    ) : (
+      <p>{t("chat.messageLoading")}</p>
+    );
+  // Outside a chat there is no notice: the card says it itself.
+  return inChat ? (
+    shown
+  ) : (
+    <PartInPlace
+      chunk={blocksChunk}
+      load={blocks}
+      targets={(box) => [box.querySelector(FOCUSABLE)]}
+    >
+      {shown}
+    </PartInPlace>
   );
 }
 export type PartName =
@@ -567,8 +633,9 @@ export interface WaypointProviderProps {
   /**
    * A skin's hook reading the host's own theme. Its tokens are used unless
    * a `theme` prop is given; its scheme is used unless `colorScheme` is,
-   * also under a `theme` prop. It must be present or absent for the
-   * provider's whole life.
+   * also under a `theme` prop. It may be added or removed. To replace it
+   * with a different hook implementation, give the provider a new `key`;
+   * a fresh inline function alone does not remount it.
    */
   useThemeTokens?: ThemeTokensHook;
 }
@@ -584,7 +651,10 @@ export interface ContextValue extends Omit<WaypointProviderProps, "children"> {
   /** The provider's period of its client, as `usePeriod()` reads it. */
   period: Period;
 }
-const Context = createContext<ContextValue | null>(null);
+interface ProviderContext extends ContextValue {
+  hostFormat?: FormatMessage;
+}
+const Context = createContext<ProviderContext | null>(null);
 function Button({
   children,
   onPress,
@@ -779,7 +849,37 @@ function useStable<T extends object | undefined>(
     kept.current = value;
   return kept.current;
 }
+const PendingProblemHistory = createContext<WeakMap<Problem, string> | null>(
+  null,
+);
 export function WaypointProvider(props: WaypointProviderProps) {
+  // Skin wrappers can remount the controls, but an old refusal stays quiet.
+  const problems = useOwnedValue(
+    props.client,
+    () => new WeakMap<Problem, string>(),
+  );
+  return (
+    <PendingProblemHistory.Provider value={problems}>
+      {props.useThemeTokens ? (
+        <HostThemeProvider {...props} useThemeTokens={props.useThemeTokens} />
+      ) : (
+        <ThemedProvider options={props} />
+      )}
+    </PendingProblemHistory.Provider>
+  );
+}
+function HostThemeProvider(
+  props: WaypointProviderProps & { useThemeTokens: ThemeTokensHook },
+) {
+  return <ThemedProvider options={props} host={props.useThemeTokens()} />;
+}
+function ThemedProvider({
+  options: props,
+  host: hostTokens,
+}: {
+  options: WaypointProviderProps;
+  host?: ReturnType<ThemeTokensHook>;
+}) {
   // A `theme` prop, whatever its value, makes waypoint's tokens win. So
   // does an explicit scheme the host's theme does not paint: its colours
   // are for the other scheme, so waypoint's own for the requested one.
@@ -788,7 +888,7 @@ export function WaypointProvider(props: WaypointProviderProps) {
   const { children, ...given } = props;
   const options = useStable(given, sameProps);
   const host = useStable(
-    props.useThemeTokens?.(),
+    hostTokens,
     (a, b) => a.scheme === b.scheme && shallowEqual(a.tokens, b.tokens),
   );
   const tokenSource =
@@ -805,12 +905,13 @@ export function WaypointProvider(props: WaypointProviderProps) {
     [options.format, options.locale],
   );
   const period = usePeriod(props.client);
-  const value = useMemo<ContextValue>(
+  const value = useMemo<ProviderContext>(
     () => ({
       ...options,
       period,
       colorScheme,
       format,
+      hostFormat: options.format,
       // The language of the text shown: the host's own when it formats.
       lang: options.format
         ? (options.locale ?? "en")
@@ -849,17 +950,27 @@ export function useColorScheme(): "light" | "dark" {
 export const replyInFlight = (
   snapshot: Pick<ClientSnapshot, "sending" | "replying">,
 ) => snapshot.sending || !!snapshot.replying;
-export function context() {
+function useProvider() {
   const value = useContext(Context);
   if (!value) throw new Error("WaypointProvider is required");
   return value;
 }
+export function context() {
+  const value = useProvider();
+  const ready = useChunk(problemsChunk).status === "ready";
+  return useMemo(
+    () =>
+      value.hostFormat || ready
+        ? value
+        : { ...value, format: scopeProblemMessages(value.format, ready) },
+    [value, ready],
+  );
+}
 export function useWaypointClient(): WaypointClient {
-  return context().client;
+  return useProvider().client;
 }
 export function useConversation(client?: WaypointClient) {
-  const inherited = useContext(Context);
-  const store = client ?? inherited?.client;
+  const store = clientOf(client);
   const snapshot = useWaypointSnapshot(client);
   return {
     conversationId: snapshot.conversationId,
@@ -872,8 +983,7 @@ export function useConversation(client?: WaypointClient) {
   };
 }
 export function useComposer(client?: WaypointClient) {
-  const inherited = useContext(Context);
-  const store = client ?? inherited?.client;
+  const store = clientOf(client);
   const snapshot = useWaypointSelector(
     ({ draft, sending, hints, draftAttachmentsUnavailable }) => ({
       draft,
@@ -897,8 +1007,7 @@ export function useComposer(client?: WaypointClient) {
   };
 }
 export function usePlan(client?: WaypointClient) {
-  const inherited = useContext(Context);
-  const store = client ?? inherited?.client;
+  const store = clientOf(client);
   const plan = useWaypointSelector(
     (snapshot) => snapshot.plan,
     Object.is,
@@ -914,8 +1023,7 @@ export function usePlan(client?: WaypointClient) {
   };
 }
 export function useFlows(client?: WaypointClient) {
-  const inherited = useContext(Context);
-  const store = client ?? inherited?.client;
+  const store = clientOf(client);
   const snapshot = useWaypointSelector(
     ({ flows, flowTab, flowsLoad }) => ({ flows, flowTab, flowsLoad }),
     shallowEqual,
@@ -1003,7 +1111,7 @@ export function ActionButton({
  * released on every outcome.
  */
 export function useRefresh(run: () => Promise<unknown>) {
-  const { client, period } = context();
+  const { client, period } = useProvider();
   // The clients refreshing: still one at a time for a client shown again
   // after another replaced it.
   const [running] = useState(() => new Set<WaypointClient>());
@@ -1028,7 +1136,7 @@ function ProblemAction({
   problem: Problem;
   refresh: { busy: boolean; press(): void };
 }) {
-  const { client } = context();
+  const { client } = useProvider();
   const clock = client.clock;
   const action = problemAction(problem);
   // Retain the original duration while an invalid clock cannot start it.
@@ -1072,8 +1180,6 @@ function ProblemDetails({ problem }: { problem: Problem }) {
     </details>
   );
 }
-const retryingLoad = (load: { status: string; retrying?: true }) =>
-  load.status === "loading" && !!load.retrying;
 /**
  * A load that failed, and its Retry. While the new attempt runs the Retry
  * stays, busy, so focus is never dropped; it goes only when the attempt
@@ -1081,6 +1187,8 @@ const retryingLoad = (load: { status: string; retrying?: true }) =>
  */
 export function LoadFailure(props: {
   retrying?: boolean;
+  // A Retry has failed: the page may need a reload.
+  again?: boolean;
   onRetry(): void;
   onFocus?(event: { target: EventTarget }): void;
   unavailable?: boolean;
@@ -1113,8 +1221,71 @@ export function LoadFailure(props: {
       {props.unavailable ? (
         <span id={reasonId}>{t("chat.conversationUnavailable")}</span>
       ) : null}
-      <span role="status">{busy ? t("chat.loading") : ""}</span>
+      <span role="status">
+        {busy || props.again
+          ? t(busy ? "chat.loading" : "chat.reloadPage")
+          : ""}
+      </span>
     </>
+  );
+}
+/** That a part's code did not load, and the Retry that asks for it again. */
+export function ChunkFailure({
+  chunk,
+  ...props
+}: {
+  chunk: Chunk<unknown>;
+  // Renders the part again, if its code loaded and did not render.
+  onRetry?(): void;
+  onFocus?(event: { target: EventTarget }): void;
+  message?: MessageKey;
+}) {
+  const load = useChunk(chunk);
+  return (
+    <LoadFailure
+      {...props}
+      retrying={retryingLoad(load)}
+      again={failedAgain(load)}
+      onRetry={() => {
+        chunk.retry();
+        props.onRetry?.();
+      }}
+    />
+  );
+}
+/**
+ * A part with one place in the chat: where its code did not load, it says so
+ * there. When the failure leaves with the focus, the first target takes it.
+ */
+function PartInPlace({
+  chunk,
+  load,
+  message = "chat.partUnavailable",
+  quiet,
+  targets,
+  children,
+}: {
+  chunk: Chunk<unknown>;
+  load: ChunkLoad<unknown>;
+  message?: MessageKey;
+  // Nothing needs the part now, so nothing is said.
+  quiet?: boolean;
+  targets(box: Element): (Element | null | undefined)[];
+  children: ReactNode;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const handoff = useHandoff(
+    () => targets(box.current!),
+    // No target now: a later one must not take the focus.
+    () => true,
+  );
+  return (
+    <div ref={box} style={{ display: "contents" }}>
+      {children}
+      {notLoaded(load) && !quiet ? (
+        <ChunkFailure chunk={chunk} message={message} onFocus={handoff} />
+      ) : null}
+    </div>
   );
 }
 /** The recovery panel of a protected plan (loaded on first use). */
@@ -1136,12 +1307,8 @@ export function RecoveryPanel(props: {
     <div ref={box} tabIndex={-1} data-recovery="">
       {Panel ? (
         <Panel key={ownerKey(client, "")} {...props} />
-      ) : load.status === "failed" || retryingLoad(load) ? (
-        <LoadFailure
-          retrying={retryingLoad(load)}
-          onRetry={() => recoveryChunk.request(true)}
-          onFocus={handoff}
-        />
+      ) : notLoaded(load) ? (
+        <ChunkFailure chunk={recoveryChunk} onFocus={handoff} />
       ) : (
         <p>{t("chat.loading")}</p>
       )}
@@ -1200,24 +1367,30 @@ function pendingSummary(
 }
 function PendingProblemText({
   text,
+  problem,
   restored,
   children,
   id,
   className,
 }: {
   text: string | undefined;
+  problem: Problem | null;
   restored: boolean;
   children: ReactNode;
   id?: string;
   className?: string;
 }) {
+  const history = useContext(PendingProblemHistory);
   const [current, setCurrent] = useState(() => ({
     text,
-    live: !restored,
+    live: !restored && !(problem && history?.get(problem) === text),
     revision: 0,
   }));
   if (current.text !== text)
     setCurrent({ text, live: true, revision: current.revision + 1 });
+  useLayoutEffect(() => {
+    if (problem && text !== undefined) history?.set(problem, text);
+  }, [history, problem, text]);
   return text === undefined ? null : (
     <p
       role={current.live ? "alert" : undefined}
@@ -1277,9 +1450,11 @@ function StockMarkdown({
   writing?: boolean;
   sources?: Message["sources"];
 }) {
-  const provider = context();
+  const provider = useProvider();
   const t = provider.format;
-  const failures = useContext(RenderFailures);
+  const load = useChunk(markdownChunk);
+  // Nothing to render yet is not a failure.
+  const failures = useLost(markdownChunk, load, text !== "");
   const own = useId();
   const id = useContext(BodyOf) ?? own;
   const cached = useContext(ParseOf);
@@ -1302,12 +1477,13 @@ function StockMarkdown({
     ) : (
       <p>{t("chat.messageUnavailable")}</p>
     );
-  const load = useChunk(markdownChunk);
+  const beingWritten = useContext(InWrittenReply) || writing;
   useEffect(() => {
-    // A message body that mounts or changes asks again after a failure;
-    // unrelated renders of the chat do not.
-    markdownChunk.request(true);
-  }, [text]);
+    // A message body that mounts or changes asks again after a failure, one
+    // being written once it is complete; unrelated renders of the chat do
+    // not.
+    markdownChunk.request(!beingWritten);
+  }, [text, beingWritten]);
   // Nothing to render yet (a reply that has not written anything): the
   // wrapper alone, so the bubble does not change shape when text arrives.
   if (text === "") return <div className="wp-markdown" />;
@@ -1345,7 +1521,7 @@ function Markdown(props: {
   writing?: boolean;
   sources?: Message["sources"];
 }) {
-  const Renderer = context().renderers?.markdown;
+  const Renderer = useProvider().renderers?.markdown;
   return Renderer ? (
     <Renderer text={props.text} />
   ) : (
@@ -1524,16 +1700,12 @@ function PlanChunk<Module>({
     box.current?.querySelector("h3, button"),
     box.current,
   ]);
-  const busy = retryingLoad(load);
   const unavailable = (
-    <LoadFailure
+    <ChunkFailure
+      chunk={chunk}
       message={message}
-      retrying={busy}
       onFocus={handoff}
-      onRetry={() => {
-        retry(attempt + 1);
-        chunk.request(true);
-      }}
+      onRetry={() => retry(attempt + 1)}
     />
   );
   return (
@@ -1546,7 +1718,7 @@ function PlanChunk<Module>({
         >
           {children(load.module)}
         </RenderBoundary>
-      ) : load.status === "failed" || busy ? (
+      ) : notLoaded(load) ? (
         unavailable
       ) : (
         <p>{t("chat.loading")}</p>
@@ -1691,13 +1863,10 @@ export function TranscriptOutline(
     if (props.open) outlineChunk.request();
   }, [props.open]);
   const failure = props.open ? (
-    <LoadFailure
-      retrying={retryingLoad(load)}
+    <ChunkFailure
+      chunk={outlineChunk}
       onFocus={handoff}
-      onRetry={() => {
-        outlineChunk.request(true);
-        setRetry((value) => value + 1);
-      }}
+      onRetry={() => setRetry((value) => value + 1)}
     />
   ) : null;
   return (
@@ -1726,7 +1895,7 @@ export function TranscriptOutline(
           <load.module.default {...props} listId={listId} />
         ) : (
           <div id={listId} hidden={!props.open}>
-            {load.status === "failed" || retryingLoad(load) ? (
+            {notLoaded(load) ? (
               failure
             ) : (
               <p role="status">
@@ -1804,7 +1973,7 @@ interface RowEvents {
   parses: ShownCache<ReactNode>;
 }
 function RowActions({ slots, message }: { slots?: Slots; message: Message }) {
-  const { client } = context();
+  const { client } = useProvider();
   return (
     <Part
       name="messageActions"
@@ -1915,7 +2084,7 @@ const MessageRow = memo(function MessageRow({
   // What the reply row says, which describes the reply not started yet.
   describedBy?: string;
 }) {
-  const { format: t, markdownImages, extraUrlSchemes } = context();
+  const { format: t, markdownImages, extraUrlSchemes } = useProvider();
   const parse = useMemo(() => {
     if (!message) return undefined;
     const source = bodySource(message);
@@ -2050,30 +2219,32 @@ const MessageRow = memo(function MessageRow({
             {t(`reply.${message.status}`)}
           </span>
         ) : null}
-        {(message?.blocks ?? []).map((block, index) => {
-          const isAnswered = answered[index] === "1";
-          return (
-            <Part
-              key={block.id}
-              name="widgetFrame"
-              slots={slots}
-              data={{ block: blockSummary(block) }}
-            >
-              <div
-                data-open-card={
-                  block.type === "card" && !isAnswered ? "true" : undefined
-                }
+        <InWrittenReply.Provider value={writing}>
+          {(message?.blocks ?? []).map((block, index) => {
+            const isAnswered = answered[index] === "1";
+            return (
+              <Part
+                key={block.id}
+                name="widgetFrame"
+                slots={slots}
+                data={{ block: blockSummary(block) }}
               >
-                <Widget
-                  block={block}
-                  disabled={disabled || isAnswered}
-                  onReply={rows.respond(block, message!.id)}
-                />
-                {block.answered ? <Answered block={block} /> : null}
-              </div>
-            </Part>
-          );
-        })}
+                <div
+                  data-open-card={
+                    block.type === "card" && !isAnswered ? "true" : undefined
+                  }
+                >
+                  <Widget
+                    block={block}
+                    disabled={disabled || isAnswered}
+                    onReply={rows.respond(block, message!.id)}
+                  />
+                  {block.answered ? <Answered block={block} /> : null}
+                </div>
+              </Part>
+            );
+          })}
+        </InWrittenReply.Provider>
       </Part>
       {failure && message ? (
         <ReplyFailureText
@@ -2227,6 +2398,10 @@ function ChatBody({
   // Message bodies whose stock rendering failed, said once below. Kept in
   // place, with a version to render again, so many reports stay linear.
   const failedBodies = useOwnedValue(period, () => new Set<string>());
+  // The parts of this chat, not of another on the page, whose code did not
+  // load; one that has loaded since no longer counts.
+  const shownIn = ownerKey(client, state.conversationId);
+  const lostChunks = useOwnedValue(shownIn, () => new Set<Chunk<unknown>>());
   const [, setFailureVersion] = useState(0);
   const [renderRetry, setRenderRetry] = useState(0);
   const renderFailures = useMemo(
@@ -2238,9 +2413,22 @@ function ChatBody({
         else failedBodies.delete(id);
         setFailureVersion((version) => version + 1);
       },
+      lose(chunk: Chunk<unknown>) {
+        if (lostChunks.has(chunk)) return;
+        lostChunks.add(chunk);
+        setFailureVersion((version) => version + 1);
+      },
     }),
-    [renderRetry, failedBodies],
+    [renderRetry, failedBodies, lostChunks],
   );
+  const markdownLoad = useChunk(markdownChunk);
+  const lost = [
+    { chunk: messageActionsChunk, load: useChunk(messageActionsChunk) },
+    { chunk: blocksChunk, load: useChunk(blocksChunk) },
+    { chunk: markdownChunk, load: markdownLoad },
+  ].filter(({ chunk, load }) => lostChunks.has(chunk) && notLoaded(load));
+  // A notice that leaves hands its focus to the messages it was about.
+  const noticeHandoff = useHandoff(() => [transcript.current]);
   const { isAnswered, reply: answerCard } = useBlockReply();
   // The answer pressed on a card loses focus while the card waits for the
   // host. Once the card shows what the host holds, focus goes back to it
@@ -2303,13 +2491,14 @@ function ChatBody({
     const timer = setTimeout(ask, 0);
     return () => clearTimeout(timer);
   }, []);
-  const [, problemsLoaded] = useState(false);
-  useEffect(() => {
-    void import("./problem-messages").then((messages) => {
-      addMessages(messages.problemEnglish, messages.problemSimplifiedChinese);
-      problemsLoaded(true);
-    });
-  }, []);
+  // After a failed load, the next problem asks for the sentences again.
+  const rowFailures = state.pending
+    .flatMap(({ id, failure }) => (failure ? [`${id} ${failure.code}`] : []))
+    .join("\n");
+  useEffect(
+    () => problemsChunk.request(!!(state.problem || rowFailures)),
+    [state.problem, rowFailures],
+  );
   // Neither mount, a conversation switch nor arriving content takes focus;
   // only a user's action in this chat does (see chat-focus).
   // Every focus decision belongs to this client and the conversation it
@@ -2958,8 +3147,16 @@ function ChatBody({
         (message) => message.role === "assistant" && !seen.ids.has(message.id),
       ).length
     : 0;
-  const { module: markdownModule, pending: markdownPending } =
-    useMarkdownModule();
+  /**
+   * The stock renderer's module once its chunk has loaded, and whether message
+   * bodies still wait for it: its first load has neither finished nor failed.
+   * While a failed load is retried, they show their stored text.
+   */
+  const markdownModule =
+    markdownLoad.status === "ready" ? markdownLoad.module : undefined;
+  const markdownPending =
+    markdownLoad.status === "idle" ||
+    (markdownLoad.status === "loading" && !markdownLoad.retrying);
   // A replacement that can hide message text leaves what a message visibly
   // shows unknown: only the host's own excerpt may then name its content.
   const visibilityUnknown = Boolean(
@@ -3221,9 +3418,8 @@ function ChatBody({
     (last.status === "failed" || last.status === "unavailable");
   // Held while a modal drawer makes the row inert; said once it is live.
   const replyRow = useRef<HTMLDivElement>(null);
-  const heldRow = useHeldWhileInert(row, replyRow, period);
-  const heldStopping = useHeldWhileInert(
-    client.isStoppingReply(),
+  const { row: heldRow, stopping: heldStopping } = useHeldWhileInert(
+    { row, stopping: client.isStoppingReply() },
     replyRow,
     period,
   );
@@ -3939,6 +4135,7 @@ function ChatBody({
                                   rowText?.text ??
                                   (filesLost ? filesLine : undefined)
                                 }
+                                problem={rowProblem}
                                 restored={restored}
                               >
                                 {rowText?.action ??
@@ -4017,18 +4214,24 @@ function ChatBody({
                     </div>
                   </RenderFailures.Provider>
                 </div>
-                {failedBodies.size ? (
-                  <p role="alert" data-render-failure="">
-                    {t("chat.messagesUnavailable")}
-                    <B
-                      onPress={() => {
-                        markdownChunk.request(true);
+                {failedBodies.size || lost.length ? (
+                  <div data-render-failure="">
+                    <LoadFailure
+                      message={
+                        failedBodies.size ||
+                        lost.some(({ chunk }) => chunk === markdownChunk)
+                          ? "chat.messagesUnavailable"
+                          : "chat.partUnavailable"
+                      }
+                      retrying={lost.some(({ load }) => retryingLoad(load))}
+                      again={lost.some(({ load }) => failedAgain(load))}
+                      onFocus={noticeHandoff}
+                      onRetry={() => {
+                        for (const { chunk } of lost) chunk.retry();
                         setRenderRetry((count) => count + 1);
                       }}
-                    >
-                      {t("chat.retry")}
-                    </B>
-                  </p>
+                    />
+                  </div>
                 ) : null}
                 {position.pinned ? null : (
                   <div data-back-to-latest="">
@@ -4100,11 +4303,13 @@ function ChatBody({
             </Part>
             {narrow ? planPanel : null}
             {actionsAfterPlan ? (
-              <RowActions
-                key={clientOwner}
-                slots={slots}
-                message={actionsAfterPlan}
-              />
+              <RenderFailures.Provider value={renderFailures}>
+                <RowActions
+                  key={clientOwner}
+                  slots={slots}
+                  message={actionsAfterPlan}
+                />
+              </RenderFailures.Provider>
             ) : null}
             {enabled("flows") ? (
               <Part name="flowTabs" slots={slots}>
@@ -4225,12 +4430,8 @@ function ChatBody({
                       tabIndex={-1}
                       onFocus={flowHandoff}
                     >
-                      {flowsPanel.status === "failed" ||
-                      retryingLoad(flowsPanel) ? (
-                        <LoadFailure
-                          retrying={retryingLoad(flowsPanel)}
-                          onRetry={() => flowsChunk.request(true)}
-                        />
+                      {notLoaded(flowsPanel) ? (
+                        <ChunkFailure chunk={flowsChunk} />
                       ) : (
                         <p>{t("chat.loading")}</p>
                       )}

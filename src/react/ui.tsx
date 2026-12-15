@@ -780,11 +780,23 @@ function useStable<T extends object | undefined>(
     kept.current = value;
   return kept.current;
 }
+const PendingProblemHistory = createContext<WeakMap<Problem, string> | null>(
+  null,
+);
 export function WaypointProvider(props: WaypointProviderProps) {
-  return props.useThemeTokens ? (
-    <HostThemeProvider {...props} useThemeTokens={props.useThemeTokens} />
-  ) : (
-    <ThemedProvider options={props} />
+  // Skin wrappers can remount the controls, but an old refusal stays quiet.
+  const problems = useOwnedValue(
+    props.client,
+    () => new WeakMap<Problem, string>(),
+  );
+  return (
+    <PendingProblemHistory.Provider value={problems}>
+      {props.useThemeTokens ? (
+        <HostThemeProvider {...props} useThemeTokens={props.useThemeTokens} />
+      ) : (
+        <ThemedProvider options={props} />
+      )}
+    </PendingProblemHistory.Provider>
   );
 }
 function HostThemeProvider(
@@ -1219,24 +1231,30 @@ function pendingSummary(
 }
 function PendingProblemText({
   text,
+  problem,
   restored,
   children,
   id,
   className,
 }: {
   text: string | undefined;
+  problem: Problem | null;
   restored: boolean;
   children: ReactNode;
   id?: string;
   className?: string;
 }) {
+  const history = useContext(PendingProblemHistory);
   const [current, setCurrent] = useState(() => ({
     text,
-    live: !restored,
+    live: !restored && !(problem && history?.get(problem) === text),
     revision: 0,
   }));
   if (current.text !== text)
     setCurrent({ text, live: true, revision: current.revision + 1 });
+  useLayoutEffect(() => {
+    if (problem && text !== undefined) history?.set(problem, text);
+  }, [history, problem, text]);
   return text === undefined ? null : (
     <p
       role={current.live ? "alert" : undefined}
@@ -3958,6 +3976,7 @@ function ChatBody({
                                   rowText?.text ??
                                   (filesLost ? filesLine : undefined)
                                 }
+                                problem={rowProblem}
                                 restored={restored}
                               >
                                 {rowText?.action ??

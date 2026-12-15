@@ -117,6 +117,106 @@ for (const strict of [false, true])
 
 for (const strict of [false, true])
   for (const direct of [false, true])
+    for (const startsAntd of [false, true])
+      it(`a refused send stays quiet across ${startsAntd ? "antd to default to antd" : "default to antd to default"}, direct=${direct}, StrictMode=${strict}`, async () => {
+        const host = awaitedHost();
+        opened.push(host);
+        await host.ready();
+        const tree = (antd: boolean) => {
+          const skin = antd ? antdSkin : {};
+          const chat = direct ? (
+            <WaypointProvider client={host.client} {...skin}>
+              <WaypointChat />
+            </WaypointProvider>
+          ) : (
+            <WaypointChat client={host.client} {...skin} />
+          );
+          const content = (
+            <ConfigProvider theme={{ token: { motion: false } }}>
+              {chat}
+            </ConfigProvider>
+          );
+          return strict ? <StrictMode>{content}</StrictMode> : content;
+        };
+        const view = render(tree(startsAntd));
+        await act(async () => {
+          await vi.dynamicImportSettled();
+        });
+        const alerts = new Set<Element>();
+        const observer = new MutationObserver((records) => {
+          for (const record of records)
+            for (const node of record.addedNodes)
+              if (node instanceof Element)
+                for (const alert of [
+                  node,
+                  ...node.querySelectorAll('[role="alert"]'),
+                ])
+                  if (
+                    alert.matches('[role="alert"]') &&
+                    alert.closest('article[data-role="pending"]')
+                  )
+                    alerts.add(alert);
+        });
+        observer.observe(view.container, { childList: true, subtree: true });
+        const refuse = async (content: string) => {
+          host.script(() => ({ code: "refused" }));
+          await act(async () => {
+            await host.client.setDraft(content);
+            await host.client.send();
+            await flush();
+          });
+          await waitFor(() =>
+            expect(host.client.getSnapshot().sending).toBe(false),
+          );
+        };
+        try {
+          await refuse("First request");
+          const first = await waitFor(() => {
+            const alert = view.container.querySelector(
+              'article[data-role="pending"] [role="alert"]',
+            );
+            expect(alert).not.toBeNull();
+            return alert!;
+          });
+          const text = first.textContent;
+          expect(text).toBeTruthy();
+          await waitFor(() => expect(alerts.size).toBe(1));
+          const reads = host.log.reads;
+          for (const antd of [!startsAntd, startsAntd]) {
+            view.rerender(tree(antd));
+            await act(async () => {
+              await flush();
+            });
+            const row = view.container.querySelector(
+              'article[data-role="pending"]',
+            )!;
+            expect(row.textContent).toContain(text);
+            expect(
+              row.querySelector('[role="alert"]'),
+              "an old failure must not acquire a new alert after switching skins",
+            ).toBeNull();
+            expect(alerts.size).toBe(1);
+          }
+          expect(host.log.reads).toBe(reads);
+          expect(host.log.sends).toHaveLength(1);
+          await refuse("Second request");
+          await waitFor(() => expect(alerts.size).toBe(2));
+          const rows = view.container.querySelectorAll(
+            'article[data-role="pending"]',
+          );
+          expect(rows).toHaveLength(2);
+          expect(rows[0]!.querySelector('[role="alert"]')).toBeNull();
+          expect(rows[1]!.querySelector('[role="alert"]')?.textContent).toBe(
+            text,
+          );
+          expect(host.log.sends).toHaveLength(2);
+        } finally {
+          observer.disconnect();
+        }
+      });
+
+for (const strict of [false, true])
+  for (const direct of [false, true])
     for (const antd of [false, true])
       it(`a fixed ${antd ? "antd" : "default"} skin ignores caller configuration as theme data, direct=${direct}, StrictMode=${strict}`, async () => {
         const errors = vi.spyOn(console, "error");

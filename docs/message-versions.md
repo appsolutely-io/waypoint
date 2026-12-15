@@ -51,7 +51,7 @@ A complete part is in [`examples/message-versions.tsx`](examples/message-version
 - edits only sent user messages: a send still queued in the outbox is withdrawn from the chat's own controls, never edited;
 - leaves every authority with the host: it calls the client, and the transcript shows what the next read says.
 
-While a new version streams, `versionIndex` and `versionCount` keep the previous version's values until the next read.
+While a new version streams, `versionIndex` and `versionCount` keep the previous version's values until the next read. If that read reports a version newer than the subscription's attempt, its status, text and steps cannot be overwritten by that older attempt. Reads of lower versions keep their ordinary precedence. The host continues to use the existing start and read version fields; `message.end` has no version field.
 
 ```tsx
 import { WaypointChat } from "@appsolutely-io/waypoint/react";

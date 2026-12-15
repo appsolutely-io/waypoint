@@ -8,6 +8,12 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT" and "MAY" in this docum
 
 Both the streaming SSE/NDJSON subscriptions and the finite-input `decodeFrames` decoder validate ordinary frames before delivering them. An ordinary frame MUST be a JSON object with string `protocol` and `type` fields and a non-negative safe integer `sequence` (at most `Number.MAX_SAFE_INTEGER`). Negative and unsafe integers are rejected so distinct wire sequences cannot collapse to the same JavaScript number. Invalid ordinary envelopes follow the transport's JSON parse failure behavior: subscriptions report `unavailable` without delivering the frame, and the finite-input decoder throws. Step frames retain the separate handling described below.
 
+## Streamed replies and read versions
+
+A subscription's status, text and steps belong to the reply version it started. When a conversation read reports a newer version of that message, the older subscription cannot overwrite its body or end it. A later read of a lower version retains the ordinary read and frame ordering rules.
+
+`message.end` has no version field. Its association comes from the subscription's attempt and the message versions known from starts and reads. Without an ongoing associated attempt, an end leaves a non-writing read unchanged, including a read that omitted `status`. A read-only message explicitly marked `writing` can still be ended by the subscription. Every admitted end frame still requests the usual conversation refresh, even when its status change is ignored.
+
 ## Naming a step
 
 A `tool.call` frame asks the client to read data for the reply it is writing. Its call MAY carry `label`, the host's plain words for the step, such as "Reading 3 orders…". The chat shows the latest step on one line above the reply row, and every step since the user's last message behind "Show all 2 steps"; each is running, done or failed. Without a label the step reads "Looking this up…".

@@ -1867,8 +1867,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     at: number;
     read?: Status;
     reopen?: number;
+    version?: number;
   }
   const marks = new Map<string, Mark>();
+  const newerThanMark = (message: Message, mark: Mark | undefined): boolean =>
+    mark !== undefined &&
+    mark.binding === stream &&
+    mark.version !== undefined &&
+    message.versionIndex !== undefined &&
+    message.versionIndex > mark.version;
   const patch = (id: string, change: (message: Message) => Partial<Message>) =>
     state.conversation &&
     update({
@@ -1891,7 +1898,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const setStatus = (id: string, status: Status) =>
     patch(id, () => ({ status }));
   const markAs = (id: string, status: Status, read?: Status) =>
-    marks.set(id, { binding: stream, status, at: readGeneration, read });
+    marks.set(id, {
+      binding: stream,
+      status,
+      at: readGeneration,
+      read,
+      version: started.has(id)
+        ? started.get(id)
+        : marks.has(id)
+          ? marks.get(id)?.version
+          : state.conversation?.messages.find((message) => message.id === id)
+              ?.versionIndex,
+    });
   // After a gap in a stream, the first read asked for decides what the gap
   // ended: a reply it gives no status is no longer shown as being written.
   const gap = (binding: StreamBinding) => {
@@ -1988,6 +2006,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       token,
       state.conversation?.messages ?? [],
       tokens,
+      (message) => !newerThanMark(message, marks.get(message.id)),
     );
     return { ...next, messages: next.messages.map(withStops) };
   };
@@ -2000,7 +2019,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     return conversation.messages.map((message) => {
       const token = tokens?.get(message.id) ?? readToken;
       const mark = marks.get(message.id);
-      if (!mark || mark.binding !== stream) return message;
+      if (!mark || mark.binding !== stream || newerThanMark(message, mark))
+        return message;
       if (mark.reopen !== undefined && token > mark.reopen) {
         mark.reopen = undefined;
         if (!message.status) mark.status = undefined;
@@ -2452,7 +2472,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         step &&
         tail?.id === frame.messageId &&
         tail.role === "assistant" &&
-        tail.status === "writing"
+        tail.status === "writing" &&
+        !newerThanMark(tail, marks.get(tail.id))
       )
         framePatch(tail.id, (message) => ({
           steps: upsertStep(message.steps ?? [], step),
@@ -2566,7 +2587,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (state.conversation)
         update({ conversation: { ...state.conversation, ...cleared } });
     }
-    if (frame.type === "text.delta" && stopOf(frame.messageId)) return;
+    if (
+      frame.type === "text.delta" &&
+      (stopOf(frame.messageId) || (shown && newerThanMark(shown, mark)))
+    )
+      return;
     if (frame.type === "text.delta") {
       // A reply that went on after its mark was dropped is written again.
       const again = mark && mark.binding === stream && !mark.status;
@@ -2632,6 +2657,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       // A reply stopped here stays stopped whatever end the host sent
       // before it handled the stop; the read after the end decides.
       !(stopOf(frame.messageId) && frame.status !== "stopped") &&
+      !newerThanMark(shown, mark) &&
+      (shown.status === "writing" ||
+        (mark && mark.binding === stream && mark.status === "writing")) &&
       (mark
         ? mark.binding === stream
         : !shown.status || shown.status === "writing")

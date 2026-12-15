@@ -53,9 +53,7 @@ for (const strict of [false, true])
             <WaypointChat client={host.client} {...skin} />
           );
           const content = (
-            <ConfigProvider
-              theme={{ token: { colorPrimary: PRIMARY, motion: false } }}
-            >
+            <ConfigProvider theme={{ token: { colorPrimary: PRIMARY } }}>
               {chat}
             </ConfigProvider>
           );
@@ -131,12 +129,7 @@ for (const strict of [false, true])
           ) : (
             <WaypointChat client={host.client} {...skin} />
           );
-          const content = (
-            <ConfigProvider theme={{ token: { motion: false } }}>
-              {chat}
-            </ConfigProvider>
-          );
-          return strict ? <StrictMode>{content}</StrictMode> : content;
+          return strict ? <StrictMode>{chat}</StrictMode> : chat;
         };
         const view = render(tree(startsAntd));
         await act(async () => {
@@ -242,9 +235,7 @@ for (const strict of [false, true])
             <WaypointChat {...configuration} {...skin} />
           );
           const content = (
-            <ConfigProvider
-              theme={{ token: { colorPrimary: PRIMARY, motion: false } }}
-            >
+            <ConfigProvider theme={{ token: { colorPrimary: PRIMARY } }}>
               {chat}
             </ConfigProvider>
           );

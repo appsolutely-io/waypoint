@@ -29,15 +29,14 @@ afterEach(async () => {
 });
 
 for (const skin of ["neutral", "antd"] as const)
-  for (const [locale, general, specific, details, refresh] of [
+  for (const [locale, specific, details, refresh] of [
     [
       "en",
-      "The request could not be completed.",
       "Something went wrong for a moment. Try again.",
       "Details",
       "Refresh",
     ],
-    ["zh-CN", "无法完成请求。", "刚才出了点问题，请重试。", "详情", "刷新"],
+    ["zh-CN", "刚才出了点问题，请重试。", "详情", "刷新"],
   ] as const)
     for (const mode of ["default", "package", "delegate", "host"] as const)
       for (const strict of [false, true])
@@ -59,7 +58,6 @@ for (const skin of ["neutral", "antd"] as const)
                     mode === "host" && key === "chat.problem.retryable"
                       ? hostSentence
                       : packageFormat(key, values);
-          const initial = mode === "host" ? hostSentence : general;
           const loaded = mode === "host" ? hostSentence : specific;
           const skinProps =
             skin === "antd"
@@ -122,11 +120,13 @@ for (const skin of ["neutral", "antd"] as const)
           expect(
             box.querySelector("[data-announcement] > span")?.firstChild
               ?.textContent,
-          ).toBe(initial);
+          ).toBe(loaded);
           expect(box.querySelector("[data-problem-format]")?.textContent).toBe(
-            initial + refresh,
+            loaded + refresh,
           );
-          expect(box.querySelector("[data-problem-details]")).toBeNull();
+          expect(
+            box.querySelector("[data-problem-details] summary")?.textContent,
+          ).toBe(details);
           const textarea = box.querySelector("textarea");
           const other = await makeClient();
           const mounted = render(
@@ -164,22 +164,14 @@ for (const skin of ["neutral", "antd"] as const)
               }),
             );
           });
-          expect(errors).toHaveLength(mode === "default" ? 0 : 1);
+          expect(errors).toEqual([]);
           expect(commits[0]).toEqual({
-            sentence: mode === "default" ? initial : loaded,
-            details: mode !== "default",
-            word: mode === "default" ? "" : loaded,
+            sentence: loaded,
+            details: true,
+            word: loaded,
           });
-          if (mode === "default") {
-            expect(box.querySelector("textarea")).toBe(textarea);
-            expect(renderToString(tree)).toBe(html);
-          } else {
-            const after = document.createElement("div");
-            after.innerHTML = renderToString(tree);
-            expect(
-              after.querySelector("[data-problem-format]")?.textContent,
-            ).toBe(loaded + refresh);
-          }
+          expect(box.querySelector("textarea")).toBe(textarea);
+          expect(renderToString(tree)).toBe(html);
           await waitFor(() =>
             expect(
               box.querySelector("[data-announcement] > span")?.firstChild

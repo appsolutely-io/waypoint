@@ -5,7 +5,6 @@ import {
 } from "../../src/react/recovery-messages";
 import { confirmationEnglish } from "../../src/react/confirmation-messages";
 import { blockEnglish } from "../../src/react/block-messages";
-import { problemEnglish } from "../../src/react/problem-messages";
 import { replyEnglish } from "../../src/react/reply-messages";
 import { formEnglish } from "../../src/react/form-messages";
 import { composerEnglish } from "../../src/react/composer-messages";
@@ -61,14 +60,10 @@ it("a key of a catalogue still loading is not reported, and shows once it joins"
   const warn = warnings();
   const { web } = await entries();
   const t = web.createFormatter("en") as Format;
-  // The problem catalogue joins when its chunk loads; until then its keys
-  // are not missing, only not here yet.
-  expect(t("chat.problem.refused")).toBe("");
+  expect(t("chat.block.answered")).toBe("");
   expect(warn).not.toHaveBeenCalled();
-  web.addMessages(problemEnglish, {});
-  expect(t("chat.problem.refused")).toBe(
-    problemEnglish["chat.problem.refused"],
-  );
+  web.addMessages(blockEnglish, {});
+  expect(t("chat.block.answered")).toBe(blockEnglish["chat.block.answered"]);
   expect(warn).not.toHaveBeenCalled();
 });
 
@@ -76,14 +71,14 @@ it("once a key's catalogue has loaded, a key it lacks is reported and shown as t
   vi.stubEnv("NODE_ENV", "development");
   const warn = warnings();
   const { web } = await entries();
-  web.addMessages(problemEnglish, {});
+  web.addMessages(blockEnglish, {});
   const t = web.createFormatter("en") as Format;
-  expect(t("chat.problem.notThere")).toBe("chat.problem.notThere");
+  expect(t("chat.block.notThere")).toBe("chat.block.notThere");
   expect(warn.mock.calls).toEqual([
-    ['waypoint: the en catalogue has no "chat.problem.notThere"'],
+    ['waypoint: the en catalogue has no "chat.block.notThere"'],
   ]);
   // A render loop does not repeat the report.
-  t("chat.problem.notThere");
+  t("chat.block.notThere");
   expect(warn).toHaveBeenCalledTimes(1);
 });
 
@@ -191,7 +186,6 @@ it("every key of a lazily loaded catalogue counts as loading until that catalogu
     recoveryEnglish,
     confirmationEnglish,
     blockEnglish,
-    problemEnglish,
     replyEnglish,
     formEnglish,
     composerEnglish,

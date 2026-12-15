@@ -2,4 +2,4 @@
 "@appsolutely-io/waypoint": patch
 ---
 
-Ask again for the sentences of the problems after they failed to load. One failed load left an unhandled rejection in the host page and the general "The request could not be completed." for every later problem. The failure is now handled, and the next conversation problem or failed message asks for the sentences again. A refused plan confirmation, which showed an empty status until its sentence arrived, says the general sentence meanwhile.
+Show a specific explanation for conversation problems, failed messages and refused plan confirmations. The problem sentences are included in the React entry, so a failed separate download cannot leave the generic failure sentence or an unhandled rejection. A host formatter that deliberately returns empty problem text still falls back to the general failure sentence.

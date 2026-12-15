@@ -12,7 +12,6 @@ import { config } from "../support/client";
 
 afterEach(() => {
   cleanup();
-  vi.doUnmock("../../src/react/problem-messages");
 });
 
 const message = (id: string, role: "user" | "assistant") =>
@@ -27,14 +26,6 @@ const message = (id: string, role: "user" | "assistant") =>
 
 it("inline slots and provider objects with the same contents render no message again", async () => {
   vi.resetModules();
-  let release!: () => void;
-  const held = new Promise<void>((done) => {
-    release = done;
-  });
-  vi.doMock("../../src/react/problem-messages", async (original) => {
-    await held;
-    return original();
-  });
   const { WaypointChat } = await import("../../src/react/index");
   const base = config();
   const client = createWaypointClient({
@@ -79,7 +70,6 @@ it("inline slots and provider objects with the same contents render no message a
   );
   renders.length = 0;
   await act(async () => {
-    release();
     await vi.dynamicImportSettled();
   });
   expect(renders).toEqual([]);

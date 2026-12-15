@@ -21,6 +21,7 @@ import type {
   Message,
 } from "../../src/protocol/generated";
 import type { WaypointChatProps } from "../../src/react/index";
+import type { WaypointClient } from "../../src/core/client";
 import { config } from "../support/client";
 import { outlineIds, outlineStatus } from "../support/outline-dom";
 import { waitForOutline } from "../support/outline";
@@ -33,9 +34,16 @@ const chunk = {
 };
 const MARKDOWN = "../../src/react/markdown";
 
-afterEach(cleanup);
+const clients = new Set<WaypointClient>();
+afterEach(() => {
+  cleanup();
+  for (const client of clients) client.dispose();
+  clients.clear();
+});
 // The chunk loads once per module instance: each test starts without it.
-beforeEach(() => {
+beforeEach(async () => {
+  // An earlier import must not consume the next case's mock failure.
+  await vi.dynamicImportSettled();
   // A test that failed while holding or failing the chunk leaves no state.
   Object.assign(chunk, { hold: undefined, fail: 0, broken: false });
   vi.resetModules();
@@ -92,6 +100,7 @@ async function chat(
         ({ protocol: "1.0", id, title: id, messages: shown }) as Conversation,
     },
   });
+  clients.add(client);
   await client.ready;
   render(<WaypointChat client={client} {...props} />);
   return {
@@ -209,6 +218,7 @@ describe("the stock renderer while its chunk is not there", () => {
       ...base,
       transport: { ...base.transport, readPage },
     });
+    clients.add(client);
     await client.ready;
     render(<WaypointChat client={client} />);
     await waitFor(() =>
@@ -228,7 +238,6 @@ describe("the stock renderer while its chunk is not there", () => {
     await waitFor(() => expect(outlineStatus()).toBe("3 messages match"));
     expect(outlineIds()).toEqual(["old", "loaded", "later"]);
     expect(readPage).toHaveBeenCalledOnce();
-    client.dispose();
   });
   it("while loading, the filter already matches a host's own text", async () => {
     let release!: () => void;
@@ -397,6 +406,7 @@ describe("the stock renderer while its chunk is not there", () => {
       fireEvent.click(retry());
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
+    await waitFor(() => expect(retry().getAttribute("aria-busy")).toBeNull());
     expect(unavailable()).toHaveLength(1);
     expect(bodies()).toBe(`${asWritten} Also failed`);
     await act(async () => {
@@ -429,7 +439,8 @@ describe("the stock renderer while its chunk is not there", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     chunk.hold = undefined;
-    expect(unavailable()).toHaveLength(0);
+    // The notice waits for the code, whose import takes its own time.
+    await waitFor(() => expect(unavailable()).toHaveLength(0));
     expect(bodies()).toBe("");
     expect(document.body.textContent).not.toMatch(/HIDDEN/);
   });
@@ -595,6 +606,7 @@ describe("the stock renderer while its chunk is not there", () => {
       await waitFor(() => {
         // Both failures used: the Retry did ask for the chunk.
         expect(chunk.fail).toBe(0);
+        expect(retry().getAttribute("aria-busy")).toBeNull();
         expect(unavailable()).toHaveLength(1);
         expect(bodies()).toBe(`${asWritten} Also failed`);
       });

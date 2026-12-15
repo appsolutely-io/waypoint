@@ -28,6 +28,30 @@ async function entries() {
   return { web, standalone };
 }
 
+it.each([
+  [
+    "en",
+    en,
+    "The file picker could not be loaded.",
+    "Stop and the other reply controls could not be loaded.",
+  ],
+  ["zh-Hans", zhHans, "无法加载文件选择器。", "无法加载“停止”等回复控件。"],
+] as const)(
+  "%s names missing controls before any lazy words load",
+  async (locale, catalogue, picker, controls) => {
+    const { web, standalone } = await entries();
+    const eager = web.createFormatter(locale);
+    const host = standalone.createFormatter(locale, catalogue);
+    for (const [key, expected] of [
+      ["chat.filePickerUnavailable", picker],
+      ["chat.replyControlsUnavailable", controls],
+    ] as const) {
+      expect(eager(key)).toBe(expected);
+      expect(host(key)).toBe(expected);
+    }
+  },
+);
+
 function warnings() {
   return vi.spyOn(console, "warn").mockImplementation(() => {});
 }
@@ -39,11 +63,11 @@ it("a key of a catalogue still loading is not reported, and shows once it joins"
   const t = web.createFormatter("en") as Format;
   // The problem catalogue joins when its chunk loads; until then its keys
   // are not missing, only not here yet.
-  expect(t("chat.problem.refresh")).toBe("");
+  expect(t("chat.problem.refused")).toBe("");
   expect(warn).not.toHaveBeenCalled();
   web.addMessages(problemEnglish, {});
-  expect(t("chat.problem.refresh")).toBe(
-    problemEnglish["chat.problem.refresh"],
+  expect(t("chat.problem.refused")).toBe(
+    problemEnglish["chat.problem.refused"],
   );
   expect(warn).not.toHaveBeenCalled();
 });

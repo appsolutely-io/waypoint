@@ -24,7 +24,9 @@ export type ProblemMessageKey =
   | "chat.problem.reference"
   | "chat.problem.refresh";
 export type ProblemCatalogue = Readonly<Record<ProblemMessageKey, string>>;
-export const problemEnglish: ProblemCatalogue = {
+// Refresh is an action's name, not a sentence: the first load has it.
+type LazyProblemCatalogue = Omit<ProblemCatalogue, "chat.problem.refresh">;
+export const problemEnglish: LazyProblemCatalogue = {
   "chat.problem.signIn": "Sign in again to continue.",
   "chat.problem.retryable": "Something went wrong for a moment. Try again.",
   "chat.problem.rateLimited":
@@ -55,9 +57,8 @@ export const problemEnglish: ProblemCatalogue = {
   "chat.problem.details": "Details",
   "chat.problem.code": "Error code: {code}",
   "chat.problem.reference": "Reference: {id}",
-  "chat.problem.refresh": "Refresh",
 };
-export const problemSimplifiedChinese: ProblemCatalogue = {
+export const problemSimplifiedChinese: LazyProblemCatalogue = {
   "chat.problem.signIn": "请重新登录后继续。",
   "chat.problem.retryable": "刚才出了点问题，请重试。",
   "chat.problem.rateLimited": "当前请求过多。请稍等片刻再重试。",
@@ -80,5 +81,4 @@ export const problemSimplifiedChinese: ProblemCatalogue = {
   "chat.problem.details": "详情",
   "chat.problem.code": "错误代码：{code}",
   "chat.problem.reference": "参考编号：{id}",
-  "chat.problem.refresh": "刷新",
 };

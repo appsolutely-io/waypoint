@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, it, expect } from "vitest";
+import { createRef, useLayoutEffect } from "react";
 import {
   cleanup,
   render,
@@ -57,6 +58,50 @@ it("disables the controlled textarea when the conversation is unavailable", () =
     (screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement)
       .disabled,
   ).toBe(true);
+});
+
+it("keeps the native textarea ref available to preceding sibling layout effects on updates", () => {
+  const Textarea = antdPrimitives.textarea;
+  const inputRef = createRef<HTMLTextAreaElement>();
+  const seen: (HTMLTextAreaElement | null)[] = [];
+  function Before() {
+    useLayoutEffect(() => {
+      seen.push(inputRef.current);
+    });
+    return null;
+  }
+  const tree = (value: string) => (
+    <>
+      <Before />
+      <Textarea value={value} label="Message" inputRef={inputRef} />
+    </>
+  );
+  const view = render(tree("First"));
+  const field = screen.getByRole("textbox", { name: "Message" });
+  expect(inputRef.current).toBe(field);
+  view.rerender(tree("Second"));
+  expect(seen).toEqual([null, field]);
+  expect(inputRef.current).toBe(field);
+  view.unmount();
+  expect(inputRef.current).toBeNull();
+});
+
+it("keeps a callback textarea ref until unmount rather than clearing it on updates", () => {
+  const Textarea = antdPrimitives.textarea;
+  const seen: (HTMLTextAreaElement | null)[] = [];
+  const inputRef = (element: HTMLTextAreaElement | null) => {
+    seen.push(element);
+  };
+  const view = render(
+    <Textarea value="First" label="Message" inputRef={inputRef} />,
+  );
+  const field = screen.getByRole("textbox", { name: "Message" });
+  view.rerender(
+    <Textarea value="Second" label="Message" inputRef={inputRef} />,
+  );
+  expect(seen).toEqual([field]);
+  view.unmount();
+  expect(seen).toEqual([field, null]);
 });
 
 // The date picker's description, invalid and required state, read from the

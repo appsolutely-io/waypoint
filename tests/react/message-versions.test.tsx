@@ -18,6 +18,7 @@ import {
 import type { Message } from "../../src/protocol/generated";
 import { MessageVersionActions } from "../../docs/examples/message-versions";
 import { config } from "../support/client";
+import { harness } from "../support/reply-version";
 afterEach(cleanup);
 
 const messages: Message[] = [
@@ -160,5 +161,54 @@ describe("message versions are the host's controls", () => {
     } finally {
       messages[1] = { ...messages[1]!, status: "completed" };
     }
+  });
+});
+
+it("rendered default actions and host parts use the same selected historical reply", async () => {
+  const h = await harness();
+  h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+  h.frame({ type: "text.delta", text: "Hidden live" });
+  render(<WaypointChat client={h.client} />);
+  await act(async () => {
+    await h.client.selectVersion("a", 1);
+  });
+  const article = (await screen.findByText("History 1")).closest("article")!;
+  expect(
+    await within(article).findByRole("button", { name: "Copy" }),
+  ).toBeDefined();
+  expect(
+    within(article).getByRole("button", { name: "Good response" }),
+  ).toBeDefined();
+  expect(
+    within(article)
+      .getByRole("button", { name: "Next version" })
+      .getAttribute("aria-disabled"),
+  ).not.toBe("true");
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  await act(async () => {
+    h.frame({ type: "text.delta", text: "+" });
+  });
+  expect(screen.queryByText("Hidden live+")).toBeNull();
+  const seen: unknown[] = [];
+  cleanup();
+  render(
+    <WaypointChat
+      client={h.client}
+      parts={{
+        messageActions: ({ data }) => {
+          seen.push(data);
+          return <span>Host actions</span>;
+        },
+      }}
+    />,
+  );
+  expect(seen).toContainEqual({
+    message: {
+      id: "a",
+      role: "assistant",
+      status: "completed",
+      versionIndex: 1,
+      versionCount: 3,
+    },
   });
 });

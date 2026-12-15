@@ -13,6 +13,7 @@ import { ChunkFailure, context, useColorScheme, type Slots } from "./ui";
 import { lazyChunk, notLoaded, useChunk } from "./chunks";
 import { FieldAdornment } from "./field-adornment";
 import { createPopupMaterial } from "./form-material";
+import { usePopupGeneration } from "./form-generation";
 import { deepActiveElement, FOCUSABLE, moveFocus, useHandoff } from "./focus";
 // Suggestions, fill reverts, the popup's status and attachments: loaded
 // with the first form, tried again by a Retry after a failure. The fields
@@ -237,6 +238,8 @@ export function FormFillFields({
   );
 }
 export interface FormFillPopupProps {
+  /** Stable identity within the provider for concurrent popups sharing a session. */
+  instanceKey?: string;
   session: FormSession;
   open: boolean;
   onClose(): void;
@@ -245,6 +248,7 @@ export interface FormFillPopupProps {
   attachments?: PrivateAttachmentPort;
 }
 export function FormFillPopup({
+  instanceKey,
   session,
   open,
   onClose,
@@ -261,11 +265,14 @@ export function FormFillPopup({
   // started before.
   const scope = useRef(0);
   const retire = useRef<(() => void) | undefined>(undefined);
+  const bound = useRef(false);
   const [material] = useState(() =>
     createPopupMaterial(() => {
-      retire.current?.();
-      scope.current++;
-      setNotice("");
+      if (bound.current) {
+        retire.current?.();
+        scope.current++;
+        setNotice("");
+      }
     }),
   );
   const values = useSyncExternalStore(
@@ -275,6 +282,7 @@ export function FormFillPopup({
   );
   useLayoutEffect(() => {
     material.bind(session, client);
+    bound.current = true;
     return client.subscribe(material.check);
   }, [client, material, session]);
   // Uploads, once the extras have loaded.
@@ -284,11 +292,11 @@ export function FormFillPopup({
     Textarea = primitives.textarea;
   const popupFocus = usePopupFocus();
   const reason = useId();
+  const generation = usePopupGeneration(session, open, field, instanceKey);
   useLayoutEffect(() => {
     scope.current++;
     return () => {
       scope.current++;
-      session.cancel();
     };
   }, [open, session, field]);
   const close = () => {
@@ -355,6 +363,7 @@ export function FormFillPopup({
       {X ? null : <p role="status">{notice}</p>}
       {X ? (
         <X.PopupBody
+          generation={generation}
           session={session}
           open={open}
           field={field}

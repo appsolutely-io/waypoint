@@ -1539,7 +1539,7 @@ describe("a rejected reply and the sending status", () => {
     expect(retryButton()).not.toBeNull();
     expect(h.session.getSnapshot().pending).toBe(true);
     expect(generate().disabled).toBe(false);
-    expect(generate().getAttribute("aria-disabled")).toBe("true");
+    expect(generate().getAttribute("aria-disabled")).toBeNull();
     await press(r, 2);
     expect(r.inputs[1]!.clientReplyId).toBe(r.inputs[0]!.clientReplyId);
     await act(async () => r.replies[1]!.resolve(true));

@@ -13,6 +13,7 @@ import { ChunkFailure, context, useColorScheme, type Slots } from "./ui";
 import { lazyChunk, notLoaded, useChunk } from "./chunks";
 import { FieldAdornment } from "./field-adornment";
 import { createPopupMaterial } from "./form-material";
+import { usePopupGeneration } from "./form-generation";
 import { deepActiveElement, FOCUSABLE, moveFocus, useHandoff } from "./focus";
 // Suggestions, fill reverts, the popup's status and attachments: loaded
 // with the first form, tried again by a Retry after a failure. The fields
@@ -284,11 +285,11 @@ export function FormFillPopup({
     Textarea = primitives.textarea;
   const popupFocus = usePopupFocus();
   const reason = useId();
+  usePopupGeneration(session, open, field);
   useLayoutEffect(() => {
     scope.current++;
     return () => {
       scope.current++;
-      session.cancel();
     };
   }, [open, session, field]);
   const close = () => {

@@ -49,7 +49,14 @@ import {
   type Shortcut,
 } from "./shortcut-keys";
 import { useTranscriptWindow } from "./windowing";
-import { useAnnouncements, useHeldWhileInert } from "./announcements";
+import {
+  AnnouncementContext,
+  createAnnouncementState,
+  stopAnnouncements,
+  useAnnouncements,
+  useHeldWhileInert,
+} from "./announcements";
+import { createPopupGenerations, PopupGenerations } from "./form-generation";
 import {
   confirmationOf,
   flowTabId,
@@ -854,13 +861,23 @@ export function WaypointProvider(props: WaypointProviderProps) {
     props.client,
     () => new WeakMap<Problem, string>(),
   );
+  const announcements = useOwnedValue(props.client, createAnnouncementState);
+  const generations = useOwnedValue(props.client, createPopupGenerations);
+  useEffect(() => () => stopAnnouncements(announcements), [announcements]);
   return (
     <PendingProblemHistory.Provider value={problems}>
-      {props.useThemeTokens ? (
-        <HostThemeProvider {...props} useThemeTokens={props.useThemeTokens} />
-      ) : (
-        <ThemedProvider options={props} />
-      )}
+      <AnnouncementContext.Provider value={announcements}>
+        <PopupGenerations.Provider value={generations}>
+          {props.useThemeTokens ? (
+            <HostThemeProvider
+              {...props}
+              useThemeTokens={props.useThemeTokens}
+            />
+          ) : (
+            <ThemedProvider options={props} />
+          )}
+        </PopupGenerations.Provider>
+      </AnnouncementContext.Provider>
     </PendingProblemHistory.Provider>
   );
 }

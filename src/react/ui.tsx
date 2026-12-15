@@ -3369,9 +3369,8 @@ function ChatBody({
     (last.status === "failed" || last.status === "unavailable");
   // Held while a modal drawer makes the row inert; said once it is live.
   const replyRow = useRef<HTMLDivElement>(null);
-  const heldRow = useHeldWhileInert(row, replyRow, period);
-  const heldStopping = useHeldWhileInert(
-    client.isStoppingReply(),
+  const { row: heldRow, stopping: heldStopping } = useHeldWhileInert(
+    { row, stopping: client.isStoppingReply() },
     replyRow,
     period,
   );

@@ -68,10 +68,12 @@ export function lazyChunk<Module>(load: () => Promise<Module>): Chunk<Module> {
   };
   return chunk;
 }
+// Another root's downloads must not change server markup or hydration.
+const serverLoad = { status: "idle" } as const;
 export function useChunk<Module>(chunk: Chunk<Module>): ChunkLoad<Module> {
   return useSyncExternalStore(
     subscribeChunks,
     () => chunk.load,
-    () => chunk.load,
+    () => serverLoad,
   );
 }

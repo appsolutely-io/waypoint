@@ -2368,10 +2368,12 @@ function ChatBody({
     }),
     [renderRetry, failedBodies, lostChunks],
   );
-  // Rendered again when one of them fails, is asked for again or loads.
-  useChunk(messageActionsChunk);
-  useChunk(blocksChunk);
-  const lost = [...lostChunks].filter((chunk) => notLoaded(chunk.load));
+  const markdownLoad = useChunk(markdownChunk);
+  const lost = [
+    { chunk: messageActionsChunk, load: useChunk(messageActionsChunk) },
+    { chunk: blocksChunk, load: useChunk(blocksChunk) },
+    { chunk: markdownChunk, load: markdownLoad },
+  ].filter(({ chunk, load }) => lostChunks.has(chunk) && notLoaded(load));
   // A notice that leaves hands its focus to the messages it was about.
   const noticeHandoff = useHandoff(() => [transcript.current]);
   const { isAnswered, reply: answerCard } = useBlockReply();
@@ -3098,7 +3100,6 @@ function ChatBody({
    * bodies still wait for it: its first load has neither finished nor failed.
    * While a failed load is retried, they show their stored text.
    */
-  const markdownLoad = useChunk(markdownChunk);
   const markdownModule =
     markdownLoad.status === "ready" ? markdownLoad.module : undefined;
   const markdownPending =
@@ -4164,15 +4165,16 @@ function ChatBody({
                   <div data-render-failure="">
                     <LoadFailure
                       message={
-                        failedBodies.size || lost.includes(markdownChunk)
+                        failedBodies.size ||
+                        lost.some(({ chunk }) => chunk === markdownChunk)
                           ? "chat.messagesUnavailable"
                           : "chat.partUnavailable"
                       }
-                      retrying={lost.some((chunk) => retryingLoad(chunk.load))}
-                      again={lost.some((chunk) => failedAgain(chunk.load))}
+                      retrying={lost.some(({ load }) => retryingLoad(load))}
+                      again={lost.some(({ load }) => failedAgain(load))}
                       onFocus={noticeHandoff}
                       onRetry={() => {
-                        for (const chunk of lost) chunk.retry();
+                        for (const { chunk } of lost) chunk.retry();
                         setRenderRetry((count) => count + 1);
                       }}
                     />

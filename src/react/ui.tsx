@@ -103,6 +103,7 @@ import {
   type MessageKey,
   addMessages,
 } from "./i18n";
+import { scopeProblemMessages } from "./format-snapshot";
 import { isSafeUrl } from "./urls";
 import { usePlanView, type KeepSheet } from "./recovery";
 import {
@@ -865,16 +866,10 @@ export function WaypointProvider(props: WaypointProviderProps) {
   // An explicit scheme first, then the host's theme, then the system's.
   const system = useSystemScheme();
   const colorScheme = props.colorScheme ?? host?.scheme ?? system;
-  const problemsReady = useChunk(problemsChunk).status === "ready";
-  const format = useMemo<FormatMessage>(() => {
-    const format = options.format ?? createFormatter(options.locale);
-    if (options.format || problemsReady) return format;
-    // Shared sentences wait for this provider's snapshot; Refresh is eager.
-    return (key, values) =>
-      key.startsWith("chat.problem.") && key !== "chat.problem.refresh"
-        ? ""
-        : format(key, values);
-  }, [options.format, options.locale, problemsReady]);
+  const format = useMemo(
+    () => options.format ?? createFormatter(options.locale),
+    [options.format, options.locale],
+  );
   const period = usePeriod(props.client);
   const value = useMemo<ContextValue>(
     () => ({
@@ -920,13 +915,21 @@ export function useColorScheme(): "light" | "dark" {
 export const replyInFlight = (
   snapshot: Pick<ClientSnapshot, "sending" | "replying">,
 ) => snapshot.sending || !!snapshot.replying;
-export function context() {
+function useProvider() {
   const value = useContext(Context);
   if (!value) throw new Error("WaypointProvider is required");
   return value;
 }
+export function context() {
+  const value = useProvider();
+  const ready = useChunk(problemsChunk).status === "ready";
+  return useMemo(
+    () => ({ ...value, format: scopeProblemMessages(value.format, ready) }),
+    [value, ready],
+  );
+}
 export function useWaypointClient(): WaypointClient {
-  return context().client;
+  return useProvider().client;
 }
 export function useConversation(client?: WaypointClient) {
   const store = clientOf(client);
@@ -1070,7 +1073,7 @@ export function ActionButton({
  * released on every outcome.
  */
 export function useRefresh(run: () => Promise<unknown>) {
-  const { client, period } = context();
+  const { client, period } = useProvider();
   // The clients refreshing: still one at a time for a client shown again
   // after another replaced it.
   const [running] = useState(() => new Set<WaypointClient>());
@@ -1095,7 +1098,7 @@ function ProblemAction({
   problem: Problem;
   refresh: { busy: boolean; press(): void };
 }) {
-  const { client } = context();
+  const { client } = useProvider();
   const clock = client.clock;
   const action = problemAction(problem);
   // Retain the original duration while an invalid clock cannot start it.
@@ -1403,7 +1406,7 @@ function StockMarkdown({
   writing?: boolean;
   sources?: Message["sources"];
 }) {
-  const provider = context();
+  const provider = useProvider();
   const t = provider.format;
   const load = useChunk(markdownChunk);
   // Nothing to render yet is not a failure.
@@ -1474,7 +1477,7 @@ function Markdown(props: {
   writing?: boolean;
   sources?: Message["sources"];
 }) {
-  const Renderer = context().renderers?.markdown;
+  const Renderer = useProvider().renderers?.markdown;
   return Renderer ? (
     <Renderer text={props.text} />
   ) : (
@@ -1926,7 +1929,7 @@ interface RowEvents {
   parses: ShownCache<ReactNode>;
 }
 function RowActions({ slots, message }: { slots?: Slots; message: Message }) {
-  const { client } = context();
+  const { client } = useProvider();
   return (
     <Part
       name="messageActions"
@@ -2037,7 +2040,7 @@ const MessageRow = memo(function MessageRow({
   // What the reply row says, which describes the reply not started yet.
   describedBy?: string;
 }) {
-  const { format: t, markdownImages, extraUrlSchemes } = context();
+  const { format: t, markdownImages, extraUrlSchemes } = useProvider();
   const parse = useMemo(() => {
     if (!message) return undefined;
     const source = bodySource(message);

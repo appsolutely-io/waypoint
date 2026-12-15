@@ -197,6 +197,8 @@ it.each(["switch", "dispose", "replace", "stop", "unchanged"] as const)(
       await switching;
       expect(replies).toBe(1);
       expect(send).toHaveBeenCalledTimes(action === "unchanged" ? 1 : 0);
+      if (action === "switch" || action === "dispose" || action === "stop")
+        expect(client.getSnapshot().confirmationRefusal).toBeUndefined();
       if (action === "unchanged") {
         expect(send.mock.calls[0]![0]).toMatchObject({
           kind: "confirm",

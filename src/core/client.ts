@@ -1224,7 +1224,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       heldUntil: waitUntil,
       version:
         latest &&
-        (started.has(latest.id)
+        (started.has(latest.id) && started.get(latest.id) === versionOf(latest)
           ? startedAt.get(latest.id)?.version
           : versionOf(latest)),
       generation: streaming ? startGenerations.get(latest.id) : undefined,
@@ -1921,7 +1921,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     for (const [id, mark] of marks)
       if (mark.binding === binding) {
         marks.delete(id);
-        setStatus(id, mark.read);
+        if (
+          !state.conversation?.messages.some(
+            (message) => message.id === id && newerThanMark(message, mark),
+          )
+        )
+          setStatus(id, mark.read);
       }
   };
   // Replies the user stopped, each with the version it stopped, the id of
@@ -1954,10 +1959,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // The last start of each reply, noted before it is first told of: a Stop
   // pressed then belongs to that start.
   const attempts = new Map<string, object>();
-  const versionOf = (message: Message) =>
-    started.has(message.id)
+  const versionOf = (message: Message) => {
+    const version = started.has(message.id)
       ? started.get(message.id)
       : (message.versionIndex ?? 1);
+    return version === undefined
+      ? undefined
+      : Math.max(version, message.versionIndex ?? 1);
+  };
   // A stop that still holds: for the version being written now.
   const stopOf = (id: string) => {
     const stop = stopped.get(id);

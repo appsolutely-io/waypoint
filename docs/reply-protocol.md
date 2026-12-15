@@ -10,7 +10,7 @@ Both the streaming SSE/NDJSON subscriptions and the finite-input `decodeFrames` 
 
 ## Streamed replies and read versions
 
-A subscription's status, text and steps belong to the reply version it started. When a conversation read reports a newer version of that message, the older subscription cannot overwrite its body or end it. A later read of a lower version retains the ordinary read and frame ordering rules.
+A subscription's status, text and steps belong to the reply version it started. When a conversation read reports a newer version of that message, the older subscription cannot overwrite its body or end it. Retiring its marks, including after agreement replacement or exhausted recovery, leaves the newer read's status unchanged. An explicitly older start is ignored before changing the reply or its attempt. An unnumbered start over a writing reply restarts the text of the version being written, including a newer version learned from a read; its subsequent text belongs to that version. A later read of a lower version retains the ordinary read and frame ordering rules.
 
 `message.end` has no version field. Its association comes from the subscription's attempt and the message versions known from starts and reads. Without an ongoing associated attempt, an end leaves a non-writing read unchanged, including a read that omitted `status`. A read-only message explicitly marked `writing` can still be ended by the subscription. Every admitted end frame still requests the usual conversation refresh, even when its status change is ignored.
 

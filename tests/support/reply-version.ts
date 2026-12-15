@@ -54,6 +54,7 @@ async function harness(initial: Message = writer) {
   let sequence = 0;
   let reads = 0;
   let readWait: Promise<Conversation> | undefined;
+  let readFailure: { code: string; once: boolean } | undefined;
   let sendWait: Promise<ReplyDelivery> | undefined;
   let historyStatus: Message["status"] = "completed";
   const sends: Reply[] = [];
@@ -87,6 +88,11 @@ async function harness(initial: Message = writer) {
       }),
       read: async () => {
         reads++;
+        if (readFailure) {
+          const { code, once } = readFailure;
+          if (once) readFailure = undefined;
+          throw { code };
+        }
         return readWait ? await readWait : structuredClone(host);
       },
       subscribe: (_id, next) => {
@@ -114,6 +120,12 @@ async function harness(initial: Message = writer) {
     reads: () => reads,
     set(message: Message) {
       host = { ...host, messages: [user, message] };
+    },
+    failRead(code?: string, once = false) {
+      readFailure = code === undefined ? undefined : { code, once };
+    },
+    event(event: TransportEvent) {
+      receive(event);
     },
     holdRead() {
       const wait = deferred<Conversation>();

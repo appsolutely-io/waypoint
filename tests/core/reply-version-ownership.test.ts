@@ -114,3 +114,273 @@ it("old subscription fields cannot contaminate a newer read issued across a fram
   });
   expect(h.shown()).toEqual(newer);
 });
+
+for (const terminal of [false, true]) {
+  it(`retiring an old mark preserves every newer read publication: terminal=${terminal}`, async () => {
+    const h = await harness();
+    if (terminal) h.frame({ type: "message.end", status: "stopped" });
+    else h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+    await flush();
+    const newer: Message = {
+      ...writer,
+      versionIndex: 3,
+      content: "New host body",
+      status: terminal ? "completed" : "writing",
+    };
+    h.set(newer);
+    await h.client.refresh();
+    const publications: Message[] = [];
+    h.client.subscribe(() => publications.push(structuredClone(h.shown())));
+    h.failRead("agreement-expired", true);
+    await h.client.refresh();
+    expect(publications.length).toBeGreaterThan(0);
+    for (const message of publications) expect(message).toEqual(newer);
+    expect(h.shown()).toEqual(newer);
+    expect(h.client.canStopReply()).toBe(!terminal);
+  });
+}
+
+it("giving up recovery never restores an old mark over a newer writing read", async () => {
+  const h = await harness({ ...writer, status: "completed", versionIndex: 1 });
+  h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+  h.frame({ type: "message.end", status: "completed" });
+  await flush();
+  const newer = { ...writer, versionIndex: 3, content: "New host body" };
+  h.set(newer);
+  await h.client.refresh();
+  const publications: Message[] = [];
+  h.client.subscribe(() => publications.push(structuredClone(h.shown())));
+  const reads = h.reads();
+  h.failRead("unavailable");
+  h.event({ type: "status", status: "unavailable" });
+  await h.clock.advance(7750);
+  expect(h.reads() - reads).toBe(5);
+  expect(h.client.getSnapshot().streamUnavailable).toBe(true);
+  expect(publications.length).toBeGreaterThan(0);
+  for (const message of publications) expect(message).toEqual(newer);
+  expect(h.shown()).toEqual(newer);
+});
+
+for (const numbered of [false, true]) {
+  it(`a delayed newer read owns a repeated start and its later text: numbered=${numbered}`, async () => {
+    const h = await harness();
+    const read = h.holdRead();
+    const refreshing = h.client.refresh();
+    h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+    const newer: Message = {
+      ...writer,
+      versionIndex: 3,
+      content: "Read3",
+      blocks: [
+        {
+          type: "markdown",
+          id: "read-block",
+          fallback: "Read block",
+          body: { text: "Read block" },
+        },
+      ],
+      steps: [{ id: "read", status: "running", label: "Read step" }],
+    };
+    read.resolve({
+      protocol: "1.2",
+      id: "conversation-a",
+      title: "Chat",
+      messages: [user, newer],
+      replyStatus: "failed",
+      replyLabel: "Read failure",
+    });
+    await refreshing;
+    expect(h.shown()).toEqual(newer);
+    const before = structuredClone(h.client.getSnapshot());
+    const publications: (typeof before)[] = [];
+    h.client.subscribe(() =>
+      publications.push(structuredClone(h.client.getSnapshot())),
+    );
+    h.frame({
+      type: "message.start",
+      role: "assistant",
+      ...(numbered && { versionIndex: 2 }),
+    });
+    if (numbered) {
+      for (const snapshot of publications) expect(snapshot).toEqual(before);
+      expect(h.client.getSnapshot()).toEqual(before);
+      h.frame({ type: "text.delta", text: "Old text" });
+      h.frame({ type: "step", step: { id: "old", status: "running" } });
+      for (const snapshot of publications) expect(snapshot).toEqual(before);
+      expect(h.client.getSnapshot()).toEqual(before);
+    } else {
+      const restarted = { ...newer, content: "", blocks: [], steps: [] };
+      expect(publications.length).toBeGreaterThan(0);
+      for (const snapshot of publications) {
+        const message = snapshot.conversation!.messages.find(
+          (m) => m.id === "a",
+        )!;
+        expect(message).toEqual(
+          message.content === "Read3" ? newer : restarted,
+        );
+      }
+      expect(h.shown()).toEqual(restarted);
+      publications.length = 0;
+      h.frame({ type: "text.delta", text: "New text" });
+      const written = { ...restarted, content: "New text" };
+      expect(h.shown()).toEqual(written);
+      expect(publications.length).toBeGreaterThan(0);
+      for (const snapshot of publications)
+        expect(
+          snapshot.conversation!.messages.find((m) => m.id === "a"),
+        ).toEqual(written);
+      await h.client.stopReply();
+      expect(h.sends.at(-1)).toMatchObject({ kind: "stop", versionIndex: 3 });
+    }
+  });
+}
+
+it("retiring a mark keeps a delayed newer read's writing deadline", async () => {
+  const h = await harness();
+  const read = h.holdRead();
+  const refreshing = h.client.refresh();
+  h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+  read.resolve({
+    protocol: "1.2",
+    id: "conversation-a",
+    title: "Chat",
+    messages: [user, { ...writer, versionIndex: 3 }],
+    replyOverdueFor: "a",
+    replyOverdueVersion: 3,
+    replyOverdueAt: h.clock.clock.now() - 1,
+  });
+  await refreshing;
+  expect(h.client.getSnapshot().replyState).toBe("overdue");
+  const states: string[] = [];
+  h.client.subscribe(() => states.push(h.client.getSnapshot().replyState));
+  h.failRead("agreement-expired", true);
+  await h.client.refresh();
+  expect(states.length).toBeGreaterThan(0);
+  for (const state of states) expect(state).toBe("overdue");
+});
+
+it("a delayed newer read supplies the writing deadline and Stop version", async () => {
+  const h = await harness();
+  const read = h.holdRead();
+  const refreshing = h.client.refresh();
+  h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+  read.resolve({
+    protocol: "1.2",
+    id: "conversation-a",
+    title: "Chat",
+    messages: [user, { ...writer, versionIndex: 3 }],
+    replyOverdueFor: "a",
+    replyOverdueVersion: 3,
+    replyOverdueAt: h.clock.clock.now() - 1,
+  });
+  await refreshing;
+  expect(h.client.getSnapshot().replyState).toBe("overdue");
+  await h.client.stopReply();
+  expect(h.sends.at(-1)).toMatchObject({ kind: "stop", versionIndex: 3 });
+});
+
+it("an older start cannot withdraw a Stop pressed on a delayed newer read", async () => {
+  const h = await harness();
+  const read = h.holdRead();
+  const refreshing = h.client.refresh();
+  h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+  read.resolve({
+    protocol: "1.2",
+    id: "conversation-a",
+    title: "Chat",
+    messages: [user, { ...writer, versionIndex: 3 }],
+  });
+  await refreshing;
+  const stopping = h.client.stopReply();
+  expect(h.client.isStoppingReply()).toBe(true);
+  const before = structuredClone(h.client.getSnapshot());
+  const publications: (typeof before)[] = [];
+  h.client.subscribe(() =>
+    publications.push(structuredClone(h.client.getSnapshot())),
+  );
+  h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+  for (const snapshot of publications) expect(snapshot).toEqual(before);
+  expect(h.client.isStoppingReply()).toBe(true);
+  await stopping;
+  expect(h.sends).toHaveLength(1);
+  expect(h.sends[0]).toMatchObject({ kind: "stop", versionIndex: 3 });
+});
+
+for (const versionIndex of [1, 2]) {
+  it(`giving up recovery retains same and lower read status restoration: read=${versionIndex}`, async () => {
+    const h = await harness();
+    h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+    const message = { ...writer, versionIndex, content: "Read body" };
+    h.set(message);
+    await h.client.refresh();
+    h.holdRead();
+    h.frame({ type: "message.end", status: "failed" });
+    await flush();
+    expect(h.shown().status).toBe("failed");
+    const publications: Message[] = [];
+    h.client.subscribe(() => publications.push(structuredClone(h.shown())));
+    h.failRead("unavailable");
+    h.event({ type: "status", status: "unavailable" });
+    await h.clock.advance(7750);
+    expect(h.client.getSnapshot().streamUnavailable).toBe(true);
+    for (const publication of publications)
+      expect(publication).toEqual({
+        ...message,
+        status: publication.status === "failed" ? "failed" : "writing",
+      });
+    expect(h.shown()).toEqual(message);
+  });
+
+  it(`a delayed lower or same read keeps the stream version and append base: read=${versionIndex}`, async () => {
+    const h = await harness();
+    const read = h.holdRead();
+    const refreshing = h.client.refresh();
+    h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+    const message = { ...writer, versionIndex, content: "Read body" };
+    read.resolve({
+      protocol: "1.2",
+      id: "conversation-a",
+      title: "Chat",
+      messages: [user, message],
+    });
+    await refreshing;
+    const before = structuredClone(h.shown());
+    const publications: Message[] = [];
+    h.client.subscribe(() => publications.push(structuredClone(h.shown())));
+    h.frame({ type: "text.delta", text: "+" });
+    expect(publications.length).toBeGreaterThan(0);
+    for (const publication of publications)
+      expect(publication).toEqual({ ...before, content: `${before.content}+` });
+    await h.client.stopReply();
+    expect(h.sends.at(-1)).toMatchObject({ kind: "stop", versionIndex: 2 });
+  });
+}
+
+it("a lower read after a newer read retains the original start identity", async () => {
+  const h = await harness();
+  const read = h.holdRead();
+  const refreshing = h.client.refresh();
+  h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+  read.resolve({
+    protocol: "1.2",
+    id: "conversation-a",
+    title: "Chat",
+    messages: [user, { ...writer, versionIndex: 3 }],
+  });
+  await refreshing;
+  const lower = { ...writer, versionIndex: 1, content: "Lower" };
+  const nextRead = h.holdRead();
+  const nextRefresh = h.client.refresh();
+  nextRead.resolve({
+    protocol: "1.2",
+    id: "conversation-a",
+    title: "Chat",
+    messages: [user, lower],
+  });
+  await nextRefresh;
+  expect(h.shown()).toEqual(lower);
+  h.frame({ type: "text.delta", text: "+" });
+  expect(h.shown().content).toBe("Lower+");
+  await h.client.stopReply();
+  expect(h.sends.at(-1)).toMatchObject({ kind: "stop", versionIndex: 2 });
+});

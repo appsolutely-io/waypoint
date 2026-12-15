@@ -49,7 +49,14 @@ import {
   type Shortcut,
 } from "./shortcut-keys";
 import { useTranscriptWindow } from "./windowing";
-import { useAnnouncements, useHeldWhileInert } from "./announcements";
+import {
+  AnnouncementContext,
+  createAnnouncementStates,
+  stopAnnouncements,
+  useAnnouncements,
+  useHeldWhileInert,
+} from "./announcements";
+import { createPopupGenerations, PopupGenerations } from "./form-generation";
 import {
   confirmationOf,
   flowTabId,
@@ -858,13 +865,26 @@ export function WaypointProvider(props: WaypointProviderProps) {
     props.client,
     () => new WeakMap<Problem, string>(),
   );
+  const announcements = useOwnedValue(props.client, createAnnouncementStates);
+  const generations = useOwnedValue(props.client, createPopupGenerations);
+  useEffect(
+    () => () => stopAnnouncements(announcements.records),
+    [announcements],
+  );
   return (
     <PendingProblemHistory.Provider value={problems}>
-      {props.useThemeTokens ? (
-        <HostThemeProvider {...props} useThemeTokens={props.useThemeTokens} />
-      ) : (
-        <ThemedProvider options={props} />
-      )}
+      <AnnouncementContext.Provider value={announcements}>
+        <PopupGenerations.Provider value={generations}>
+          {props.useThemeTokens ? (
+            <HostThemeProvider
+              {...props}
+              useThemeTokens={props.useThemeTokens}
+            />
+          ) : (
+            <ThemedProvider options={props} />
+          )}
+        </PopupGenerations.Provider>
+      </AnnouncementContext.Provider>
     </PendingProblemHistory.Provider>
   );
 }
@@ -1756,6 +1776,8 @@ export interface PlanDiagramProps {
 export interface WaypointChatProps extends Partial<
   Omit<WaypointProviderProps, "children">
 > {
+  /** Stable identity within the provider for concurrent chats that remount. */
+  instanceKey?: string;
   slots?: Slots;
   features?: readonly Capability[];
   layout?: "panel" | "page" | "floating" | "sheet";
@@ -2259,6 +2281,7 @@ const MessageRow = memo(function MessageRow({
   );
 });
 function ChatBody({
+  instanceKey,
   slots: givenSlots,
   features,
   layout = "panel",
@@ -3294,6 +3317,8 @@ function ChatBody({
     t,
     liveRegion,
     failureAnnouncements,
+    instanceKey,
+    client,
   );
   // A flow run started by a press here. Focus moves to the composer only
   // when this run's own navigation succeeded and its conversation is

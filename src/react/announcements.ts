@@ -2,7 +2,7 @@
 // were not already there when the conversation was shown are announced as
 // they arrive, complete or fail, batched for a second and checked again
 // against the current transcript before anything is said.
-import { useEffect, useRef } from "react";
+import { createContext, useContext, useEffect, useMemo } from "react";
 import { useOwnedState, useOwnedValue } from "./headless";
 import type { Conversation, Message } from "../protocol/generated";
 import type { FormatMessage } from "./i18n";
@@ -32,20 +32,16 @@ export function stageOf(message: Message): Stage | undefined {
   return undefined;
 }
 
-/** The text the live region shows; a new emission empties it for a frame. */
-export function useAnnouncements(
-  // The client the conversation belongs to: the baseline is per client
-  // and conversation, so a replaced client starts over.
-  client: object,
-  conversation: Conversation | null,
-  excerptOf: (message: Message) => string | undefined,
-  t: FormatMessage,
-  // The live region: while a modal drawer makes it inert, what is due waits.
-  region?: { current: Element | null },
-  failures?: ReadonlyMap<string, string>,
-): string {
-  const [text, setText] = useOwnedState(client, "");
-  const state = useOwnedValue(client, () => ({
+interface AnnouncementInput {
+  conversation: Conversation | null;
+  excerptOf: (message: Message) => string | undefined;
+  t: FormatMessage;
+  failures?: ReadonlyMap<string, string>;
+  region?: { current: Element | null };
+}
+export function createAnnouncementState() {
+  return {
+    identity: undefined as string | object | undefined,
     baselineFor: undefined as string | undefined,
     baseline: new Set<string>(),
     announced: new Map<string, Set<Stage>>(),
@@ -62,12 +58,56 @@ export function useAnnouncements(
     // one) starts a new showing; a batch belongs to the showing it began in.
     showing: 0,
     batchShowing: 0,
+    latest: undefined as AnnouncementInput | undefined,
+    publish: undefined as ((text: string) => void) | undefined,
+  };
+}
+export type AnnouncementState = ReturnType<typeof createAnnouncementState>;
+export const createAnnouncementStates = () => ({
+  records: new Set<AnnouncementState>(),
+  concurrentAnonymous: false,
+});
+export const AnnouncementContext = createContext<ReturnType<
+  typeof createAnnouncementStates
+> | null>(null);
+export function stopAnnouncements(states: Set<AnnouncementState>): void {
+  for (const state of states) {
+    clearTimeout(state.timer);
+    state.timer = undefined;
+    if (state.frame !== undefined) cancelFrame(state.frame);
+    state.frame = undefined;
+    state.held?.disconnect();
+    state.held = undefined;
+  }
+}
+
+/** The text the live region shows; a new emission empties it for a frame. */
+export function useAnnouncements(
+  // The client the conversation belongs to: the baseline is per client
+  // and conversation, so a replaced client starts over.
+  client: object,
+  conversation: Conversation | null,
+  excerptOf: (message: Message) => string | undefined,
+  t: FormatMessage,
+  // The live region: while a modal drawer makes it inert, what is due waits.
+  region?: { current: Element | null },
+  failures?: ReadonlyMap<string, string>,
+  instanceKey?: string,
+  chatClient: object = client,
+): string {
+  const owner = useMemo(() => ({}), [client, instanceKey, chatClient]);
+  const [text, setText] = useOwnedState(owner, "");
+  const registry = useContext(AnnouncementContext)!;
+  const states = registry.records;
+  const identity = instanceKey ?? chatClient;
+  const attachment = useOwnedValue(owner, () => ({
+    current: createAnnouncementState(),
   }));
-  const latest = useRef({ conversation, excerptOf, t, failures });
-  latest.current = { conversation, excerptOf, t, failures };
+  let state = attachment.current;
+  state.latest = { conversation, excerptOf, t, failures, region };
 
   const eligible = (id: string, stage: Stage) => {
-    const failure = latest.current.failures?.get(id);
+    const failure = state.latest!.failures?.get(id);
     if (stage === "failed" && failure !== undefined)
       return state.failureText.get(id) !== failure;
     const said = state.announced.get(id);
@@ -80,19 +120,25 @@ export function useAnnouncements(
   // decided at the frame that says it, from the transcript shown then.
   const emit = () => {
     state.timer = undefined;
+    if (!state.publish) return;
     const pending = [...state.pending];
     const batchFor = state.batchFor;
     const batchShowing = state.batchShowing;
-    state.pending.clear();
     if (state.frame !== undefined) cancelFrame(state.frame);
-    setText("");
+    state.publish("");
     state.frame = nextFrame(() => {
       state.frame = undefined;
-      if (batchShowing === state.showing) deliver(pending, batchFor);
+      if (!state.publish) return;
+      if (batchShowing !== state.showing) return;
+      for (const [id, stage] of pending)
+        if (state.pending.get(id) === stage) state.pending.delete(id);
+      deliver(pending, batchFor);
+      if (state.pending.size && !state.held && state.timer === undefined)
+        state.timer = setTimeout(emit, ANNOUNCEMENT_BATCH_MS);
     });
   };
   const deliver = (pending: [string, Stage][], batchFor?: string) => {
-    const element = region?.current;
+    const element = state.latest!.region?.current;
     if (element?.closest("[inert]")) {
       // Said once the region is live again, from the transcript shown then.
       for (const [id, stage] of pending) state.pending.set(id, stage);
@@ -113,7 +159,7 @@ export function useAnnouncements(
       conversation: shown,
       excerptOf: excerptFor,
       t: format,
-    } = latest.current;
+    } = state.latest!;
     if (!shown || shown.id !== batchFor) return;
     const byId = new Map(
       shown.messages.map((message) => [message.id, message]),
@@ -122,7 +168,7 @@ export function useAnnouncements(
       const message = byId.get(id);
       const stage =
         message &&
-        (latest.current.failures?.has(id) ? "failed" : stageOf(message));
+        (state.latest!.failures?.has(id) ? "failed" : stageOf(message));
       return message && stage && eligible(id, stage)
         ? [{ id, stage, message }]
         : [];
@@ -147,7 +193,7 @@ export function useAnnouncements(
         entry!.stage === "completed" ? excerptFrom(entry!.message) : undefined;
       said =
         entry!.stage === "failed"
-          ? (latest.current.failures?.get(entry!.id) ??
+          ? (state.latest!.failures?.get(entry!.id) ??
             format("chat.arrivalFailed"))
           : excerpt !== undefined
             ? format("chat.arrivalExcerpt", { excerpt })
@@ -164,22 +210,55 @@ export function useAnnouncements(
     else said = format("chat.arrivalManyPlain", { count });
     if (count > 1) {
       const reasons = entries.flatMap((entry) => {
-        const reason = latest.current.failures?.get(entry.id);
+        const reason = state.latest!.failures?.get(entry.id);
         return reason === undefined ? [] : [reason];
       });
       if (reasons.length) said = [said, ...reasons].join(" ");
     }
     for (const entry of entries) {
-      const reason = latest.current.failures?.get(entry.id);
+      const reason = state.latest!.failures?.get(entry.id);
       if (reason !== undefined) state.failureText.set(entry.id, reason);
       const stages = state.announced.get(entry.id) ?? new Set<Stage>();
       stages.add(entry.stage);
       state.announced.set(entry.id, stages);
     }
     // Emptied a frame before, so the same text twice is two changes.
-    setText(said);
+    state.publish?.(said);
   };
 
+  useEffect(() => {
+    // Colliding keys keep independent regions, but only a unique logical
+    // identity can transfer history across a remount.
+    const active = [...states].filter((entry) => entry.publish);
+    if (
+      instanceKey === undefined &&
+      active.some((entry) => typeof entry.identity !== "string")
+    )
+      registry.concurrentAnonymous = true;
+    const claimed = active.some((entry) => entry.identity === identity);
+    const owned =
+      claimed || (instanceKey === undefined && registry.concurrentAnonymous)
+        ? owner
+        : identity;
+    const previous = [...states].find(
+      (entry) => entry.identity === owned && !entry.publish,
+    );
+    if (previous) state = attachment.current = previous;
+    state.identity = owned;
+    states.add(state);
+    state.latest = { conversation, excerptOf, t, failures, region };
+    state.publish = setText;
+    return () => {
+      if (state.publish === setText) state.publish = undefined;
+      state.held?.disconnect();
+      state.held = undefined;
+      if (owned === owner) {
+        stopAnnouncements(new Set([state]));
+        state.latest = undefined;
+        states.delete(state);
+      }
+    };
+  }, [registry, states, attachment, setText, identity, owner, instanceKey]);
   useEffect(() => {
     if (!conversation) {
       // A switch or a held read: the next shown read sets a new baseline.
@@ -215,17 +294,13 @@ export function useAnnouncements(
       }
       state.pending.set(message.id, stage);
     }
-    if (state.pending.size && state.timer === undefined)
+    if (
+      state.pending.size &&
+      state.timer === undefined &&
+      state.frame === undefined
+    )
       state.timer = setTimeout(emit, ANNOUNCEMENT_BATCH_MS);
-  }, [client, conversation, failures]);
-  useEffect(
-    () => () => {
-      clearTimeout(state.timer);
-      if (state.frame !== undefined) cancelFrame(state.frame);
-      state.held?.disconnect();
-    },
-    [state],
-  );
+  }, [client, conversation, failures, owner]);
   return text;
 }
 

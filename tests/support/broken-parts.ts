@@ -93,7 +93,11 @@ export function host(
     ...extra,
     transport: {
       ...base.transport,
-      negotiate: async () => ({ protocol: "1.0", capabilities }),
+      negotiate: async () => ({
+        protocol: "1.0",
+        capabilities,
+        ...(capabilities.includes("reply-stop") && { agreementId: "binding" }),
+      }),
       read: async (id) => ({
         protocol: "1.0",
         id,

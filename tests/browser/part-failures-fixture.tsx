@@ -33,6 +33,7 @@ const client = createWaypointClient({
   transport: {
     negotiate: async () => ({
       protocol: "1.0",
+      agreementId: "binding",
       capabilities: [
         "widgets",
         "reply-stop",

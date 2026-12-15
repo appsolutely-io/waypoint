@@ -96,6 +96,7 @@ async function chat(
   await client.ready;
   // Cold module transformation must finish before timing the Stop interaction.
   await import("../../src/react/reply-controls");
+  await import("../../src/core/on-demand");
   render(<WaypointChat client={client} locale={locale} />);
   await waitFor(() =>
     expect(document.querySelector('[data-message-id="a"]')).not.toBeNull(),

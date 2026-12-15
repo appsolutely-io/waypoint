@@ -382,11 +382,11 @@ const budgets = [
     name: "testing",
     path: "dist/testing/index.js",
     // The scripted host and React test fixtures include reply recovery, reconciliation and the expanded presentation contracts.
-    // Node 22 lockfile install when the limit last changed: 83,402 B; add
+    // Node 22 lockfile install when the limit last changed: 87,602 B; add
     // 5% and round up to 100 B. Lowest peers measure the same: the entry's
     // peer imports are react and @testing-library/react, which this budget
     // ignores, and it does not import antd.
-    limit: "87.6 KB",
+    limit: "92.0 KB",
     gzip: true,
     brotli: false,
     ignore: [

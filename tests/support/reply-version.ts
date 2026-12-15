@@ -41,7 +41,7 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
-async function harness(initial: Message = writer) {
+async function harness(initial: Message = writer, versioned = true) {
   const base = config();
   const clock = createManualClock(60000);
   let host: Conversation = {
@@ -78,7 +78,9 @@ async function harness(initial: Message = writer) {
   const client = createWaypointClient({
     ...base,
     platform: { ...base.platform, clock: clock.clock },
-    versions: { select, regenerate, edit: async () => {} },
+    ...(versioned && {
+      versions: { select, regenerate, edit: async () => {} },
+    }),
     transport: {
       ...base.transport,
       negotiate: async () => ({

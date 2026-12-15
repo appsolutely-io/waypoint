@@ -2028,23 +2028,25 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     return conversation.messages.map((message) => {
       const token = tokens?.get(message.id) ?? readToken;
       const mark = marks.get(message.id);
-      if (!mark || mark.binding !== stream || newerThanMark(message, mark))
-        return message;
+      if (!mark || mark.binding !== stream) return message;
       if (mark.reopen !== undefined && token > mark.reopen) {
         mark.reopen = undefined;
         if (!message.status) mark.status = undefined;
       }
       if (!mark.status) return message;
+      let status: Status = mark.status;
       if (token <= mark.at) {
         const prior = before.find((shown) => shown.id === message.id);
-        return { ...message, status: prior ? prior.status : mark.status };
+        status = prior ? prior.status : mark.status;
+      } else {
+        mark.read = message.status;
+        if (message.status && message.status !== "writing") {
+          mark.status = message.status;
+          mark.at = token;
+        }
+        status = mark.status;
       }
-      mark.read = message.status;
-      if (message.status && message.status !== "writing") {
-        mark.status = message.status;
-        mark.at = token;
-      }
-      return { ...message, status: mark.status };
+      return newerThanMark(message, mark) ? message : { ...message, status };
     });
   };
   // The read handlers' code loads with the first read frame. Frames whose

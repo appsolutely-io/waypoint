@@ -64,14 +64,14 @@ export class FrameOverlay {
     const included = new Set(value.messages.map((message) => message.id));
     const messages = value.messages.map((message) => {
       const record = this.messages.get(message.id);
-      if (!record || acceptsMessage?.(message) === false) return message;
+      if (!record) return message;
       const messageToken = tokens?.get(message.id) ?? token;
       const result = merge(message, record.fields, messageToken);
       if (record.present !== undefined && messageToken > record.present)
         record.present = undefined;
       if (!record.fields.size && record.present === undefined)
         this.messages.delete(message.id);
-      return result;
+      return acceptsMessage?.(message) === false ? message : result;
     });
     for (const [id, record] of this.messages) {
       if (included.has(id)) continue;

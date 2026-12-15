@@ -8,6 +8,8 @@ declare const window: {
 };
 const RELOAD = "If it keeps failing, reload the page.";
 const PART = "This part of the chat could not be loaded.";
+const PICKER = "The file picker could not be loaded.";
+const CONTROLS = "Stop and the other reply controls could not be loaded.";
 const alerts = (page: Page) =>
   page.locator('[role="alert"]').filter({ hasText: /./ });
 const retry = (page: Page) =>
@@ -101,7 +103,7 @@ for (const [how, answer] of [
     );
     await open(page);
     const composer = page.locator('[data-part="composer"]');
-    await expect(composer.getByRole("alert")).toContainText(PART);
+    await expect(composer.getByRole("alert")).toContainText(PICKER);
     await expect(page.getByText(RELOAD)).toHaveCount(0);
     await page.evaluate(() => {
       const status = document.querySelector(
@@ -140,22 +142,28 @@ for (const [how, answer] of [
     await expect(field).toHaveValue("");
   });
 
-test("attachments: the composer says it, and Retry brings the picker with the focus", async ({
-  page,
-}) => {
-  const code = await breakModule(page, "composer-attachments");
-  await open(page);
-  const composer = page.locator('[data-part="composer"]');
-  await expect(composer.getByRole("alert")).toContainText(PART);
-  const field = page.getByRole("textbox", { name: "Message" });
-  await field.fill("A draft");
-  code.broken = false;
-  await retry(page).press("Enter");
-  await expect(composer.locator('input[type="file"]')).toHaveCount(1);
-  await expect(alerts(page)).toHaveCount(0);
-  expect(await active(page, '[data-part="composer"] button')).toBe(true);
-  await expect(field).toHaveValue("A draft");
-});
+for (const width of [320, 1400]) {
+  test(`${width}px: attachments: the composer says it, and Retry brings the picker with the focus`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const code = await breakModule(page, "composer-attachments");
+    await open(page);
+    const composer = page.locator('[data-part="composer"]');
+    await expect(composer.getByRole("alert")).toContainText(PICKER);
+    const field = page.getByRole("textbox", { name: "Message" });
+    await field.fill("A draft");
+    await retry(page).press("Enter");
+    await expect(composer.getByText(RELOAD)).toBeVisible();
+    await expect(retry(page)).toBeFocused();
+    code.broken = false;
+    await retry(page).press("Enter");
+    await expect(composer.locator('input[type="file"]')).toHaveCount(1);
+    await expect(alerts(page)).toHaveCount(0);
+    expect(await active(page, '[data-part="composer"] button')).toBe(true);
+    await expect(field).toHaveValue("A draft");
+  });
+}
 
 test("cards: the fallback stays, and Retry brings the card", async ({
   page,
@@ -170,34 +178,41 @@ test("cards: the fallback stays, and Retry brings the card", async ({
   await expect(alerts(page)).toHaveCount(0);
 });
 
-test("reply controls: Enter pressed twice brings Stop and does not stop the reply", async ({
-  page,
-}) => {
-  const code = await breakModule(page, "reply-controls");
-  await open(page, "?writing");
-  const row = page.locator('[data-part="replyRow"]');
-  await expect(row.getByRole("alert")).toContainText(PART);
-  code.broken = false;
-  await retry(page).press("Enter");
-  const stop = page.getByRole("button", { name: "Stop", exact: true });
-  await expect(stop).toBeVisible();
-  expect(await active(page, "[data-reply-recovery]")).toBe(true);
-  await expect(stop).not.toBeFocused();
-  await page.keyboard.press("Enter");
-  await page.evaluate(() => new Promise(requestAnimationFrame));
-  expect(await page.evaluate(() => window.fixture.stops())).toBe(0);
-});
+for (const width of [320, 1400]) {
+  test(`${width}px: reply controls: Enter pressed twice brings Stop and does not stop the reply`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const code = await breakModule(page, "reply-controls");
+    await open(page, "?writing");
+    const row = page.locator('[data-part="replyRow"]');
+    await expect(row.getByRole("alert")).toContainText(CONTROLS);
+    await retry(page).press("Enter");
+    await expect(row.getByText(RELOAD)).toBeVisible();
+    await expect(retry(page)).toBeFocused();
+    code.broken = false;
+    await retry(page).press("Enter");
+    const stop = page.getByRole("button", { name: "Stop", exact: true });
+    await expect(stop).toBeVisible();
+    expect(await active(page, "[data-reply-recovery]")).toBe(true);
+    await expect(stop).not.toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect(await page.evaluate(() => window.fixture.stops())).toBe(0);
+  });
 
-test("reply controls: a reply that ends takes its failure with it", async ({
-  page,
-}) => {
-  await breakModule(page, "reply-controls");
-  await open(page, "?writing");
-  await retry(page).focus();
-  await page.evaluate(() => window.fixture.end());
-  await expect(alerts(page)).toHaveCount(0);
-  await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
-});
+  test(`${width}px: reply controls: a reply that ends takes its failure with it`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await breakModule(page, "reply-controls");
+    await open(page, "?writing");
+    await retry(page).focus();
+    await page.evaluate(() => window.fixture.end());
+    await expect(alerts(page)).toHaveCount(0);
+    await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
+  });
+}
 
 test("a failed card scrolled out of the transcript keeps the notice and the focus on Retry", async ({
   page,
@@ -213,6 +228,80 @@ test("a failed card scrolled out of the transcript keeps the notice and the focu
   await expect(alerts(page)).toHaveCount(1);
   await expect(retry(page)).toBeFocused();
 });
+
+for (const width of [320, 1400])
+  for (const broken of [false, true])
+    test(`${width}px: overdue reply and blocked Send ${broken ? "with" : "without"} the controls notice`, async ({
+      page,
+    }, info) => {
+      await page.setViewportSize({ width, height: 900 });
+      if (broken) await breakModule(page, "reply-controls");
+      await open(page, "?blocked&page");
+      const row = page.locator('[data-part="replyRow"]');
+      const field = page.getByRole("textbox", { name: "Message" });
+      await expect(row.locator("[data-reply-state]")).toHaveAttribute(
+        "data-reply-state",
+        "expected-overdue",
+      );
+      await expect(page.locator("[data-writing]")).toHaveText(
+        "Waiting for a reply",
+      );
+      await expect(page.locator("[data-writing]")).toBeVisible();
+      await expect(field).toHaveValue("Next question");
+      await expect(
+        page.getByRole("button", { name: "Sending", exact: true }),
+      ).toBeDisabled();
+      if (broken) {
+        await expect(row.getByRole("alert")).toContainText(CONTROLS);
+        await field.focus();
+        for (
+          let tabs = 0;
+          tabs < 12 &&
+          !(await retry(page).evaluate(
+            (button) => button === document.activeElement,
+          ));
+          tabs++
+        )
+          await page.keyboard.press("Shift+Tab");
+        await expect(retry(page)).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(row.getByText(RELOAD)).toBeVisible();
+        await expect(retry(page)).toBeFocused();
+      } else await expect(row.getByRole("alert")).toHaveCount(0);
+      await page.evaluate(() => document.fonts.ready);
+      const geometry = await page.evaluate(() => ({
+        viewport: document.documentElement.clientWidth,
+        pageWidth: document.documentElement.scrollWidth,
+        chatWidth: document.querySelector(".waypoint")!.scrollWidth,
+        chatBox: document.querySelector(".waypoint")!.clientWidth,
+        boxes: [
+          ".wp-transcript",
+          '[data-part="replyRow"]',
+          '[data-part="composer"]',
+        ].map((css) => {
+          const { top, bottom, left, right } = document
+            .querySelector(css)!
+            .getBoundingClientRect();
+          return { top, bottom, left, right };
+        }),
+      }));
+      expect(geometry.pageWidth).toBeLessThanOrEqual(geometry.viewport);
+      expect(geometry.chatWidth).toBeLessThanOrEqual(geometry.chatBox);
+      for (const box of geometry.boxes) {
+        expect(box.left).toBeGreaterThanOrEqual(0);
+        expect(box.right).toBeLessThanOrEqual(width);
+      }
+      expect(geometry.boxes[0]!.bottom).toBeLessThanOrEqual(
+        geometry.boxes[1]!.top,
+      );
+      expect(geometry.boxes[1]!.bottom).toBeLessThanOrEqual(
+        geometry.boxes[2]!.top,
+      );
+      await page.screenshot({
+        path: info.outputPath("overdue.png"),
+        fullPage: true,
+      });
+    });
 
 test("the composer and the reply row keep their boxes when nothing fails", async ({
   page,

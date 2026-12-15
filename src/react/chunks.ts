@@ -37,7 +37,7 @@ export function lazyChunk<Module>(load: () => Promise<Module>): Chunk<Module> {
   };
   let running = false;
   // Settles once a reader had time to see that a Retry is loading.
-  let seen = Promise.resolve();
+  let seen: Promise<void> | undefined;
   const ask = () => {
     if (running) return;
     running = true;

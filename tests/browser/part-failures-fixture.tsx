@@ -13,6 +13,8 @@ import "../../src/react/styles.css";
 const params = new URLSearchParams(location.search);
 let writing = params.has("writing");
 let stops = 0;
+const blocked = params.has("blocked");
+let sent: Message | undefined;
 const before = Number(params.get("messages") ?? 2);
 const message = (id: string, content: string, extra = {}): Message => ({
   id,
@@ -31,12 +33,24 @@ const client = createWaypointClient({
   transport: {
     negotiate: async () => ({
       protocol: "1.0",
-      capabilities: ["widgets", "reply-stop"],
+      capabilities: [
+        "widgets",
+        "reply-stop",
+        ...(blocked ? ["client-message-ids"] : []),
+      ],
     }),
     read: async (id) => ({
       protocol: "1.0",
       id,
       title: "Parts",
+      ...(blocked
+        ? {
+            replyStatus: "expected" as const,
+            replyExpectedId: "awaited",
+            replyOverdueAt: 0,
+            replyOverdueFor: "awaited",
+          }
+        : {}),
       messages: [
         ...Array.from({ length: before }, (_, index) =>
           message(`m${index}`, `Message ${index}`),
@@ -51,19 +65,33 @@ const client = createWaypointClient({
             },
           ],
         }),
-        message("last", "The last reply", {
-          status: writing ? "writing" : "completed",
-        }),
+        sent ??
+          message("last", "The last reply", {
+            status: writing ? "writing" : "completed",
+          }),
       ],
     }),
     send: async (reply) => {
       if (reply.kind === "stop") stops++;
+      if (blocked && reply.kind === "message") {
+        sent = message("sent", "Question", {
+          role: "user",
+          clientMessageId: reply.clientMessageId,
+        });
+        return new Promise<{ id: string }>(() => {});
+      }
       return { id: reply.clientReplyId };
     },
     subscribe: () => () => {},
   },
 });
 await client.ready;
+if (blocked) {
+  await client.setDraft("Question");
+  await client.send();
+  await client.refresh();
+  await client.setDraft("Next question");
+}
 createRoot(document.getElementById("root")!).render(
   <WaypointChat
     client={client}

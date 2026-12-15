@@ -231,6 +231,7 @@ function ReplyControls(props: {
       chunk={replyControlsChunk}
       load={load}
       quiet={!active}
+      message="chat.replyControlsUnavailable"
       // Beside Stop, not on it: a second press must not stop the reply.
       targets={(box) => {
         const group = box.querySelector("[data-reply-recovery]");
@@ -290,6 +291,7 @@ function ComposerAttachments(props: {
     <PartInPlace
       chunk={composerAttachmentsChunk}
       load={load}
+      message="chat.filePickerUnavailable"
       targets={(box) => [box.querySelector("button"), focus?.composer()]}
     >
       {load.status === "ready" ? (
@@ -326,16 +328,16 @@ function ChunkBlock(props: WidgetProps) {
   const blocks = useBlocks();
   const inChat = useLost(blocksChunk, blocks);
   const fallback = <p>{props.block.fallback}</p>;
-  const ready = blocks.status === "ready" && blocks.module;
-  const shown = ready ? (
-    <RenderBoundary resetKey={props.block.id} fallback={fallback}>
-      <ready.default {...props} />
-    </RenderBoundary>
-  ) : notLoaded(blocks) ? (
-    fallback
-  ) : (
-    <p>{t("chat.messageLoading")}</p>
-  );
+  const shown =
+    blocks.status === "ready" ? (
+      <RenderBoundary resetKey={props.block.id} fallback={fallback}>
+        <blocks.module.default {...props} />
+      </RenderBoundary>
+    ) : notLoaded(blocks) ? (
+      fallback
+    ) : (
+      <p>{t("chat.messageLoading")}</p>
+    );
   // Outside a chat there is no notice: the card says it itself.
   return inChat ? (
     shown
@@ -1177,28 +1179,32 @@ export function LoadFailure(props: {
         <span id={reasonId}>{t("chat.conversationUnavailable")}</span>
       ) : null}
       <span role="status">
-        {busy ? t("chat.loading") : props.again ? t("chat.reloadPage") : ""}
+        {busy || props.again
+          ? t(busy ? "chat.loading" : "chat.reloadPage")
+          : ""}
       </span>
     </>
   );
 }
 /** That a part's code did not load, and the Retry that asks for it again. */
-export function ChunkFailure(props: {
+export function ChunkFailure({
+  chunk,
+  ...props
+}: {
   chunk: Chunk<unknown>;
-  load: ChunkLoad<unknown>;
   // Renders the part again, if its code loaded and did not render.
   onRetry?(): void;
   onFocus?(event: { target: EventTarget }): void;
   message?: MessageKey;
 }) {
+  const load = useChunk(chunk);
   return (
     <LoadFailure
-      message={props.message}
-      retrying={retryingLoad(props.load)}
-      again={failedAgain(props.load)}
-      onFocus={props.onFocus}
+      {...props}
+      retrying={retryingLoad(load)}
+      again={failedAgain(load)}
       onRetry={() => {
-        props.chunk.retry();
+        chunk.retry();
         props.onRetry?.();
       }}
     />
@@ -1208,9 +1214,17 @@ export function ChunkFailure(props: {
  * A part with one place in the chat: where its code did not load, it says so
  * there. When the failure leaves with the focus, the first target takes it.
  */
-function PartInPlace(props: {
+function PartInPlace({
+  chunk,
+  load,
+  message = "chat.partUnavailable",
+  quiet,
+  targets,
+  children,
+}: {
   chunk: Chunk<unknown>;
   load: ChunkLoad<unknown>;
+  message?: MessageKey;
   // Nothing needs the part now, so nothing is said.
   quiet?: boolean;
   targets(box: Element): (Element | null | undefined)[];
@@ -1218,20 +1232,15 @@ function PartInPlace(props: {
 }) {
   const box = useRef<HTMLDivElement>(null);
   const handoff = useHandoff(
-    () => props.targets(box.current!),
+    () => targets(box.current!),
     // No target now: a later one must not take the focus.
     () => true,
   );
   return (
     <div ref={box} style={{ display: "contents" }}>
-      {props.children}
-      {notLoaded(props.load) && !props.quiet ? (
-        <ChunkFailure
-          chunk={props.chunk}
-          load={props.load}
-          message="chat.partUnavailable"
-          onFocus={handoff}
-        />
+      {children}
+      {notLoaded(load) && !quiet ? (
+        <ChunkFailure chunk={chunk} message={message} onFocus={handoff} />
       ) : null}
     </div>
   );
@@ -1256,7 +1265,7 @@ export function RecoveryPanel(props: {
       {Panel ? (
         <Panel key={ownerKey(client, "")} {...props} />
       ) : notLoaded(load) ? (
-        <ChunkFailure chunk={recoveryChunk} load={load} onFocus={handoff} />
+        <ChunkFailure chunk={recoveryChunk} onFocus={handoff} />
       ) : (
         <p>{t("chat.loading")}</p>
       )}
@@ -1645,7 +1654,6 @@ function PlanChunk<Module>({
   const unavailable = (
     <ChunkFailure
       chunk={chunk}
-      load={load}
       message={message}
       onFocus={handoff}
       onRetry={() => retry(attempt + 1)}
@@ -1808,7 +1816,6 @@ export function TranscriptOutline(
   const failure = props.open ? (
     <ChunkFailure
       chunk={outlineChunk}
-      load={load}
       onFocus={handoff}
       onRetry={() => setRetry((value) => value + 1)}
     />
@@ -4358,7 +4365,7 @@ function ChatBody({
                       onFocus={flowHandoff}
                     >
                       {notLoaded(flowsPanel) ? (
-                        <ChunkFailure chunk={flowsChunk} load={flowsPanel} />
+                        <ChunkFailure chunk={flowsChunk} />
                       ) : (
                         <p>{t("chat.loading")}</p>
                       )}

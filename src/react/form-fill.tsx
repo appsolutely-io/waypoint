@@ -370,7 +370,7 @@ export function FormFillPopup({
       ) : (
         <>
           {notLoaded(extras) ? (
-            <ChunkFailure chunk={extrasChunk} load={extras} onFocus={handoff} />
+            <ChunkFailure chunk={extrasChunk} onFocus={handoff} />
           ) : null}
           <span onFocus={handoff}>
             <Button aria-disabled aria-describedby={reason}>

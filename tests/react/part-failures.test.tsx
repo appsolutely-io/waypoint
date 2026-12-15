@@ -29,6 +29,8 @@ import { presentationRecord } from "../support/plan-presentation";
 
 const FORMAT = "Some messages can't be formatted right now.";
 const PART = "This part of the chat could not be loaded.";
+const PICKER = "The file picker could not be loaded.";
+const CONTROLS = "Stop and the other reply controls could not be loaded.";
 const RELOAD = "If it keeps failing, reload the page.";
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -142,7 +144,7 @@ it("attachments: the composer says it, keeps the draft and sends; Retry brings t
   const h = await open(["attachments"], [], { extra: { attachments } });
   const box = document.querySelector<HTMLElement>('[data-part="composer"]')!;
   expect(alerts()).toHaveLength(1);
-  expect(alerts(box)[0]!.textContent).toContain(PART);
+  expect(alerts(box)[0]!.textContent).toContain(PICKER);
   fireEvent.change(composer(), { target: { value: "Without a file" } });
   mend(h.code.attachments);
   press(retryIn(box));
@@ -259,11 +261,69 @@ const writing = () => [reply("a", "So far", { status: "writing" })];
 const stoppable = { capabilities: ["reply-stop"] };
 const stop = () => screen.queryByRole("button", { name: "Stop" });
 
+for (const [locale, pickerWords, controlWords, retryWords] of [
+  ["en", PICKER, CONTROLS, "Retry"],
+  ["zh-Hans", "无法加载文件选择器。", "无法加载“停止”等回复控件。", "重试"],
+] as const)
+  it(`${locale}: adjacent failures name their parts and each Retry restores only its own part`, async () => {
+    const h = await open(["attachments", "controls"], writing(), {
+      ...stoppable,
+      extra: { attachments },
+      props: { locale },
+    });
+    const picker = document.querySelector<HTMLElement>(
+      '[data-part="composer"]',
+    )!;
+    expect(alerts()).toHaveLength(2);
+    expect(alerts(picker)[0]!.textContent).toBe(`${pickerWords} ${retryWords}`);
+    expect(alerts(row())[0]!.textContent).toBe(`${controlWords} ${retryWords}`);
+    mend(h.code.attachments);
+    mend(h.code.controls);
+    press(within(picker).getByRole("button", { name: retryWords }));
+    await waitFor(() =>
+      expect(picker.querySelector('input[type="file"]')).not.toBeNull(),
+    );
+    expect(alerts(row())[0]!.textContent).toContain(controlWords);
+    expect(h.code.controls.asked).toBe(1);
+    expect(h.code.attachments.asked).toBe(2);
+    expect(row().querySelector("[data-reply-recovery]")).toBeNull();
+    press(within(row()).getByRole("button", { name: retryWords }));
+    await waitFor(() =>
+      expect(
+        row().querySelector("[data-reply-recovery] button"),
+      ).not.toBeNull(),
+    );
+    expect(alerts()).toHaveLength(0);
+    expect(h.code.controls.asked).toBe(2);
+    expect(h.code.attachments.asked).toBe(2);
+  });
+
+it("a host formatter missing the new keys keeps its usual missing-key behaviour", async () => {
+  const { createFormatter } = await import("../../src/messages");
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const format = createFormatter("en", {
+    "chat.partUnavailable": PART,
+    "chat.retry": "Retry",
+  });
+  await open(["attachments", "controls"], writing(), {
+    ...stoppable,
+    extra: { attachments },
+    props: { format },
+  });
+  expect(alerts().map((alert) => alert.textContent)).toEqual([
+    "chat.replyControlsUnavailable Retry",
+    "chat.filePickerUnavailable Retry",
+  ]);
+  expect(warn.mock.calls.map(([message]) => message)).toContain(
+    'waypoint: the en catalogue has no "chat.filePickerUnavailable"',
+  );
+});
+
 it("reply controls: Retry brings Stop and focuses the group around it, not Stop", async () => {
   const h = await open(["controls"], writing(), stoppable);
   const stopped = vi.spyOn(h.client, "stopReply");
   expect(alerts(row())).toHaveLength(1);
-  expect(alerts(row())[0]!.textContent).toContain(PART);
+  expect(alerts(row())[0]!.textContent).toContain(CONTROLS);
   mend(h.code.controls);
   press(retryIn(row()));
   await waitFor(() => expect(stop()).not.toBeNull());

@@ -62,16 +62,19 @@ export function createAnnouncementState() {
   };
 }
 export type AnnouncementState = ReturnType<typeof createAnnouncementState>;
-export const AnnouncementContext = createContext<AnnouncementState | null>(
+export const createAnnouncementStates = () => new Set<AnnouncementState>();
+export const AnnouncementContext = createContext<Set<AnnouncementState> | null>(
   null,
 );
-export function stopAnnouncements(state: AnnouncementState): void {
-  clearTimeout(state.timer);
-  state.timer = undefined;
-  if (state.frame !== undefined) cancelFrame(state.frame);
-  state.frame = undefined;
-  state.held?.disconnect();
-  state.held = undefined;
+export function stopAnnouncements(states: Set<AnnouncementState>): void {
+  for (const state of states) {
+    clearTimeout(state.timer);
+    state.timer = undefined;
+    if (state.frame !== undefined) cancelFrame(state.frame);
+    state.frame = undefined;
+    state.held?.disconnect();
+    state.held = undefined;
+  }
 }
 
 /** The text the live region shows; a new emission empties it for a frame. */
@@ -87,7 +90,11 @@ export function useAnnouncements(
   failures?: ReadonlyMap<string, string>,
 ): string {
   const [text, setText] = useOwnedState(client, "");
-  const state = useContext(AnnouncementContext)!;
+  const states = useContext(AnnouncementContext)!;
+  const attachment = useOwnedValue(client, () => ({
+    current: createAnnouncementState(),
+  }));
+  let state = attachment.current;
   state.latest = { conversation, excerptOf, t, failures, region };
 
   const eligible = (id: string, stage: Stage) => {
@@ -211,13 +218,19 @@ export function useAnnouncements(
   };
 
   useEffect(() => {
+    // Each mounted chat owns a region; replacements take only a detached
+    // attachment, retaining its eligibility and queued announcements.
+    const previous = [...states].find((entry) => !entry.publish);
+    if (previous) state = attachment.current = previous;
+    states.add(state);
+    state.latest = { conversation, excerptOf, t, failures, region };
     state.publish = setText;
     return () => {
       if (state.publish === setText) state.publish = undefined;
       state.held?.disconnect();
       state.held = undefined;
     };
-  }, [state, setText]);
+  }, [states, attachment, setText]);
   useEffect(() => {
     if (!conversation) {
       // A switch or a held read: the next shown read sets a new baseline.

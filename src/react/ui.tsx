@@ -51,7 +51,7 @@ import {
 import { useTranscriptWindow } from "./windowing";
 import {
   AnnouncementContext,
-  createAnnouncementState,
+  createAnnouncementStates,
   stopAnnouncements,
   useAnnouncements,
   useHeldWhileInert,
@@ -861,7 +861,7 @@ export function WaypointProvider(props: WaypointProviderProps) {
     props.client,
     () => new WeakMap<Problem, string>(),
   );
-  const announcements = useOwnedValue(props.client, createAnnouncementState);
+  const announcements = useOwnedValue(props.client, createAnnouncementStates);
   const generations = useOwnedValue(props.client, createPopupGenerations);
   useEffect(() => () => stopAnnouncements(announcements), [announcements]);
   return (

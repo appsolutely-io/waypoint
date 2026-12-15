@@ -508,13 +508,17 @@ for (const strict of [false, true]) {
         h.send.mockRejectedValueOnce(new Error("Send failed"));
         await h.generate();
         await waitFor(() => expect(h.view.queryByRole("alert")).not.toBeNull());
-        const first = h.send.mock.calls[0];
+        const first = structuredClone(h.send.mock.calls[0]);
         for (const step of [1, 2]) await h.show(step);
         const button = h.view.queryByRole("button", { name: action });
         expect(
           button,
           "failed request retains its recovery action",
         ).not.toBeNull();
+        expect(
+          button!.getAttribute("aria-disabled"),
+          "recovery action is enabled",
+        ).not.toBe("true");
         fireEvent.click(button!);
         await waitFor(() =>
           expect(
@@ -532,6 +536,35 @@ for (const strict of [false, true]) {
           "Generated title",
         );
       });
+    it(`settles a generation send across ${trigger} remounts, StrictMode=${strict}`, async () => {
+      const h = await formPopup(strict, trigger);
+      let accept!: (value: { id: string }) => void;
+      h.send.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            accept = resolve;
+          }),
+      );
+      await h.generate();
+      const status = () => document.querySelector(".wp-form-status")!;
+      expect(status().textContent).toBe("Sending");
+      await h.show(1);
+      expect(
+        status().textContent,
+        "replacement popup restores in-flight status",
+      ).toBe("Sending");
+      await act(async () => {
+        accept({ id: "sent" });
+        await flush();
+      });
+      expect(
+        status().textContent,
+        "send settlement reaches the replacement popup",
+      ).toBe("Generating draft…");
+      await h.answer();
+      expect(status().textContent).toBe("Draft ready");
+      expect(h.send).toHaveBeenCalledOnce();
+    });
     it(`restores accepted generation status across ${trigger} remounts, StrictMode=${strict}`, async () => {
       const h = await formPopup(strict, trigger);
       await h.generate();
@@ -696,6 +729,11 @@ for (const strict of [false, true]) {
         messageId: "live",
         status: "completed",
       });
+      // The skin's ResizeObserver throttle is independent of the announcement.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ANNOUNCEMENT_BATCH_MS - 1);
+      });
+      expect(h.emissions).toEqual([]);
       expect(vi.getTimerCount()).toBeGreaterThan(0);
       h.view.unmount();
       expect(

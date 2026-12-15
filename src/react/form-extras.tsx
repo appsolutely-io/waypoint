@@ -30,6 +30,7 @@ import {
 import type { FormSubject } from "../protocol/generated";
 import type { WaypointClient } from "../core/client";
 import type { ConversationSource } from "../core/form-fill";
+import type { PopupGeneration } from "./form-generation";
 addMessages(formEnglish, formSimplifiedChinese);
 // The value words (an empty value as a dash) are the blocks' own.
 addMessages(blockEnglish, blockSimplifiedChinese);
@@ -415,7 +416,58 @@ function PopupExtras({ control }: { control: PopupControl }) {
     </>
   );
 }
+interface RetryRecord {
+  request: ReturnType<FormSession["begin"]>;
+  session: FormSession;
+  period: Period;
+  visit: string;
+  creationKey?: string;
+  creationAttempt?: ChildCreationAttempt;
+  failed?: boolean;
+  busy?: boolean;
+}
+interface GenerationFeedback {
+  sending: boolean;
+  problem: Period | boolean;
+  status: string;
+  sent?: string;
+  accepted?: string;
+  unusable?: string;
+}
+function createPopupWork() {
+  let state: GenerationFeedback = {
+    sending: false,
+    problem: false,
+    status: "",
+  };
+  const listeners = new Set<() => void>();
+  return {
+    retry: { current: undefined as RetryRecord | undefined },
+    getSnapshot: () => state,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    setter<K extends keyof GenerationFeedback>(key: K) {
+      return (
+        value:
+          | GenerationFeedback[K]
+          | ((previous: GenerationFeedback[K]) => GenerationFeedback[K]),
+      ) => {
+        state = {
+          ...state,
+          [key]: typeof value === "function" ? value(state[key]) : value,
+        };
+        for (const listener of listeners) listener();
+      };
+    },
+  };
+}
+export type PopupWork = ReturnType<typeof createPopupWork>;
 export interface PopupBodyProps {
+  generation: PopupGeneration;
   session: FormSession;
   open: boolean;
   field?: string;
@@ -430,6 +482,7 @@ export interface PopupBodyProps {
 }
 /** What the popup does once its extras have loaded: generation and more. */
 export function PopupBody({
+  generation,
   session,
   open,
   field,
@@ -459,43 +512,25 @@ export function PopupBody({
   // A failed send's Retry, once gone, hands focus to the Message field.
   const recordMessage = useHandoff(() => [messageField()]);
   const [busy, setBusy] = useState(false);
-  const [sending, setSending] = useState(false);
-  // A failed request; under a client that replaced the request's own, its
-  // period. That client's reads clear the form but not this period's alert;
-  // a close, another session or another conversation ends it.
-  const [problem, setProblem] = useState<Period | boolean>(false);
-  // What the popup says (one polite status), the request it sent, the one
-  // the host accepted, and one whose draft could not be used.
-  const [status, setStatus] = useState("");
-  // The send whose "Sending" the status still shows: its scope and visit.
-  // Any later message takes the status over.
+  const work = (generation.work ??= createPopupWork());
+  const { sending, problem, status, sent, accepted, unusable } =
+    useSyncExternalStore(work.subscribe, work.getSnapshot, work.getSnapshot);
+  const setSending = work.setter("sending");
+  const setProblem = work.setter("problem");
+  const setStatus = work.setter("status");
+  const setSent = work.setter("sent");
+  const setAccepted = work.setter("accepted");
+  const setUnusable = work.setter("unusable");
   const saying = useRef<{ token: number; visit: string }>(undefined);
   const say = (text: string) => {
     saying.current = undefined;
     setStatus(text);
   };
-  const [sent, setSent] = useState<string>();
-  const [accepted, setAccepted] = useState<string>();
-  const [unusable, setUnusable] = useState<string>();
   const active = useRef(false);
   const attachmentActive = useRef(false);
   const creation = creationsFor(client);
   const origin = useRef<ChildCreationAttempt | undefined>(undefined);
-  // The popup's last send: the request, the client period and visit
-  // it was sent in, and whether it failed or a Retry of it is under way.
-  const retry = useRef<
-    | {
-        request: ReturnType<FormSession["begin"]>;
-        session: FormSession;
-        period: Period;
-        visit: string;
-        creationKey?: string;
-        creationAttempt?: ChildCreationAttempt;
-        failed?: boolean;
-        busy?: boolean;
-      }
-    | undefined
-  >(undefined);
+  const retry = work.retry;
   // A conversation visit: leaving and coming back, or selecting the open
   // conversation again, is another one. A client that publishes no
   // `pendingRestoration` has no visit count, so only a change of
@@ -508,7 +543,6 @@ export function PopupBody({
   // publish `request` counts any pending request.
   const isCurrent = (id: string, at = session.getSnapshot()) =>
     at.request === undefined ? at.pending : at.request === id;
-  type RetryRecord = NonNullable<typeof retry.current>;
   // A failed send's record still belongs to this visit. A replaced client
   // has cleared it, with the rest of the popup's work.
   const belongsHere = (record: RetryRecord, at = client.getSnapshot()) =>
@@ -524,6 +558,27 @@ export function PopupBody({
     !record.busy &&
     belongsHere(record, at) &&
     isCurrent(record.request.requestId, sessionAt);
+  const previousWork = useRef({ work, period });
+  useLayoutEffect(() => {
+    const previous = previousWork.current;
+    previousWork.current = { work, period };
+    if (previous.work === work) return;
+    const record = previous.work.retry.current;
+    const interrupted =
+      record &&
+      isCurrent(record.request.requestId, record.session.getSnapshot());
+    if (interrupted) {
+      if (previous.period !== period)
+        record.session.failRequest(record.request.requestId);
+      else record.session.cancel();
+    }
+    previous.work.retry.current = undefined;
+    const problem = previous.work.getSnapshot().problem;
+    if (interrupted || problem)
+      setProblem(
+        previous.period !== period ? !!interrupted && period : problem,
+      );
+  }, [work, period]);
   useLayoutEffect(() => {
     const reset = () => {
       const record = retry.current;
@@ -553,25 +608,20 @@ export function PopupBody({
       // Only this period's alert: at a replacement the next one is kept.
       setProblem((said) => said !== period && said);
     };
-  }, [retire, period, open, session, state.conversationId]);
+  }, [retire, period, open, session, state.conversationId, work]);
   const serial = useRef(0);
   const prefix = useId();
   const reason = useId();
   const nextId = () => `${state.conversationId}:${prefix}:${++serial.current}`;
   const Button = primitives.button;
   useEffect(() => {
-    active.current = false;
-    attachmentActive.current = false;
-    setBusy(false);
-    setSending(false);
-    // A new scope enables Generate at once; an old send's "Sending" goes
-    // with it even if its reply never settles.
-    if (saying.current) {
-      say("");
+    if (!retry.current) {
+      active.current = false;
+      attachmentActive.current = false;
+      setBusy(false);
+      setSending(false);
+      if (saying.current) say("");
     }
-    return () => {
-      retry.current = undefined;
-    };
   }, [open, session, field]);
   // A failed send waiting for Retry belongs to its visit: once that is
   // gone, its Retry is gone and its request ends (its failure was already
@@ -594,7 +644,7 @@ export function PopupBody({
     // `sending` for a send that settles after the visit changed.
   }, [state.pendingRestoration?.visit, state.conversationId, sending]);
   useEffect(() => {
-    if (state.conversation?.mode === "form-fill")
+    if (generation.attachment && state.conversation?.mode === "form-fill")
       for (const message of state.conversation.messages)
         for (const block of message.blocks)
           if (block.type === "form.fill") {
@@ -612,8 +662,8 @@ export function PopupBody({
               setUnusable(id as string);
             }
           }
-  }, [state.conversation, session]);
-  const generate = async (retryFailed?: boolean) => {
+  }, [state.conversation, session, generation]);
+  const generate = async (retryFailed = retryable(retry.current)) => {
     if (
       active.current ||
       attachmentActive.current ||
@@ -637,12 +687,16 @@ export function PopupBody({
     let expected = record?.visit ?? "";
     let own = record?.request.requestId;
     let sendInFlight = !!record;
+    const owns = () =>
+      generation.current &&
+      (token === scope.current ||
+        (own !== undefined && retry.current?.request.requestId === own));
     // Stops the operation unless it still owns the popup: an older scope's
     // operation stops and touches nothing; one whose visit is gone is
     // voided: its Retry goes, its own request ends, and a send it had under
     // way is said to have failed. True when the caller must return.
     const stopUnlessOwned = (want = expected) => {
-      if (token !== scope.current || !material.current(revision)) return true;
+      if (!owns() || !material.current(revision)) return true;
       if (visitOf() === want) return false;
       retry.current = undefined;
       if (own !== undefined && isCurrent(own)) session.failRequest(own);
@@ -845,7 +899,7 @@ export function PopupBody({
       )
         creation.delete(attempt.creationKey);
     } catch {
-      if (token === scope.current) setProblem(true);
+      if (owns()) setProblem(true);
     } finally {
       if (record) record.busy = false;
       if (saying.current?.token === token) {
@@ -855,7 +909,7 @@ export function PopupBody({
         creationAttempt.busy--;
         pruneCreations(creation);
       }
-      if (token === scope.current) {
+      if (owns()) {
         active.current = false;
         setSending(false);
       }
@@ -872,7 +926,7 @@ export function PopupBody({
       : undefined;
   const canGenerate = () =>
     !blocked &&
-    !control.pending() &&
+    (!control.pending() || retryable(retry.current)) &&
     client.getSnapshot().capabilities.includes("form-fill");
   const generateReason =
     blocked ?? (sending || pending ? t("form.revertWait") : undefined);

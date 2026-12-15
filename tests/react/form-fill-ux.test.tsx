@@ -1479,7 +1479,7 @@ it("generateRetryRetainsItsPendingRequest", async () => {
     const retry = await screen.findByRole("button", { name: "Retry" });
     const original = structuredClone(send.mock.calls[0]![0]);
     expect(h.session.getSnapshot().pending).toBe(true);
-    expect(generate().getAttribute("aria-disabled")).toBe("true");
+    expect(generate().getAttribute("aria-disabled")).toBeNull();
     fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
       target: { value: "Changed instructions" },
     });

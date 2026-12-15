@@ -233,6 +233,13 @@ it("regenerates in a child thread and keeps the same creation identity on a retr
       />
     </WaypointProvider>,
   );
+  await waitFor(() =>
+    expect(
+      screen
+        .getByRole("button", { name: "Generate draft" })
+        .getAttribute("aria-disabled"),
+    ).toBeNull(),
+  );
   fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
   await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
   fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
@@ -671,7 +678,7 @@ it("renders a form fill field label instead of its internal key", async () => {
       />
     </WaypointProvider>,
   );
-  expect(screen.getByText("Display label <b>")).toBeDefined();
+  expect(await screen.findByText("Display label <b>")).toBeDefined();
   expect(screen.queryByText("internal_key")).toBeNull();
   c.dispose();
 });
@@ -693,7 +700,7 @@ it("renders a fallback for null form fill entries", async () => {
       />
     </WaypointProvider>,
   );
-  expect(screen.getByText("Unavailable draft")).toBeDefined();
+  expect(await screen.findByText("Unavailable draft")).toBeDefined();
   c.dispose();
 });
 it("falls back to the key when a peer supplies an object label", async () => {
@@ -723,7 +730,7 @@ it("falls back to the key when a peer supplies an object label", async () => {
       />
     </WaypointProvider>,
   );
-  expect(screen.getByText("title")).toBeDefined();
+  expect(await screen.findByText("title")).toBeDefined();
   c.dispose();
 });
 it("keeps the popup Generate button focusable and inert for an accepted pending fill", async () => {
@@ -901,7 +908,7 @@ it("retries a failed pending fill with the same request identity", async () => {
         name: "Generate draft",
       }) as HTMLButtonElement
     ).getAttribute("aria-disabled"),
-  ).toBe("true");
+  ).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() =>
     expect(session.getSnapshot().fields.title?.value).toBe("Recovered"),

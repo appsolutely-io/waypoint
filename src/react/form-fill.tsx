@@ -262,11 +262,14 @@ export function FormFillPopup({
   // started before.
   const scope = useRef(0);
   const retire = useRef<(() => void) | undefined>(undefined);
+  const bound = useRef(false);
   const [material] = useState(() =>
     createPopupMaterial(() => {
-      retire.current?.();
-      scope.current++;
-      setNotice("");
+      if (bound.current) {
+        retire.current?.();
+        scope.current++;
+        setNotice("");
+      }
     }),
   );
   const values = useSyncExternalStore(
@@ -276,6 +279,7 @@ export function FormFillPopup({
   );
   useLayoutEffect(() => {
     material.bind(session, client);
+    bound.current = true;
     return client.subscribe(material.check);
   }, [client, material, session]);
   // Uploads, once the extras have loaded.
@@ -285,7 +289,7 @@ export function FormFillPopup({
     Textarea = primitives.textarea;
   const popupFocus = usePopupFocus();
   const reason = useId();
-  usePopupGeneration(session, open, field);
+  const generation = usePopupGeneration(session, open, field);
   useLayoutEffect(() => {
     scope.current++;
     return () => {
@@ -356,6 +360,7 @@ export function FormFillPopup({
       {X ? null : <p role="status">{notice}</p>}
       {X ? (
         <X.PopupBody
+          generation={generation}
           session={session}
           open={open}
           field={field}

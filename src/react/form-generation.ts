@@ -1,40 +1,75 @@
-import { createContext, useContext, useLayoutEffect, useRef } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo } from "react";
 import type { FormSession } from "../core/form-fill";
+import type { PopupWork } from "./form-extras";
+import { useOwnedState } from "./headless";
 
-interface PopupGeneration {
+export interface PopupGeneration {
   session: FormSession;
   open: boolean;
   field?: string;
+  current: boolean;
+  attachment?: object;
+  work?: PopupWork;
 }
-export const createPopupGenerations = () =>
-  new Map<FormSession, PopupGeneration>();
-export const PopupGenerations = createContext<ReturnType<
-  typeof createPopupGenerations
-> | null>(null);
+export const createPopupGenerations = () => new Set<PopupGeneration>();
+export const PopupGenerations = createContext<Set<PopupGeneration> | null>(
+  null,
+);
 
 export function usePopupGeneration(
   session: FormSession,
   open: boolean,
   field?: string,
-): void {
+): PopupGeneration {
   const generations = useContext(PopupGenerations)!;
-  const mounted = useRef<PopupGeneration | undefined>(undefined);
+  const owner = useMemo(() => ({}), [generations, session, open, field]);
+  const [entry, setEntry] = useOwnedState<PopupGeneration>(owner, () => ({
+    session,
+    open,
+    field,
+    current: true,
+  }));
   useLayoutEffect(() => {
-    const previous = generations.get(session);
-    if (previous && (previous.open !== open || previous.field !== field))
-      session.cancel();
-    const entry = { session, open, field };
-    generations.set(session, entry);
-    mounted.current = entry;
+    // Only a detached popup can hand work to replacement controls; a
+    // simultaneously mounted popup on this session owns different work.
+    const previous = [...generations].find(
+      (item) =>
+        !item.attachment &&
+        item.current &&
+        item.session === session &&
+        item.open === open &&
+        item.field === field &&
+        session.getSnapshot().pending,
+    );
+    const attached = previous ?? entry;
+    if (attached !== entry) setEntry(attached);
+    attached.attachment = {};
+    attached.current = true;
+    generations.add(attached);
     return () => {
-      // React attaches replacement controls before this checkpoint; a
-      // permanent removal has no replacement to take over the generation.
+      attached.attachment = undefined;
       queueMicrotask(() => {
-        if (generations.get(session) !== entry) return;
-        generations.delete(session);
-        if (mounted.current === entry || mounted.current?.session !== session)
+        if (attached.attachment) return;
+        attached.current = false;
+        generations.delete(attached);
+        const request = attached.work?.retry.current?.request.requestId;
+        const snapshot = session.getSnapshot();
+        if (
+          snapshot.pending &&
+          (request === undefined
+            ? ![...generations].some((item) => {
+                const other = item.work?.retry.current?.request.requestId;
+                return (
+                  item.session === session &&
+                  other !== undefined &&
+                  (snapshot.request === undefined || snapshot.request === other)
+                );
+              })
+            : snapshot.request === undefined || snapshot.request === request)
+        )
           session.cancel();
       });
     };
-  }, [generations, session, open, field]);
+  }, [generations, session, open, field, entry, setEntry]);
+  return entry;
 }

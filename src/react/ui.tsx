@@ -923,8 +923,7 @@ export function useWaypointClient(): WaypointClient {
   return context().client;
 }
 export function useConversation(client?: WaypointClient) {
-  const inherited = useContext(Context);
-  const store = client ?? inherited?.client;
+  const store = clientOf(client);
   const snapshot = useWaypointSnapshot(client);
   return {
     conversationId: snapshot.conversationId,
@@ -937,8 +936,7 @@ export function useConversation(client?: WaypointClient) {
   };
 }
 export function useComposer(client?: WaypointClient) {
-  const inherited = useContext(Context);
-  const store = client ?? inherited?.client;
+  const store = clientOf(client);
   const snapshot = useWaypointSelector(
     ({ draft, sending, hints, draftAttachmentsUnavailable }) => ({
       draft,
@@ -962,8 +960,7 @@ export function useComposer(client?: WaypointClient) {
   };
 }
 export function usePlan(client?: WaypointClient) {
-  const inherited = useContext(Context);
-  const store = client ?? inherited?.client;
+  const store = clientOf(client);
   const plan = useWaypointSelector(
     (snapshot) => snapshot.plan,
     Object.is,
@@ -979,8 +976,7 @@ export function usePlan(client?: WaypointClient) {
   };
 }
 export function useFlows(client?: WaypointClient) {
-  const inherited = useContext(Context);
-  const store = client ?? inherited?.client;
+  const store = clientOf(client);
   const snapshot = useWaypointSelector(
     ({ flows, flowTab, flowsLoad }) => ({ flows, flowTab, flowsLoad }),
     shallowEqual,

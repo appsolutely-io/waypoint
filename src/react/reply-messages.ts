@@ -2,6 +2,7 @@
 // loaded with them.
 export type ReplyMessageKey =
   | "chat.reply.stop"
+  | "chat.reply.stopping"
   | "chat.reply.keepWaiting"
   | "chat.tool.working"
   | "chat.tool.running"
@@ -25,6 +26,7 @@ export type ReplyMessageKey =
 export type ReplyCatalogue = Readonly<Record<ReplyMessageKey, string>>;
 export const replyEnglish: ReplyCatalogue = {
   "chat.reply.stop": "Stop",
+  "chat.reply.stopping": "Stopping…",
   "chat.reply.keepWaiting": "Keep waiting",
   "chat.tool.working": "Looking this up…",
   "chat.tool.running": "Running",
@@ -48,6 +50,7 @@ export const replyEnglish: ReplyCatalogue = {
 };
 export const replySimplifiedChinese: ReplyCatalogue = {
   "chat.reply.stop": "停止",
+  "chat.reply.stopping": "正在停止…",
   "chat.reply.keepWaiting": "继续等待",
   "chat.tool.working": "正在查询…",
   "chat.tool.running": "进行中",

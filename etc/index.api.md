@@ -2392,6 +2392,7 @@ export interface WaypointClient {
     getIntentRetryAt?(id: string): number | undefined;
     // (undocumented)
     getSnapshot(): ClientSnapshot;
+    isStoppingReply(): boolean;
     keepChanges(review: KeepChangesReviewResult): Promise<void>;
     keepChangesReview(id?: string): KeepChangesReviewResult;
     keepWaiting(): void;

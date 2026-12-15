@@ -146,6 +146,7 @@ export const english: {
     readonly "flow.presets": "Presets";
     readonly "reply.writing": "Writing";
     readonly "reply.stopped": "Stopped";
+    readonly "reply.stopping": "Stopping…";
     readonly "chat.sources": "Sources ({count})";
     readonly "chat.source": "Source {index}: {title}";
     readonly "reply.unavailable": "Reply unavailable";
@@ -206,7 +207,7 @@ export type RecoveryMessageKey = DeprecatedRecoveryMessageKey | "chat.recovery.h
 export type ReplyCatalogue = Readonly<Record<ReplyMessageKey, string>>;
 
 // @public (undocumented)
-export type ReplyMessageKey = "chat.reply.stop" | "chat.reply.keepWaiting" | "chat.tool.working" | "chat.tool.running" | "chat.tool.done" | "chat.tool.failed" | "chat.tool.show" | "chat.tool.hide" | "chat.message.actions" | "chat.message.copy" | "chat.message.copied" | "chat.message.copyFailed" | "chat.message.regenerate" | "chat.message.edit" | "chat.message.editLabel" | "chat.message.resend" | "chat.message.good" | "chat.message.bad" | "chat.message.previous" | "chat.message.next" | "chat.message.version";
+export type ReplyMessageKey = "chat.reply.stop" | "chat.reply.stopping" | "chat.reply.keepWaiting" | "chat.tool.working" | "chat.tool.running" | "chat.tool.done" | "chat.tool.failed" | "chat.tool.show" | "chat.tool.hide" | "chat.message.actions" | "chat.message.copy" | "chat.message.copied" | "chat.message.copyFailed" | "chat.message.regenerate" | "chat.message.edit" | "chat.message.editLabel" | "chat.message.resend" | "chat.message.good" | "chat.message.bad" | "chat.message.previous" | "chat.message.next" | "chat.message.version";
 
 // @public
 export function stepName(t: FormatMessage, labels: PlanLabels | undefined, step: {

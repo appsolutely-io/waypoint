@@ -82,6 +82,7 @@ function harness(
       negotiate: async () => ({
         protocol,
         capabilities: ["reply-stop", "notice-messages"],
+        agreementId: "binding",
       }),
       read: async () => structuredClone(current),
       subscribe: (_id, listener) => {

@@ -74,12 +74,13 @@ export function pendingProblem(
   eligibleProblem: Problem | undefined,
 ): Problem | null {
   if (!row.failure) return null;
-  if (
-    row.failure.code === "in-doubt" &&
-    eligibleProblem?.code === "attachments-lost"
-  )
-    return row.failure;
-  return eligibleProblem?.id === row.id ? eligibleProblem : row.failure;
+  return eligibleProblem?.id === row.id &&
+    !(
+      row.failure.code === "in-doubt" &&
+      eligibleProblem.code === "attachments-lost"
+    )
+    ? eligibleProblem
+    : row.failure;
 }
 export interface ProblemView {
   /** The plain words for the problem. */
@@ -103,7 +104,7 @@ export function problemView(
   // that found the conversation gone keeps its own text.
   const readFailed =
     problem.id === "conversation-read" &&
-    (problem.code === "unavailable" || problem.code === "retryable");
+    ["unavailable", "retryable"].includes(problem.code);
   const key: MessageKey =
     problem.id === "conversation-unavailable"
       ? "chat.conversationUnavailable"
@@ -130,6 +131,8 @@ export interface ReplyRowAction {
   id: "keepWaiting" | "retry" | "stop" | "hostStop";
   labelKey: MessageKey;
   label?: string;
+  /** Pressed and still under way: shown but not pressable again. */
+  pending?: boolean;
 }
 export interface ReplyRowView {
   key?: MessageKey;
@@ -146,6 +149,11 @@ export function replyRowView(
   state: ReplyState,
   options: {
     canStop?: boolean;
+    /**
+     * Stop was pressed and is under way (`client.isStoppingReply()`): the
+     * stop action is pending and a writing row's key is `reply.stopping`.
+     */
+    stopping?: boolean;
     canRetry?: boolean;
     canRegenerate?: boolean;
     recovery?: "regenerate" | "resend" | "none";
@@ -188,45 +196,54 @@ export function replyRowView(
   };
   if (state === "none") return { actions: [], ...(busy && { busy }) };
   if (expected) return { key: busy!.key, actions: busy!.actions, busy };
+  const overdue = state === "overdue";
+  const writing =
+    state === "writing" || (overdue && options.presentation === "writing");
   const retry: ReplyRowAction = {
     id: "retry",
     labelKey:
-      options.recovery === "regenerate" ||
-      (state === "overdue" &&
-        options.presentation === "writing" &&
-        options.canRegenerate)
+      options.recovery === "regenerate" || (writing && options.canRegenerate)
         ? "chat.message.regenerate"
         : options.recovery === "resend"
           ? "chat.resend"
           : "chat.retry",
   };
-  const key: MessageKey =
-    state === "overdue"
-      ? options.presentation === "writing"
-        ? "reply.writingOverdue"
+  // The reply row's status says it too: the pressed button is busy, and
+  // assistive technology may hold back what a busy element says.
+  const words = writing
+    ? options.stopping
+      ? "stopping"
+      : overdue
+        ? "writingOverdue"
         : options.presentation === "waiting"
-          ? "reply.waitOverdue"
-          : "reply.overdue"
-      : state === "writing" && options.presentation === "waiting"
-        ? "reply.waiting"
-        : `reply.${state}`;
-  const actions: ReplyRowAction[] =
-    state === "overdue"
-      ? options.presentation === "writing"
-        ? [
-            ...(options.canStop
-              ? [{ id: "stop" as const, labelKey: "chat.reply.stop" as const }]
-              : []),
-            retry,
-            wait,
-          ]
-        : [wait, retry]
-      : state === "writing"
-        ? options.canStop
-          ? [{ id: "stop", labelKey: "chat.reply.stop" }]
-          : []
-        : options.canRetry === false || options.recovery === "none"
-          ? []
-          : [retry];
+          ? "waiting"
+          : state
+    : overdue && options.presentation === "waiting"
+      ? "waitOverdue"
+      : state;
+  const key: MessageKey = `reply.${words}`;
+  const stops: ReplyRowAction[] = options.canStop
+    ? [
+        {
+          id: "stop",
+          labelKey: "chat.reply.stop",
+          ...(options.stopping && {
+            labelKey: "chat.reply.stopping",
+            pending: true,
+          }),
+        },
+      ]
+    : [];
+  // Stop comes last: it goes while the client negotiates, and no other button
+  // may then slide under a pointer already on its way to it.
+  const actions: ReplyRowAction[] = writing
+    ? overdue
+      ? [retry, wait, ...stops]
+      : stops
+    : overdue
+      ? [wait, retry]
+      : options.canRetry === false || options.recovery === "none"
+        ? []
+        : [retry];
   return { key, actions, ...(busy && { busy }) };
 }

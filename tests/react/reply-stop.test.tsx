@@ -5,17 +5,58 @@ import { it, expect, afterEach, vi } from "vitest";
 import { StrictMode, useLayoutEffect } from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { WaypointChat } from "../../src/react/index";
+import {
+  ConfirmSheet,
+  WaypointChat,
+  WaypointProvider,
+} from "../../src/react/index";
+import { FormFillPopup } from "../../src/react/form-fill";
+import { createFormSession } from "../../src/core/form-session";
 import {
   createWaypointClient,
+  ConversationReadError,
   type TransportEvent,
 } from "../../src/core/client";
 import { defaults, type ButtonProps } from "../../src/react/ui";
-import type { Message, Reply } from "../../src/protocol/generated";
+import type {
+  Conversation,
+  Message,
+  Reply,
+} from "../../src/protocol/generated";
 import { config } from "../support/client";
-afterEach(cleanup);
+// A pressed Stop reaches the transport only once this opens.
+const handOff = vi.hoisted(() => ({
+  wait: Promise.resolve(),
+  open: () => {},
+}));
+vi.mock("../../src/core/on-demand", async (original) => {
+  const actual = await original<typeof import("../../src/core/on-demand")>();
+  return {
+    ...actual,
+    createOnDemand(context: Parameters<typeof actual.createOnDemand>[0]) {
+      const actions = actual.createOnDemand(context);
+      return {
+        ...actions,
+        async stopReply(...args: Parameters<typeof actions.stopReply>) {
+          await handOff.wait;
+          return actions.stopReply(...args);
+        },
+      };
+    },
+  };
+});
+afterEach(() => {
+  handOff.open();
+  handOff.wait = Promise.resolve();
+  cleanup();
+});
 
-async function chat(capabilities: string[], locale?: string) {
+async function chat(
+  capabilities: string[],
+  locale?: string,
+  agreed = true,
+  deadline: Partial<Conversation> = {},
+) {
   const sent: Reply[] = [];
   let status: Message["status"] = "writing";
   const base = config();
@@ -23,11 +64,16 @@ async function chat(capabilities: string[], locale?: string) {
     ...base,
     transport: {
       ...base.transport,
-      negotiate: async () => ({ protocol: "1.0", capabilities }),
+      negotiate: async () => ({
+        protocol: "1.0",
+        capabilities,
+        ...(agreed && { agreementId: "binding" }),
+      }),
       read: async () => ({
         protocol: "1.0",
         id: "conversation-a",
         title: "Chat",
+        ...deadline,
         messages: [
           { id: "u", role: "user", content: "Hi", blocks: [], createdAt: 0 },
           {
@@ -57,6 +103,398 @@ async function chat(capabilities: string[], locale?: string) {
   return { client, sent };
 }
 
+async function renewalChat() {
+  const base = config();
+  let expired = false;
+  let fail = false;
+  let issued = 0;
+  let releaseNegotiation!: () => void;
+  const renewal = new Promise<void>((resolve) => {
+    releaseNegotiation = resolve;
+  });
+  let releaseRead!: () => void;
+  const reading = new Promise<void>((resolve) => {
+    releaseRead = resolve;
+  });
+  const negotiate = vi.fn(async () => {
+    if (issued) await renewal;
+    if (fail) throw new Error("negotiation unavailable");
+    return {
+      protocol: "1.0",
+      capabilities: ["reply-stop"],
+      agreementId: `binding-${++issued}`,
+    };
+  });
+  const client = createWaypointClient({
+    ...base,
+    transport: {
+      ...base.transport,
+      negotiate,
+      read: async (id) => {
+        if (expired) {
+          expired = false;
+          throw new ConversationReadError(id, 409, {
+            code: "agreement-expired",
+            id: "agreement",
+          });
+        }
+        if (issued > 1) await reading;
+        return {
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages: [
+            {
+              id: "a",
+              role: "assistant",
+              content: "Partial",
+              blocks: [],
+              createdAt: 1,
+              status: "writing",
+              versionIndex: 2,
+            },
+          ],
+        };
+      },
+    },
+  });
+  await client.ready;
+  await import("../../src/react/reply-controls");
+  render(<WaypointChat client={client} />);
+  await screen.findByRole("button", { name: "Stop" });
+  return {
+    client,
+    releaseRead,
+    releaseNegotiation,
+    async expire(failed = false) {
+      fail = failed;
+      expired = true;
+      await act(async () => {
+        void client.refresh();
+      });
+      await waitFor(() => expect(negotiate).toHaveBeenCalledTimes(2));
+    },
+  };
+}
+
+it.each([false, true])(
+  "moves focus from a Stop that a refused agreement takes away to its group, and leaves it there when Stop returns (failed %s)",
+  async (failed) => {
+    const h = await renewalChat();
+    const stop = () => screen.queryByRole("button", { name: "Stop" });
+    const group = stop()!.closest("[data-reply-recovery]");
+    try {
+      stop()!.focus();
+      await h.expire(failed);
+      expect(stop()).toBeNull();
+      expect(document.activeElement).toBe(group);
+      await act(async () => h.releaseNegotiation());
+      expect(stop()).not.toBeNull();
+      expect(document.activeElement).toBe(group);
+      await userEvent.setup().tab();
+      expect(document.activeElement).toBe(stop());
+    } finally {
+      h.releaseNegotiation();
+      h.releaseRead();
+      h.client.dispose();
+    }
+  },
+);
+
+it.each([false, true])(
+  "returns focus to the group of a Stop that went while a sheet opened by host code outside the chat was on screen (own tabindex %s)",
+  async (own) => {
+    const h = await renewalChat();
+    const stop = screen.getByRole("button", { name: "Stop" });
+    const group = stop.closest("[data-reply-recovery]");
+    try {
+      if (own) stop.tabIndex = 0;
+      stop.focus();
+      const sheet = render(
+        <ConfirmSheet
+          title="Leave"
+          body="Leave this page?"
+          onProceed={() => {}}
+          onCancel={() => {}}
+        />,
+      );
+      const dialog = await screen.findByRole("dialog", { name: "Leave" });
+      await waitFor(() =>
+        expect(dialog.contains(document.activeElement)).toBe(true),
+      );
+      await h.expire();
+      await act(async () => h.releaseNegotiation());
+      expect(stop.isConnected).toBe(false);
+      await act(async () => sheet.unmount());
+      expect(document.activeElement).toBe(group);
+    } finally {
+      h.releaseNegotiation();
+      h.releaseRead();
+      h.client.dispose();
+    }
+  },
+);
+
+it.each([
+  [
+    "en",
+    "Stop",
+    "The reply is still being written and is taking longer than expected.",
+    "Stopping…",
+  ],
+  ["zh-CN", "停止", "仍在回复，等待时间比预期更长。", "正在停止…"],
+])(
+  "keeps an overdue row's sentence in sight while a Stop waits, and says Stopping beside it (%s)",
+  async (locale, name, overdue, stopping) => {
+    handOff.wait = new Promise<void>((resolve) => {
+      handOff.open = resolve;
+    });
+    const { client } = await chat(["reply-stop"], locale, true, {
+      replyOverdueAt: 50,
+      replyOverdueFor: "a",
+      replyOverdueVersion: 1,
+    });
+    try {
+      const stop = await screen.findByRole("button", { name });
+      const row = document.querySelector('[data-reply-state="overdue"]')!;
+      expect(row.textContent).toBe(overdue);
+      await userEvent.click(stop);
+      expect(screen.getByRole("button", { name: stopping })).toBe(stop);
+      expect(row.textContent).toBe(`${overdue} ${stopping}`);
+      const hidden = row.querySelectorAll(".wp-sr-only");
+      expect([...hidden].map((part) => part.textContent)).toEqual([stopping]);
+    } finally {
+      handOff.open();
+      client.dispose();
+    }
+  },
+);
+
+it("takes Stop away without moving focus that is elsewhere", async () => {
+  const h = await renewalChat();
+  try {
+    screen.getByRole("button", { name: "Stop" }).focus();
+    const composer = screen.getByRole("textbox");
+    composer.focus();
+    await h.expire();
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(document.activeElement).toBe(composer);
+  } finally {
+    h.releaseNegotiation();
+    h.releaseRead();
+    h.client.dispose();
+  }
+});
+
+it.each([
+  { outcome: "refused", after: "Writing" },
+  { outcome: "newer start", after: "Writing" },
+  { outcome: "handed off", after: "" },
+] as const)(
+  "keeps saying Stopping while a modal drawer makes the reply row inert, then says the latest state once: $outcome",
+  async ({ outcome, after }) => {
+    const base = config();
+    let listener: (event: TransportEvent) => void = () => {};
+    let refusing = false;
+    const client = createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        negotiate: async () => {
+          if (refusing) await new Promise(() => {});
+          return {
+            protocol: "1.0",
+            capabilities: ["reply-stop"],
+            agreementId: "binding",
+          };
+        },
+        read: async (id) => {
+          if (refusing)
+            throw new ConversationReadError(id, 409, {
+              code: "agreement-expired",
+              id: "agreement",
+            });
+          return {
+            protocol: "1.0",
+            id,
+            title: "Chat",
+            messages: [
+              {
+                id: "a",
+                role: "assistant",
+                content: "Partial",
+                blocks: [],
+                createdAt: 1,
+                status: "writing",
+                versionIndex: 1,
+              },
+            ],
+          };
+        },
+        send: () => new Promise(() => {}),
+        subscribe: (_id, next) => {
+          listener = next;
+          return () => {};
+        },
+      },
+    });
+    await client.ready;
+    await import("../../src/react/reply-controls");
+    await import("../../src/core/on-demand");
+    const session = createFormSession({
+      fields: [{ name: "title", label: "Title", tier: "low", value: "" }],
+      ids: () => "fill",
+    });
+    const view = (open: boolean) => (
+      <WaypointProvider client={client}>
+        <WaypointChat client={client} />
+        <FormFillPopup session={session} open={open} onClose={() => {}} />
+      </WaypointProvider>
+    );
+    const { rerender } = render(view(false));
+    const row = () =>
+      document.querySelector<HTMLElement>("[data-reply-state]")!;
+    const settle = () =>
+      act(async () => {
+        for (let turn = 0; turn < 12; turn++)
+          await new Promise<void>((resolve) => setImmediate(resolve));
+      });
+    try {
+      handOff.wait = new Promise((resolve) => {
+        handOff.open = resolve;
+      });
+      await userEvent
+        .setup()
+        .click(await screen.findByRole("button", { name: "Stop" }));
+      expect(client.isStoppingReply()).toBe(true);
+      await waitFor(() => expect(row().textContent).toBe("Stopping…"));
+      await act(async () => rerender(view(true)));
+      await waitFor(() => expect(row().closest("[inert]")).not.toBeNull());
+      // The row learns of the attribute from an observer, after it is set.
+      await settle();
+      const said: (string | null)[] = [];
+      const watch = new MutationObserver(() => said.push(row().textContent));
+      watch.observe(row(), {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+      if (outcome === "refused") {
+        refusing = true;
+        await act(async () => void client.refresh());
+      } else if (outcome === "newer start")
+        await act(async () =>
+          listener({
+            type: "frame",
+            frame: {
+              type: "message.start",
+              protocol: "1.0",
+              sequence: 1,
+              messageId: "a",
+              role: "assistant",
+              versionIndex: 2,
+            },
+          }),
+        );
+      else handOff.open();
+      await settle();
+      expect(client.isStoppingReply()).toBe(false);
+      expect(said, "nothing is said while inert").toEqual([]);
+      expect(row().textContent).toBe("Stopping…");
+      await act(async () => rerender(view(false)));
+      await waitFor(() => expect(row().textContent).toBe(after));
+      await settle();
+      expect(said).toEqual([after]);
+      watch.disconnect();
+    } finally {
+      client.dispose();
+    }
+  },
+);
+
+it("shows nothing of a pending Stop once another client took its client's place", async () => {
+  const sent: string[] = [];
+  const writing = async (name: string) => {
+    const base = config();
+    const client = createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        negotiate: async () => ({
+          protocol: "1.0",
+          capabilities: ["reply-stop"],
+          agreementId: name,
+        }),
+        read: async (id) => ({
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages: [
+            {
+              id: "a",
+              role: "assistant",
+              content: `Partial ${name}`,
+              blocks: [],
+              createdAt: 1,
+              status: "writing",
+            },
+          ],
+        }),
+        send: async (reply) => {
+          sent.push(`${name} ${reply.kind}`);
+          return { id: reply.clientReplyId };
+        },
+      },
+    });
+    await client.ready;
+    return client;
+  };
+  const first = await writing("first");
+  const next = await writing("next");
+  await import("../../src/react/reply-controls");
+  await import("../../src/core/on-demand");
+  const view = (client: typeof first, inert: boolean) => (
+    <div inert={inert}>
+      <WaypointChat client={client} />
+    </div>
+  );
+  const { rerender } = render(view(first, false));
+  const row = () => document.querySelector<HTMLElement>("[data-reply-state]")!;
+  const settle = () =>
+    act(async () => {
+      for (let turn = 0; turn < 12; turn++)
+        await new Promise<void>((resolve) => setImmediate(resolve));
+    });
+  try {
+    handOff.wait = new Promise((resolve) => {
+      handOff.open = resolve;
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(row().textContent).toBe("Stopping…"));
+    rerender(view(first, true));
+    await settle();
+    rerender(view(next, true));
+    await settle();
+    expect(document.body.textContent).not.toContain("Stopping…");
+    expect(row().textContent).toBe("Writing");
+    rerender(view(next, false));
+    await settle();
+    expect(row().textContent).toBe("Writing");
+    const stop = await screen.findByRole("button", { name: "Stop" });
+    expect(stop.getAttribute("aria-disabled")).toBeNull();
+    expect(stop.getAttribute("aria-busy")).toBeNull();
+    handOff.open();
+    await settle();
+    expect(sent).toEqual(["first stop"]);
+    expect(next.isStoppingReply()).toBe(false);
+    expect(row().textContent).toBe("Writing");
+    expect(document.querySelector("[data-stopped]")).toBeNull();
+  } finally {
+    first.dispose();
+    next.dispose();
+  }
+});
+
 it("offers Stop while a reply is written; Stop keeps the text and marks it stopped", async () => {
   const { client, sent } = await chat(["reply-stop"]);
   const stop = await screen.findByRole("button", { name: "Stop" });
@@ -71,7 +509,9 @@ it("offers Stop while a reply is written; Stop keeps the text and marks it stopp
     expect(article.textContent).toContain("The first order shipped"),
   );
   expect(article.hasAttribute("aria-busy")).toBe(false);
-  expect(sent.map((reply) => reply.kind)).toEqual(["stop"]);
+  await waitFor(() =>
+    expect(sent.map((reply) => reply.kind)).toEqual(["stop"]),
+  );
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull(),
   );
@@ -87,6 +527,21 @@ it("says Stop and Stopped in Simplified Chinese", async () => {
     ),
   );
   client.dispose();
+});
+
+it("offers no Stop when the capability has no agreement", async () => {
+  const { client, sent } = await chat(["reply-stop"], undefined, false);
+  try {
+    expect(client.getSnapshot().conversation?.messages.at(-1)?.content).toBe(
+      "The first order shipped",
+    );
+    expect(client.getSnapshot().replyState).toBe("writing");
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    await client.stopReply();
+    expect(sent).toEqual([]);
+  } finally {
+    client.dispose();
+  }
 });
 
 it("offers no Stop when the host cannot stop a reply", async () => {
@@ -107,6 +562,7 @@ async function streamingChat(withSteps = false) {
       negotiate: async () => ({
         protocol: "1.2",
         capabilities: ["reply-stop"],
+        agreementId: "binding",
       }),
       read: async (id) => ({ protocol: "1.2", id, title: "Chat", messages }),
       send: async (reply) => {

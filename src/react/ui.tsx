@@ -103,6 +103,7 @@ import {
   type MessageKey,
   addMessages,
 } from "./i18n";
+import { scopeProblemMessages } from "./format-snapshot";
 import { isSafeUrl } from "./urls";
 import { usePlanView, type KeepSheet } from "./recovery";
 import {
@@ -650,7 +651,10 @@ export interface ContextValue extends Omit<WaypointProviderProps, "children"> {
   /** The provider's period of its client, as `usePeriod()` reads it. */
   period: Period;
 }
-const Context = createContext<ContextValue | null>(null);
+interface ProviderContext extends ContextValue {
+  hostFormat?: FormatMessage;
+}
+const Context = createContext<ProviderContext | null>(null);
 function Button({
   children,
   onPress,
@@ -901,12 +905,13 @@ function ThemedProvider({
     [options.format, options.locale],
   );
   const period = usePeriod(props.client);
-  const value = useMemo<ContextValue>(
+  const value = useMemo<ProviderContext>(
     () => ({
       ...options,
       period,
       colorScheme,
       format,
+      hostFormat: options.format,
       // The language of the text shown: the host's own when it formats.
       lang: options.format
         ? (options.locale ?? "en")
@@ -945,13 +950,24 @@ export function useColorScheme(): "light" | "dark" {
 export const replyInFlight = (
   snapshot: Pick<ClientSnapshot, "sending" | "replying">,
 ) => snapshot.sending || !!snapshot.replying;
-export function context() {
+function useProvider() {
   const value = useContext(Context);
   if (!value) throw new Error("WaypointProvider is required");
   return value;
 }
+export function context() {
+  const value = useProvider();
+  const ready = useChunk(problemsChunk).status === "ready";
+  return useMemo(
+    () =>
+      value.hostFormat || ready
+        ? value
+        : { ...value, format: scopeProblemMessages(value.format, ready) },
+    [value, ready],
+  );
+}
 export function useWaypointClient(): WaypointClient {
-  return context().client;
+  return useProvider().client;
 }
 export function useConversation(client?: WaypointClient) {
   const store = clientOf(client);
@@ -1095,7 +1111,7 @@ export function ActionButton({
  * released on every outcome.
  */
 export function useRefresh(run: () => Promise<unknown>) {
-  const { client, period } = context();
+  const { client, period } = useProvider();
   // The clients refreshing: still one at a time for a client shown again
   // after another replaced it.
   const [running] = useState(() => new Set<WaypointClient>());
@@ -1120,7 +1136,7 @@ function ProblemAction({
   problem: Problem;
   refresh: { busy: boolean; press(): void };
 }) {
-  const { client } = context();
+  const { client } = useProvider();
   const clock = client.clock;
   const action = problemAction(problem);
   // Retain the original duration while an invalid clock cannot start it.
@@ -1434,7 +1450,7 @@ function StockMarkdown({
   writing?: boolean;
   sources?: Message["sources"];
 }) {
-  const provider = context();
+  const provider = useProvider();
   const t = provider.format;
   const load = useChunk(markdownChunk);
   // Nothing to render yet is not a failure.
@@ -1505,7 +1521,7 @@ function Markdown(props: {
   writing?: boolean;
   sources?: Message["sources"];
 }) {
-  const Renderer = context().renderers?.markdown;
+  const Renderer = useProvider().renderers?.markdown;
   return Renderer ? (
     <Renderer text={props.text} />
   ) : (
@@ -1957,7 +1973,7 @@ interface RowEvents {
   parses: ShownCache<ReactNode>;
 }
 function RowActions({ slots, message }: { slots?: Slots; message: Message }) {
-  const { client } = context();
+  const { client } = useProvider();
   return (
     <Part
       name="messageActions"
@@ -2068,7 +2084,7 @@ const MessageRow = memo(function MessageRow({
   // What the reply row says, which describes the reply not started yet.
   describedBy?: string;
 }) {
-  const { format: t, markdownImages, extraUrlSchemes } = context();
+  const { format: t, markdownImages, extraUrlSchemes } = useProvider();
   const parse = useMemo(() => {
     if (!message) return undefined;
     const source = bodySource(message);
@@ -2476,7 +2492,6 @@ function ChatBody({
     return () => clearTimeout(timer);
   }, []);
   // After a failed load, the next problem asks for the sentences again.
-  useChunk(problemsChunk);
   const rowFailures = state.pending
     .flatMap(({ id, failure }) => (failure ? [`${id} ${failure.code}`] : []))
     .join("\n");

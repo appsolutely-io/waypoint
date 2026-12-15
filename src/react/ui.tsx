@@ -633,8 +633,9 @@ export interface WaypointProviderProps {
   /**
    * A skin's hook reading the host's own theme. Its tokens are used unless
    * a `theme` prop is given; its scheme is used unless `colorScheme` is,
-   * also under a `theme` prop. It must be present or absent for the
-   * provider's whole life.
+   * also under a `theme` prop. It may be added or removed. To replace it
+   * with a different hook implementation, give the provider a new `key`;
+   * a fresh inline function alone does not remount it.
    */
   useThemeTokens?: ThemeTokensHook;
 }
@@ -848,7 +849,37 @@ function useStable<T extends object | undefined>(
     kept.current = value;
   return kept.current;
 }
+const PendingProblemHistory = createContext<WeakMap<Problem, string> | null>(
+  null,
+);
 export function WaypointProvider(props: WaypointProviderProps) {
+  // Skin wrappers can remount the controls, but an old refusal stays quiet.
+  const problems = useOwnedValue(
+    props.client,
+    () => new WeakMap<Problem, string>(),
+  );
+  return (
+    <PendingProblemHistory.Provider value={problems}>
+      {props.useThemeTokens ? (
+        <HostThemeProvider {...props} useThemeTokens={props.useThemeTokens} />
+      ) : (
+        <ThemedProvider options={props} />
+      )}
+    </PendingProblemHistory.Provider>
+  );
+}
+function HostThemeProvider(
+  props: WaypointProviderProps & { useThemeTokens: ThemeTokensHook },
+) {
+  return <ThemedProvider options={props} host={props.useThemeTokens()} />;
+}
+function ThemedProvider({
+  options: props,
+  host: hostTokens,
+}: {
+  options: WaypointProviderProps;
+  host?: ReturnType<ThemeTokensHook>;
+}) {
   // A `theme` prop, whatever its value, makes waypoint's tokens win. So
   // does an explicit scheme the host's theme does not paint: its colours
   // are for the other scheme, so waypoint's own for the requested one.
@@ -857,7 +888,7 @@ export function WaypointProvider(props: WaypointProviderProps) {
   const { children, ...given } = props;
   const options = useStable(given, sameProps);
   const host = useStable(
-    props.useThemeTokens?.(),
+    hostTokens,
     (a, b) => a.scheme === b.scheme && shallowEqual(a.tokens, b.tokens),
   );
   const tokenSource =
@@ -1336,24 +1367,30 @@ function pendingSummary(
 }
 function PendingProblemText({
   text,
+  problem,
   restored,
   children,
   id,
   className,
 }: {
   text: string | undefined;
+  problem: Problem | null;
   restored: boolean;
   children: ReactNode;
   id?: string;
   className?: string;
 }) {
+  const history = useContext(PendingProblemHistory);
   const [current, setCurrent] = useState(() => ({
     text,
-    live: !restored,
+    live: !restored && !(problem && history?.get(problem) === text),
     revision: 0,
   }));
   if (current.text !== text)
     setCurrent({ text, live: true, revision: current.revision + 1 });
+  useLayoutEffect(() => {
+    if (problem && text !== undefined) history?.set(problem, text);
+  }, [history, problem, text]);
   return text === undefined ? null : (
     <p
       role={current.live ? "alert" : undefined}
@@ -4098,6 +4135,7 @@ function ChatBody({
                                   rowText?.text ??
                                   (filesLost ? filesLine : undefined)
                                 }
+                                problem={rowProblem}
                                 restored={restored}
                               >
                                 {rowText?.action ??

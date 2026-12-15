@@ -524,6 +524,7 @@ it("a conversation-failed writing reply offers recovery but not Stop", async () 
       negotiate: async () => ({
         protocol: "1.0",
         capabilities: ["reply-stop"],
+        agreementId: "binding",
       }),
       read: async () => current,
     },

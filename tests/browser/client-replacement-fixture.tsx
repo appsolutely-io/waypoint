@@ -65,6 +65,8 @@ function make(label: string, held = false, failed = false) {
             : kind === "reply-focus"
               ? ["reply-stop"]
               : [],
+        // Stop is offered only under an agreement.
+        ...(kind === "reply-focus" && { agreementId: "binding" }),
       }),
       read: async (id): Promise<Conversation> => {
         if (label === "Earlier") earlierReads++;

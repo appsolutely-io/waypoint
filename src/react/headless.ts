@@ -61,12 +61,9 @@ export function useWaypointSelector<T>(
     const was = kept.current;
     if (was && was.snapshot === snapshot && was.selector === selector)
       return was.value;
-    const value = selector(snapshot);
+    const next = selector(snapshot);
     // An equal value keeps its identity, so nothing renders for it.
-    if (was && isEqual(was.value, value)) {
-      kept.current = { snapshot, selector, value: was.value };
-      return was.value;
-    }
+    const value = was && isEqual(was.value, next) ? was.value : next;
     kept.current = { snapshot, selector, value };
     return value;
   };
@@ -170,10 +167,7 @@ export function useOwnedState<T>(
   });
   const [kept, setKept] = useState(make);
   let shown = kept;
-  if (kept.owner !== token) {
-    shown = make();
-    setKept(shown);
-  }
+  if (kept.owner !== token) setKept((shown = make()));
   const set: Dispatch<SetStateAction<T | undefined>> = useCallback(
     (update) =>
       setKept((current) =>

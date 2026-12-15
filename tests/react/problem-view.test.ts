@@ -24,9 +24,10 @@ it("names a problem's words, its action and its details", () => {
     code: "refused",
     id: "x",
   });
-  expect(
-    problemView({ code: "unavailable", id: "conversation-read" }).key,
-  ).toBe("chat.conversationReadFailed");
+  for (const code of ["unavailable", "retryable"] as const)
+    expect(problemView({ code, id: "conversation-read" }).key).toBe(
+      "chat.conversationReadFailed",
+    );
   expect(
     problemView({ code: "unavailable", id: "conversation-unavailable" }).key,
   ).toBe("chat.conversationUnavailable");
@@ -53,6 +54,11 @@ it("keeps an uncertain delivery visible when retry reports unavailable files", (
       { code: "attachments-lost", id: "uncertain" },
     ),
   ).toBe(failure);
+  const refused = { code: "refused", id: "uncertain" } as const;
+  const lost = { code: "attachments-lost", id: "uncertain" } as const;
+  expect(pendingProblem({ id: "uncertain", failure: refused }, lost)).toBe(
+    lost,
+  );
 });
 
 it("names the reply row's words and its buttons", () => {
@@ -64,6 +70,32 @@ it("names the reply row's words and its buttons", () => {
   expect(replyRowView("writing", { canStop: true }).actions).toEqual([
     { id: "stop", labelKey: "chat.reply.stop" },
   ]);
+  expect(
+    replyRowView("writing", { canStop: true, stopping: true }).actions,
+  ).toEqual([{ id: "stop", labelKey: "chat.reply.stopping", pending: true }]);
+  // Stop can go at any time, so the buttons before it stay where they are.
+  const overdue = (canStop: boolean) =>
+    replyRowView("overdue", {
+      canStop,
+      stopping: canStop,
+      presentation: "writing",
+    }).actions;
+  expect(overdue(true)).toEqual([
+    ...overdue(false),
+    { id: "stop", labelKey: "chat.reply.stopping", pending: true },
+  ]);
+  expect(overdue(false).map(({ id }) => id)).toEqual(["retry", "keepWaiting"]);
+  // The row's status says so too, for a writing reply only.
+  expect(replyRowView("writing", { stopping: true }).key).toBe(
+    "reply.stopping",
+  );
+  expect(
+    replyRowView("overdue", { stopping: true, presentation: "writing" }).key,
+  ).toBe("reply.stopping");
+  expect(
+    replyRowView("overdue", { stopping: true, presentation: "waiting" }).key,
+  ).toBe("reply.waitOverdue");
+  expect(replyRowView("failed", { stopping: true }).key).toBe("reply.failed");
   expect(replyRowView("overdue").actions).toEqual([
     { id: "keepWaiting", labelKey: "chat.reply.keepWaiting" },
     { id: "retry", labelKey: "chat.retry" },
@@ -80,6 +112,12 @@ it("names the reply row's words and its buttons", () => {
       actions: [],
     });
   expect(replyRowView("overdue", { canRetry: false }).actions).toHaveLength(2);
+  for (const state of ["failed", "unavailable"] as const) {
+    expect(replyRowView(state, { presentation: "waiting" }).key).toBe(
+      `reply.${state}`,
+    );
+    expect(replyRowView(state, { recovery: "none" }).actions).toEqual([]);
+  }
 });
 
 it("every key they name has text in each locale entry", () => {

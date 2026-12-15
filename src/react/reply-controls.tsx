@@ -96,6 +96,7 @@ export function ReplyControls({
       : row;
   const view = replyRowView(controlRow, {
     canStop: client.canStopReply(),
+    stopping: client.isStoppingReply(),
     canRetry: client.canRetryReply(),
     canRegenerate:
       !!tail && (client.canRegenerate?.(tail.id) ?? client.canChangeVersions()),
@@ -109,24 +110,16 @@ export function ReplyControls({
       ? []
       : view.actions;
   const anchor = useRef<HTMLDivElement>(null);
-  const focused = useRef<{ element: Element; owner: string } | undefined>(
+  const focused = useRef<{ removed: Element; owner: string } | undefined>(
     undefined,
   );
   useLayoutEffect(() => {
     const before = focused.current;
-    if (before && !before.element.isConnected) {
-      focusFor(focus, anchor.current, {
-        owner: before.owner,
-        removed: before.element,
-      });
+    if (before && !before.removed.isConnected) {
+      focusFor(focus, anchor.current, before);
       focused.current = undefined;
     }
   });
-  const then = (action: () => unknown) => () => {
-    const origin = focus?.originFor("reply-wait");
-    void action();
-    focusFor(focus, focus?.composer(), { origin, owner: focus?.owner() ?? "" });
-  };
   // Under client-message-ids one reply request goes at a time: Retry stays
   // in the Tab order, marked aria-disabled, while a send or request is in
   // flight, as the host stop beside it does. A failed send's Retry keeps
@@ -138,10 +131,14 @@ export function ReplyControls({
     else if (action.id === "hostStop") {
       if (!expectedReplyStop?.disabled && !expectedReplyStop?.busy)
         void expectedReplyStop?.onPress();
-    } else if (action.id !== "retry" || !gated)
-      then(() =>
-        action.id === "retry" ? client.retryReply() : client.keepWaiting(),
-      )();
+    } else if (action.id !== "retry" || !gated) {
+      const origin = focus?.originFor("reply-wait");
+      void (action.id === "retry" ? client.retryReply() : client.keepWaiting());
+      focusFor(focus, focus?.composer(), {
+        origin,
+        owner: focus?.owner() ?? "",
+      });
+    }
   };
   const button = (action: ReplyRowAction) => (
     <B
@@ -150,12 +147,14 @@ export function ReplyControls({
       aria-disabled={
         action.id === "hostStop"
           ? !!expectedReplyStop?.disabled || !!expectedReplyStop?.busy
-          : action.id === "retry" && gated
+          : (action.id === "retry" && gated) || action.pending
             ? true
             : undefined
       }
       aria-busy={
-        action.id === "hostStop" && expectedReplyStop?.busy ? true : undefined
+        (action.id === "hostStop" && expectedReplyStop?.busy) || action.pending
+          ? true
+          : undefined
       }
     >
       {action.label ?? t(action.labelKey)}
@@ -172,7 +171,7 @@ export function ReplyControls({
         tabIndex={-1}
         onFocusCapture={(event) => {
           focused.current = {
-            element: event.target,
+            removed: event.target,
             owner: focus?.owner() ?? "",
           };
         }}

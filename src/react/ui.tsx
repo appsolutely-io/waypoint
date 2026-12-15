@@ -3370,8 +3370,14 @@ function ChatBody({
   // Held while a modal drawer makes the row inert; said once it is live.
   const replyRow = useRef<HTMLDivElement>(null);
   const heldRow = useHeldWhileInert(row, replyRow, period);
+  const heldStopping = useHeldWhileInert(
+    client.isStoppingReply(),
+    replyRow,
+    period,
+  );
   const rowView = replyRowView(heldRow, {
     presentation: state.replyPresentation,
+    stopping: heldStopping,
   });
   const respond = (block: Block, messageId: string) => (reply: CardAnswer) => {
     const pressed = deepActiveElement(document);
@@ -4220,7 +4226,17 @@ function ChatBody({
                         : undefined
                     }
                   >
-                    {rowView.key ? t(rowView.key) : null}
+                    {/* A shorter sentence could move the buttons under a
+                    pointer, so here only assistive technology hears it. */}
+                    {heldRow === "overdue" &&
+                    rowView.key === "reply.stopping" ? (
+                      <>
+                        {t("reply.writingOverdue")}{" "}
+                        <span className="wp-sr-only">{t(rowView.key)}</span>
+                      </>
+                    ) : rowView.key ? (
+                      t(rowView.key)
+                    ) : null}
                   </p>
                 ) : null}
               </div>

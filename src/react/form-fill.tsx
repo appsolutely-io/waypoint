@@ -238,6 +238,8 @@ export function FormFillFields({
   );
 }
 export interface FormFillPopupProps {
+  /** Stable identity within the provider for concurrent popups sharing a session. */
+  instanceKey?: string;
   session: FormSession;
   open: boolean;
   onClose(): void;
@@ -246,6 +248,7 @@ export interface FormFillPopupProps {
   attachments?: PrivateAttachmentPort;
 }
 export function FormFillPopup({
+  instanceKey,
   session,
   open,
   onClose,
@@ -289,7 +292,7 @@ export function FormFillPopup({
     Textarea = primitives.textarea;
   const popupFocus = usePopupFocus();
   const reason = useId();
-  const generation = usePopupGeneration(session, open, field);
+  const generation = usePopupGeneration(session, open, field, instanceKey);
   useLayoutEffect(() => {
     scope.current++;
     return () => {

@@ -2,7 +2,7 @@
 // were not already there when the conversation was shown are announced as
 // they arrive, complete or fail, batched for a second and checked again
 // against the current transcript before anything is said.
-import { createContext, useContext, useEffect } from "react";
+import { createContext, useContext, useEffect, useMemo } from "react";
 import { useOwnedState, useOwnedValue } from "./headless";
 import type { Conversation, Message } from "../protocol/generated";
 import type { FormatMessage } from "./i18n";
@@ -41,6 +41,7 @@ interface AnnouncementInput {
 }
 export function createAnnouncementState() {
   return {
+    identity: undefined as string | object | undefined,
     baselineFor: undefined as string | undefined,
     baseline: new Set<string>(),
     announced: new Map<string, Set<Stage>>(),
@@ -63,6 +64,7 @@ export function createAnnouncementState() {
 }
 export type AnnouncementState = ReturnType<typeof createAnnouncementState>;
 export const createAnnouncementStates = () => new Set<AnnouncementState>();
+const concurrentAnonymous = new WeakSet<Set<AnnouncementState>>();
 export const AnnouncementContext = createContext<Set<AnnouncementState> | null>(
   null,
 );
@@ -88,10 +90,14 @@ export function useAnnouncements(
   // The live region: while a modal drawer makes it inert, what is due waits.
   region?: { current: Element | null },
   failures?: ReadonlyMap<string, string>,
+  instanceKey?: string,
+  chatClient: object = client,
 ): string {
-  const [text, setText] = useOwnedState(client, "");
+  const owner = useMemo(() => ({}), [client, instanceKey, chatClient]);
+  const [text, setText] = useOwnedState(owner, "");
   const states = useContext(AnnouncementContext)!;
-  const attachment = useOwnedValue(client, () => ({
+  const identity = instanceKey ?? chatClient;
+  const attachment = useOwnedValue(owner, () => ({
     current: createAnnouncementState(),
   }));
   let state = attachment.current;
@@ -218,10 +224,24 @@ export function useAnnouncements(
   };
 
   useEffect(() => {
-    // Each mounted chat owns a region; replacements take only a detached
-    // attachment, retaining its eligibility and queued announcements.
-    const previous = [...states].find((entry) => !entry.publish);
+    // Colliding keys keep independent regions, but only a unique logical
+    // identity can transfer history across a remount.
+    const active = [...states].filter((entry) => entry.publish);
+    if (
+      instanceKey === undefined &&
+      active.some((entry) => typeof entry.identity !== "string")
+    )
+      concurrentAnonymous.add(states);
+    const claimed = active.some((entry) => entry.identity === identity);
+    const owned =
+      claimed || (instanceKey === undefined && concurrentAnonymous.has(states))
+        ? owner
+        : identity;
+    const previous = [...states].find(
+      (entry) => entry.identity === owned && !entry.publish,
+    );
     if (previous) state = attachment.current = previous;
+    state.identity = owned;
     states.add(state);
     state.latest = { conversation, excerptOf, t, failures, region };
     state.publish = setText;
@@ -230,7 +250,7 @@ export function useAnnouncements(
       state.held?.disconnect();
       state.held = undefined;
     };
-  }, [states, attachment, setText]);
+  }, [states, attachment, setText, identity, owner, instanceKey]);
   useEffect(() => {
     if (!conversation) {
       // A switch or a held read: the next shown read sets a new baseline.
@@ -272,7 +292,7 @@ export function useAnnouncements(
       state.frame === undefined
     )
       state.timer = setTimeout(emit, ANNOUNCEMENT_BATCH_MS);
-  }, [client, conversation, failures]);
+  }, [client, conversation, failures, owner]);
   return text;
 }
 

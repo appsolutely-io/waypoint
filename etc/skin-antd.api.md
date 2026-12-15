@@ -1233,6 +1233,7 @@ export interface FormFillPopupProps {
     attachments?: PrivateAttachmentPort;
     // (undocumented)
     field?: string;
+    instanceKey?: string;
     // (undocumented)
     onClose(): void;
     // (undocumented)
@@ -3235,6 +3236,7 @@ export interface WaypointChatProps extends Partial<Omit<WaypointProviderProps, "
     conversationSource?: ConversationSource;
     // (undocumented)
     features?: readonly Capability[];
+    instanceKey?: string;
     // (undocumented)
     layout?: "panel" | "page" | "floating" | "sheet";
     // (undocumented)

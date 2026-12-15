@@ -1773,6 +1773,8 @@ export interface PlanDiagramProps {
 export interface WaypointChatProps extends Partial<
   Omit<WaypointProviderProps, "children">
 > {
+  /** Stable identity within the provider for concurrent chats that remount. */
+  instanceKey?: string;
   slots?: Slots;
   features?: readonly Capability[];
   layout?: "panel" | "page" | "floating" | "sheet";
@@ -2276,6 +2278,7 @@ const MessageRow = memo(function MessageRow({
   );
 });
 function ChatBody({
+  instanceKey,
   slots: givenSlots,
   features,
   layout = "panel",
@@ -3311,6 +3314,8 @@ function ChatBody({
     t,
     liveRegion,
     failureAnnouncements,
+    instanceKey,
+    client,
   );
   // A flow run started by a press here. Focus moves to the composer only
   // when this run's own navigation succeeded and its conversation is

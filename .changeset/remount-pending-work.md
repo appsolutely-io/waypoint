@@ -6,4 +6,4 @@ Keep running reply announcements, queued announcement batches and pending form g
 
 ### Upgrading
 
-No host changes are required. Keep the same `WaypointProvider` and client around controls that may mount again. Unmounting the provider ends its pending work; closing a form popup discards its pending local answer even if the server finishes generation.
+Keep the same `WaypointProvider` and client around controls that may mount again. For concurrent chats that can remount, pass each `WaypointChat` a stable, distinct `instanceKey`; do the same for concurrent `FormFillPopup` controls sharing a session. Single-chat providers and sessions with one popup need no new prop. Unmounting the provider ends its pending work; closing a form popup discards its pending local answer even if the server finishes generation.

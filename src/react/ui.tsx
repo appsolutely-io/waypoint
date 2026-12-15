@@ -108,9 +108,7 @@ import {
   createFormatter,
   type FormatMessage,
   type MessageKey,
-  addMessages,
 } from "./i18n";
-import { scopeProblemMessages } from "./format-snapshot";
 import { isSafeUrl } from "./urls";
 import { usePlanView, type KeepSheet } from "./recovery";
 import {
@@ -308,13 +306,6 @@ function ComposerAttachments(props: {
     </PartInPlace>
   );
 }
-// The sentence of each problem, loaded with the chat; until then, and while
-// it cannot be loaded, a problem says the general sentence.
-const problemsChunk = lazyChunk(() =>
-  import("./problem-messages").then((messages) =>
-    addMessages(messages.problemEnglish, messages.problemSimplifiedChinese),
-  ),
-);
 // The saved requests' panel and parameter drawer, loaded with the tabs.
 const flowsChunk = lazyChunk(() => import("./flows-panel"));
 function useBlocks() {
@@ -658,10 +649,7 @@ export interface ContextValue extends Omit<WaypointProviderProps, "children"> {
   /** The provider's period of its client, as `usePeriod()` reads it. */
   period: Period;
 }
-interface ProviderContext extends ContextValue {
-  hostFormat?: FormatMessage;
-}
-const Context = createContext<ProviderContext | null>(null);
+const Context = createContext<ContextValue | null>(null);
 function Button({
   children,
   onPress,
@@ -925,13 +913,12 @@ function ThemedProvider({
     [options.format, options.locale],
   );
   const period = usePeriod(props.client);
-  const value = useMemo<ProviderContext>(
+  const value = useMemo<ContextValue>(
     () => ({
       ...options,
       period,
       colorScheme,
       format,
-      hostFormat: options.format,
       // The language of the text shown: the host's own when it formats.
       lang: options.format
         ? (options.locale ?? "en")
@@ -976,15 +963,7 @@ function useProvider() {
   return value;
 }
 export function context() {
-  const value = useProvider();
-  const ready = useChunk(problemsChunk).status === "ready";
-  return useMemo(
-    () =>
-      value.hostFormat || ready
-        ? value
-        : { ...value, format: scopeProblemMessages(value.format, ready) },
-    [value, ready],
-  );
+  return useProvider();
 }
 export function useWaypointClient(): WaypointClient {
   return useProvider().client;
@@ -1578,7 +1557,6 @@ export function defaultProblemText(
   format: FormatMessage,
 ): { text: string; action?: ReactNode } {
   const text = format(problemView(problem).key);
-  // Until the problem messages have loaded, the generic failure text.
   return { text: text || format("chat.failure") };
 }
 function WidgetBody({ block, onReply, disabled }: WidgetProps) {
@@ -2514,14 +2492,6 @@ function ChatBody({
     const timer = setTimeout(ask, 0);
     return () => clearTimeout(timer);
   }, []);
-  // After a failed load, the next problem asks for the sentences again.
-  const rowFailures = state.pending
-    .flatMap(({ id, failure }) => (failure ? [`${id} ${failure.code}`] : []))
-    .join("\n");
-  useEffect(
-    () => problemsChunk.request(!!(state.problem || rowFailures)),
-    [state.problem, rowFailures],
-  );
   // Neither mount, a conversation switch nor arriving content takes focus;
   // only a user's action in this chat does (see chat-focus).
   // Every focus decision belongs to this client and the conversation it

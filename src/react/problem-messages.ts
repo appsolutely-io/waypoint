@@ -1,5 +1,3 @@
-// The default text of each problem code, en and zh-CN, loaded when the
-// chat first renders; until then a problem shows the generic failure text.
 export type ProblemMessageKey =
   | "chat.problem.signIn"
   | "chat.problem.retryable"
@@ -24,9 +22,8 @@ export type ProblemMessageKey =
   | "chat.problem.reference"
   | "chat.problem.refresh";
 export type ProblemCatalogue = Readonly<Record<ProblemMessageKey, string>>;
-// Refresh is an action's name, not a sentence: the first load has it.
-type LazyProblemCatalogue = Omit<ProblemCatalogue, "chat.problem.refresh">;
-export const problemEnglish: LazyProblemCatalogue = {
+type ProblemSentences = Omit<ProblemCatalogue, "chat.problem.refresh">;
+export const problemEnglish: ProblemSentences = {
   "chat.problem.signIn": "Sign in again to continue.",
   "chat.problem.retryable": "Something went wrong for a moment. Try again.",
   "chat.problem.rateLimited":
@@ -58,7 +55,7 @@ export const problemEnglish: LazyProblemCatalogue = {
   "chat.problem.code": "Error code: {code}",
   "chat.problem.reference": "Reference: {id}",
 };
-export const problemSimplifiedChinese: LazyProblemCatalogue = {
+export const problemSimplifiedChinese: ProblemSentences = {
   "chat.problem.signIn": "请重新登录后继续。",
   "chat.problem.retryable": "刚才出了点问题，请重试。",
   "chat.problem.rateLimited": "当前请求过多。请稍等片刻再重试。",

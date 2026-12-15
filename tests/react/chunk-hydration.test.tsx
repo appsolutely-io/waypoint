@@ -29,15 +29,14 @@ afterEach(async () => {
 });
 
 for (const skin of ["neutral", "antd"] as const)
-  for (const [locale, general, specific, details, refresh] of [
+  for (const [locale, specific, details, refresh] of [
     [
       "en",
-      "The request could not be completed.",
       "Something went wrong for a moment. Try again.",
       "Details",
       "Refresh",
     ],
-    ["zh-CN", "无法完成请求。", "刚才出了点问题，请重试。", "详情", "刷新"],
+    ["zh-CN", "刚才出了点问题，请重试。", "详情", "刷新"],
   ] as const)
     for (const mode of ["default", "package", "delegate", "host"] as const)
       for (const strict of [false, true])
@@ -59,7 +58,6 @@ for (const skin of ["neutral", "antd"] as const)
                     mode === "host" && key === "chat.problem.retryable"
                       ? hostSentence
                       : packageFormat(key, values);
-          const initial = mode === "host" ? hostSentence : general;
           const loaded = mode === "host" ? hostSentence : specific;
           const skinProps =
             skin === "antd"
@@ -122,11 +120,13 @@ for (const skin of ["neutral", "antd"] as const)
           expect(
             box.querySelector("[data-announcement] > span")?.firstChild
               ?.textContent,
-          ).toBe(initial);
+          ).toBe(loaded);
           expect(box.querySelector("[data-problem-format]")?.textContent).toBe(
-            initial + refresh,
+            loaded + refresh,
           );
-          expect(box.querySelector("[data-problem-details]")).toBeNull();
+          expect(
+            box.querySelector("[data-problem-details] summary")?.textContent,
+          ).toBe(details);
           const textarea = box.querySelector("textarea");
           const other = await makeClient();
           const mounted = render(
@@ -164,22 +164,14 @@ for (const skin of ["neutral", "antd"] as const)
               }),
             );
           });
-          expect(errors).toHaveLength(mode === "default" ? 0 : 1);
+          expect(errors).toEqual([]);
           expect(commits[0]).toEqual({
-            sentence: mode === "default" ? initial : loaded,
-            details: mode !== "default",
-            word: mode === "default" ? "" : loaded,
+            sentence: loaded,
+            details: true,
+            word: loaded,
           });
-          if (mode === "default") {
-            expect(box.querySelector("textarea")).toBe(textarea);
-            expect(renderToString(tree)).toBe(html);
-          } else {
-            const after = document.createElement("div");
-            after.innerHTML = renderToString(tree);
-            expect(
-              after.querySelector("[data-problem-format]")?.textContent,
-            ).toBe(loaded + refresh);
-          }
+          expect(box.querySelector("textarea")).toBe(textarea);
+          expect(renderToString(tree)).toBe(html);
           await waitFor(() =>
             expect(
               box.querySelector("[data-announcement] > span")?.firstChild
@@ -288,6 +280,56 @@ for (const [locale, specific] of [
       if (concurrent)
         expect(otherBox.querySelector("output")?.textContent).toBe(specific);
       expect(renderToString(tree)).toBe(html);
+    });
+
+for (const [locale, specific] of [
+  ["en", "Something went wrong for a moment. Try again."],
+  ["zh-CN", "刚才出了点问题，请重试。"],
+] as const)
+  for (const strict of [false, true])
+    it(`${locale}, StrictMode=${strict}: a cold host delegate hydrates with its specific problem sentence`, async () => {
+      const page = await freshPage([]);
+      const client = page.createWaypointClient(config());
+      clients.push(client);
+      await client.ready;
+      client.report({ code: "retryable", id: "problem-reference" });
+      const packageFormat = page.createFormatter(locale);
+      const format: typeof packageFormat = (key, values) =>
+        packageFormat(key, values);
+      const Mode = strict ? StrictMode : Fragment;
+      const tree = (
+        <Mode>
+          <page.WaypointChat client={client} locale={locale} format={format} />
+        </Mode>
+      );
+      const box = document.createElement("div");
+      boxes.push(box);
+      box.innerHTML = renderToString(tree);
+      document.body.append(box);
+      const sentence = () =>
+        box.querySelector("[data-announcement] > span")?.firstChild
+          ?.textContent;
+      const serverSentence = sentence();
+      const textarea = box.querySelector("textarea");
+      const otherBox = document.createElement("div");
+      boxes.push(otherBox);
+      document.body.append(otherBox);
+      const otherRoot = createRoot(otherBox);
+      roots.push(otherRoot);
+      await act(async () => otherRoot.render(<p>Another root</p>));
+      const errors: unknown[] = [];
+      await act(async () => {
+        roots.push(
+          hydrateRoot(box, tree, {
+            onRecoverableError: (error) => errors.push(error),
+          }),
+        );
+        await vi.dynamicImportSettled();
+      });
+      expect(errors).toEqual([]);
+      expect(serverSentence).toBe(specific);
+      expect(sentence()).toBe(specific);
+      expect(box.querySelector("textarea")).toBe(textarea);
     });
 
 const parts: LazyPart[] = [

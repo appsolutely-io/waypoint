@@ -865,10 +865,16 @@ export function WaypointProvider(props: WaypointProviderProps) {
   // An explicit scheme first, then the host's theme, then the system's.
   const system = useSystemScheme();
   const colorScheme = props.colorScheme ?? host?.scheme ?? system;
-  const format = useMemo(
-    () => options.format ?? createFormatter(options.locale),
-    [options.format, options.locale],
-  );
+  const problemsReady = useChunk(problemsChunk).status === "ready";
+  const format = useMemo<FormatMessage>(() => {
+    const format = options.format ?? createFormatter(options.locale);
+    if (options.format || problemsReady) return format;
+    // Shared sentences wait for this provider's snapshot; Refresh is eager.
+    return (key, values) =>
+      key.startsWith("chat.problem.") && key !== "chat.problem.refresh"
+        ? ""
+        : format(key, values);
+  }, [options.format, options.locale, problemsReady]);
   const period = usePeriod(props.client);
   const value = useMemo<ContextValue>(
     () => ({
@@ -2439,7 +2445,6 @@ function ChatBody({
     return () => clearTimeout(timer);
   }, []);
   // After a failed load, the next problem asks for the sentences again.
-  useChunk(problemsChunk);
   const rowFailures = state.pending
     .flatMap(({ id, failure }) => (failure ? [`${id} ${failure.code}`] : []))
     .join("\n");

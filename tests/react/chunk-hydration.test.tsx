@@ -45,7 +45,10 @@ for (const skin of ["neutral", "antd"] as const)
         const { context } = await import("../../src/react/ui");
         const skinProps =
           skin === "antd"
-            ? (await import("../../src/skin-antd/index")).antdSkin
+            ? {
+                ...(await import("../../src/skin-antd/index")).antdSkin,
+                theme: page.lightTheme,
+              }
             : {};
         const makeClient = async () => {
           const client = page.createWaypointClient(config());

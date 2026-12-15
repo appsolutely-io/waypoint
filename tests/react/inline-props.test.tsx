@@ -2,7 +2,7 @@
 // A host that writes its slots and its provider objects inline gives new
 // objects on every render with the same contents: the chat treats them as
 // unchanged, so no message renders again.
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { WaypointChat, type PartProps } from "../../src/react/index";
@@ -64,6 +64,8 @@ it("inline slots and provider objects with the same contents render no message a
   await waitFor(() =>
     expect(document.querySelector('[data-message-id="m2"]')).not.toBeNull(),
   );
+  // Count host updates after the initial lazy catalogues have settled.
+  await act(() => vi.dynamicImportSettled());
   renders.length = 0;
   await act(async () => rerender());
   await act(async () => rerender());

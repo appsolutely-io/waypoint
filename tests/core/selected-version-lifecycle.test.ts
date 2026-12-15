@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import type { Message } from "../../src/protocol/generated";
 import { harness, user, writer, deferred } from "../support/reply-version";
 
 it("completed history supplies reply state and host steps to every snapshot consumer", async () => {
@@ -14,6 +15,61 @@ it("completed history supplies reply state and host steps to every snapshot cons
   expect(snapshot.toolSteps).toEqual(h.shown().steps);
   expect(h.client.getSnapshot()).toBe(snapshot);
   expect(h.client.canStopReply()).toBe(false);
+});
+
+it("ordinary historical content progress restarts its inactivity deadline", async () => {
+  const h = await harness();
+  h.history("writing");
+  h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+  await h.client.selectVersion("a", 1);
+  await h.clock.advance(10000);
+  h.set({ ...writer, versionIndex: 1, content: "History progress" });
+  await h.client.refresh();
+  expect(h.select).toHaveBeenCalledTimes(1);
+  await h.clock.advance(5000);
+  expect(h.client.getSnapshot().replyState).toBe("writing");
+  await h.clock.advance(9999);
+  expect(h.client.getSnapshot().replyState).toBe("writing");
+  await h.clock.advance(1);
+  expect(h.client.getSnapshot().replyState).toBe("overdue");
+});
+
+it("an ordinary read publishes updated selected historical fields", async () => {
+  const h = await harness();
+  h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+  await h.client.selectVersion("a", 1);
+  expect(h.shown().content).toBe("History 1");
+  const blocks: Message["blocks"] = [
+    {
+      id: "updated-block",
+      type: "markdown",
+      fallback: "Updated block",
+      body: { text: "Updated block" },
+    },
+  ];
+  const steps = [
+    { id: "updated-step", status: "done" as const, label: "Updated work" },
+  ];
+  h.set({
+    ...writer,
+    versionIndex: 1,
+    versionCount: 4,
+    content: "Updated history",
+    status: "stopped",
+    blocks,
+    steps,
+  });
+  await h.client.refresh();
+  expect(h.select).toHaveBeenCalledTimes(1);
+  expect(h.shown().content).toBe("Updated history");
+  expect(h.shown()).toMatchObject({
+    versionIndex: 1,
+    versionCount: 4,
+    status: "stopped",
+    blocks,
+    steps,
+  });
+  expect(h.client.getSnapshot().toolSteps).toEqual(steps);
 });
 
 it("failed reselection retains the preceding display and its live append base", async () => {

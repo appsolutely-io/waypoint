@@ -87,6 +87,16 @@ for (const part of parts)
       const client = await makeClient();
       const tree = treeFor(client);
       const html = renderToString(tree);
+      const initial = document.createElement("div");
+      initial.innerHTML = html;
+      expect({
+        failureSentences: [...initial.querySelectorAll('[role="alert"]')]
+          .map((alert) => alert.textContent)
+          .filter(Boolean),
+        busyRetries: initial.querySelectorAll(
+          '[role="alert"] button[aria-busy="true"]',
+        ).length,
+      }).toEqual({ failureSentences: [], busyRetries: 0 });
       const release =
         state === "loading" ? holdCode(page.code[part]) : undefined;
       try {

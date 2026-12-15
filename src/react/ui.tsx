@@ -567,8 +567,9 @@ export interface WaypointProviderProps {
   /**
    * A skin's hook reading the host's own theme. Its tokens are used unless
    * a `theme` prop is given; its scheme is used unless `colorScheme` is,
-   * also under a `theme` prop. It must be present or absent for the
-   * provider's whole life.
+   * also under a `theme` prop. It may be added or removed. To replace it
+   * with a different hook implementation, give the provider a new `key`;
+   * a fresh inline function alone does not remount it.
    */
   useThemeTokens?: ThemeTokensHook;
 }
@@ -780,6 +781,21 @@ function useStable<T extends object | undefined>(
   return kept.current;
 }
 export function WaypointProvider(props: WaypointProviderProps) {
+  return props.useThemeTokens ? (
+    <HostThemeProvider {...props} useThemeTokens={props.useThemeTokens} />
+  ) : (
+    <ThemedProvider {...props} />
+  );
+}
+function HostThemeProvider(
+  props: WaypointProviderProps & { useThemeTokens: ThemeTokensHook },
+) {
+  return <ThemedProvider {...props} host={props.useThemeTokens()} />;
+}
+function ThemedProvider({
+  host: hostTokens,
+  ...props
+}: WaypointProviderProps & { host?: ReturnType<ThemeTokensHook> }) {
   // A `theme` prop, whatever its value, makes waypoint's tokens win. So
   // does an explicit scheme the host's theme does not paint: its colours
   // are for the other scheme, so waypoint's own for the requested one.
@@ -788,7 +804,7 @@ export function WaypointProvider(props: WaypointProviderProps) {
   const { children, ...given } = props;
   const options = useStable(given, sameProps);
   const host = useStable(
-    props.useThemeTokens?.(),
+    hostTokens,
     (a, b) => a.scheme === b.scheme && shallowEqual(a.tokens, b.tokens),
   );
   const tokenSource =

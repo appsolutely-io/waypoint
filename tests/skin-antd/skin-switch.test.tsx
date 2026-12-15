@@ -14,6 +14,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 const PRIMARY = "#722ed1";
+// antd 5.0.0 reads element.ref even with a fixed skin under React 19.
+const REF_WARNING =
+  "Accessing element.ref was removed in React 19. ref is now a regular prop. It will be removed from the JSX Element type in a future release.";
 
 for (const strict of [false, true])
   for (const direct of [false, true])
@@ -103,5 +106,7 @@ for (const strict of [false, true])
             offers: host.log.offers.length,
           }).toEqual(before);
         }
-        expect(errors.mock.calls).toEqual([]);
+        expect(
+          errors.mock.calls.filter(([message]) => message !== REF_WARNING),
+        ).toEqual([]);
       });

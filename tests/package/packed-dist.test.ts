@@ -1,4 +1,5 @@
 import { afterEach, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { checkPackedDist } from "../../scripts/packed-dist.mjs";
@@ -24,6 +25,15 @@ function fixture() {
     checkPackedDist(paths, join(root, "source"), join(root, "installed"));
   return { write, check, packed };
 }
+
+it("packs the changelog so consumers can read upgrade instructions", () => {
+  const [packed] = JSON.parse(
+    execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
+      encoding: "utf8",
+    }),
+  ) as { files: { path: string }[] }[];
+  expect(packed!.files.map((file) => file.path)).toContain("CHANGELOG.md");
+});
 
 it("accepts an install of exactly what was packed, whatever else was built", () => {
   const { check } = fixture();

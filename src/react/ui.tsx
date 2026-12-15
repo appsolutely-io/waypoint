@@ -195,19 +195,6 @@ function useLost(
   }, [failures, chunk, lost]);
   return failures;
 }
-/**
- * The stock renderer's module once its chunk has loaded, and whether message
- * bodies still wait for it: its first load has neither finished nor failed.
- * While a failed load is retried, they show their stored text.
- */
-function useMarkdownModule(): { module?: MarkdownModule; pending: boolean } {
-  const load = useChunk(markdownChunk);
-  if (load.status === "ready") return { module: load.module, pending: false };
-  return {
-    pending:
-      load.status === "idle" || (load.status === "loading" && !load.retrying),
-  };
-}
 // An id for an element of this component, usable in id references.
 const useDomId = (name: string) =>
   `wp${useId().replace(/[^\w-]/g, "")}-${name}`;
@@ -3103,8 +3090,17 @@ function ChatBody({
         (message) => message.role === "assistant" && !seen.ids.has(message.id),
       ).length
     : 0;
-  const { module: markdownModule, pending: markdownPending } =
-    useMarkdownModule();
+  /**
+   * The stock renderer's module once its chunk has loaded, and whether message
+   * bodies still wait for it: its first load has neither finished nor failed.
+   * While a failed load is retried, they show their stored text.
+   */
+  const markdownLoad = useChunk(markdownChunk);
+  const markdownModule =
+    markdownLoad.status === "ready" ? markdownLoad.module : undefined;
+  const markdownPending =
+    markdownLoad.status === "idle" ||
+    (markdownLoad.status === "loading" && !markdownLoad.retrying);
   // A replacement that can hide message text leaves what a message visibly
   // shows unknown: only the host's own excerpt may then name its content.
   const visibilityUnknown = Boolean(

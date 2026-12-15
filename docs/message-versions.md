@@ -51,7 +51,7 @@ A complete part is in [`examples/message-versions.tsx`](examples/message-version
 - edits only sent user messages: a send still queued in the outbox is withdrawn from the chat's own controls, never edited;
 - leaves every authority with the host: it calls the client, and the transcript shows what the next read says.
 
-While a new version streams, `versionIndex` and `versionCount` keep the previous version's values until the next read.
+When a start does not supply a version number, `versionIndex` and `versionCount` keep the previous read's values until the next read. If the subscription's effective version is known and a read explicitly reports a newer version, its status, text and steps cannot be overwritten by that older attempt, including when its mark is retired. Explicitly older starts are rejected only when the current effective version is known. An unnumbered start over a writing reply restarts that reply; when its effective version is known, subsequent text belongs to it. Unknown attempts retain their existing inference: numbering a read alone does not identify an earlier unnumbered start and cannot guarantee isolation from its body clear. Reads of lower or the same version keep their ordinary precedence and mark reconciliation. Use the existing start and read version fields consistently, as in the [paired example in the reply protocol](reply-protocol.md#streamed-replies-and-read-versions); `message.end` has no version field.
 
 ```tsx
 import { WaypointChat } from "@appsolutely-io/waypoint/react";

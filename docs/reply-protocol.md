@@ -8,6 +8,40 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT" and "MAY" in this docum
 
 Both the streaming SSE/NDJSON subscriptions and the finite-input `decodeFrames` decoder validate ordinary frames before delivering them. An ordinary frame MUST be a JSON object with string `protocol` and `type` fields and a non-negative safe integer `sequence` (at most `Number.MAX_SAFE_INTEGER`). Negative and unsafe integers are rejected so distinct wire sequences cannot collapse to the same JavaScript number. Invalid ordinary envelopes follow the transport's JSON parse failure behavior: subscriptions report `unavailable` without delivering the frame, and the finite-input decoder throws. Step frames retain the separate handling described below.
 
+## Streamed replies and read versions
+
+A subscription's status, text and steps belong to the reply version it started. When that attempt's effective version is known and a conversation read explicitly reports a newer version of the same message, the older subscription cannot overwrite the read's body or end it. Retiring its marks, including after agreement replacement or exhausted recovery, leaves that newer read's status unchanged. An explicitly older start is ignored before changing the reply or its attempt when the current effective version is known. An unnumbered start over a writing reply restarts the text of the version being written; when that version is known, including from a newer read, its subsequent text belongs to it. A later read of a lower or the same version retains the ordinary read and frame ordering rules, including reconciliation of the mark with earlier reads.
+
+An unnumbered attempt keeps the existing version inference and can remain unknown, for example when it starts over a finished reply without a `versions` port. Numbering only a later read does not identify that attempt: an earlier-issued read can still show the start's cleared body, and an explicitly numbered start cannot be rejected as older than an unknown effective version. Hosts that need version isolation should number both subscription starts and read messages consistently. For example, this start identifies the subscription as version 2:
+
+```json
+{
+  "protocol": "1.2",
+  "sequence": 10,
+  "type": "message.start",
+  "messageId": "reply-a",
+  "role": "assistant",
+  "versionIndex": 2
+}
+```
+
+A later conversation read can contain this message for version 3. Its explicit version is newer than the known subscription attempt, so it receives that isolation:
+
+```json
+{
+  "id": "reply-a",
+  "role": "assistant",
+  "content": "New reply body",
+  "blocks": [],
+  "createdAt": 0,
+  "status": "writing",
+  "versionIndex": 3,
+  "versionCount": 3
+}
+```
+
+`message.end` has no version field. Its association comes from the subscription's attempt and the message versions known from starts and reads. Without an ongoing associated attempt, an end leaves a non-writing read unchanged, including a read that omitted `status`. A read-only message explicitly marked `writing` can still be ended by the subscription. Every admitted end frame still requests the usual conversation refresh, even when its status change is ignored.
+
 ## Naming a step
 
 A `tool.call` frame asks the client to read data for the reply it is writing. Its call MAY carry `label`, the host's plain words for the step, such as "Reading 3 orders…". The chat shows the latest step on one line above the reply row, and every step since the user's last message behind "Show all 2 steps"; each is running, done or failed. Without a label the step reads "Looking this up…".

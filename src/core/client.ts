@@ -1224,7 +1224,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       heldUntil: waitUntil,
       version:
         latest &&
-        (started.has(latest.id)
+        (started.has(latest.id) && started.get(latest.id) === versionOf(latest)
           ? startedAt.get(latest.id)?.version
           : versionOf(latest)),
       generation: streaming ? startGenerations.get(latest.id) : undefined,
@@ -1867,8 +1867,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     at: number;
     read?: Status;
     reopen?: number;
+    version?: number;
   }
   const marks = new Map<string, Mark>();
+  const newerThanMark = (message: Message, mark: Mark | undefined): boolean =>
+    mark !== undefined &&
+    mark.binding === stream &&
+    mark.version !== undefined &&
+    message.versionIndex !== undefined &&
+    message.versionIndex > mark.version;
   const patch = (id: string, change: (message: Message) => Partial<Message>) =>
     state.conversation &&
     update({
@@ -1891,7 +1898,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const setStatus = (id: string, status: Status) =>
     patch(id, () => ({ status }));
   const markAs = (id: string, status: Status, read?: Status) =>
-    marks.set(id, { binding: stream, status, at: readGeneration, read });
+    marks.set(id, {
+      binding: stream,
+      status,
+      at: readGeneration,
+      read,
+      version: started.has(id)
+        ? started.get(id)
+        : marks.has(id)
+          ? marks.get(id)?.version
+          : state.conversation?.messages.find((message) => message.id === id)
+              ?.versionIndex,
+    });
   // After a gap in a stream, the first read asked for decides what the gap
   // ended: a reply it gives no status is no longer shown as being written.
   const gap = (binding: StreamBinding) => {
@@ -1903,7 +1921,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     for (const [id, mark] of marks)
       if (mark.binding === binding) {
         marks.delete(id);
-        setStatus(id, mark.read);
+        if (
+          !state.conversation?.messages.some(
+            (message) => message.id === id && newerThanMark(message, mark),
+          )
+        )
+          setStatus(id, mark.read);
       }
   };
   // Replies the user stopped, each with the version it stopped, the id of
@@ -1936,10 +1959,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // The last start of each reply, noted before it is first told of: a Stop
   // pressed then belongs to that start.
   const attempts = new Map<string, object>();
-  const versionOf = (message: Message) =>
-    started.has(message.id)
+  const versionOf = (message: Message) => {
+    const version = started.has(message.id)
       ? started.get(message.id)
       : (message.versionIndex ?? 1);
+    return version === undefined
+      ? undefined
+      : Math.max(version, message.versionIndex ?? 1);
+  };
   // A stop that still holds: for the version being written now.
   const stopOf = (id: string) => {
     const stop = stopped.get(id);
@@ -1988,6 +2015,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       token,
       state.conversation?.messages ?? [],
       tokens,
+      (message) => !newerThanMark(message, marks.get(message.id)),
     );
     return { ...next, messages: next.messages.map(withStops) };
   };
@@ -2006,16 +2034,19 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (!message.status) mark.status = undefined;
       }
       if (!mark.status) return message;
+      let status: Status = mark.status;
       if (token <= mark.at) {
         const prior = before.find((shown) => shown.id === message.id);
-        return { ...message, status: prior ? prior.status : mark.status };
+        status = prior ? prior.status : mark.status;
+      } else {
+        mark.read = message.status;
+        if (message.status && message.status !== "writing") {
+          mark.status = message.status;
+          mark.at = token;
+        }
+        status = mark.status;
       }
-      mark.read = message.status;
-      if (message.status && message.status !== "writing") {
-        mark.status = message.status;
-        mark.at = token;
-      }
-      return { ...message, status: mark.status };
+      return newerThanMark(message, mark) ? message : { ...message, status };
     });
   };
   // The read handlers' code loads with the first read frame. Frames whose
@@ -2452,7 +2483,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         step &&
         tail?.id === frame.messageId &&
         tail.role === "assistant" &&
-        tail.status === "writing"
+        tail.status === "writing" &&
+        !newerThanMark(tail, marks.get(tail.id))
       )
         framePatch(tail.id, (message) => ({
           steps: upsertStep(message.steps ?? [], step),
@@ -2566,7 +2598,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (state.conversation)
         update({ conversation: { ...state.conversation, ...cleared } });
     }
-    if (frame.type === "text.delta" && stopOf(frame.messageId)) return;
+    if (
+      frame.type === "text.delta" &&
+      (stopOf(frame.messageId) || (shown && newerThanMark(shown, mark)))
+    )
+      return;
     if (frame.type === "text.delta") {
       // A reply that went on after its mark was dropped is written again.
       const again = mark && mark.binding === stream && !mark.status;
@@ -2632,6 +2668,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       // A reply stopped here stays stopped whatever end the host sent
       // before it handled the stop; the read after the end decides.
       !(stopOf(frame.messageId) && frame.status !== "stopped") &&
+      !newerThanMark(shown, mark) &&
+      (shown.status === "writing" ||
+        (mark && mark.binding === stream && mark.status === "writing")) &&
       (mark
         ? mark.binding === stream
         : !shown.status || shown.status === "writing")

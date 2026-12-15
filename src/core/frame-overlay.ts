@@ -59,6 +59,7 @@ export class FrameOverlay {
     token: number,
     live: readonly Message[],
     tokens?: ReadonlyMap<string, number>,
+    acceptsMessage?: (message: Message) => boolean,
   ): Conversation {
     const included = new Set(value.messages.map((message) => message.id));
     const messages = value.messages.map((message) => {
@@ -70,7 +71,7 @@ export class FrameOverlay {
         record.present = undefined;
       if (!record.fields.size && record.present === undefined)
         this.messages.delete(message.id);
-      return result;
+      return acceptsMessage?.(message) === false ? message : result;
     });
     for (const [id, record] of this.messages) {
       if (included.has(id)) continue;

@@ -18,9 +18,11 @@ import { outlineIds, outlineStatus } from "./outline-dom";
 export { outlineIds, outlineStatus };
 
 export async function waitForOutline(): Promise<void> {
-  await act(async () => {
-    await import("../../src/react/transcript-outline");
-  });
+  await waitFor(() =>
+    expect(
+      screen.getByRole("searchbox", { name: english["chat.outlineFilter"] }),
+    ).toBeTruthy(),
+  );
 }
 
 /** Shows messages `m1`, `m2`, … with these texts and opens their outline. */

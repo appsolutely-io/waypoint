@@ -2852,10 +2852,14 @@ function ChatBody({
       focusFor(chatFocus.value, position.toMessage(id), { origin, owner }),
     );
   };
+  const focusedClient = useRef(client);
   const replacementFocus = useHandoff(
-    () => [transcript.current],
+    () => [
+      focusedClient.current === client ? field.current : undefined,
+      transcript.current,
+    ],
     undefined,
-    client,
+    shownIn,
   );
   // F6: the message, outline link or Back to latest that had focus, so its
   // removal can hand focus on within the same shown conversation; under
@@ -3729,8 +3733,10 @@ function ChatBody({
           if (
             ownsShortcut(event.currentTarget, event.nativeEvent) ||
             !composedContains(event.currentTarget, target)
-          )
+          ) {
+            focusedClient.current = client;
             replacementFocus({ target });
+          }
         }}
         onFocus={(event) =>
           setKeysHeld(keepsKeys(deepTarget(event.nativeEvent)))

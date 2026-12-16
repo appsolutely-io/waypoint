@@ -1448,20 +1448,6 @@ for (const skin of skins)
       expect(f.article("m2")).toBeDefined();
       expect(f.box.scrollTop).toBe(100);
     });
-    it("reveal-reader-race", async () => {
-      const f = await fixture(skin, true, false, rows(40));
-      const top = f.box.scrollTop;
-      let result!: Promise<MessageNavigationResult>;
-      act(() => {
-        result = f.ref.current!.navigateToMessage(destination(), {
-          focus: "message",
-        });
-        fireEvent.wheel(f.box);
-      });
-      expect(await result).toEqual({ ok: false, code: "interrupted" });
-      expect(f.box.scrollTop).toBe(top);
-      expect(document.activeElement).toBe(f.host);
-    });
     for (const empty of [false, true])
       it(
         empty ? "empty-while-revealing" : "removed-before-commit",
@@ -1658,11 +1644,13 @@ for (const skin of skins)
         }
       });
       afterEach(() => restore());
-      for (const change of ["dispose", "replace", "live"] as const)
+      for (const change of ["dispose", "replace", "reader", "live"] as const)
         it(
-          change === "live"
-            ? "reveal-commit: queued live callback"
-            : `load-lifecycle-race: load resolved before ${change}`,
+          change === "reader"
+            ? "reveal-reader-race"
+            : change === "live"
+              ? "reveal-commit: queued live callback"
+              : `load-lifecycle-race: load resolved before ${change}`,
           async () => {
             const held = holdLoad(f);
             const done = vi.fn();
@@ -1685,8 +1673,11 @@ for (const skin of skins)
             await settle();
             expect(queued).toHaveLength(1);
             expect(queued[0]).toMatchObject({ mounted: true, windowed });
+            expect(f.article("older")?.isConnected).toBe(true);
             expect(done).not.toHaveBeenCalled();
             expect(document.activeElement).toBe(f.host);
+            const queuedSpeech = [...speech];
+            if (change === "reader") act(() => fireEvent.wheel(f.box));
             if (change === "dispose") act(() => f.client.dispose());
             if (change === "replace") {
               const next = createWaypointClient(
@@ -1699,10 +1690,19 @@ for (const skin of skins)
             if (change !== "live") {
               expect(await result).toEqual({
                 ok: false,
-                code: change === "dispose" ? "disposed" : "client-changed",
+                code:
+                  change === "dispose"
+                    ? "disposed"
+                    : change === "reader"
+                      ? "interrupted"
+                      : "client-changed",
               });
               await settle();
               expect(done).toHaveBeenCalledTimes(1);
+            }
+            if (change === "reader") {
+              expect(navigationStatus(f).textContent).toBe("");
+              expect(speech).toEqual(queuedSpeech);
             }
             const top = f.box.scrollTop;
             const focus = document.activeElement;

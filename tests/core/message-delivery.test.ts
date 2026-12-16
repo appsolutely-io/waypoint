@@ -6,7 +6,7 @@ import {
   createWaypointClient,
   type WaypointClient,
 } from "../../src/core/client";
-import type { ReplyDelivery } from "../../src/core/client";
+import type { ReplyDelivery, ReplyInput } from "../../src/core/client";
 import { MAX_ATTACHMENTS } from "../../src/core/attachment-shape";
 import { webLocks } from "../support/web-locks";
 import { config, createManualClock, flush } from "../support/client";
@@ -26,6 +26,241 @@ const message = {
   clientMessageId: "direct",
   content: "A direct message",
 } as const;
+
+for (const method of ["reply", "replyOutcome"] as const)
+  for (const echoes of [false, true])
+    for (const continuous of [false, true])
+      it(`cleans unsent ${method} preparation after ${continuous ? "continuous" : "one"} subscriber error ${echoes ? "with" : "without"} client message ids`, async () => {
+        const base = config();
+        const manual = createManualClock(60_000);
+        const send = vi.fn(base.transport.send);
+        const client = track(
+          createWaypointClient({
+            ...base,
+            platform: { ...base.platform, clock: manual.clock },
+            transport: {
+              ...base.transport,
+              negotiate: async () => ({
+                protocol: "1.2",
+                capabilities: echoes ? ["client-message-ids"] : [],
+              }),
+              read: async (id) => ({
+                protocol: "1.2",
+                id,
+                title: "Chat",
+                messages: [],
+              }),
+              send,
+            },
+          }),
+        );
+        await client.ready;
+        const before = client.getSnapshot();
+        const original = new Error("preparation-subscriber");
+        const cleanup = new Error("cleanup-subscriber");
+        let failures = 0;
+        const off = client.subscribe(() => {
+          if (
+            !failures &&
+            echoes &&
+            !client
+              .getSnapshot()
+              .awaitedReplies?.some((entry) => entry.status === "sending")
+          )
+            return;
+          if (!continuous && failures) return;
+          throw failures++ ? cleanup : original;
+        });
+        await expect(client[method](message)).rejects.toBe(original);
+        off();
+        expect(failures).toBeGreaterThan(0);
+        if (continuous) expect(failures).toBeGreaterThan(1);
+        expect(send).not.toHaveBeenCalled();
+        expect(client.getSnapshot()).toMatchObject({
+          pending: before.pending,
+          replyState: before.replyState,
+          sending: before.sending,
+          toolSteps: before.toolSteps,
+          problem: before.problem,
+        });
+        expect(client.getSnapshot().awaitedReplies).toEqual(
+          before.awaitedReplies,
+        );
+        expect(client.getSnapshot().replying).toBe(before.replying);
+        await manual.advance(60_000);
+        expect(client.getSnapshot().replyState).toBe(before.replyState);
+        expect(client.getSnapshot().awaitedReplies).toEqual(
+          before.awaitedReplies,
+        );
+        await expect(client[method](message)).resolves.toEqual(
+          method === "reply" ? true : { accepted: true },
+        );
+        expect(send).toHaveBeenCalledOnce();
+      });
+
+for (const method of ["reply", "replyOutcome"] as const)
+  it(`preserves the original ${method} gate publication error when cleanup also throws`, async () => {
+    const base = config();
+    const send = vi.fn(base.transport.send);
+    const client = track(
+      createWaypointClient({
+        ...base,
+        transport: {
+          ...base.transport,
+          negotiate: async () => ({
+            protocol: "1.0",
+            capabilities: ["client-message-ids"],
+          }),
+          send,
+        },
+      }),
+    );
+    await client.ready;
+    const before = client.getSnapshot();
+    const original = new Error("gate-publication");
+    const cleanup = new Error("gate-cleanup");
+    let failures = 0;
+    const off = client.subscribe(() => {
+      throw failures++ ? cleanup : original;
+    });
+    await expect(client[method](message)).rejects.toBe(original);
+    off();
+    expect(failures).toBe(2);
+    expect(send).not.toHaveBeenCalled();
+    expect(client.getSnapshot().replyState).toBe(before.replyState);
+    expect(client.getSnapshot().replying).toBe(false);
+    expect(client.getSnapshot().awaitedReplies).toEqual(before.awaitedReplies);
+    await client[method](message);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+for (const method of ["reply", "replyOutcome"] as const)
+  for (const echoes of [false, true])
+    it(`retains accepted ${method} ownership after a subscriber error ${echoes ? "with" : "without"} client message ids`, async () => {
+      const base = config();
+      let accepted = false;
+      const send = vi.fn(
+        async (reply: Parameters<typeof base.transport.send>[0]) => {
+          accepted = true;
+          return { id: reply.clientReplyId };
+        },
+      );
+      const client = track(
+        createWaypointClient({
+          ...base,
+          transport: {
+            ...base.transport,
+            negotiate: async () => ({
+              protocol: "1.0",
+              capabilities: echoes ? ["client-message-ids"] : [],
+            }),
+            send,
+          },
+        }),
+      );
+      await client.ready;
+      const original = new Error("accepted-publication");
+      let thrown = false;
+      const off = client.subscribe(() => {
+        if (!accepted || thrown) return;
+        thrown = true;
+        throw original;
+      });
+      await expect(client[method](message)).rejects.toBe(original);
+      off();
+      expect(thrown).toBe(true);
+      expect(send).toHaveBeenCalledOnce();
+      expect(client.getSnapshot().problem).toBeNull();
+      expect(client.getSnapshot().pending).toEqual([]);
+      expect(client.getSnapshot().awaitedReplies).toEqual(
+        echoes
+          ? [
+              expect.objectContaining({
+                id: message.clientMessageId,
+                status: "sent",
+              }),
+            ]
+          : undefined,
+      );
+      expect(client.getSnapshot().replying).toBe(echoes ? false : undefined);
+      await client.refresh();
+      expect(send).toHaveBeenCalledOnce();
+      if (echoes)
+        expect(client.getSnapshot().awaitedReplies?.[0]?.status).toBe("sent");
+    });
+
+for (const reply of [
+  {
+    kind: "confirm",
+    clientReplyId: "confirm",
+    planId: "plan",
+    confirmationToken: "token",
+  },
+  { kind: "form", clientReplyId: "form", blockId: "block", values: {} },
+  {
+    kind: "action",
+    clientReplyId: "action",
+    blockId: "block",
+    actionId: "action",
+  },
+  { kind: "tool-result", clientReplyId: "tool", callId: "call", result: null },
+  { kind: "plan.values", clientReplyId: "values", planId: "plan", steps: [] },
+  {
+    kind: "form-fill",
+    clientReplyId: "fill",
+    request: {
+      requestId: "fill",
+      text: "Fill",
+      references: [],
+      attachments: [],
+      fields: [{ name: "name", label: "Name", tier: "low", value: "" }],
+    },
+  },
+  { kind: "stop", clientReplyId: "stop", messageId: "assistant" },
+] as const satisfies readonly ReplyInput[])
+  it(`releases an undispatched ${reply.kind} reply after observer publication fails`, async () => {
+    const base = config();
+    const send = vi.fn(base.transport.send);
+    const client = track(
+      createWaypointClient({
+        ...base,
+        transport: {
+          ...base.transport,
+          negotiate: async () => ({
+            protocol: "1.2",
+            agreementId: "binding",
+            capabilities: ["reply-stop", "form-fill", "client-message-ids"],
+          }),
+          read: async (id) => ({
+            protocol: "1.2",
+            id,
+            title: "Chat",
+            messages: [],
+            ...(reply.kind === "form-fill" && { mode: "form-fill" as const }),
+          }),
+          send,
+        },
+      }),
+    );
+    await client.ready;
+    const before = client.getSnapshot();
+    const detach = client.on((event) => {
+      if (event.type === "reply") throw new Error("observer");
+    });
+    const original = new Error("observer-publication");
+    const off = client.subscribe(() => {
+      throw original;
+    });
+    await expect(client.reply(reply)).rejects.toBe(original);
+    off();
+    detach();
+    expect(send).not.toHaveBeenCalled();
+    expect(client.getSnapshot().awaitedReplies).toEqual(before.awaitedReplies);
+    expect(client.getSnapshot().replyState).toBe(before.replyState);
+    expect(client.getSnapshot().problem).toBe(before.problem);
+    await expect(client.reply(reply)).resolves.toBe(true);
+    expect(send).toHaveBeenCalledOnce();
+  });
 
 for (const ending of ["switch", "revisit", "dispose"] as const)
   it(`settles a never-ending direct send when its visit ends by ${ending}`, async () => {

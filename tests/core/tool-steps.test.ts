@@ -108,6 +108,46 @@ async function hostChat(
   };
 }
 
+for (const method of ["reply", "replyOutcome"] as const)
+  it(`restores prior reply steps when unsent ${method} preparation fails`, async () => {
+    const { client, step, send } = await hostChat();
+    try {
+      step({ id: "existing", label: "Existing work", status: "running" });
+      const before = client.getSnapshot();
+      expect(before.toolSteps).toEqual([
+        { id: "existing", label: "Existing work", status: "running" },
+      ]);
+      const original = new Error("step-preparation");
+      let thrown = false;
+      const off = client.subscribe(() => {
+        if (thrown) return;
+        thrown = true;
+        throw original;
+      });
+      const message = {
+        kind: "message",
+        clientReplyId: "next",
+        clientMessageId: "next",
+        content: "Next question",
+      } as const;
+      await expect(client[method](message)).rejects.toBe(original);
+      off();
+      expect(send).not.toHaveBeenCalled();
+      expect(client.getSnapshot().toolSteps).toEqual(before.toolSteps);
+      expect(client.getSnapshot().replyState).toBe(before.replyState);
+      await client.refresh();
+      expect(client.getSnapshot().toolSteps).toEqual(before.toolSteps);
+      send.mockImplementationOnce(async () => {
+        expect(client.getSnapshot().toolSteps).toEqual([]);
+        return { id: "sent" };
+      });
+      await client[method](message);
+      expect(send).toHaveBeenCalledOnce();
+    } finally {
+      client.dispose();
+    }
+  });
+
 it("displays host work without a reads adapter, answer or problem", async () => {
   const { client, step, send, read } = await hostChat();
   step({

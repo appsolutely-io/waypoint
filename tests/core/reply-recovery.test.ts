@@ -36,68 +36,79 @@ function conversation(
     replyFailure: failure,
   };
 }
-it("releases an awaited recovery when its dispatch publication throws", async () => {
-  const base = config();
-  const manual = createManualClock(100);
-  let accepted = false;
-  let failed = true;
-  let armed = false;
-  const recover = vi.fn(async () => {});
-  const client = createWaypointClient({
-    ...base,
-    platform: { ...base.platform, clock: manual.clock },
-    replies: { recover },
-    transport: {
-      ...base.transport,
-      negotiate: async () => ({
-        protocol: "1.0",
-        capabilities: ["client-message-ids"],
-      }),
-      send: async (reply) => {
-        accepted = true;
-        return { id: reply.clientReplyId };
-      },
-      read: async (id) => ({
-        protocol: "1.0",
-        id,
-        title: "Chat",
-        messages: accepted ? [{ ...user, clientMessageId: "own" }] : [],
-        ...(accepted &&
-          failed && {
-            replyStatus: "failed" as const,
-            replyFailure: failure("resend"),
+for (const continuous of [false, true])
+  it(
+    continuous
+      ? "preserves recovery dispatch error when cleanup also throws"
+      : "releases an awaited recovery when its dispatch publication throws",
+    async () => {
+      const base = config();
+      const manual = createManualClock(100);
+      let accepted = false;
+      let failed = true;
+      let armed = false;
+      const recover = vi.fn(async () => {});
+      const client = createWaypointClient({
+        ...base,
+        platform: { ...base.platform, clock: manual.clock },
+        replies: { recover },
+        transport: {
+          ...base.transport,
+          negotiate: async () => ({
+            protocol: "1.0",
+            capabilities: ["client-message-ids"],
           }),
-      }),
+          send: async (reply) => {
+            accepted = true;
+            return { id: reply.clientReplyId };
+          },
+          read: async (id) => ({
+            protocol: "1.0",
+            id,
+            title: "Chat",
+            messages: accepted ? [{ ...user, clientMessageId: "own" }] : [],
+            ...(accepted &&
+              failed && {
+                replyStatus: "failed" as const,
+                replyFailure: failure("resend"),
+              }),
+          }),
+        },
+      });
+      try {
+        await client.ready;
+        await client.reply({
+          kind: "message",
+          clientReplyId: "own",
+          clientMessageId: "own",
+          content: "Question",
+        });
+        expect(client.canRetryReply()).toBe(true);
+        client.on((event) => {
+          if (event.type === "reply") armed = true;
+        });
+        const error = new Error("recovery-subscriber");
+        const cleanup = new Error("recovery-cleanup");
+        let failures = 0;
+        const off = client.subscribe(() => {
+          if (!armed || (!continuous && failures)) return;
+          throw failures++ ? cleanup : error;
+        });
+        await expect(client.retryReply()).rejects.toBe(error);
+        off();
+        expect(recover).not.toHaveBeenCalled();
+        await client.retryReply();
+        expect(recover).toHaveBeenCalledOnce();
+        failed = false;
+        await client.refresh();
+        await manual.advance(15_000);
+        expect(client.getSnapshot().replyState).toBe("overdue");
+        expect(client.getSnapshot().replying).toBe(false);
+      } finally {
+        client.dispose();
+      }
     },
-  });
-  try {
-    await client.ready;
-    await client.reply({
-      kind: "message",
-      clientReplyId: "own",
-      clientMessageId: "own",
-      content: "Question",
-    });
-    expect(client.canRetryReply()).toBe(true);
-    client.on((event) => {
-      if (event.type === "reply") armed = true;
-    });
-    const error = new Error("recovery-subscriber");
-    const off = client.subscribe(() => {
-      if (armed) throw error;
-    });
-    await expect(client.retryReply()).rejects.toBe(error);
-    off();
-    expect(recover).not.toHaveBeenCalled();
-    failed = false;
-    await client.refresh();
-    await manual.advance(15_000);
-    expect(client.getSnapshot().replyState).toBe("overdue");
-    expect(client.getSnapshot().replying).toBe(false);
-  } finally {
-    client.dispose();
-  }
-});
+  );
 
 const failure = (kind: "regenerate" | "resend" | "none"): ReplyFailure => ({
   id: "failure-episode",

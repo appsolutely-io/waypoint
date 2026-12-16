@@ -1713,7 +1713,7 @@ it.each([
   },
 );
 
-it("tells the view nothing when a refresh after a refused replacement reports a reply that has ended", async () => {
+it("publishes the resolved agreement problem when Retry adopts an ended reply", async () => {
   const { h, read } = await renewedWithReadHeld();
   try {
     await refuseOnce(h);
@@ -1725,7 +1725,8 @@ it("tells the view nothing when a refresh after a refused replacement reports a 
     read.release();
     expect((await retried).kind).toBe("loaded");
     expect(h.client.canStopReply()).toBe(false);
-    expect(published).toBe(0);
+    expect(h.client.getSnapshot().problem).toBeNull();
+    expect(published).toBe(1);
   } finally {
     read.release();
   }

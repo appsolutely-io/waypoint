@@ -6,7 +6,11 @@ import {
   createWaypointClient,
   type WaypointClient,
 } from "../../src/core/client";
-import type { ReplyDelivery, ReplyInput } from "../../src/core/client";
+import type {
+  ReplyDelivery,
+  ReplyInput,
+  TransportEvent,
+} from "../../src/core/client";
 import { MAX_ATTACHMENTS } from "../../src/core/attachment-shape";
 import { webLocks } from "../support/web-locks";
 import { config, createManualClock, flush } from "../support/client";
@@ -26,6 +30,258 @@ const message = {
   clientMessageId: "direct",
   content: "A direct message",
 } as const;
+
+for (const method of ["reply", "replyOutcome"] as const)
+  for (const replaced of [false, true])
+    it(`preserves current entries when ${method} preparation ${replaced ? "replaces an accepted id" : "adds a new id"} and a stream arrives`, async () => {
+      const base = config();
+      let receive!: (event: TransportEvent) => void;
+      let firstStored = false;
+      const send = vi.fn(
+        async (reply: Parameters<typeof base.transport.send>[0]) => {
+          if (reply.clientReplyId === "second") firstStored = true;
+          return { id: reply.clientReplyId };
+        },
+      );
+      const client = track(
+        createWaypointClient({
+          ...base,
+          transport: {
+            ...base.transport,
+            negotiate: async () => ({
+              protocol: "1.2",
+              capabilities: ["client-message-ids"],
+            }),
+            read: async (id) => ({
+              protocol: "1.2",
+              id,
+              title: "Chat",
+              messages: firstStored
+                ? [
+                    {
+                      id: "stored-first",
+                      clientMessageId: "first",
+                      role: "user" as const,
+                      content: "First",
+                      blocks: [],
+                      createdAt: 0,
+                    },
+                  ]
+                : [],
+            }),
+            send,
+            subscribe: (_id, listener) => {
+              receive = listener;
+              return () => {};
+            },
+          },
+        }),
+      );
+      await client.ready;
+      const direct = (id: string) =>
+        ({
+          kind: "message",
+          clientReplyId: id,
+          clientMessageId: id,
+          content: id,
+        }) as const;
+      await client.reply(direct("first"));
+      await client.reply(direct("second"));
+      expect(
+        client
+          .getSnapshot()
+          .awaitedReplies?.map((entry) => [entry.id, entry.status]),
+      ).toEqual([
+        ["first", "stored"],
+        ["second", "sent"],
+      ]);
+      const id = replaced ? "second" : "new";
+      const original = new Error("entry-preparation");
+      let armed = true;
+      const off = client.subscribe(() => {
+        if (
+          !armed ||
+          !client
+            .getSnapshot()
+            .awaitedReplies?.some(
+              (entry) => entry.id === id && entry.status === "sending",
+            )
+        )
+          return;
+        armed = false;
+        receive({
+          type: "frame",
+          frame: {
+            type: "message.start",
+            protocol: "1.2",
+            sequence: 1,
+            messageId: "streamed-second",
+            clientMessageId: "second",
+            role: "user",
+          },
+        });
+        throw original;
+      });
+      await expect(client[method](direct(id))).rejects.toBe(original);
+      off();
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(client.getSnapshot().awaitedReplies).toEqual([
+        expect.objectContaining({
+          id: "second",
+          status: "sent",
+          streamedAs: "streamed-second",
+        }),
+      ]);
+      expect(client.getSnapshot().conversation?.messages.at(-1)?.id).toBe(
+        "streamed-second",
+      );
+      expect(client.getSnapshot().problem).toBeNull();
+    });
+
+for (const method of ["send", "retry"] as const)
+  for (const echoes of [false, true])
+    for (const phase of ["acceptance", "claim", "cleanup"] as const)
+      it(`logs the original automatic ${method} ${phase} publication error ${echoes ? "with" : "without"} client message ids`, () => {
+        const result = spawnSync(
+          process.execPath,
+          [
+            "--import",
+            "tsx",
+            "--input-type=module",
+            "-e",
+            `
+          import { createMemoryStorage, createWaypointClient } from "./src/core/client.ts";
+          import { config, flush } from "./tests/support/client.ts";
+          const phase = ${JSON.stringify(phase)};
+          const method = ${JSON.stringify(method)};
+          const unhandled = [];
+          const logged = [];
+          process.on("unhandledRejection", error => unhandled.push(error.message));
+          const original = new Error("automatic-publication");
+          const cleanup = new Error("secondary-publication");
+          console.error = error => logged.push(error === original ? "original" : error === cleanup ? "secondary" : "unexpected");
+          const memory = createMemoryStorage();
+          let durable = { pending: [] };
+          const storage = { ...memory, compareAndSet: async (key, expected, value) => {
+            const committed = await memory.compareAndSet(key, expected, value);
+            if (committed) durable = JSON.parse(value);
+            return committed;
+          }};
+          const base = config();
+          let accepted = false;
+          let sends = 0;
+          let readsAfterAcceptance = 0;
+          let failures = 0;
+          const settings = { ...base, storage, transport: { ...base.transport,
+            negotiate: async () => ({ protocol: "1.0", capabilities: ${echoes ? '["client-message-ids"]' : "[]"} }),
+            send: async reply => { sends++; accepted = true; return { id: reply.clientReplyId }; },
+            read: async id => { if (accepted) readsAfterAcceptance++; return { protocol: "1.0", id, title: "Chat", messages: [] }; },
+          }};
+          const client = createWaypointClient(settings);
+          await client.ready;
+          if (method === "retry") {
+            await storage.set(JSON.stringify(["waypoint", base.accountId, base.conversationId]), JSON.stringify({ revision: 1, draft: "", pending: [{ id: "retry-row", content: "Retry", failure: { code: "refused", id: "retry-row" }, open: [] }], restored: [] }));
+            await client.switchConversation(base.conversationId);
+          } else await client.setDraft("Send");
+          const off = client.subscribe(() => {
+            const snapshot = client.getSnapshot();
+            if (phase === "acceptance" && accepted && snapshot.pending.length === 0) {
+              failures++;
+              throw failures === 1 ? original : cleanup;
+            }
+            if (phase === "claim" && durable.pending.some(row => row.open.length > 0)) {
+              failures++;
+              throw failures === 1 ? original : cleanup;
+            }
+            if (phase === "cleanup" && accepted && !snapshot.sending) {
+              failures++;
+              throw failures === 1 ? original : cleanup;
+            }
+          });
+          const admitted = method === "send" ? await client.send() : (await client.retry("retry-row"), true);
+          await flush(50);
+          off();
+          const before = { sending: client.getSnapshot().sending, pending: client.getSnapshot().pending.map(row => ({ id: row.id, failure: row.failure?.code })) };
+          client.dispose();
+          accepted = false;
+          const reopened = createWaypointClient(settings);
+          await reopened.ready;
+          const reload = reopened.getSnapshot().pending.map(row => ({ id: row.id, failure: row.failure?.code }));
+          reopened.dispose();
+          console.log(JSON.stringify({ admitted, sends, readsAfterAcceptance, failures, logged, unhandled, before, reload }));
+        `,
+          ],
+          { encoding: "utf8", timeout: 4000 },
+        );
+        expect(result.error).toBeUndefined();
+        expect(result.status, result.stderr).toBe(0);
+        const output = JSON.parse(result.stdout);
+        expect(output.admitted).toBe(true);
+        expect(output.failures).toBeGreaterThan(0);
+        expect(output.logged).toEqual(["original"]);
+        expect(output.unhandled).toEqual([]);
+        expect(output.before.sending).toBe(false);
+        expect(output.sends).toBe(phase === "claim" ? 0 : 1);
+        if (phase === "claim") {
+          expect(output.before.pending).toEqual([
+            expect.objectContaining({ failure: "unavailable" }),
+          ]);
+          expect(output.reload).toEqual(output.before.pending);
+        } else {
+          expect(output.readsAfterAcceptance).toBe(1);
+          expect(output.before.pending).toEqual([]);
+          expect(output.reload).toEqual([]);
+        }
+      });
+
+for (const continuous of [false, true])
+  it(`releases withdraw ownership after ${continuous ? "continuous" : "one"} subscriber error and allows another withdraw`, async () => {
+    const base = config();
+    const client = track(
+      createWaypointClient({
+        ...base,
+        transport: {
+          ...base.transport,
+          send: async () => {
+            throw { code: "refused", id: "refused-send" };
+          },
+        },
+      }),
+    );
+    await client.ready;
+    await client.setDraft("Withdraw me");
+    await client.send();
+    await vi.waitFor(() =>
+      expect(client.getSnapshot().pending[0]?.failure?.code).toBe("refused"),
+    );
+    const id = client.getSnapshot().pending[0]!.id;
+    const original = new Error("withdraw-publication");
+    const cleanup = new Error("withdraw-cleanup");
+    let failures = 0;
+    const off = client.subscribe(() => {
+      if (!failures && client.getSnapshot().withdrawing.includes(id)) {
+        failures++;
+        throw original;
+      }
+      if (continuous && failures) {
+        failures++;
+        throw cleanup;
+      }
+    });
+    await expect(client.withdraw(id)).rejects.toBe(original);
+    off();
+    expect(client.getSnapshot().withdrawing).toEqual([]);
+    expect(client.getSnapshot().pending.map((row) => row.id)).toEqual([id]);
+    await client.setDraft("Unrelated edit");
+    expect(client.getSnapshot().pending.map((row) => row.id)).toEqual([id]);
+    expect(client.getSnapshot().restored).toEqual([]);
+    await client.withdraw(id);
+    expect(client.getSnapshot().withdrawing).toEqual([]);
+    expect(client.getSnapshot().pending).toEqual([]);
+    expect(client.getSnapshot().restored).toEqual([
+      expect.objectContaining({ content: "Withdraw me" }),
+    ]);
+  });
 
 for (const method of ["reply", "replyOutcome"] as const)
   for (const echoes of [false, true])
@@ -427,7 +683,9 @@ it("preserves accepted delivery and surfaces a background subscriber error", () 
     import { createWaypointClient } from "./src/core/client.ts";
     import { config, flush } from "./tests/support/client.ts";
     const errors = [];
-    process.on("unhandledRejection", error => errors.push(error.message));
+    const unhandled = [];
+    console.error = error => errors.push(error.message);
+    process.on("unhandledRejection", error => unhandled.push(error.message));
     let accepted = false;
     let sends = 0;
     const base = config();
@@ -447,7 +705,7 @@ it("preserves accepted delivery and surfaces a background subscriber error", () 
     await flush();
     const { pending, problem, sending } = client.getSnapshot();
     client.dispose();
-    console.log(JSON.stringify({ admitted, sends, errors, pending, problem, sending }));
+    console.log(JSON.stringify({ admitted, sends, errors, unhandled, pending, problem, sending }));
   `,
     ],
     { encoding: "utf8", timeout: 4000 },
@@ -458,6 +716,7 @@ it("preserves accepted delivery and surfaces a background subscriber error", () 
     admitted: true,
     sends: 1,
     errors: ["subscriber"],
+    unhandled: [],
     pending: [],
     problem: null,
     sending: false,
@@ -592,7 +851,9 @@ for (const echoes of [false, true])
         import { config, flush } from "./tests/support/client.ts";
         const scenario = ${JSON.stringify(scenario)};
         const errors = [];
-        process.on("unhandledRejection", error => errors.push(error.message));
+        const unhandled = [];
+        console.error = error => errors.push(error.message);
+        process.on("unhandledRejection", error => unhandled.push(error.message));
         const memory = createMemoryStorage();
         let durable = { pending: [], draft: "" };
         let holdWrite = false;
@@ -679,14 +940,15 @@ for (const echoes of [false, true])
           restored.dispose();
         }
         client.dispose();
-        console.log(JSON.stringify({ failures, output }));
+        console.log(JSON.stringify({ failures, output, unhandled }));
       `,
         ],
         { encoding: "utf8", timeout: 4000 },
       );
       expect(result.error).toBeUndefined();
       expect(result.status, result.stderr).toBe(0);
-      const { failures, output } = JSON.parse(result.stdout);
+      const { failures, output, unhandled } = JSON.parse(result.stdout);
+      expect(unhandled).toEqual([]);
       expect(failures).toBeGreaterThan(0);
       if (scenario.startsWith("queued")) {
         expect(output).toEqual({

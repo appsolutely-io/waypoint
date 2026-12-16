@@ -302,6 +302,7 @@ for (const skin of ["neutral", "antd"] as const) {
       await vi.dynamicImportSettled();
     });
     expect(await result).toEqual({ ok: false, code: "unavailable" });
+    act(() => vi.advanceTimersByTime(0));
     expect(f.box.scrollTop).toBe(top);
     expect(document.activeElement).toBe(f.host);
     expect(f.view.container.textContent).not.toContain(
@@ -309,7 +310,7 @@ for (const skin of ["neutral", "antd"] as const) {
     );
     expect(
       f.view.container.querySelector("[data-navigation-status]")?.textContent,
-    ).toBe("");
+    ).toBe("Message could not be shown.");
   });
   it(`a cold navigation keeps its mount owner while the chunk loads (${skin})`, async () => {
     const f = await fixture(skin, false, true);

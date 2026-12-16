@@ -351,11 +351,7 @@ export function useMessageNavigation(value: NavigationInput) {
         else
           void loadNavigation().then(run, () => {
             if (requests.observe(request))
-              requests.finish(
-                request,
-                { ok: false, code: "unavailable" },
-                true,
-              );
+              requests.finish(request, { ok: false, code: "unavailable" });
           });
         return result;
       },

@@ -367,16 +367,19 @@ describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
       expect(region()!.textContent).toContain(t("chat.confirmation.changed")),
     );
   });
-  it("the press sends the rendered record's token at once", async () => {
+  it("a replacement after the press withdraws its unsent confirmation", async () => {
     const { client, sent } = await chat(awaiting(), skin);
+    const confirm = vi.spyOn(client, "confirmPlan");
     await waitFor(() => expect(apply()).not.toBeNull());
     act(() => {
       fireEvent.click(apply()!);
-      // A replacement right after the press (R4) cannot change what was sent.
       client.setPlan(awaiting({ token: "newer-token", revision: 3 }));
     });
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({ confirmationToken: "confirmation-token" });
+    expect(confirm).toHaveBeenCalledOnce();
+    await act(async () => {
+      await confirm.mock.results[0]!.value;
+    });
+    expect(sent).toEqual([]);
   });
   it("another plan shown at the press sends nothing", async () => {
     const { client, sent } = await chat(awaiting(), skin);

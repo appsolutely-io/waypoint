@@ -102,43 +102,67 @@ for (const [locale, name] of [
     expect(button.textContent).toBe(name);
   });
 
-it.each(["default", "antd"] as const)(
-  "a successful repeated action removes the load problem and its Retry (%s)",
-  async (skin) => {
-    vi.doMock("../../src/core/on-demand", () => {
-      throw new Error("Actions unavailable");
-    });
-    const { WaypointChat } = await load();
-    const { harness } = await import("../support/reply-version");
-    const h = await harness();
-    clients.push(h.client);
-    const primitives =
-      skin === "antd" ? (await import("../../src/skin-antd")).antdSkin : {};
-    const { ConfigProvider } = await import("antd");
-    render(
-      <ConfigProvider theme={{ token: { colorBorder: "#767676" } }}>
-        <WaypointChat client={h.client} {...primitives} />
-      </ConfigProvider>,
-    );
-    await act(async () => h.client.selectVersion("a", 1));
-    const problemRow = within(alert()).getByText(RETRYABLE);
-    expect(problemRow.textContent).toContain(RETRYABLE);
-    expect(
-      within(problemRow).getByRole("button", { name: "Retry" }),
-    ).toBeTruthy();
-    expect(h.select).not.toHaveBeenCalled();
-    vi.doMock("../../src/core/on-demand", () =>
-      vi.importActual("../../src/core/on-demand"),
-    );
-    await act(async () => h.client.selectVersion("a", 1));
-    expect(h.select).toHaveBeenCalledTimes(1);
-    expect(h.shown().content).toBe("History 1");
-    expect(document.body.contains(problemRow)).toBe(false);
-    expect(alert().textContent).toBe("");
-    expect(screen.queryByText(RETRYABLE)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-  },
-);
+for (const skin of ["default", "antd"] as const)
+  it.each(["retry", "composer", "outside", "no-composer"] as const)(
+    `a successful repeated action removes the load problem and keeps focus (${skin}, %s)`,
+    async (focused) => {
+      vi.doMock("../../src/core/on-demand", () => {
+        throw new Error("Actions unavailable");
+      });
+      const { WaypointChat } = await load();
+      const { harness } = await import("../support/reply-version");
+      const h = await harness();
+      clients.push(h.client);
+      const primitives =
+        skin === "antd" ? (await import("../../src/skin-antd")).antdSkin : {};
+      const { ConfigProvider } = await import("antd");
+      render(
+        <ConfigProvider theme={{ token: { colorBorder: "#767676" } }}>
+          <button>Outside</button>
+          <WaypointChat
+            client={h.client}
+            {...primitives}
+            slots={
+              focused === "no-composer" ? { composer: () => null } : undefined
+            }
+          />
+        </ConfigProvider>,
+      );
+      await act(async () => h.client.selectVersion("a", 1));
+      const problemRow = within(alert()).getByText(RETRYABLE);
+      expect(problemRow.textContent).toContain(RETRYABLE);
+      const retry = within(problemRow).getByRole("button", { name: "Retry" });
+      const destination =
+        focused === "no-composer"
+          ? document.querySelector<HTMLElement>(".wp-transcript")!
+          : screen.getByRole("textbox", { name: "Message" });
+      const target =
+        focused === "retry" || focused === "no-composer"
+          ? retry
+          : focused === "composer"
+            ? destination
+            : screen.getByRole("button", { name: "Outside" });
+      act(() => {
+        retry.focus();
+        target.focus();
+      });
+      expect(document.activeElement).toBe(target);
+      expect(h.select).not.toHaveBeenCalled();
+      vi.doMock("../../src/core/on-demand", () =>
+        vi.importActual("../../src/core/on-demand"),
+      );
+      await act(async () => h.client.selectVersion("a", 1));
+      expect(h.select).toHaveBeenCalledTimes(1);
+      expect(h.shown().content).toBe("History 1");
+      expect(document.body.contains(problemRow)).toBe(false);
+      expect(alert().textContent).toBe("");
+      expect(screen.queryByText(RETRYABLE)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+      expect(document.activeElement).toBe(
+        focused === "retry" || focused === "no-composer" ? destination : target,
+      );
+    },
+  );
 
 it("a refused confirmation immediately says why it was refused", async () => {
   const { WaypointChat, createWaypointClient } = await load();

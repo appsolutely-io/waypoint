@@ -1,7 +1,5 @@
-// What the chat's one message live region says. Assistant messages that
-// were not already there when the conversation was shown are announced as
-// they arrive, complete or fail, batched for a second and checked again
-// against the current transcript before anything is said.
+// History stays silent; a reply still being written on load has an outcome
+// during this visit. Batches use the current transcript at delivery.
 import { createContext, useContext, useEffect, useMemo } from "react";
 import { useOwnedState, useOwnedValue } from "./headless";
 import { clientVisit } from "../core/client-visit";
@@ -283,12 +281,21 @@ export function useAnnouncements(
     if (state.baselineFor !== conversation.id) {
       state.baselineFor = conversation.id;
       state.showing++;
+      state.writing = new Set(
+        conversation.messages
+          .filter(
+            (message) =>
+              message.role === "assistant" && message.status === "writing",
+          )
+          .map((message) => message.id),
+      );
       state.baseline = new Set(
-        conversation.messages.map((message) => message.id),
+        conversation.messages
+          .filter((message) => !state.writing.has(message.id))
+          .map((message) => message.id),
       );
       state.announced.clear();
       state.failureText = new Map(failures);
-      state.writing.clear();
       state.pending.clear();
       clearTimeout(state.timer);
       state.timer = undefined;

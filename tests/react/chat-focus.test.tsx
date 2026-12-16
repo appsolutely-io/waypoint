@@ -12,7 +12,7 @@ import {
   within,
 } from "@testing-library/react";
 import { createPortal } from "react-dom";
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { WaypointChat, type ButtonProps } from "../../src/react/index";
 import { antdPrimitives } from "../../src/skin-antd/index";
 import { english } from "../../src/react/i18n";
@@ -940,4 +940,87 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
     expect(document.activeElement).toBe(screen.getAllByRole("tab")[1]);
     client.dispose();
   });
+});
+
+describe.each(skins)("ready client replacement (%s)", (_, skin) => {
+  it.each(
+    (["usable", "absent", "disabled", "hidden"] as const).flatMap((composer) =>
+      (["removed", "outside"] as const).map((place) => ({ composer, place })),
+    ),
+  )(
+    "prefers composer before transcript (composer=$composer, focus=$place)",
+    async ({ composer, place }) => {
+      const base = config();
+      const earlier = createWaypointClient({
+        ...base,
+        transport: {
+          ...base.transport,
+          read: async (id) => ({
+            protocol: "1.0",
+            id,
+            title: "Earlier",
+            messages: [
+              {
+                id: "message",
+                role: "assistant",
+                content: "Earlier reply",
+                createdAt: 0,
+                blocks: [],
+              },
+            ],
+          }),
+        },
+      });
+      const next = createWaypointClient(base);
+      await Promise.all([
+        earlier.ready,
+        next.ready,
+        import("../../src/react/message-actions"),
+      ]);
+      const slots =
+        composer === "usable"
+          ? undefined
+          : {
+              composer: ({ children }: { children?: ReactNode }) =>
+                composer === "absent" ? null : composer === "hidden" ? (
+                  <div hidden>{children}</div>
+                ) : (
+                  <fieldset disabled>{children}</fieldset>
+                ),
+            };
+      const view = render(
+        <>
+          <button>Outside</button>
+          <WaypointChat client={earlier} {...skin} slots={slots} />
+        </>,
+      );
+      try {
+        const copy = await screen.findByRole("button", { name: "Copy" });
+        const field = screen.queryByRole("textbox", { name: "Message" });
+        copy.focus();
+        const outside = screen.getByRole("button", { name: "Outside" });
+        if (place === "outside") outside.focus();
+        view.rerender(
+          <>
+            <button>Outside</button>
+            <WaypointChat client={next} {...skin} slots={slots} />
+          </>,
+        );
+        expect(copy.isConnected).toBe(false);
+        if (composer === "usable")
+          expect(screen.getByRole("textbox", { name: "Message" })).toBe(field);
+        expect(document.activeElement).toBe(
+          place === "outside"
+            ? outside
+            : composer === "usable"
+              ? field
+              : screen.getByRole("region", { name: "Messages" }),
+        );
+      } finally {
+        view.unmount();
+        earlier.dispose();
+        next.dispose();
+      }
+    },
+  );
 });

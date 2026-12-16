@@ -2,6 +2,35 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 const path = "/tests/browser/client-replacement.html";
 for (const skin of ["neutral", "antd"]) {
+  for (const composer of ["usable", "absent"]) {
+    test(`Stop through failure to completion leaves the empty recovery group: ${skin}, ${composer}`, async ({
+      page,
+    }) => {
+      const left = await open(page, "recovery-sequence", skin, composer);
+      const group = left.getByRole("group", {
+        name: "Reply recovery",
+        exact: true,
+      });
+      await group.getByRole("button", { name: "Stop", exact: true }).focus();
+      await page.evaluate(() => window.replacementFixture.recovery("failed"));
+      await expect(group).toBeFocused();
+      await expect(
+        group.getByRole("button", { name: "Regenerate", exact: true }),
+      ).toBeVisible();
+      await page.evaluate(() =>
+        window.replacementFixture.recovery("completed"),
+      );
+      await expect(group.getByRole("button")).toHaveCount(0);
+      if (composer === "usable")
+        await expect(
+          left.getByRole("textbox", { name: "Message", exact: true }),
+        ).toBeFocused();
+      else
+        await expectVisibleFocus(
+          left.getByRole("region", { name: "Messages" }),
+        );
+    });
+  }
   test(`Stop hands focus to a visible composer: ${skin}`, async ({ page }) => {
     const left = await open(page, "reply-focus", skin);
     const field = left.getByRole("textbox", { name: "Message", exact: true });
@@ -41,19 +70,30 @@ for (const skin of ["neutral", "antd"]) {
       }
     });
   }
-  test(`an empty loaded replacement keeps a visible transcript destination: ${skin}`, async ({
-    page,
-  }) => {
-    const left = await open(page, "empty-replacement", skin);
-    await left
-      .getByRole("button", { name: "Copy", exact: true })
-      .first()
-      .focus();
-    await page.evaluate(() => window.replacementFixture.swap("loaded"));
-    const destination = left.getByRole("region", { name: "Messages" });
-    await expectVisibleFocus(destination);
-    await expect(destination).toContainText("Start a conversation");
-  });
+  for (const composer of ["usable", "absent", "disabled", "hidden"]) {
+    test(`an empty loaded replacement prefers its ${composer} composer before transcript: ${skin}`, async ({
+      page,
+    }) => {
+      const left = await open(page, "empty-replacement", skin, composer);
+      await left
+        .getByRole("button", { name: "Copy", exact: true })
+        .first()
+        .focus();
+      await page.evaluate(() => window.replacementFixture.swap("loaded"));
+      if (composer === "usable") {
+        const field = left.getByRole("textbox", {
+          name: "Message",
+          exact: true,
+        });
+        await expect(field).toBeFocused();
+        await expect(field).toBeVisible();
+      } else {
+        const transcript = left.getByRole("region", { name: "Messages" });
+        await expectVisibleFocus(transcript);
+        await expect(transcript).toContainText("Start a conversation");
+      }
+    });
+  }
   test(`an immediately accepted form card hands focus to the composer: ${skin}`, async ({
     page,
   }) => {
@@ -210,11 +250,11 @@ async function swap(page: Page, state: "loaded" | "loading" | "failed") {
     let active = document.activeElement;
     while (active?.shadowRoot?.activeElement)
       active = active.shadowRoot.activeElement;
-    return active?.classList.contains("wp-transcript") ?? false;
+    return active?.tagName;
   }, state);
 }
 for (const state of ["loaded", "loading", "failed"] as const) {
-  test(`a replacement sends removed editor focus to the transcript while ${state}`, async ({
+  test(`a replacement sends removed editor focus to the composer while ${state}`, async ({
     page,
   }) => {
     const left = await open(page);
@@ -225,14 +265,20 @@ for (const state of ["loaded", "loading", "failed"] as const) {
     await left
       .getByRole("textbox", { name: "Edit message" })
       .fill("Discarded note");
-    expect(await swap(page, state)).toBe(true);
+    expect(await swap(page, state)).toBe("TEXTAREA");
     await expect(
       left.getByRole("textbox", { name: "Edit message" }),
     ).toHaveCount(0);
     await expect(left).not.toContainText("Discarded note");
-    await expect(left.locator(".wp-transcript")).toBeFocused();
+    await expect(
+      left.getByRole("textbox", { name: "Message", exact: true }),
+    ).toBeFocused();
     await page.evaluate(() => window.replacementFixture.release());
-    await expect(left.locator(".wp-transcript")).toBeFocused();
+    if (state === "failed") await expectVisibleFocus(left.getByRole("alert"));
+    else
+      await expect(
+        left.getByRole("textbox", { name: "Message", exact: true }),
+      ).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(page.getByTestId("outside")).not.toBeFocused();
     expect(
@@ -277,14 +323,12 @@ for (const kind of ["shadow", "nested", "dual"] as const) {
     await left
       .getByRole("textbox", { name: "Edit message" })
       .fill("Discarded note");
-    expect(await swap(page, "loaded")).toBe(true);
-    await expect(left.locator(".wp-transcript")).toBeFocused();
-    await page.keyboard.press("Tab");
+    expect(await swap(page, "loaded")).toBe("TEXTAREA");
     await expect(
-      left
-        .locator('article[data-message-id="user"]')
-        .getByRole("button", { name: "Copy", exact: true }),
+      left.getByRole("textbox", { name: "Message", exact: true }),
     ).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(left.getByTestId("after-list")).toBeFocused();
   });
 }
 for (const target of ["outside", "composer", "other chat"] as const) {
@@ -318,13 +362,9 @@ for (const control of ["Name", "reference", "Attach files"] as const) {
           : left.getByRole("button", { name: "Attach files", exact: true });
     await expect(item).toBeVisible();
     await item.focus();
-    expect(await swap(page, "loaded")).toBe(true);
+    expect(await swap(page, "loaded")).toBe("TEXTAREA");
     await page.keyboard.press("Tab");
-    await expect(
-      left
-        .locator('article[data-message-id="user"]')
-        .getByRole("button", { name: "Copy", exact: true }),
-    ).toBeFocused();
+    await expect(left.getByTestId("after-list")).toBeFocused();
   });
 }
 for (const state of ["loaded", "loading", "failed"] as const) {
@@ -363,14 +403,10 @@ test("a retired drawer cannot restore focus to its previous opening after replac
   const dialog = left.getByRole("dialog");
   await expect(dialog).toBeVisible();
   await dialog.getByRole("combobox").focus();
-  expect(await swap(page, "loaded")).toBe(true);
+  expect(await swap(page, "loaded")).toBe("TEXTAREA");
   await expect(dialog).toHaveCount(0);
   await page.keyboard.press("Tab");
-  await expect(
-    left
-      .locator('article[data-message-id="user"]')
-      .getByRole("button", { name: "Copy", exact: true }),
-  ).toBeFocused();
+  await expect(left.getByTestId("after-list")).toBeFocused();
 });
 test("a removed dialog and opener cannot reclaim replacement focus", async ({
   page,
@@ -385,18 +421,16 @@ test("a removed dialog and opener cannot reclaim replacement focus", async ({
   await left
     .getByRole("button", { name: "Dialog action", exact: true })
     .focus();
-  expect(await swap(page, "loaded")).toBe(true);
+  expect(await swap(page, "loaded")).toBe("TEXTAREA");
   expect(await previous!.evaluate((element) => element.isConnected)).toBe(
     false,
   );
   await expect(left.getByRole("dialog")).toHaveCount(0);
-  await expect(left.locator(".wp-transcript")).toBeFocused();
-  await page.keyboard.press("Tab");
   await expect(
-    left
-      .locator('article[data-message-id="user"]')
-      .getByRole("button", { name: "Copy", exact: true }),
+    left.getByRole("textbox", { name: "Message", exact: true }),
   ).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(left.getByTestId("after-list")).toBeFocused();
 });
 test("a removed portaled dialog hands focus back after its opener disappears", async ({
   page,
@@ -406,15 +440,13 @@ test("a removed portaled dialog hands focus back after its opener disappears", a
   await page
     .getByRole("button", { name: "Dialog action", exact: true })
     .focus();
-  expect(await swap(page, "loaded")).toBe(true);
+  expect(await swap(page, "loaded")).toBe("TEXTAREA");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(left.locator(".wp-transcript")).toBeFocused();
-  await page.keyboard.press("Tab");
   await expect(
-    left
-      .locator('article[data-message-id="user"]')
-      .getByRole("button", { name: "Copy", exact: true }),
+    left.getByRole("textbox", { name: "Message", exact: true }),
   ).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(left.getByTestId("after-list")).toBeFocused();
 });
 test("focus moved outside an open editor stays where the host left it", async ({
   page,
@@ -439,7 +471,7 @@ test("a replacement without a composer uses the existing transcript destination"
     .locator('[data-message-id="user"]')
     .getByRole("button", { name: "Edit", exact: true })
     .click();
-  expect(await swap(page, "loaded")).toBe(true);
+  expect(await swap(page, "loaded")).toBe("DIV");
   await expect(
     left.getByRole("textbox", { name: "Message", exact: true }),
   ).toHaveCount(0);
@@ -508,9 +540,7 @@ test("an old edit completion cannot move focus from the replacement's form", asy
   await expect(field).toBeFocused();
   await expect(field).toHaveValue("Current");
 });
-test("a removed outline filter uses the transcript handoff", async ({
-  page,
-}) => {
+test("a removed outline filter uses the composer handoff", async ({ page }) => {
   const left = await open(page);
   await left
     .getByRole("button", { name: "Message outline", exact: true })
@@ -518,18 +548,14 @@ test("a removed outline filter uses the transcript handoff", async ({
   await left
     .getByRole("searchbox", { name: "Filter messages", exact: true })
     .fill("Earlier");
-  expect(await swap(page, "loaded")).toBe(true);
+  expect(await swap(page, "loaded")).toBe("TEXTAREA");
   await expect(
     left.getByRole("searchbox", { name: "Filter messages", exact: true }),
   ).toHaveCount(0);
   await page.keyboard.press("Tab");
-  await expect(
-    left
-      .locator('article[data-message-id="user"]')
-      .getByRole("button", { name: "Copy", exact: true }),
-  ).toBeFocused();
+  await expect(left.getByTestId("after-list")).toBeFocused();
 });
-test("a latest control removed after the replacement commit hands focus to the transcript", async ({
+test("a latest control removed after the replacement commit hands focus to the composer", async ({
   page,
 }) => {
   const left = await open(page, "backlog");
@@ -543,13 +569,11 @@ test("a latest control removed after the replacement commit hands focus to the t
   await latest.focus();
   await page.evaluate(() => window.replacementFixture.swap("loaded"));
   await expect(latest).toHaveCount(0);
-  await expect(left.locator(".wp-transcript")).toBeFocused();
-  await page.keyboard.press("Tab");
   await expect(
-    left
-      .locator('[data-message-id="user"]')
-      .getByRole("button", { name: "Copy", exact: true }),
+    left.getByRole("textbox", { name: "Message", exact: true }),
   ).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(left.getByTestId("after-list")).toBeFocused();
 });
 test("a same-client host revisit keeps the existing editor removal behavior", async ({
   page,

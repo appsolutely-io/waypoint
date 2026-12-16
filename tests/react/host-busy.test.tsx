@@ -821,3 +821,71 @@ it.each([
     expect(document.activeElement).toBe(group);
   },
 );
+
+it.each(
+  (
+    [
+      ["neutral", {}],
+      ["antd", antdSkin],
+    ] as const
+  ).flatMap(([skinName, skin]) =>
+    ([true, false] as const).flatMap((composer) =>
+      (["group", "transcript", "outside"] as const).map((place) => ({
+        skinName,
+        skin,
+        composer,
+        place,
+      })),
+    ),
+  ),
+)(
+  "Stop through failed recovery to completion preserves focus ($skinName, composer=$composer, focus=$place)",
+  async ({ skin, composer, place }) => {
+    const h = await host({ messages: [user, writer], replyStatus: undefined });
+    render(
+      <>
+        <button>Outside</button>
+        <WaypointChat
+          client={h.client}
+          {...skin}
+          slots={composer ? undefined : { composer: () => null }}
+        />
+      </>,
+    );
+    const group = await screen.findByRole("group", { name: "Reply recovery" });
+    within(group).getByRole("button", { name: "Stop" }).focus();
+    await h.set({
+      messages: [user, { ...writer, status: "failed" }],
+      replyStatus: "failed",
+      replyFailure: {
+        id: "failure",
+        forMessageId: "a",
+        recovery: { kind: "regenerate", messageId: "a" },
+      },
+    });
+    expect(document.activeElement).toBe(group);
+    expect(
+      within(group).getByRole("button", { name: "Regenerate" }),
+    ).toBeDefined();
+    const transcript = screen.getByRole("region", { name: "Messages" });
+    const outside = screen.getByRole("button", { name: "Outside" });
+    if (place === "transcript") transcript.focus();
+    if (place === "outside") outside.focus();
+    await h.set({
+      messages: [user, { ...writer, status: "completed" }],
+      replyStatus: "complete",
+      replyFailure: null,
+    });
+    expect(group.isConnected).toBe(true);
+    expect(within(group).queryAllByRole("button")).toHaveLength(0);
+    const destination =
+      place === "outside"
+        ? outside
+        : place === "transcript" || !composer
+          ? transcript
+          : screen.getByRole("textbox", { name: "Message" });
+    expect(document.activeElement).toBe(destination);
+    await h.set({ replyLabel: "Checking" });
+    expect(document.activeElement).toBe(destination);
+  },
+);

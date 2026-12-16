@@ -45,6 +45,8 @@ type Replacement = "loaded" | "loading" | "failed";
 const releases = new Map<string, () => void>();
 let finishEdit: (() => void) | undefined;
 let earlierReads = 0;
+let recoveryStage: "writing" | "failed" | "completed" = "writing";
+const recoverySequence = kind === "recovery-sequence";
 let replyListener: ((event: TransportEvent) => void) | undefined;
 function make(label: string, held = false, failed = false) {
   return createWaypointClient({
@@ -61,6 +63,7 @@ function make(label: string, held = false, failed = false) {
       regenerate: async () => {},
       select: async () => {},
     },
+    replies: { recover: async () => {} },
     attachments: { upload: async () => ({ id: "attachment" }) },
     transport: {
       negotiate: async () => ({
@@ -68,11 +71,13 @@ function make(label: string, held = false, failed = false) {
         capabilities:
           kind === "confirmation" || walkPlan
             ? ["plans"]
-            : kind === "reply-focus"
+            : kind === "reply-focus" || recoverySequence
               ? ["reply-stop"]
               : [],
         // Stop is offered only under an agreement.
-        ...(kind === "reply-focus" && { agreementId: "binding" }),
+        ...((kind === "reply-focus" || recoverySequence) && {
+          agreementId: "binding",
+        }),
       }),
       read: async (id): Promise<Conversation> => {
         if (label === "Earlier") earlierReads++;
@@ -98,6 +103,7 @@ function make(label: string, held = false, failed = false) {
           {
             id: "reply",
             role: "assistant",
+            ...(recoverySequence && { status: recoveryStage }),
             ...(kind === "visit-walk" && { versionIndex: 2, versionCount: 3 }),
             content: "A [reference](https://example.test/).",
             createdAt: 2,
@@ -136,6 +142,22 @@ function make(label: string, held = false, failed = false) {
           protocol: "1.0",
           id,
           title: label + " conversation",
+          ...(recoverySequence && {
+            replyStatus:
+              recoveryStage === "failed"
+                ? "failed"
+                : recoveryStage === "completed"
+                  ? "complete"
+                  : undefined,
+            replyFailure:
+              recoveryStage === "failed"
+                ? {
+                    id: "failure",
+                    forMessageId: "reply",
+                    recovery: { kind: "regenerate", messageId: "reply" },
+                  }
+                : null,
+          }),
           messages:
             (kind === "navigation" && id !== "same") ||
             (kind === "empty-replacement" && label !== "Earlier")
@@ -148,7 +170,8 @@ function make(label: string, held = false, failed = false) {
         return { id: reply.clientReplyId };
       },
       subscribe: (_id, on) => {
-        if (kind === "reply-focus" && label === "Earlier") replyListener = on;
+        if ((kind === "reply-focus" || recoverySequence) && label === "Earlier")
+          replyListener = on;
         return () => {};
       },
     },
@@ -389,6 +412,7 @@ declare global {
       editPending(): ReturnType<typeof Boolean>;
       finishEdit(): void;
       readCount(): number;
+      recovery(stage: "failed" | "completed"): Promise<void>;
       startReply(): void;
       atomicVisit(): void;
       revisit(): Promise<unknown>;
@@ -414,6 +438,10 @@ window.replacementFixture = {
     releases.clear();
     releaseSource?.();
     await Promise.all([loading.ready, failed.ready]);
+  },
+  async recovery(stage) {
+    recoveryStage = stage;
+    await first.refresh();
   },
   startReply: () => {
     if (!replyListener) throw new Error("Reply stream is not subscribed");

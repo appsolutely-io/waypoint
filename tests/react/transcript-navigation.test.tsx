@@ -364,16 +364,30 @@ for (const skin of skins)
       });
       expect(f.ref.current).not.toBe(old);
     });
-    it("blocked-chat", async () => {
-      const f = await fixture(skin);
-      const root = f.box.closest<HTMLElement>(".waypoint")!;
-      root.inert = true;
-      root.setAttribute("inert", "");
-      expect(await f.navigate()).toEqual({ ok: false, code: "unavailable" });
-      expect(
-        screen.queryByRole("button", { name: /^Back to latest/ }),
-      ).toBeNull();
-    });
+    for (const kind of ["hidden", "inert", "modal"] as const)
+      it(`blocked-chat: ${kind}`, async () => {
+        const f = await fixture(skin);
+        const root = f.box.closest<HTMLElement>(".waypoint")!;
+        const modal = document.createElement("div");
+        if (kind === "hidden") root.style.display = "none";
+        if (kind === "inert") root.setAttribute("inert", "");
+        if (kind === "modal") {
+          modal.setAttribute("role", "dialog");
+          modal.setAttribute("aria-modal", "true");
+          document.body.append(modal);
+        }
+        try {
+          expect(await f.navigate()).toEqual({
+            ok: false,
+            code: "unavailable",
+          });
+          expect(root.querySelector("[data-back-to-latest]")).toBeNull();
+          expect(document.activeElement).toBe(f.host);
+          expect(navigationStatus(f).textContent).toBe("");
+        } finally {
+          modal.remove();
+        }
+      });
     it("composition-active-at-admission", async () => {
       const f = await fixture(skin);
       const input = screen.getByRole("textbox", { name: "Host input" });
@@ -442,6 +456,21 @@ for (const skin of skins)
             expect(
               screen.getByRole("button", { name: /^Back to latest/ }),
             ).toBeDefined();
+          });
+          it("end-still-paused: fitting transcript", async () => {
+            const f = await start(rows(1));
+            expect(f.box.scrollHeight).toBeLessThanOrEqual(f.box.clientHeight);
+            expect(await f.navigate(destination("m1"), { focus })).toEqual({
+              ok: true,
+              focus: focus === "message" ? "message" : "preserved",
+            });
+            expect(geometry.end()).toBe(0);
+            expect(
+              screen.getByRole("button", { name: /^Back to latest/ }),
+            ).toBeDefined();
+            expect(document.activeElement).toBe(
+              focus === "message" ? f.article("m1") : f.host,
+            );
           });
           it("load-body", async () => {
             const f = await start();
@@ -1345,6 +1374,25 @@ for (const skin of skins)
       expect(f.box.scrollTop).toBe(100);
       expect(document.activeElement).toBe(f.host);
     });
+    it("focus-refusal-after-position: removed target", async () => {
+      const f = await fixture(skin);
+      const article = f.article("m2")!;
+      vi.spyOn(article, "focus").mockImplementation(() => article.remove());
+      const done = vi.fn();
+      const result = f.navigate(destination(), { focus: "message" });
+      void result.then(done);
+      await act(async () => {
+        await vi.dynamicImportSettled();
+      });
+      expect(await result).toEqual({ ok: false, code: "unavailable" });
+      expect(done).toHaveBeenCalledExactlyOnceWith({
+        ok: false,
+        code: "unavailable",
+      });
+      expect(article.isConnected).toBe(false);
+      expect(f.box.scrollTop).toBe(100);
+      expect(document.activeElement).toBe(f.host);
+    });
     for (const event of ["focus", "away-back", "window"])
       it(`focus-epoch: ${event}`, async () => {
         const f = await fixture(skin);
@@ -1862,6 +1910,135 @@ for (const skin of skins)
         expect(done).toHaveBeenCalledTimes(settled);
       });
   });
+
+for (const skin of skins)
+  for (const windowed of [false, true])
+    for (const focus of ["preserve", "message"] as const)
+      describe(`${skin}, windowed=${windowed}, state branches, focus=${focus}`, () => {
+        for (const action of ["reader", "shortcut"] as const)
+          for (const phase of ["pending", "completed"] as const)
+            it(`${action === "reader" ? "reader-returns-latest" : "latest-wins: shortcut"}: ${phase}`, async () => {
+              const queued = holdReveals(
+                (id) => phase === "completed" && id === "m36",
+              );
+              const f = await fixture(skin, windowed, false, rows(40));
+              act(() => {
+                geometry.user("wheel", -200);
+                vi.advanceTimersByTime(151);
+                if (action === "shortcut") f.box.focus();
+              });
+              expect(geometry.end()).toBeGreaterThan(0);
+              const held = phase === "pending" ? holdLoad(f) : undefined;
+              const done = vi.fn();
+              const speech = recordNavigationSpeech(f);
+              const result = f.navigate(
+                destination(phase === "pending" ? "older" : "m36"),
+                { focus },
+              );
+              void result.then(done);
+              await act(async () => {
+                await vi.dynamicImportSettled();
+              });
+              await settle();
+              if (held) {
+                expect(held.load).toHaveBeenCalledExactlyOnceWith("older");
+                expect(done).not.toHaveBeenCalled();
+              } else {
+                expect(queued).toHaveLength(1);
+                expect(queued[0]).toMatchObject({ mounted: true, windowed });
+                expect(done).not.toHaveBeenCalled();
+                act(() => queued[0]!.run());
+                await settle();
+                expect(await result).toEqual({
+                  ok: true,
+                  focus: focus === "message" ? "message" : "preserved",
+                });
+                expect(done).toHaveBeenCalledTimes(1);
+              }
+              const readerFocus = document.activeElement;
+              const previousStatus = navigationStatus(f).textContent;
+              if (action === "reader") act(() => geometry.user("wheel", 10000));
+              else
+                fireEvent.keyDown(f.box, { key: "ArrowDown", ctrlKey: true });
+              await settle();
+              if (held) {
+                expect(done).toHaveBeenCalledExactlyOnceWith({
+                  ok: false,
+                  code: action === "reader" ? "interrupted" : "superseded",
+                });
+                expect(navigationStatus(f).textContent).toBe("");
+              } else {
+                expect(done).toHaveBeenCalledTimes(1);
+                expect(navigationStatus(f).textContent).toBe(
+                  action === "reader" ? previousStatus : "",
+                );
+              }
+              expect(geometry.end()).toBe(0);
+              expect(
+                screen.queryByRole("button", { name: /^Back to latest/ }),
+              ).toBeNull();
+              const expectedFocus = action === "reader" ? readerFocus : f.box;
+              expect(document.activeElement).toBe(expectedFocus);
+              const status = navigationStatus(f).textContent;
+              const said = [...speech];
+              if (held) {
+                await f.update([message("older"), ...rows(40)]);
+                const positioned = geometry.behaviors.length;
+                act(() => held.resolve(true));
+                await settle();
+                expect(geometry.behaviors).toHaveLength(positioned);
+              } else {
+                expect(f.article("m36")?.isConnected).toBe(true);
+                const positioned = geometry.behaviors.length;
+                for (let attempt = 0; attempt < 2; attempt++) {
+                  act(() => queued[0]!.run());
+                  await settle();
+                  expect(geometry.behaviors).toHaveLength(positioned);
+                  expect(geometry.end()).toBe(0);
+                }
+              }
+              expect(done).toHaveBeenCalledTimes(1);
+              expect(geometry.end()).toBe(0);
+              expect(document.activeElement).toBe(expectedFocus);
+              expect(navigationStatus(f).textContent).toBe(status);
+              expect(speech).toEqual(said);
+              expect(
+                screen.queryByRole("button", { name: /^Back to latest/ }),
+              ).toBeNull();
+            });
+        for (const kind of ["hidden", "inert"] as const)
+          it(`modal-during-load: ${kind}`, async () => {
+            const f = await fixture(skin, windowed, false, rows(40));
+            const held = holdLoad(f);
+            const done = vi.fn();
+            const result = f.navigate(destination("older"), { focus });
+            void result.then(done);
+            await act(async () => {
+              await vi.dynamicImportSettled();
+            });
+            expect(held.load).toHaveBeenCalledExactlyOnceWith("older");
+            expect(done).not.toHaveBeenCalled();
+            const root = f.box.closest<HTMLElement>(".waypoint")!;
+            if (kind === "hidden") root.style.display = "none";
+            else root.setAttribute("inert", "");
+            await settle();
+            expect(done).toHaveBeenCalledExactlyOnceWith({
+              ok: false,
+              code: "interrupted",
+            });
+            expect(await result).toEqual({ ok: false, code: "interrupted" });
+            root.style.display = "";
+            root.removeAttribute("inert");
+            await f.update([message("older"), ...rows(40)]);
+            const positioned = geometry.behaviors.length;
+            act(() => held.resolve(true));
+            await settle();
+            expect(done).toHaveBeenCalledTimes(1);
+            expect(geometry.behaviors).toHaveLength(positioned);
+            expect(document.activeElement).toBe(f.host);
+            expect(navigationStatus(f).textContent).toBe("");
+          });
+      });
 
 for (const skin of skins)
   for (const windowed of [false, true])

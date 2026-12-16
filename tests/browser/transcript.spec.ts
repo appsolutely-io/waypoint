@@ -1164,6 +1164,11 @@ for (const skin of ["neutral", "antd"])
       "behind",
       "behind-no-pointer",
       "lower-stack",
+      "static-z-index",
+      "static-zero",
+      "contents-context",
+      "container-context",
+      "will-change-z-index",
       "front",
       "front-no-pointer",
       "sticky-header",
@@ -1199,6 +1204,42 @@ for (const skin of ["neutral", "antd"])
           if (kind === "lower-stack" || kind.startsWith("equal-")) {
             Object.assign(chat.style, { position: "relative", zIndex: "20" });
             overlay.style.zIndex = kind === "lower-stack" ? "10" : "20";
+          }
+          if (kind === "static-z-index" || kind === "static-zero") {
+            Object.assign(chat.style, {
+              position: "static",
+              opacity: "0.9",
+              zIndex: kind === "static-z-index" ? "999" : "0",
+            });
+            overlay.style.zIndex = "1";
+          }
+          if (kind === "contents-context") {
+            Object.assign(document.querySelector<HTMLElement>("#root")!.style, {
+              display: "contents",
+              opacity: "0.9",
+              zIndex: "999",
+            });
+            overlay.style.zIndex = "1";
+          }
+          if (kind === "container-context" || kind === "will-change-z-index") {
+            Object.assign(chat.style, {
+              position: kind === "container-context" ? "static" : "relative",
+              zIndex: "auto",
+              containerType:
+                kind === "container-context" ? "inline-size" : "normal",
+              willChange: kind === "container-context" ? "auto" : "z-index",
+              background: "transparent",
+            });
+            Object.assign(
+              document.querySelector<HTMLElement>(
+                'article[data-message-id="m2"]',
+              )!.style,
+              {
+                position: "relative",
+                zIndex: kind === "container-context" ? "-3" : "9",
+              },
+            );
+            overlay.style.zIndex = kind === "container-context" ? "-1" : "1";
           }
           if (kind === "sticky-header") {
             Object.assign(overlay.style, {
@@ -1289,6 +1330,11 @@ for (const skin of ["neutral", "antd"])
         );
         const top = await box(page).evaluate((element) => element.scrollTop);
         const blocked = [
+          "static-z-index",
+          "static-zero",
+          "contents-context",
+          "container-context",
+          "will-change-z-index",
           "front",
           "front-no-pointer",
           "top-layer",

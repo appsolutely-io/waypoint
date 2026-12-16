@@ -67,21 +67,26 @@ function topLayer(path: readonly Element[]): Element | null | undefined {
     return undefined;
   }
 }
+function zIndexApplies(element: Element): boolean | undefined {
+  const view = element.ownerDocument.defaultView!;
+  const style = view.getComputedStyle(element);
+  const parent = element.parentElement;
+  const layout = parent && view.getComputedStyle(parent).display;
+  if (style.display === "contents" || layout === "contents") return;
+  return (
+    ["relative", "absolute", "fixed", "sticky"].includes(style.position) ||
+    !!layout?.includes("flex") ||
+    !!layout?.includes("grid")
+  );
+}
 function stackingContext(element: Element): boolean {
   const style = element.ownerDocument.defaultView!.getComputedStyle(element);
-  const parent = element.parentElement;
-  const layout =
-    parent &&
-    element.ownerDocument.defaultView!.getComputedStyle(parent).display;
   return (
     style.position === "fixed" ||
     style.position === "sticky" ||
     (style.zIndex !== "" &&
       style.zIndex !== "auto" &&
-      (style.position === "relative" ||
-        style.position === "absolute" ||
-        !!layout?.includes("flex") ||
-        !!layout?.includes("grid"))) ||
+      zIndexApplies(element) === true) ||
     (style.opacity !== "" && Number(style.opacity) < 1) ||
     style.isolation === "isolate" ||
     (style.mixBlendMode !== "" && style.mixBlendMode !== "normal") ||
@@ -100,10 +105,11 @@ function stackingContext(element: Element): boolean {
       return value !== "" && value !== "none";
     }) ||
     /(^|\s)(layout|paint|strict|content)(\s|$)/.test(style.contain) ||
-    (style.containerType !== "" && style.containerType !== "normal") ||
     /(^|,\s*)(transform|translate|rotate|scale|opacity|filter|backdrop-filter|perspective|clip-path|mask)(\s*,|$)/.test(
       style.willChange,
-    )
+    ) ||
+    (/(^|,\s*)z-index(\s*,|$)/.test(style.willChange) &&
+      zIndexApplies(element) === true)
   );
 }
 // CSS painting order is independent of hit testing, including pointer-events:none.
@@ -123,6 +129,7 @@ function inFront(element: Element, target: Element): boolean | undefined {
     [...a.slice(common), ...b.slice(common)].some((node) => {
       const style = node.ownerDocument.defaultView!.getComputedStyle(node);
       return (
+        zIndexApplies(node) === undefined ||
         style.transformStyle === "preserve-3d" ||
         style.animationName
           .split(",")
@@ -142,6 +149,7 @@ function inFront(element: Element, target: Element): boolean | undefined {
     const node = context ?? positioned;
     const z =
       context &&
+      zIndexApplies(context) === true &&
       context.ownerDocument.defaultView!.getComputedStyle(context).zIndex;
     return {
       node,

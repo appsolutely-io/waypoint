@@ -110,10 +110,11 @@ async function hostChat(
 
 for (const method of ["reply", "replyOutcome"] as const)
   it(`restores prior reply steps when unsent ${method} preparation fails`, async () => {
-    const { client, step, send } = await hostChat();
+    const { client, step, send, replace } = await hostChat();
     try {
       step({ id: "existing", label: "Existing work", status: "running" });
       const before = client.getSnapshot();
+      replace(before.conversation!);
       expect(before.toolSteps).toEqual([
         { id: "existing", label: "Existing work", status: "running" },
       ]);

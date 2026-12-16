@@ -1,4 +1,4 @@
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
 import { createWaypointClient } from "../../src/core/client";
 import { config } from "../support/client";
 import samples from "../protocol/samples.json";
@@ -164,6 +164,83 @@ it("confirmation identities follow the issued confirmation and survive failed re
   expect(keys[3]).toBe(keys[2]);
   client.dispose();
 });
+it.each(["switch", "dispose", "replace", "stop", "unchanged"] as const)(
+  "confirmation rechecks its press after a reply observer acts (%s)",
+  async (action) => {
+    const base = config();
+    const send = vi.fn(base.transport.send);
+    const client = createWaypointClient({
+      ...base,
+      transport: { ...base.transport, send },
+    });
+    const record = structuredClone(samples.PlanRecord) as PlanRecord;
+    record.state = "awaiting-confirmation";
+    let switching: Promise<unknown> | undefined;
+    let replies = 0;
+    try {
+      await client.ready;
+      client.setPlan(record);
+      client.on((event) => {
+        if (event.type !== "reply") return;
+        replies++;
+        if (action === "switch")
+          switching = client.switchConversation("conversation-b");
+        if (action === "dispose") client.dispose();
+        if (action === "stop") client.stopPlan(record.id);
+        if (action === "replace")
+          client.setPlan({
+            ...record,
+            confirmation: { ...record.confirmation!, token: "replacement" },
+          });
+      });
+      expect(await client.confirmPlan()).toBeUndefined();
+      await switching;
+      expect(replies).toBe(1);
+      expect(send).toHaveBeenCalledTimes(action === "unchanged" ? 1 : 0);
+      if (action === "switch" || action === "dispose" || action === "stop")
+        expect(client.getSnapshot().confirmationRefusal).toBeUndefined();
+      if (action === "unchanged") {
+        expect(send.mock.calls[0]![0]).toMatchObject({
+          kind: "confirm",
+          confirmationToken: record.confirmation!.token,
+        });
+        expect(send.mock.calls[0]![1]).toBe("conversation-a");
+      }
+    } finally {
+      client.dispose();
+    }
+  },
+);
+
+it("confirmation keeps the token reviewed before asynchronous preparation", async () => {
+  const base = config();
+  const send = vi.fn(base.transport.send);
+  const client = createWaypointClient({
+    ...base,
+    transport: { ...base.transport, send },
+  });
+  const record = structuredClone(samples.PlanRecord) as PlanRecord;
+  record.state = "awaiting-confirmation";
+  try {
+    await client.ready;
+    client.setPlan(record);
+    const replies = vi.fn();
+    client.on((event) => {
+      if (event.type === "reply") replies();
+    });
+    const confirming = client.confirmPlan();
+    client.setPlan({
+      ...record,
+      confirmation: { ...record.confirmation!, token: "replacement" },
+    });
+    expect(await confirming).toBeUndefined();
+    expect(replies).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    client.dispose();
+  }
+});
+
 it("a permanently stopped plan reports through the normal problem channel", async () => {
   const client = createWaypointClient(config());
   await client.ready;

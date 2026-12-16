@@ -135,7 +135,11 @@ function make(label: string, held = false, failed = false) {
           protocol: "1.0",
           id,
           title: label + " conversation",
-          messages: kind === "navigation" && id !== "same" ? [] : messages,
+          messages:
+            (kind === "navigation" && id !== "same") ||
+            (kind === "empty-replacement" && label !== "Earlier")
+              ? []
+              : messages,
         };
       },
       send: async (reply) => {

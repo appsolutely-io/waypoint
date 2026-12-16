@@ -103,6 +103,9 @@ describe.each(skins)(
           expect(field.disabled).toBe(false);
           expect(document.activeElement).toBe(field);
           const transcript = screen.getByRole("region", { name: "Messages" });
+          Object.defineProperty(transcript, "checkVisibility", {
+            value: () => true,
+          });
           const host = document.createElement("button");
           document.body.append(host);
           if (target === "host") host.focus();
@@ -114,7 +117,11 @@ describe.each(skins)(
           expect(field.disabled).toBe(true);
           await waitFor(() =>
             expect(document.activeElement).toBe(
-              target === "host" ? host : transcript,
+              target === "host"
+                ? host
+                : target === "transcript"
+                  ? transcript
+                  : screen.getByRole("alert"),
             ),
           );
           host.remove();

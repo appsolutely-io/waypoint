@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 const path = "/tests/browser/client-replacement.html";
 for (const skin of ["neutral", "antd"]) {
@@ -28,11 +28,32 @@ for (const skin of ["neutral", "antd"]) {
       if (target === "outside") await outside.focus();
       await page.evaluate(() => window.replacementFixture.release());
       await expect(field).toBeDisabled();
-      await expect(
-        target === "outside" ? outside : left.locator(".wp-transcript"),
-      ).toBeFocused();
+      const destination =
+        target === "outside" ? outside : left.getByRole("alert");
+      await expectVisibleFocus(destination);
+      if (target === "composer") {
+        await expect(destination).toContainText(
+          "This conversation is unavailable.",
+        );
+        await expect(
+          destination.getByRole("button", { name: "Reload conversation" }),
+        ).toBeVisible();
+      }
     });
   }
+  test(`an empty loaded replacement keeps a visible transcript destination: ${skin}`, async ({
+    page,
+  }) => {
+    const left = await open(page, "empty-replacement", skin);
+    await left
+      .getByRole("button", { name: "Copy", exact: true })
+      .first()
+      .focus();
+    await page.evaluate(() => window.replacementFixture.swap("loaded"));
+    const destination = left.getByRole("region", { name: "Messages" });
+    await expectVisibleFocus(destination);
+    await expect(destination).toContainText("Start a conversation");
+  });
   test(`an immediately accepted form card hands focus to the composer: ${skin}`, async ({
     page,
   }) => {
@@ -141,6 +162,17 @@ for (const navigation of ["another conversation", "reselection"] as const) {
     await expect(recovery).toBeFocused();
     expect(await anchor!.evaluate((element) => element.isConnected)).toBe(true);
   });
+}
+async function expectVisibleFocus(target: Locator): Promise<void> {
+  await expect(target).toBeFocused();
+  await expect(target).toBeVisible();
+  await expect(target).toContainText(/\S/);
+  const size = await target.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return { width: box.width, height: box.height };
+  });
+  expect(size.width).toBeGreaterThan(0);
+  expect(size.height).toBeGreaterThan(0);
 }
 async function open(page: Page, kind = "", skin = "neutral") {
   await page.goto(path + "?" + new URLSearchParams({ kind, skin }));

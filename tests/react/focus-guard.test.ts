@@ -59,6 +59,9 @@ it("native rendered visibility remains authoritative for focus", () => {
       return visible;
     },
   });
+  Object.defineProperty(control, "getBoundingClientRect", {
+    value: () => ({ width: 40, height: 20 }),
+  });
   document.body.append(control);
   control.style.display = "none";
   expect(focusable(control)).toBe(true);
@@ -70,6 +73,23 @@ it("native rendered visibility remains authoritative for focus", () => {
     { visibilityProperty: true },
   ]);
 });
+
+it.each([
+  [0, 20],
+  [40, 0],
+  [0, 0],
+])(
+  "a rendered target with size %s by %s cannot take fallback focus",
+  (width, height) => {
+    const control = document.createElement("button");
+    Object.defineProperty(control, "checkVisibility", { value: () => true });
+    Object.defineProperty(control, "getBoundingClientRect", {
+      value: () => ({ width, height }),
+    });
+    document.body.append(control);
+    expect(focusable(control)).toBe(false);
+  },
+);
 
 describe("moveFocus with an origin", () => {
   it("an origin from an in-chat press moves focus", () => {

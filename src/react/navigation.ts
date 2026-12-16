@@ -139,22 +139,16 @@ export function useMessageNavigation(value: NavigationInput) {
   const activations = useRef(new WeakSet<Event>());
   const controller = useRef<NavigationController | undefined>(undefined);
   const [, changed] = useState(0);
-  const [status, setStatus] = useState("");
-  const statusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
+  const [status, setStatus] = useState({ id: 0, text: "" });
   const clearStatus = () => {
-    clearTimeout(statusTimer.current);
-    statusTimer.current = undefined;
-    if (mounted.current) setStatus("");
+    if (mounted.current)
+      setStatus((status) => (status.text ? { ...status, text: "" } : status));
   };
   const publish = (key: MessageKey) => {
-    clearStatus();
-    const queued = effects();
-    statusTimer.current = setTimeout(() => {
-      statusTimer.current = undefined;
-      queued.run(() => setStatus(latest.current.format(key)));
-    }, 0);
+    effects().run(() => {
+      const text = latest.current.format(key);
+      setStatus((status) => ({ id: status.id + 1, text }));
+    });
   };
   const identity = useRef<Owner>({
     client: value.client,
@@ -310,8 +304,14 @@ export function useMessageNavigation(value: NavigationInput) {
     };
   }, [value.root]);
   useLayoutEffect(() => {
+    clearStatus();
     const observe = () => {
-      current();
+      if (
+        owner !== current() ||
+        value.client.signal?.aborted ||
+        owner.visit?.aborted
+      )
+        clearStatus();
       requests.observe();
     };
     const unsubscribe = value.client.subscribe(observe);

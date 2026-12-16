@@ -135,9 +135,6 @@ for (const skin of ["neutral", "antd"] as const) {
                 : "timeout",
         };
         expect(done).toHaveBeenCalledExactlyOnceWith(expected);
-        await act(async () => {
-          vi.advanceTimersByTime(1);
-        });
         const status = f.view.container.querySelector(
           "[data-navigation-status]",
         )?.textContent;
@@ -302,7 +299,6 @@ for (const skin of ["neutral", "antd"] as const) {
       await vi.dynamicImportSettled();
     });
     expect(await result).toEqual({ ok: false, code: "unavailable" });
-    act(() => vi.advanceTimersByTime(0));
     expect(f.box.scrollTop).toBe(top);
     expect(document.activeElement).toBe(f.host);
     expect(f.view.container.textContent).not.toContain(

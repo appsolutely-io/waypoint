@@ -928,77 +928,210 @@ for (const skin of skins)
       const f = await fixture(skin);
       const held = holdLoad(f);
       const result = f.navigate(destination("older"));
-      tick();
+      await act(async () => {
+        await vi.dynamicImportSettled();
+      });
       expect(navigationStatus(f)?.textContent).toBe("Loading message.");
       expect(navigationStatus(f)?.getAttribute("aria-live")).toBe("polite");
-      act(() => held.resolve(false));
-      await settle();
+      await act(async () => {
+        held.resolve(false);
+        await result;
+      });
       expect(await result).toEqual({ ok: false, code: "unavailable" });
       expect(navigationStatus(f).textContent).toBe(
         "Message could not be shown.",
       );
       await f.navigate();
-      tick();
       expect(navigationStatus(f).textContent).toBe(
         "Message shown. Following new messages is paused.",
       );
       await f.navigate(destination("m3"), { focus: "message" });
-      tick();
       expect(navigationStatus(f).textContent).toBe("");
     });
     it("navigation-status-locales", async () => {
       const f = await fixture(skin, false, false, rows(), { locale: "zh-CN" });
       const held = holdLoad(f);
       const result = f.navigate(destination("older"), { timeoutMs: 1 });
-      tick();
+      await act(async () => {
+        await vi.dynamicImportSettled();
+      });
       expect(navigationStatus(f)?.textContent).toBe("正在加载消息。");
-      act(() => vi.advanceTimersByTime(1));
-      await result;
-      act(() => vi.advanceTimersByTime(1));
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+        await result;
+      });
       expect(navigationStatus(f).textContent).toBe("消息导航超时。");
       act(() => held.resolve(false));
-      await settle();
+      await act(async () => {
+        await Promise.resolve();
+      });
       await f.navigate();
-      tick();
       expect(navigationStatus(f).textContent).toBe(
         "消息已显示。已暂停跟随新消息。",
       );
     });
-    it("repeat-status", async () => {
-      const f = await fixture(skin);
-      await f.navigate();
-      tick();
-      const status = navigationStatus(f);
-      const writes: string[] = [];
-      const observer = new MutationObserver(() =>
-        writes.push(status.textContent ?? ""),
-      );
-      observer.observe(status, {
-        childList: true,
-        subtree: true,
-        characterData: true,
+    for (const outcome of ["preserved", "unavailable"] as const)
+      it(`repeat-status: ${outcome}`, async () => {
+        const f = await fixture(skin);
+        const held = holdLoad(f);
+        const target = destination(outcome === "unavailable" ? "older" : "m2");
+        const first = f.navigate(target);
+        await act(async () => {
+          await vi.dynamicImportSettled();
+          held.resolve(false);
+        });
+        const expected =
+          outcome === "unavailable"
+            ? { ok: false, code: "unavailable" }
+            : { ok: true, focus: "preserved" };
+        expect(await first).toEqual(expected);
+        const status = navigationStatus(f);
+        const text =
+          outcome === "unavailable"
+            ? "Message could not be shown."
+            : "Message shown. Following new messages is paused.";
+        expect(status.textContent).toBe(text);
+        const child = status.firstChild;
+        expect(child).not.toBeNull();
+        const second = f.navigate(target);
+        await act(async () => {
+          await Promise.resolve();
+        });
+        expect(await second).toEqual(expected);
+        expect(navigationStatus(f)).toBe(status);
+        expect(status.firstChild).not.toBe(child);
+        expect(child!.isConnected).toBe(false);
+        expect(status.textContent).toBe(text);
       });
-      await f.navigate();
-      await settle();
-      expect(writes).toContain("");
-      expect(writes).toContain(
-        "Message shown. Following new messages is paused.",
-      );
-      observer.disconnect();
-    });
     it("navigation-status-private", async () => {
       const f = await fixture(skin);
       const held = holdLoad(f);
       const result = f.navigate(destination("private-message-id"));
-      tick();
-      act(() => held.reject(new Error("private-body")));
-      await settle();
+      await act(async () => {
+        await vi.dynamicImportSettled();
+        held.reject(new Error("private-body"));
+      });
       await result;
       expect(navigationStatus(f)?.textContent).toBe(
         "Message could not be shown.",
       );
       expect(navigationStatus(f)?.textContent).not.toMatch(/private-/);
     });
+    for (const event of ["input", "beforeinput", "compositionstart"] as const)
+      for (const phase of ["before", "after"] as const)
+        it(`navigation-status: ${event} ${phase} settlement`, async () => {
+          const f = await fixture(skin);
+          const source = screen.getByRole("textbox", { name: "Host input" });
+          act(() => source.focus());
+          const held = holdLoad(f);
+          const result = f.navigate(destination("older"));
+          await act(async () => {
+            await vi.dynamicImportSettled();
+          });
+          const status = navigationStatus(f);
+          if (phase === "after") {
+            await act(async () => {
+              held.resolve(false);
+              await result;
+            });
+            expect(status.textContent).toBe("Message could not be shown.");
+          }
+          const child = status.firstChild;
+          const writes = vi.fn();
+          const observer = new MutationObserver(writes);
+          observer.observe(status, {
+            childList: true,
+            subtree: true,
+            characterData: true,
+          });
+          speechObservers.add(observer);
+          fireEvent(source, new Event(event, { bubbles: true }));
+          if (phase === "before") {
+            expect(await result).toEqual({ ok: false, code: "interrupted" });
+            await act(async () => {
+              await Promise.resolve();
+            });
+            expect(status.textContent).toBe("");
+            writes.mockClear();
+          }
+          await act(async () => {
+            held.resolve(false);
+            await Promise.resolve();
+            vi.advanceTimersByTime(1000);
+          });
+          expect(await result).toEqual({
+            ok: false,
+            code: phase === "after" ? "unavailable" : "interrupted",
+          });
+          expect(status.textContent).toBe(
+            phase === "after" ? "Message could not be shown." : "",
+          );
+          expect(writes).not.toHaveBeenCalled();
+          if (phase === "after") expect(status.firstChild).toBe(child);
+          expect(document.activeElement).toBe(source);
+        });
+    for (const retirement of [
+      "supersede",
+      "visit",
+      "replace",
+      "dispose",
+    ] as const)
+      it(`navigation-status: clears on ${retirement}`, async () => {
+        const f = await fixture(skin);
+        const result = f.navigate();
+        await act(async () => {
+          await vi.dynamicImportSettled();
+        });
+        expect(await result).toEqual({ ok: true, focus: "preserved" });
+        const status = navigationStatus(f);
+        expect(status.textContent).toBe(
+          "Message shown. Following new messages is paused.",
+        );
+        if (retirement === "supersede")
+          fireEvent.click(
+            screen.getByRole("button", { name: /^Back to latest/ }),
+          );
+        if (retirement === "dispose") act(() => f.client.dispose());
+        if (retirement === "visit")
+          await act(async () => {
+            await f.client.switchConversation("other");
+          });
+        if (retirement === "replace") {
+          const next = createWaypointClient(config({ conversationId: "a" }));
+          clients.add(next);
+          await next.ready;
+          f.view.rerender(f.tree(next));
+        }
+        expect(navigationStatus(f)).toBe(status);
+        expect(status.textContent).toBe("");
+      });
+    for (const retirement of ["supersede", "dispose"] as const)
+      it(`navigation-status: ${retirement} before failure stays silent`, async () => {
+        const f = await fixture(skin);
+        const held = holdLoad(f);
+        const result = f.navigate(destination("older"));
+        await act(async () => {
+          await vi.dynamicImportSettled();
+        });
+        if (retirement === "dispose") act(() => f.client.dispose());
+        else
+          fireEvent.click(
+            screen.getByRole("button", { name: /^Back to latest/ }),
+          );
+        expect(await result).toEqual({
+          ok: false,
+          code: retirement === "dispose" ? "disposed" : "superseded",
+        });
+        expect(navigationStatus(f).textContent).toBe("");
+        const speech = recordNavigationSpeech(f);
+        await act(async () => {
+          held.resolve(false);
+          await Promise.resolve();
+          vi.advanceTimersByTime(1000);
+        });
+        expect(navigationStatus(f).textContent).toBe("");
+        expect(speech).toEqual([]);
+      });
     for (const focus of ["preserve", "message"] as const) {
       it(`already-focused: ${focus}`, async () => {
         const f = await fixture(skin);
@@ -1322,7 +1455,6 @@ for (const skin of skins)
         const held = holdLoad(f);
         const first = f.navigate(destination("older"));
         expect((await f.navigate(destination("m3"))).ok).toBe(true);
-        tick();
         const speech = navigationStatus(f).textContent;
         act(() => held.reject(new Error("obsolete")));
         await settle();
@@ -1337,7 +1469,6 @@ for (const skin of skins)
       const result = f.navigate(destination(), { signal: controller.signal });
       void result.then(settled);
       await result;
-      tick();
       const speech = navigationStatus(f).textContent;
       const top = f.box.scrollTop;
       act(() => {
@@ -1461,7 +1592,6 @@ for (const skin of skins)
             );
           });
           expect(await result).toEqual({ ok: false, code: "unavailable" });
-          tick();
           const status = navigationStatus(f).textContent;
           await f.update(rows(40));
           expect(f.box.scrollTop).not.toBe(100);

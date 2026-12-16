@@ -3850,7 +3850,9 @@ function ChatBody({
           aria-atomic="true"
           data-navigation-status=""
         >
-          {navigation.status}
+          {navigation.status.text && (
+            <span key={navigation.status.id}>{navigation.status.text}</span>
+          )}
         </div>
         <div
           className="wp-shell"

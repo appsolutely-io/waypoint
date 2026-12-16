@@ -1,9 +1,0 @@
----
-"@appsolutely-io/waypoint": patch
----
-
-Keep an explicitly newer conversation read's reply status, text and steps separate from a subscription attempt whose effective version is known, including when an agreement is replaced or recovery ends. Reconcile marks and covered stream fields on every read so lower and same-version reads keep their ordinary behaviour. Ignore explicitly older starts when the current effective version is known, and unassociated ends on non-writing replies while retaining their normal refresh and read-only writing behavior. Unnumbered starts over a writing reply restart it and, when its effective version is known, accept subsequent text for that version.
-
-Keep a selected historical reply stable while the live attempt continues streaming underneath it. Establish the display only from the selection's own adopted host body, and use it consistently for message actions, reply state, steps, inactivity timing and recovery. Stop keeps its live wire target while its local frozen projection belongs only to the exact display on which it was pressed.
-
-Upgrading: paged hosts must revise an outline entry whenever the selected body, status, version or steps change so the selection read fetches that body. Failed or superseded selection reads keep the preceding display. No new display mode or host API is required. Hosts that need version isolation should consistently number both `message.start.versionIndex` and read messages' `versionIndex`; see the paired example in `docs/reply-protocol.md`. Unnumbered attempts keep existing inference and can remain unknown; numbering a read alone does not protect it from an unknown attempt's cleared body. There are no new protocol fields or public methods. An end cannot mark a finished, read-only answer as failed; explicitly report `status: "writing"` when a read-only reply is still being written.

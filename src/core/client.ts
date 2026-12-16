@@ -952,6 +952,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const isDisposed = () => clientScope.signal.aborted;
   let negotiated = false;
   let conversationScope = createScope("conversation", clientScope.signal);
+  let loadedWriters = new Set<string>();
   let pages: ConversationPages | undefined;
   let pageNavigation: Scope | undefined;
   let pageCode: Promise<ConversationPages> | undefined;
@@ -978,6 +979,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     gateHeld = 0;
     conversationScope.abort();
     conversationScope = createScope("conversation", clientScope.signal);
+    loadedWriters = new Set();
   };
   let readGeneration = 0;
   const overlays = new FrameOverlay();
@@ -2162,6 +2164,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             appliedRead.result.kind === "missing"))
       )
         return { kind: "superseded", conversationId: id };
+      if (knownMode === undefined)
+        loadedWriters = new Set(
+          conversation.messages
+            .filter(
+              (message) =>
+                message.role === "assistant" && message.status === "writing",
+            )
+            .map((message) => message.id),
+        );
       const adoptedConversation = withMarks(
         conversation,
         token,
@@ -4403,7 +4414,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     },
   };
   registerReadConfirmation(client, () => appliedRead?.result);
-  registerClientVisit(client, () => conversationScope.signal);
+  registerClientVisit(
+    client,
+    () => conversationScope.signal,
+    () => loadedWriters,
+  );
   const endedReply = () => {
     const last = conversationTail(
       displayedState().conversation?.messages ?? [],

@@ -2,7 +2,7 @@
 // during this visit. Batches use the current transcript at delivery.
 import { createContext, useContext, useEffect, useMemo } from "react";
 import { useOwnedState, useOwnedValue } from "./headless";
-import { clientVisit } from "../core/client-visit";
+import { clientLoadedWriters, clientVisit } from "../core/client-visit";
 import { onAbort } from "../core/scope";
 import type { Conversation, Message } from "../protocol/generated";
 import type { FormatMessage } from "./i18n";
@@ -289,9 +289,13 @@ export function useAnnouncements(
           )
           .map((message) => message.id),
       );
+      const loaded = clientLoadedWriters(chatClient);
       state.baseline = new Set(
         conversation.messages
-          .filter((message) => !state.writing.has(message.id))
+          .filter(
+            (message) =>
+              !state.writing.has(message.id) || !loaded?.has(message.id),
+          )
           .map((message) => message.id),
       );
       state.announced.clear();

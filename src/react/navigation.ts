@@ -13,6 +13,8 @@ import type { ScopeSignal } from "../core/scope";
 import { deepActiveElement, deepTarget, moveFocus } from "./focus";
 import { MODAL_DIALOG_SELECTOR } from "./dialog-selectors";
 import type { TranscriptPosition } from "./transcript";
+import type { FormatMessage, MessageKey } from "./i18n";
+import { messagePosition } from "./navigation-position";
 
 export interface MessageDestination {
   readonly version: 1;
@@ -121,7 +123,8 @@ function visible(element: Element): boolean {
   for (let node: Element | null = element; node; node = node.parentElement) {
     const style = node.ownerDocument.defaultView?.getComputedStyle(node);
     if (
-      node.matches("[hidden], [inert]") ||
+      node.matches('[hidden], [inert], [aria-hidden="true"]') ||
+      style?.opacity === "0" ||
       style?.display === "none" ||
       style?.visibility === "hidden" ||
       style?.visibility === "collapse"
@@ -182,7 +185,31 @@ interface NavigationInput {
   transcript: RefObject<HTMLElement | null>;
   position: TranscriptPosition;
   keepEmptyPaused: RefObject<boolean>;
+  format: FormatMessage;
   reveal(id: string, callback: () => void): void;
+}
+function preservesFocus(
+  value: NavigationInput,
+  input: Input,
+  source: Element | null,
+): boolean {
+  const box = value.transcript.current;
+  const article = source?.closest("article[data-message-id]");
+  if (
+    input.options.focus !== "preserve" ||
+    !box ||
+    !article ||
+    !box.contains(article) ||
+    article.getAttribute("data-message-id") === input.destination.messageId
+  )
+    return true;
+  const target = [
+    ...box.querySelectorAll<HTMLElement>("article[data-message-id]"),
+  ].find(
+    (row) =>
+      row.getAttribute("data-message-id") === input.destination.messageId,
+  );
+  return !!target && messagePosition(box, target, source) !== undefined;
 }
 interface Request extends Input {
   owner: Owner;
@@ -212,6 +239,23 @@ export function useMessageNavigation(value: NavigationInput) {
   const activations = useRef(new WeakSet<Event>());
   const active = useRef<Request | undefined>(undefined);
   const [, changed] = useState(0);
+  const [status, setStatus] = useState("");
+  const statusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  const clearStatus = () => {
+    clearTimeout(statusTimer.current);
+    statusTimer.current = undefined;
+    if (mounted.current) setStatus("");
+  };
+  const publish = (key: MessageKey) => {
+    clearStatus();
+    const queued = effects();
+    statusTimer.current = setTimeout(() => {
+      statusTimer.current = undefined;
+      queued.run(() => setStatus(latest.current.format(key)));
+    }, 0);
+  };
   const identity = useRef<Owner>({
     client: value.client,
     conversationId: value.client.getSnapshot().conversationId,
@@ -247,7 +291,8 @@ export function useMessageNavigation(value: NavigationInput) {
       readerLost:
         request.readerLost ||
         (!!request.source && !request.source.isConnected) ||
-        (!request.committing && focus !== request.source),
+        (!request.committing && focus !== request.source) ||
+        !preservesFocus(latest.current, request, request.source),
     });
   };
   const finish = (request: Request, result: MessageNavigationResult) => {
@@ -256,6 +301,18 @@ export function useMessageNavigation(value: NavigationInput) {
     request.cleanup();
     if (active.current === request) active.current = undefined;
     latest.current.keepEmptyPaused.current = result.ok;
+    if (result.ok && result.focus === "preserved")
+      publish("chat.navigation.shown");
+    else if (
+      !result.ok &&
+      (result.code === "unavailable" || result.code === "timeout")
+    )
+      publish(
+        result.code === "timeout"
+          ? "chat.navigation.timeout"
+          : "chat.navigation.unavailable",
+      );
+    else clearStatus();
     request.finish(result);
   };
   const observe = (request = active.current): boolean => {
@@ -294,6 +351,7 @@ export function useMessageNavigation(value: NavigationInput) {
       observe(request);
     }
     generation.current++;
+    clearStatus();
     latest.current.keepEmptyPaused.current = false;
   };
   const interrupt = () => {
@@ -320,11 +378,24 @@ export function useMessageNavigation(value: NavigationInput) {
       .conversation?.messages.some(
         (message) => message.id === request.destination.messageId,
       );
-    if (!article || !member || !visible(article))
+    if (
+      !article ||
+      !member ||
+      !visible(article) ||
+      article.hasAttribute("data-body-unavailable")
+    )
       return finish(request, { ok: false, code: "unavailable" });
     const retained = request.source && article.contains(request.source);
-    const top =
-      retained && request.source !== article ? box!.scrollTop : undefined;
+    const focused =
+      retained ||
+      (request.options.focus === "preserve" &&
+        request.source &&
+        box!.contains(request.source))
+        ? request.source
+        : article;
+    const top = messagePosition(box!, article, focused);
+    if (top === undefined)
+      return finish(request, { ok: false, code: "unavailable" });
     if (!observe(request)) return;
     env.position.toMessage(request.destination.messageId, {
       paused: true,
@@ -362,6 +433,7 @@ export function useMessageNavigation(value: NavigationInput) {
       request.options.signal?.removeEventListener("abort", onAbort);
     };
     if (request.phase === "loading") {
+      publish("chat.navigation.loading");
       let load: Promise<boolean>;
       try {
         load = env.client.loadMessage(request.destination.messageId);
@@ -413,7 +485,8 @@ export function useMessageNavigation(value: NavigationInput) {
           related === expected.target) ||
           (event.type === "focusin" &&
             target === expected.target &&
-            related === expected.source))
+            (related === expected.source ||
+              (expected.source === document.body && related === null))))
       )
         return;
       interrupt();
@@ -471,6 +544,7 @@ export function useMessageNavigation(value: NavigationInput) {
     });
     return () => {
       mounted.current = false;
+      clearStatus();
       observe();
       generation.current++;
       mutations.disconnect();
@@ -536,7 +610,8 @@ export function useMessageNavigation(value: NavigationInput) {
           mounted: mounted.current,
           readerLost:
             (!!source && composing.current.has(source)) ||
-            latest.current.position.gestureActive(),
+            latest.current.position.gestureActive() ||
+            !preservesFocus(latest.current, parsed, source),
         });
         if (code) return Promise.resolve({ ok: false, code });
         supersede();
@@ -573,6 +648,7 @@ export function useMessageNavigation(value: NavigationInput) {
   useImperativeHandle(value.ref, () => handle, [handle]);
   return {
     handle,
+    status,
     effects,
     supersede,
     interrupt,

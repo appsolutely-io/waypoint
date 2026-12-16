@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRef } from "react";
+import { createRef, useLayoutEffect, useRef, type ReactNode } from "react";
 import {
   act,
   cleanup,
@@ -10,7 +10,9 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   WaypointChat,
+  useWaypointSnapshot,
   type WaypointChatHandle,
+  type WaypointChatProps,
   type MessageDestination,
   type MessageNavigationOptions,
   type MessageNavigationResult,
@@ -19,6 +21,7 @@ import { createWaypointClient, type WaypointClient } from "../../src/index";
 import type { Message, Conversation } from "../../src/protocol/generated";
 import { antdPrimitives } from "../../src/skin-antd/index";
 import { config } from "../support/client";
+import { awaitedHost, user as storedUser } from "../support/awaited";
 import { installBrowserClock } from "../support/browser-clock";
 import {
   installGeometry,
@@ -68,6 +71,7 @@ async function fixture(
   windowed = false,
   custom = false,
   initial = rows(),
+  props: Partial<WaypointChatProps> = {},
 ) {
   let shown = initial;
   let replacement = "Replacement body";
@@ -115,6 +119,7 @@ async function fixture(
         ref={ref}
         client={value}
         {...(skin === "antd" ? { primitives: antdPrimitives } : {})}
+        {...props}
       />
     </TranscriptWindowThresholdContext>
   );
@@ -350,208 +355,220 @@ for (const skin of skins)
 
 for (const skin of skins)
   for (const windowed of [false, true])
-    for (const focus of ["preserve", "message"] as const)
-      describe(`${skin}, windowed=${windowed}, focus=${focus}`, () => {
-        it(
-          focus === "preserve" ? "loaded-preserve" : "loaded-focus",
-          async () => {
-            const f = await fixture(skin, windowed, false, rows(40));
-            expect(await f.navigate(destination(), { focus })).toEqual({
-              ok: true,
-              focus: focus === "message" ? "message" : "preserved",
-            });
-            expect(f.article("m2")).toBeDefined();
-            expect(f.box.scrollTop).toBe(100);
-            expect(document.activeElement).toBe(
-              focus === "message" ? f.article("m2") : f.host,
+    for (const following of [false, true])
+      for (const focus of ["preserve", "message"] as const)
+        describe(`${skin}, windowed=${windowed}, following=${following}, focus=${focus}`, () => {
+          const start = async (initial = rows()) => {
+            const f = await fixture(skin, windowed, false, initial);
+            if (!following) {
+              act(() => geometry.user("wheel", -10000));
+              tick();
+              act(() => vi.advanceTimersByTime(151));
+            }
+            return f;
+          };
+          it(
+            focus === "preserve" ? "loaded-preserve" : "loaded-focus",
+            async () => {
+              const f = await start(rows(40));
+              expect(await f.navigate(destination(), { focus })).toEqual({
+                ok: true,
+                focus: focus === "message" ? "message" : "preserved",
+              });
+              expect(f.article("m2")).toBeDefined();
+              expect(f.box.scrollTop).toBe(100);
+              expect(document.activeElement).toBe(
+                focus === "message" ? f.article("m2") : f.host,
+              );
+              expect(
+                screen.getByRole("button", { name: /^Back to latest/ }),
+              ).toBeDefined();
+            },
+          );
+          it("end-still-paused", async () => {
+            const f = await start();
+            expect((await f.navigate(destination("m10"), { focus })).ok).toBe(
+              true,
             );
+            expect(geometry.end()).toBe(0);
             expect(
               screen.getByRole("button", { name: /^Back to latest/ }),
             ).toBeDefined();
-          },
-        );
-        it("end-still-paused", async () => {
-          const f = await fixture(skin, windowed);
-          expect((await f.navigate(destination("m10"), { focus })).ok).toBe(
-            true,
-          );
-          expect(geometry.end()).toBe(0);
-          expect(
-            screen.getByRole("button", { name: /^Back to latest/ }),
-          ).toBeDefined();
-        });
-        it("load-body", async () => {
-          const f = await fixture(skin, windowed);
-          const held = holdLoad(f);
-          const top = f.box.scrollTop;
-          const done = vi.fn();
-          const result = f.navigate(destination("older"), { focus }).then(done);
-          await settle();
-          expect(held.load).toHaveBeenCalledOnce();
-          expect(done).not.toHaveBeenCalled();
-          expect(f.box.scrollTop).toBe(top);
-          expect(document.activeElement).toBe(f.host);
-          expect(
-            screen.getByRole("button", { name: /^Back to latest/ }),
-          ).toBeDefined();
-          act(() => held.resolve(false));
-          await settle();
-          await result;
-          expect(done).toHaveBeenCalledExactlyOnceWith({
-            ok: false,
-            code: "unavailable",
           });
-        });
-        it("load-then-reveal", async () => {
-          const f = await fixture(skin, windowed);
-          const held = holdLoad(f);
-          const result = f.navigate(destination("older"), { focus });
-          await f.update([message("older"), ...rows()]);
-          act(() => held.resolve(true));
-          await settle();
-          expect(await result).toEqual({
-            ok: true,
-            focus: focus === "message" ? "message" : "preserved",
-          });
-          expect(f.box.scrollTop).toBe(0);
-        });
-        for (const kind of ["false", "throw"])
-          it(`load-unavailable: ${kind}`, async () => {
-            const f = await fixture(skin, windowed);
+          it("load-body", async () => {
+            const f = await start();
             const held = holdLoad(f);
             const top = f.box.scrollTop;
-            const result = f.navigate(destination("older"), { focus });
-            act(() => {
-              if (kind === "false") held.resolve(false);
-              else held.reject(new Error("Private transport detail"));
-            });
+            const done = vi.fn();
+            const result = f
+              .navigate(destination("older"), { focus })
+              .then(done);
             await settle();
-            expect(await result).toEqual({ ok: false, code: "unavailable" });
+            expect(held.load).toHaveBeenCalledOnce();
+            expect(done).not.toHaveBeenCalled();
             expect(f.box.scrollTop).toBe(top);
             expect(document.activeElement).toBe(f.host);
-            expect(f.box.closest(".waypoint")?.textContent).not.toContain(
-              "Private transport detail",
+            expect(
+              screen.getByRole("button", { name: /^Back to latest/ }),
+            ).toBeDefined();
+            act(() => held.resolve(false));
+            await settle();
+            await result;
+            expect(done).toHaveBeenCalledExactlyOnceWith({
+              ok: false,
+              code: "unavailable",
+            });
+          });
+          it("load-then-reveal", async () => {
+            const f = await start();
+            const held = holdLoad(f);
+            const result = f.navigate(destination("older"), { focus });
+            await f.update([message("older"), ...rows()]);
+            act(() => held.resolve(true));
+            await settle();
+            expect(await result).toEqual({
+              ok: true,
+              focus: focus === "message" ? "message" : "preserved",
+            });
+            expect(f.box.scrollTop).toBe(0);
+          });
+          for (const kind of ["false", "throw"])
+            it(`load-unavailable: ${kind}`, async () => {
+              const f = await start();
+              const held = holdLoad(f);
+              const top = f.box.scrollTop;
+              const result = f.navigate(destination("older"), { focus });
+              act(() => {
+                if (kind === "false") held.resolve(false);
+                else held.reject(new Error("Private transport detail"));
+              });
+              await settle();
+              expect(await result).toEqual({ ok: false, code: "unavailable" });
+              expect(f.box.scrollTop).toBe(top);
+              expect(document.activeElement).toBe(f.host);
+              expect(f.box.closest(".waypoint")?.textContent).not.toContain(
+                "Private transport detail",
+              );
+            });
+          it("abort-pending", async () => {
+            const f = await start();
+            const held = holdLoad(f);
+            const controller = new AbortController();
+            const result = f.navigate(destination("older"), {
+              focus,
+              signal: controller.signal,
+            });
+            act(() => controller.abort());
+            expect(await result).toEqual({ ok: false, code: "cancelled" });
+            expect(held.load).toHaveBeenCalledOnce();
+          });
+          it("navigation-timeout", async () => {
+            const f = await start();
+            holdLoad(f);
+            const result = f.navigate(destination("older"), { focus });
+            act(() => vi.advanceTimersByTime(29999));
+            const done = vi.fn();
+            void result.then(done);
+            await settle();
+            expect(done).not.toHaveBeenCalled();
+            act(() => vi.advanceTimersByTime(1));
+            expect(await result).toEqual({ ok: false, code: "timeout" });
+          });
+          it("invalid-keeps-current", async () => {
+            const f = await start();
+            const held = holdLoad(f);
+            const result = f.navigate(destination("older"), { focus });
+            expect(await f.navigate(null)).toEqual({
+              ok: false,
+              code: "invalid-destination",
+            });
+            await f.update([message("older"), ...rows()]);
+            act(() => held.resolve(true));
+            await settle();
+            expect((await result).ok).toBe(true);
+          });
+          it("newest-wins", async () => {
+            const f = await start();
+            const held = holdLoad(f);
+            const first = f.navigate(destination("older"), { focus });
+            const second = f.navigate(destination("m3"), { focus });
+            expect(await first).toEqual({ ok: false, code: "superseded" });
+            expect((await second).ok).toBe(true);
+            act(() => held.resolve(false));
+            await settle();
+            expect(f.box.scrollTop).toBe(200);
+          });
+          it("gesture-before-reveal", async () => {
+            const f = await start();
+            const held = holdLoad(f);
+            const result = f.navigate(destination("older"), { focus });
+            fireEvent.wheel(f.box);
+            expect(await result).toEqual({ ok: false, code: "interrupted" });
+            act(() => held.resolve(false));
+            await settle();
+            expect(document.activeElement).toBe(f.host);
+          });
+          it("latest-wins", async () => {
+            const f = await start();
+            const held = holdLoad(f);
+            const result = f.navigate(destination("older"), { focus });
+            fireEvent.click(
+              screen.getByRole("button", { name: /^Back to latest/ }),
             );
+            expect(await result).toEqual({ ok: false, code: "superseded" });
+            act(() => held.resolve(false));
+            await settle();
+            expect(geometry.end()).toBe(0);
+            expect(
+              screen.queryByRole("button", { name: /^Back to latest/ }),
+            ).toBeNull();
           });
-        it("abort-pending", async () => {
-          const f = await fixture(skin, windowed);
-          const held = holdLoad(f);
-          const controller = new AbortController();
-          const result = f.navigate(destination("older"), {
-            focus,
-            signal: controller.signal,
+          it("load-lifecycle-race", async () => {
+            const f = await start();
+            const held = holdLoad(f);
+            const result = f.navigate(destination("older"), { focus });
+            act(() => f.client.dispose());
+            expect(await result).toEqual({ ok: false, code: "disposed" });
+            act(() => held.resolve(true));
+            await settle();
+            expect(document.activeElement).toBe(f.host);
           });
-          act(() => controller.abort());
-          expect(await result).toEqual({ ok: false, code: "cancelled" });
-          expect(held.load).toHaveBeenCalledOnce();
-        });
-        it("navigation-timeout", async () => {
-          const f = await fixture(skin, windowed);
-          holdLoad(f);
-          const result = f.navigate(destination("older"), { focus });
-          act(() => vi.advanceTimersByTime(29999));
-          const done = vi.fn();
-          void result.then(done);
-          await settle();
-          expect(done).not.toHaveBeenCalled();
-          act(() => vi.advanceTimersByTime(1));
-          expect(await result).toEqual({ ok: false, code: "timeout" });
-        });
-        it("invalid-keeps-current", async () => {
-          const f = await fixture(skin, windowed);
-          const held = holdLoad(f);
-          const result = f.navigate(destination("older"), { focus });
-          expect(await f.navigate(null)).toEqual({
-            ok: false,
-            code: "invalid-destination",
+          it("empty-while-loading", async () => {
+            const f = await start();
+            const held = holdLoad(f);
+            const result = f.navigate(destination("older"), { focus });
+            const done = vi.fn();
+            void result.then(done);
+            await f.update([]);
+            expect(done).not.toHaveBeenCalled();
+            await f.update([message("older")]);
+            act(() => held.resolve(true));
+            await settle();
+            expect((await result).ok).toBe(true);
+            expect(
+              screen.getByRole("button", { name: /^Back to latest/ }),
+            ).toBeDefined();
           });
-          await f.update([message("older"), ...rows()]);
-          act(() => held.resolve(true));
-          await settle();
-          expect((await result).ok).toBe(true);
+          it("empty-snapshot-paused", async () => {
+            const f = await start();
+            expect((await f.navigate(destination(), { focus })).ok).toBe(true);
+            await f.update([]);
+            expect(f.box.scrollTop).toBe(0);
+            expect(
+              screen.getByRole("button", { name: /^Back to latest/ }),
+            ).toBeDefined();
+          });
+          it("append-preserves-target", async () => {
+            const f = await start();
+            await f.navigate(destination(), { focus });
+            const top = f.box.scrollTop;
+            await f.update(rows(12));
+            expect(f.box.scrollTop).toBe(top);
+            expect(
+              screen.getByRole("button", { name: /^Back to latest/ }),
+            ).toBeDefined();
+          });
         });
-        it("newest-wins", async () => {
-          const f = await fixture(skin, windowed);
-          const held = holdLoad(f);
-          const first = f.navigate(destination("older"), { focus });
-          const second = f.navigate(destination("m3"), { focus });
-          expect(await first).toEqual({ ok: false, code: "superseded" });
-          expect((await second).ok).toBe(true);
-          act(() => held.resolve(false));
-          await settle();
-          expect(f.box.scrollTop).toBe(200);
-        });
-        it("gesture-before-reveal", async () => {
-          const f = await fixture(skin, windowed);
-          const held = holdLoad(f);
-          const result = f.navigate(destination("older"), { focus });
-          fireEvent.wheel(f.box);
-          expect(await result).toEqual({ ok: false, code: "interrupted" });
-          act(() => held.resolve(false));
-          await settle();
-          expect(document.activeElement).toBe(f.host);
-        });
-        it("latest-wins", async () => {
-          const f = await fixture(skin, windowed);
-          const held = holdLoad(f);
-          const result = f.navigate(destination("older"), { focus });
-          fireEvent.click(
-            screen.getByRole("button", { name: /^Back to latest/ }),
-          );
-          expect(await result).toEqual({ ok: false, code: "superseded" });
-          act(() => held.resolve(false));
-          await settle();
-          expect(geometry.end()).toBe(0);
-          expect(
-            screen.queryByRole("button", { name: /^Back to latest/ }),
-          ).toBeNull();
-        });
-        it("load-lifecycle-race", async () => {
-          const f = await fixture(skin, windowed);
-          const held = holdLoad(f);
-          const result = f.navigate(destination("older"), { focus });
-          act(() => f.client.dispose());
-          expect(await result).toEqual({ ok: false, code: "disposed" });
-          act(() => held.resolve(true));
-          await settle();
-          expect(document.activeElement).toBe(f.host);
-        });
-        it("empty-while-loading", async () => {
-          const f = await fixture(skin, windowed);
-          const held = holdLoad(f);
-          const result = f.navigate(destination("older"), { focus });
-          const done = vi.fn();
-          void result.then(done);
-          await f.update([]);
-          expect(done).not.toHaveBeenCalled();
-          await f.update([message("older")]);
-          act(() => held.resolve(true));
-          await settle();
-          expect((await result).ok).toBe(true);
-          expect(
-            screen.getByRole("button", { name: /^Back to latest/ }),
-          ).toBeDefined();
-        });
-        it("empty-snapshot-paused", async () => {
-          const f = await fixture(skin, windowed);
-          expect((await f.navigate(destination(), { focus })).ok).toBe(true);
-          await f.update([]);
-          expect(f.box.scrollTop).toBe(0);
-          expect(
-            screen.getByRole("button", { name: /^Back to latest/ }),
-          ).toBeDefined();
-        });
-        it("append-preserves-target", async () => {
-          const f = await fixture(skin, windowed);
-          await f.navigate(destination(), { focus });
-          const top = f.box.scrollTop;
-          await f.update(rows(12));
-          expect(f.box.scrollTop).toBe(top);
-          expect(
-            screen.getByRole("button", { name: /^Back to latest/ }),
-          ).toBeDefined();
-        });
-      });
 
 async function outline(f: Awaited<ReturnType<typeof fixture>>) {
   fireEvent.click(screen.getByRole("button", { name: "Message outline" }));
@@ -571,7 +588,7 @@ for (const skin of skins)
         const link = producer === "outline" ? await outline(f) : undefined;
         if (producer === "feed") act(() => f.article("m40")!.focus());
         const held = holdLoad(f);
-        const result = f.navigate(destination("older"));
+        const result = f.navigate(destination("older"), { focus: "message" });
         if (producer === "outline") fireEvent.click(link!("m39"));
         if (producer === "feed")
           fireEvent.keyDown(f.article("m40")!, { key: "PageUp" });
@@ -731,7 +748,7 @@ for (const skin of skins)
             f.article("m2")!.querySelector<HTMLAnchorElement>("a")!.focus(),
           );
           const held = holdLoad(f);
-          const result = f.navigate(destination("older"));
+          const result = f.navigate(destination("older"), { focus: "message" });
           const done = vi.fn();
           void result.then(done);
           const before = document.activeElement;
@@ -747,3 +764,821 @@ for (const skin of skins)
           expect(await result).toEqual({ ok: false, code: "unavailable" });
         });
       });
+
+const navigationStatus = (f: Awaited<ReturnType<typeof fixture>>) =>
+  f.box
+    .closest(".waypoint")!
+    .querySelector<HTMLElement>("[data-navigation-status]")!;
+for (const skin of skins)
+  describe(`${skin}, focus and speech`, () => {
+    it("navigation-status", async () => {
+      const f = await fixture(skin);
+      const held = holdLoad(f);
+      const result = f.navigate(destination("older"));
+      tick();
+      expect(navigationStatus(f)?.textContent).toBe("Loading message.");
+      expect(navigationStatus(f)?.getAttribute("aria-live")).toBe("polite");
+      act(() => held.resolve(false));
+      await settle();
+      expect(await result).toEqual({ ok: false, code: "unavailable" });
+      expect(navigationStatus(f).textContent).toBe(
+        "Message could not be shown.",
+      );
+      await f.navigate();
+      tick();
+      expect(navigationStatus(f).textContent).toBe(
+        "Message shown. Following new messages is paused.",
+      );
+      await f.navigate(destination("m3"), { focus: "message" });
+      tick();
+      expect(navigationStatus(f).textContent).toBe("");
+    });
+    it("navigation-status-locales", async () => {
+      const f = await fixture(skin, false, false, rows(), { locale: "zh-CN" });
+      const held = holdLoad(f);
+      const result = f.navigate(destination("older"), { timeoutMs: 1 });
+      tick();
+      expect(navigationStatus(f)?.textContent).toBe("正在加载消息。");
+      act(() => vi.advanceTimersByTime(1));
+      await result;
+      act(() => vi.advanceTimersByTime(1));
+      expect(navigationStatus(f).textContent).toBe("消息导航超时。");
+      act(() => held.resolve(false));
+      await settle();
+      await f.navigate();
+      tick();
+      expect(navigationStatus(f).textContent).toBe(
+        "消息已显示。已暂停跟随新消息。",
+      );
+    });
+    it("repeat-status", async () => {
+      const f = await fixture(skin);
+      await f.navigate();
+      tick();
+      const status = navigationStatus(f);
+      const writes: string[] = [];
+      const observer = new MutationObserver(() =>
+        writes.push(status.textContent ?? ""),
+      );
+      observer.observe(status, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+      await f.navigate();
+      await settle();
+      expect(writes).toContain("");
+      expect(writes).toContain(
+        "Message shown. Following new messages is paused.",
+      );
+      observer.disconnect();
+    });
+    it("navigation-status-private", async () => {
+      const f = await fixture(skin);
+      const held = holdLoad(f);
+      const result = f.navigate(destination("private-message-id"));
+      tick();
+      act(() => held.reject(new Error("private-body")));
+      await settle();
+      await result;
+      expect(navigationStatus(f)?.textContent).toBe(
+        "Message could not be shown.",
+      );
+      expect(navigationStatus(f)?.textContent).not.toMatch(/private-/);
+    });
+    for (const focus of ["preserve", "message"] as const) {
+      it(`already-focused: ${focus}`, async () => {
+        const f = await fixture(skin);
+        const article = f.article("m2")!;
+        act(() => article.focus());
+        const move = vi.spyOn(article, "focus");
+        expect(await f.navigate(destination(), { focus })).toEqual({
+          ok: true,
+          focus: focus === "message" ? "message" : "preserved",
+        });
+        expect(document.activeElement).toBe(article);
+        expect(move).not.toHaveBeenCalled();
+        expect(f.box.scrollTop).toBe(100);
+      });
+      it(`already-focused-tall-article: ${focus}`, async () => {
+        const f = await fixture(
+          skin,
+          false,
+          false,
+          rows().map((row) =>
+            row.id === "m2"
+              ? { ...row, content: "[Details](https://example.test/details)" }
+              : row,
+          ),
+        );
+        geometry.heights.set("m2", 1000);
+        const link = f.article("m2")!.querySelector<HTMLAnchorElement>("a")!;
+        act(() => {
+          geometry.scrollTo(800);
+          link.focus();
+        });
+        tick();
+        expect((await f.navigate(destination(), { focus })).ok).toBe(true);
+        expect(document.activeElement).toBe(link);
+        expect(f.box.scrollTop).toBe(800);
+      });
+      it(`preserve-other-article-focus: ${focus}`, async () => {
+        const f = await fixture(skin);
+        const other = f.article("m9")!;
+        act(() => other.focus());
+        const top = f.box.scrollTop;
+        const result = await f.navigate(destination(), { focus });
+        if (focus === "preserve") {
+          expect(result).toEqual({ ok: false, code: "interrupted" });
+          expect(f.box.scrollTop).toBe(top);
+          expect(document.activeElement).toBe(other);
+        } else expect(result).toEqual({ ok: true, focus: "message" });
+      });
+      for (const edit of ["input", "composition"] as const)
+        for (const source of ["host", "composer"] as const)
+          it(`${edit === "input" ? "typing-during-navigation" : "composition-during-navigation"}: ${focus}, ${source}`, async () => {
+            const f = await fixture(skin);
+            const target =
+              source === "host"
+                ? screen.getByRole("textbox", { name: "Host input" })
+                : f.box.closest(".waypoint")!.querySelector("textarea")!;
+            act(() => target.focus());
+            const held = holdLoad(f);
+            const result = f.navigate(destination("older"), { focus });
+            if (edit === "input")
+              fireEvent.input(target, { target: { value: "reader edit" } });
+            else fireEvent.compositionStart(target);
+            expect(await result).toEqual({ ok: false, code: "interrupted" });
+            act(() => held.resolve(false));
+            await settle();
+            expect(document.activeElement).toBe(target);
+          });
+    }
+    it("preserve-other-article-focus: co-visible", async () => {
+      const f = await fixture(skin);
+      const source = f.article("m3")!;
+      act(() => source.focus());
+      expect(await f.navigate()).toEqual({ ok: true, focus: "preserved" });
+      expect(document.activeElement).toBe(source);
+      expect(f.box.scrollTop).toBe(100);
+    });
+    it("focus-refusal-after-position", async () => {
+      const f = await fixture(skin);
+      vi.spyOn(f.article("m2")!, "focus").mockImplementation(() => {});
+      expect(await f.navigate(destination(), { focus: "message" })).toEqual({
+        ok: false,
+        code: "unavailable",
+      });
+      expect(f.box.scrollTop).toBe(100);
+      expect(document.activeElement).toBe(f.host);
+    });
+    for (const event of ["focus", "away-back", "window"])
+      it(`focus-epoch: ${event}`, async () => {
+        const f = await fixture(skin);
+        const held = holdLoad(f);
+        const result = f.navigate(destination("older"), { focus: "message" });
+        act(() => {
+          if (event === "window") window.dispatchEvent(new Event("blur"));
+          else {
+            screen.getByRole("textbox", { name: "Host input" }).focus();
+            if (event === "away-back") f.host.focus();
+          }
+        });
+        expect(await result).toEqual({ ok: false, code: "interrupted" });
+        act(() => held.resolve(true));
+        await settle();
+        expect(document.activeElement).not.toBe(f.article("m2"));
+      });
+    it("reveal-commit", async () => {
+      const f = await fixture(skin);
+      const article = f.article("m2")!;
+      article.addEventListener(
+        "focus",
+        () => {
+          f.host.focus();
+          article.focus();
+        },
+        { once: true },
+      );
+      expect(await f.navigate(destination(), { focus: "message" })).toEqual({
+        ok: false,
+        code: "interrupted",
+      });
+    });
+    it("ongoing-gesture", async () => {
+      const f = await fixture(skin);
+      fireEvent.pointerDown(f.box);
+      expect(await f.navigate()).toEqual({ ok: false, code: "interrupted" });
+      fireEvent.wheel(f.box);
+      fireEvent.pointerUp(document);
+      expect(await f.navigate()).toEqual({ ok: false, code: "interrupted" });
+      act(() => vi.advanceTimersByTime(151));
+      expect((await f.navigate()).ok).toBe(true);
+    });
+    it("activation-sequence-provenance", async () => {
+      const f = await fixture(skin);
+      const button = document.createElement("button");
+      button.textContent = "Host action";
+      f.article("m10")!.append(button);
+      let result!: Promise<MessageNavigationResult>;
+      button.addEventListener("click", () => {
+        result = f.ref.current!.navigateToMessage(destination(), {
+          focus: "message",
+        });
+      });
+      act(() => {
+        button.focus();
+        fireEvent.pointerDown(button);
+        fireEvent.pointerUp(button);
+        fireEvent.click(button);
+      });
+      expect(await result).toEqual({ ok: true, focus: "message" });
+    });
+    it("article-semantics", async () => {
+      const f = await fixture(skin);
+      await f.navigate(destination(), { focus: "message" });
+      const article = f.article("m2")!;
+      expect(article.tagName).toBe("ARTICLE");
+      expect(article.getAttribute("aria-label")).toBe("Assistant");
+      expect(article.getAttribute("aria-posinset")).toBe("2");
+      expect(article.getAttribute("aria-setsize")).toBe("10");
+      expect(document.activeElement).toBe(article);
+    });
+    it.each([false, true])("missing-article: windowed=%s", async (windowed) => {
+      const f = await fixture(skin, windowed);
+      f.article("m2")!.remove();
+      const result = f.navigate(destination(), { timeoutMs: 10 });
+      act(() => vi.advanceTimersByTime(10));
+      expect(await result).toEqual({ ok: false, code: "unavailable" });
+    });
+  });
+
+for (const skin of skins)
+  describe(`${skin}, destinations and interleavings`, () => {
+    it("destination-exact-ids", async () => {
+      const ids = [" m ", "M", "m", "é", "é", "m/?:#%🧭", "\t"];
+      const f = await fixture(
+        skin,
+        false,
+        false,
+        ids.map((id) => message(id)),
+      );
+      for (const id of ids) {
+        expect(await f.navigate(destination(id), { focus: "message" })).toEqual(
+          { ok: true, focus: "message" },
+        );
+        expect(document.activeElement?.getAttribute("data-message-id")).toBe(
+          id,
+        );
+      }
+    });
+    it("destination-extra-members", async () => {
+      const f = await fixture(skin);
+      expect(
+        await f.navigate({
+          ...destination(),
+          ignored: { version: 99, messageId: "different" },
+        }),
+      ).toEqual({ ok: true, focus: "preserved" });
+    });
+    it("destination-json-roundtrip, remount-destination", async () => {
+      const id = "é /:🧭 ";
+      const f = await fixture(skin, false, false, [message(id)]);
+      const saved = JSON.stringify(destination(id));
+      const old = f.ref.current!;
+      f.view.unmount();
+      const ref = createRef<WaypointChatHandle>();
+      render(
+        <WaypointChat
+          client={f.client}
+          ref={ref}
+          {...(skin === "antd" ? { primitives: antdPrimitives } : {})}
+        />,
+      );
+      let result!: Promise<MessageNavigationResult>;
+      act(() => {
+        result = ref.current!.navigateToMessage(
+          JSON.parse(saved) as MessageDestination,
+          { focus: "message" },
+        );
+      });
+      expect(await result).toEqual({ ok: true, focus: "message" });
+      expect(document.activeElement?.getAttribute("data-message-id")).toBe(id);
+      expect(
+        await old.navigateToMessage(JSON.parse(saved) as MessageDestination),
+      ).toEqual({ ok: false, code: "detached" });
+    });
+    it("destination-account-scope", async () => {
+      const saved = new Map([["server-a/account-a", destination("private")]]);
+      const current = "server-a/account-b";
+      expect(saved.get(current)).toBeUndefined();
+      const f = await fixture(skin);
+      expect(await f.navigate(saved.get("server-a/account-a"))).toEqual({
+        ok: false,
+        code: "unavailable",
+      });
+      expect(f.article("private")).toBeUndefined();
+    });
+    it("host-route-ownership", async () => {
+      const f = await fixture(skin);
+      const url = location.href;
+      const length = history.length;
+      await f.navigate();
+      expect(location.href).toBe(url);
+      expect(history.length).toBe(length);
+    });
+    it("concurrent-chat-destination", async () => {
+      const f = await fixture(skin);
+      const other = createRef<WaypointChatHandle>();
+      const second = render(
+        <WaypointChat
+          ref={other}
+          client={f.client}
+          {...(skin === "antd" ? { primitives: antdPrimitives } : {})}
+        />,
+      );
+      await settle();
+      const box =
+        second.container.querySelector<HTMLElement>(".wp-transcript")!;
+      expect(await f.navigate()).toEqual({ ok: true, focus: "preserved" });
+      let result!: Promise<MessageNavigationResult>;
+      act(() => {
+        result = other.current!.navigateToMessage(destination());
+      });
+      expect(await result).toEqual({ ok: true, focus: "preserved" });
+      expect(box.scrollTop).toBe(100);
+      expect(f.box.scrollTop).toBe(100);
+      expect(box.querySelector('[data-message-id="m2"]')!.id).not.toBe(
+        f.article("m2")!.id,
+      );
+    });
+    it("navigation-composition", async () => {
+      const f = await fixture(skin);
+      const load = vi.spyOn(f.client, "loadMessage"),
+        switchTo = vi.spyOn(f.client, "switchConversation"),
+        select = vi.spyOn(f.client, "selectVersion");
+      await f.navigate(destination(), { focus: "message" });
+      expect(load).not.toHaveBeenCalled();
+      expect(switchTo).not.toHaveBeenCalled();
+      expect(select).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(f.article("m2"));
+      expect(f.article("m2")!.querySelector("article")).toBeNull();
+    });
+    it("navigation-problem-reporting", async () => {
+      const f = await fixture(skin);
+      const problems: string[] = [];
+      const unsubscribe = f.client.on((event) => {
+        if (event.type === "problem") problems.push(event.problemId);
+      });
+      expect(await f.navigate(destination("missing"))).toEqual({
+        ok: false,
+        code: "unavailable",
+      });
+      expect(problems).toEqual(["conversation-read"]);
+      unsubscribe();
+    });
+    it("inaccessible-target", async () => {
+      const f = await fixture(skin);
+      await f.update(rows().filter((row) => row.id !== "m2"));
+      const top = f.box.scrollTop;
+      expect(await f.navigate()).toEqual({ ok: false, code: "unavailable" });
+      expect(f.box.scrollTop).toBe(top);
+      expect(document.activeElement).toBe(f.host);
+    });
+    it("cancel-preserves-loaded-data", async () => {
+      const f = await fixture(skin);
+      const held = holdLoad(f),
+        controller = new AbortController();
+      const result = f.navigate(destination("older"), {
+        signal: controller.signal,
+      });
+      act(() => controller.abort());
+      expect(await result).toEqual({ ok: false, code: "cancelled" });
+      await f.update([message("older"), ...rows()]);
+      act(() => held.resolve(true));
+      await settle();
+      expect(f.client.getSnapshot().conversation!.messages[0]!.id).toBe(
+        "older",
+      );
+      expect(document.activeElement).toBe(f.host);
+      expect(f.box.scrollTop).not.toBe(0);
+    });
+    for (const name of ["reverse-failure", "stale-completion"])
+      it(name, async () => {
+        const f = await fixture(skin);
+        const held = holdLoad(f);
+        const first = f.navigate(destination("older"));
+        expect((await f.navigate(destination("m3"))).ok).toBe(true);
+        tick();
+        const speech = navigationStatus(f).textContent;
+        act(() => held.reject(new Error("obsolete")));
+        await settle();
+        expect(await first).toEqual({ ok: false, code: "superseded" });
+        expect(f.box.scrollTop).toBe(200);
+        expect(navigationStatus(f).textContent).toBe(speech);
+      });
+    it("settled-is-final", async () => {
+      const f = await fixture(skin);
+      const controller = new AbortController();
+      const settled = vi.fn();
+      const result = f.navigate(destination(), { signal: controller.signal });
+      void result.then(settled);
+      await result;
+      tick();
+      const speech = navigationStatus(f).textContent;
+      const top = f.box.scrollTop;
+      act(() => {
+        controller.abort();
+        vi.advanceTimersByTime(60000);
+      });
+      await settle();
+      expect(settled).toHaveBeenCalledOnce();
+      expect(f.box.scrollTop).toBe(top);
+      expect(navigationStatus(f).textContent).toBe(speech);
+    });
+    it("navigation-no-retry", async () => {
+      const f = await fixture(skin);
+      const held = holdLoad(f);
+      const result = f.navigate(destination("older"));
+      act(() => held.resolve(false));
+      await settle();
+      await result;
+      act(() => vi.advanceTimersByTime(60000));
+      expect(held.load).toHaveBeenCalledOnce();
+      await f.navigate(destination("older"));
+      expect(held.load).toHaveBeenCalledTimes(2);
+    });
+    it("latest-load-race", async () => {
+      const f = await fixture(skin);
+      const held = holdLoad(f);
+      const result = f.navigate(destination("older"));
+      fireEvent.click(screen.getByRole("button", { name: /^Back to latest/ }));
+      await f.update([message("older"), ...rows()]);
+      act(() => held.resolve(true));
+      await settle();
+      expect(await result).toEqual({ ok: false, code: "superseded" });
+      expect(geometry.end()).toBe(0);
+      expect(
+        screen.queryByRole("button", { name: /^Back to latest/ }),
+      ).toBeNull();
+    });
+    it("load-newer-reveal", async () => {
+      const f = await fixture(skin, true, false, rows(40));
+      const held = holdLoad(f);
+      const first = f.navigate(destination("older"));
+      await f.update([message("older"), ...rows(40)]);
+      let second!: Promise<MessageNavigationResult>;
+      act(() => {
+        held.resolve(true);
+        second = f.ref.current!.navigateToMessage(destination("m40"));
+      });
+      expect(await first).toEqual({ ok: false, code: "superseded" });
+      expect(await second).toEqual({ ok: true, focus: "preserved" });
+      await settle();
+      expect(geometry.end()).toBe(0);
+    });
+    it("focus-return-race", async () => {
+      const f = await fixture(skin);
+      const held = holdLoad(f);
+      const result = f.navigate(destination("older"), { focus: "message" });
+      act(() => {
+        screen.getByRole("textbox", { name: "Host input" }).focus();
+        f.host.focus();
+      });
+      expect(await result).toEqual({ ok: false, code: "interrupted" });
+      act(() => held.resolve(true));
+      await settle();
+      expect(document.activeElement).toBe(f.host);
+    });
+    it("modal-during-load", async () => {
+      const f = await fixture(skin);
+      const held = holdLoad(f);
+      const result = f.navigate(destination("older"));
+      const modal = document.createElement("div");
+      modal.setAttribute("role", "dialog");
+      modal.setAttribute("aria-modal", "true");
+      document.body.append(modal);
+      await settle();
+      expect(await result).toEqual({ ok: false, code: "interrupted" });
+      modal.remove();
+      act(() => held.resolve(false));
+      await settle();
+    });
+    it("reader-returns-latest", async () => {
+      const f = await fixture(skin);
+      await f.navigate();
+      act(() => geometry.user("wheel", 10000));
+      tick();
+      expect(geometry.end()).toBe(0);
+      expect(
+        screen.queryByRole("button", { name: /^Back to latest/ }),
+      ).toBeNull();
+    });
+    it("removed-after-success", async () => {
+      const f = await fixture(skin);
+      const result = await f.navigate(destination(), { focus: "message" });
+      await f.update(rows().filter((row) => row.id !== "m2"));
+      expect(result).toEqual({ ok: true, focus: "message" });
+      expect(document.activeElement).toBe(f.article("m3"));
+    });
+    it("reveal-window", async () => {
+      const f = await fixture(skin, true, false, rows(40));
+      expect(f.article("m2")).toBeUndefined();
+      const top = f.box.scrollTop;
+      let result!: Promise<MessageNavigationResult>;
+      act(() => {
+        result = f.ref.current!.navigateToMessage(destination());
+        expect(f.article("m2")).toBeUndefined();
+        expect(f.box.scrollTop).toBe(top);
+      });
+      expect(await result).toEqual({ ok: true, focus: "preserved" });
+      expect(f.article("m2")).toBeDefined();
+      expect(f.box.scrollTop).toBe(100);
+    });
+    it("reveal-reader-race", async () => {
+      const f = await fixture(skin, true, false, rows(40));
+      const top = f.box.scrollTop;
+      let result!: Promise<MessageNavigationResult>;
+      act(() => {
+        result = f.ref.current!.navigateToMessage(destination(), {
+          focus: "message",
+        });
+        fireEvent.wheel(f.box);
+      });
+      expect(await result).toEqual({ ok: false, code: "interrupted" });
+      expect(f.box.scrollTop).toBe(top);
+      expect(document.activeElement).toBe(f.host);
+    });
+    for (const empty of [false, true])
+      it(
+        empty ? "empty-while-revealing" : "removed-before-commit",
+        async () => {
+          const f = await fixture(skin, true, false, rows(40));
+          let result!: Promise<MessageNavigationResult>;
+          await act(async () => {
+            result = f.ref.current!.navigateToMessage(destination());
+            await f.update(
+              empty ? [] : rows(40).filter((row) => row.id !== "m2"),
+            );
+          });
+          expect(await result).toEqual({ ok: false, code: "unavailable" });
+          tick();
+          const status = navigationStatus(f).textContent;
+          await f.update(rows(40));
+          expect(f.box.scrollTop).not.toBe(100);
+          expect(navigationStatus(f).textContent).toBe(status);
+          expect(document.activeElement).toBe(f.host);
+        },
+      );
+    it("stale-article", async () => {
+      const f = await fixture(skin);
+      const held = holdLoad(f);
+      let result: Promise<MessageNavigationResult> | undefined;
+      let stale = false;
+      const unsubscribe = f.client.subscribe(() => {
+        if (
+          !result &&
+          !f.client
+            .getSnapshot()
+            .conversation!.messages.some((row) => row.id === "m2")
+        ) {
+          stale = !!f.article("m2");
+          result = f.ref.current!.navigateToMessage(destination());
+        }
+      });
+      await f.update(rows().filter((row) => row.id !== "m2"));
+      unsubscribe();
+      expect(stale).toBe(true);
+      expect(held.load).toHaveBeenCalledOnce();
+      const done = vi.fn();
+      void result!.then(done);
+      await settle();
+      expect(done).not.toHaveBeenCalled();
+      act(() => held.resolve(false));
+      await settle();
+      expect(await result).toEqual({ ok: false, code: "unavailable" });
+    });
+    for (const phase of [
+      "not-started",
+      "cancelled",
+      "timeout",
+      "unavailable",
+      "completed",
+    ] as const)
+      it(`inactive-navigation-writers: ${phase}`, async () => {
+        const f = await fixture(skin);
+        let held: ReturnType<typeof holdLoad> | undefined;
+        if (phase === "completed") {
+          await f.navigate();
+          fireEvent.click(
+            screen.getByRole("button", { name: /^Back to latest/ }),
+          );
+        } else if (phase !== "not-started") {
+          held = holdLoad(f);
+          const controller = new AbortController();
+          const result = f.navigate(destination("older"), {
+            signal: controller.signal,
+            timeoutMs: 1,
+          });
+          if (phase === "cancelled") act(() => controller.abort());
+          if (phase === "timeout") act(() => vi.advanceTimersByTime(1));
+          if (phase === "unavailable") act(() => held!.resolve(false));
+          await settle();
+          await result;
+          held.load.mockRestore();
+        }
+        await f.update([]);
+        await f.update(rows(12));
+        expect(geometry.end()).toBe(0);
+        expect(
+          screen.queryByRole("button", { name: /^Back to latest/ }),
+        ).toBeNull();
+        act(() => screen.getByRole("textbox", { name: "Host input" }).focus());
+        fireEvent.input(screen.getByRole("textbox", { name: "Host input" }), {
+          target: { value: "reader" },
+        });
+        await f.replace("regenerate", "m2", "Updated message");
+        expect(document.activeElement).toBe(
+          screen.getByRole("textbox", { name: "Host input" }),
+        );
+        if (held) {
+          act(() => held!.resolve(true));
+          await settle();
+          expect(geometry.end()).toBe(0);
+        }
+      });
+  });
+
+for (const skin of skins) {
+  it(`shared-loader-race: ${skin}`, async () => {
+    const base = config(),
+      gate = deferred<void>();
+    let reads = 0;
+    const all = [message("older"), ...rows()];
+    const client = createWaypointClient({
+      ...base,
+      conversationId: "a",
+      transport: {
+        ...base.transport,
+        readPage: async (id, input) => {
+          const old = !!input.cursor;
+          if (old) {
+            reads++;
+            await gate.promise;
+          }
+          return {
+            conversation: {
+              protocol: "1.0",
+              id,
+              title: "Chat",
+              messages: old ? all : rows(),
+            },
+            snapshotId: "snapshot",
+            heldClientMessageIds: [],
+            olderCursor: old ? null : "older",
+            outline: all.map((row) => ({
+              ...row,
+              text: row.content,
+              revision: "1",
+            })),
+          };
+        },
+      },
+    });
+    clients.add(client);
+    await client.ready;
+    const a = createRef<WaypointChatHandle>(),
+      b = createRef<WaypointChatHandle>();
+    render(
+      <>
+        <WaypointChat
+          client={client}
+          ref={a}
+          {...(skin === "antd" ? { primitives: antdPrimitives } : {})}
+        />
+        <WaypointChat
+          client={client}
+          ref={b}
+          {...(skin === "antd" ? { primitives: antdPrimitives } : {})}
+        />
+      </>,
+    );
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    tick();
+    let first!: Promise<MessageNavigationResult>,
+      second!: Promise<MessageNavigationResult>;
+    act(() => {
+      first = a.current!.navigateToMessage(destination("older"));
+    });
+    await settle();
+    act(() => {
+      second = b.current!.navigateToMessage(destination("older"));
+    });
+    await settle();
+    expect(reads).toBe(2);
+    act(() => gate.resolve());
+    await settle();
+    expect(await first).toEqual({ ok: false, code: "unavailable" });
+    expect(await second).toEqual({ ok: true, focus: "preserved" });
+  });
+  for (const focus of ["message", "preserve"] as const)
+    for (const pending of [false, true])
+      it(`removal-handoff-before-host: ${skin}, ${focus}, pending=${pending}`, async () => {
+        const h = awaitedHost({ store: false, messages: rows(40) });
+        clients.add(h.client);
+        await h.client.ready;
+        const ref = createRef<WaypointChatHandle>();
+        let armed = false;
+        let result: Promise<MessageNavigationResult> | undefined;
+        const abort = new AbortController();
+        const loaded = deferred<boolean>();
+        if (pending)
+          vi.spyOn(h.client, "loadMessage").mockReturnValue(loaded.promise);
+        function AfterCopy() {
+          const snapshot = useWaypointSnapshot(h.client);
+          useLayoutEffect(() => {
+            if (
+              armed &&
+              !result &&
+              snapshot.conversation?.messages.some((row) => row.id === "copy")
+            )
+              result = ref.current!.navigateToMessage(
+                {
+                  version: 1,
+                  conversationId: "conversation-a",
+                  messageId: pending ? "older" : "m2",
+                },
+                { focus, signal: abort.signal },
+              );
+          }, [snapshot]);
+          return null;
+        }
+        function Bubble({ children }: { children?: ReactNode }) {
+          const box = useRef<HTMLDivElement>(null);
+          useLayoutEffect(() => {
+            const article = box.current?.closest("article");
+            if (article?.dataset.messageId === "copy")
+              vi.spyOn(article, "focus").mockImplementation(() => {});
+          }, []);
+          return <div ref={box}>{children}</div>;
+        }
+        render(
+          <TranscriptWindowThresholdContext value={1}>
+            <WaypointChat
+              client={h.client}
+              ref={ref}
+              parts={{ bubble: Bubble }}
+              {...(skin === "antd" ? { primitives: antdPrimitives } : {})}
+            />
+            <AfterCopy />
+          </TranscriptWindowThresholdContext>,
+        );
+        await act(async () => {
+          await vi.dynamicImportSettled();
+          await h.send("Question");
+        });
+        tick();
+        const sent = document.querySelector<HTMLElement>(
+          'article[data-pending-id]:has([data-pending-status="sent"])',
+        )!;
+        expect(sent).not.toBeNull();
+        act(() => sent.focus());
+        act(() => geometry.user("wheel", -10000));
+        tick();
+        act(() => vi.advanceTimersByTime(151));
+        const top = geometry.box().scrollTop;
+        const id = h.log.sends.find(
+          (row) => row.kind === "message",
+        )!.clientMessageId!;
+        h.push(storedUser("copy", "Question", id, 1000));
+        armed = true;
+        await act(async () => {
+          await h.client.refresh();
+        });
+        tick();
+        expect(result).toBeDefined();
+        if (pending) {
+          const done = vi.fn();
+          void result!.then(done);
+          await settle();
+          expect(done).not.toHaveBeenCalled();
+          expect(geometry.box().scrollTop).toBe(top);
+          act(() => abort.abort());
+          expect(await result).toEqual({ ok: false, code: "cancelled" });
+          act(() => loaded.resolve(false));
+          await settle();
+        } else {
+          expect(await result).toEqual({
+            ok: true,
+            focus: focus === "message" ? "message" : "preserved",
+          });
+          expect(geometry.box().scrollTop).toBe(100);
+          if (focus === "message")
+            expect(
+              document.activeElement?.getAttribute("data-message-id"),
+            ).toBe("m2");
+        }
+      });
+}

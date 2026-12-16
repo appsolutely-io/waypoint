@@ -123,7 +123,7 @@ export interface TranscriptWindow {
    * Mounts the row for `id` and calls `then` once it is in the document,
    * at once when it already is.
    */
-  reveal(id: string, then: () => void): void;
+  reveal(id: string, then: () => void, missing?: () => void): void;
 }
 
 const ROW = "article[data-message-id]";
@@ -154,6 +154,7 @@ export function useTranscriptWindow(
   const [revealing, setRevealing] = useOwnedState<{
     id: string;
     then: () => void;
+    missing?: () => void;
   }>(scope);
 
   // Heights of rows that left the conversation are not kept.
@@ -265,9 +266,10 @@ export function useTranscriptWindow(
     const mounted = [...(content.current?.querySelectorAll(ROW) ?? [])].some(
       (row) => row.getAttribute("data-message-id") === revealing.id,
     );
-    if (!mounted) return;
+    if (!mounted && !revealing.missing) return;
     setRevealing(undefined);
-    revealing.then();
+    if (mounted) revealing.then();
+    else revealing.missing?.();
     // Where the hand-over put the box, so the row stays in the window.
     const element = box.current;
     if (element) {
@@ -280,12 +282,12 @@ export function useTranscriptWindow(
     windowed,
     busy: revealing !== undefined,
     segments,
-    reveal(id, then) {
+    reveal(id, then, missing) {
       const mounted = [...(content.current?.querySelectorAll(ROW) ?? [])].some(
         (row) => row.getAttribute("data-message-id") === id,
       );
       if (!windowed || mounted || !ids.includes(id)) then();
-      else setRevealing({ id, then });
+      else setRevealing({ id, then, missing });
     },
   };
 }

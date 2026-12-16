@@ -2737,7 +2737,8 @@ function ChatBody({
     transcript,
     position,
     keepEmptyPaused: navigationEmptyPause,
-    reveal: (id, callback) => transcriptWindow.reveal(id, callback),
+    format: t,
+    reveal: (id, callback) => transcriptWindow.reveal(id, callback, callback),
   });
   const [pageTarget, setPageTarget] = useOwnedState<{
     id: string;
@@ -3836,10 +3837,20 @@ function ChatBody({
           )
             return;
           event.preventDefault();
+          navigation.activation(event.nativeEvent);
           if (composerKey) field.current?.focus();
           else toLatest();
         }}
       >
+        <div
+          className="wp-sr-only"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          data-navigation-status=""
+        >
+          {navigation.status}
+        </div>
         <div
           className="wp-shell"
           data-has-aside={

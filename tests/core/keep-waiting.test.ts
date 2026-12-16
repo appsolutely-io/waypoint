@@ -5,6 +5,7 @@ import {
   ConversationReadError,
   createWaypointClient,
   replyRow,
+  type TransportEvent,
 } from "../../src/core/client";
 import type { Message } from "../../src/protocol/generated";
 import { config, createManualClock, flush } from "../support/client";
@@ -24,6 +25,77 @@ const streaming: Message = {
   createdAt: 1,
   status: "writing",
 };
+
+it("excludes a live user absent from the page outline when dispatching a legacy request", async () => {
+  const base = config();
+  const manual = createManualClock(60_000);
+  let frame!: (event: TransportEvent) => void;
+  let messages: Message[] = [user];
+  const live: Message = { ...user, id: "live", createdAt: 60_000 };
+  const client = createWaypointClient({
+    ...base,
+    platform: { ...base.platform, clock: manual.clock },
+    transport: {
+      ...base.transport,
+      negotiate: async () => ({ protocol: "1.0", capabilities: [] }),
+      subscribe: (_id, next) => {
+        frame = next;
+        return () => {};
+      },
+      readPage: async (id) => ({
+        snapshotId: "page",
+        olderCursor: null,
+        heldClientMessageIds: [],
+        outline: messages.map((message) => ({
+          id: message.id,
+          role: message.role,
+          text: message.content,
+          revision: "1",
+        })),
+        conversation: { protocol: "1.0", id, title: "Chat", messages },
+      }),
+      send: async (reply) => {
+        messages = [user, live];
+        return { id: reply.clientReplyId };
+      },
+    },
+  });
+  try {
+    await client.ready;
+    frame({
+      type: "frame",
+      frame: {
+        type: "message.start",
+        protocol: "1.0",
+        sequence: 1,
+        role: "user",
+        messageId: "live",
+      },
+    });
+    expect(client.getSnapshot().conversation?.messages.at(-1)?.id).toBe("live");
+    expect(
+      client.getSnapshot().history?.outline.map((entry) => entry.id),
+    ).toEqual(["u"]);
+    await manual.advance(15_000);
+    expect(client.getSnapshot().replyState).toBe("overdue");
+    expect(
+      await client.reply({
+        kind: "message",
+        clientReplyId: "next",
+        clientMessageId: "next",
+        content: "Next",
+      }),
+    ).toBe(true);
+    expect(client.getSnapshot().replyState).toBe("overdue");
+    messages = [user, live, { ...user, id: "next" }];
+    await client.refresh();
+    expect(client.getSnapshot().replyState).toBe("writing");
+    await manual.advance(15_000);
+    expect(client.getSnapshot().replyState).toBe("overdue");
+  } finally {
+    client.dispose();
+  }
+});
 
 async function legacyRequests(initial: Message[] = []) {
   const base = config();

@@ -123,6 +123,7 @@ export interface OnDemandContext {
     owner: ScopeSignal | undefined,
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
+    canSend?: () => boolean,
   ): Promise<boolean>;
   // Records the digest a confirmation was accepted for.
   confirmed(planId: string, digest: string): void;
@@ -195,14 +196,19 @@ export function createOnDemand(context: OnDemandContext) {
       if (!context.live() || context.formMode() || scope.aborted)
         return "not-sent";
       const state = context.state();
-      const current = offered();
-      if (
-        !current ||
-        current.episode !== request.episode ||
-        current.kind !== request.kind ||
-        current.messageId !== request.messageId
-      )
-        return "not-sent";
+      const current = () => {
+        const now = offered();
+        return (
+          context.live() &&
+          !scope.aborted &&
+          !context.formMode() &&
+          !context.state().conversationUnavailable &&
+          now?.kind === request.kind &&
+          now.messageId === request.messageId &&
+          now.episode === request.episode
+        );
+      };
+      if (!current()) return "not-sent";
       const key = JSON.stringify([
         state.conversationId,
         request.episode,
@@ -229,6 +235,7 @@ export function createOnDemand(context: OnDemandContext) {
         replyId: clientReplyId,
       });
       hooks?.onDispatch?.();
+      if (!current()) return "not-sent";
       try {
         const result =
           request.episode !== undefined && config.replies
@@ -393,6 +400,7 @@ export function createOnDemand(context: OnDemandContext) {
       digest?: string;
       replyId: string;
       current(): boolean;
+      canSend(): boolean;
       // The plan turned read-only since the press.
       stale(): boolean;
       refused(acceptance?: ExecutionAcceptance): boolean;
@@ -406,7 +414,7 @@ export function createOnDemand(context: OnDemandContext) {
       }
       let acceptance: ExecutionAcceptance | undefined;
       const accepted = await context.sendReply(
-        undefined,
+        scope,
         {
           kind: "confirm",
           clientReplyId: input.replyId,
@@ -418,7 +426,9 @@ export function createOnDemand(context: OnDemandContext) {
           if (delivery.acceptance?.planId === planId)
             acceptance = delivery.acceptance;
         },
+        input.canSend,
       );
+      if (scope.aborted || context.disposed() || !input.current()) return;
       // An answer other than acceptance is recorded under this attempt's
       // reply id; only a problem with that id is its refusal.
       if (!accepted)

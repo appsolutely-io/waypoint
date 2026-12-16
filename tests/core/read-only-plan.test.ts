@@ -198,7 +198,7 @@ describe("a protected plan this client cannot control", () => {
     }
   });
 
-  it("a confirm keeps its own controllable epoch when another plan turns read-only", async () => {
+  it("a confirm is not sent after another plan replaces its review", async () => {
     const h = await protectedHost();
     try {
       const client = await h.open();
@@ -217,7 +217,8 @@ describe("a protected plan this client cannot control", () => {
       await confirming;
       expect(
         h.calls.filter((call) => call.path.endsWith("/replies")),
-      ).toHaveLength(before + 1);
+      ).toHaveLength(before);
+      expect(client.getSnapshot().problem).toBeNull();
       client.dispose();
     } finally {
       await h.close();

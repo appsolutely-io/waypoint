@@ -315,10 +315,15 @@ export function createNavigationRequests(context: NavigationEnvironment) {
         request.finish = resolve;
       });
       active.current = request;
+      let timer: ReturnType<typeof setTimeout>;
       const onAbort = () => {
-        observe(request);
+        if (observe(request))
+          timer = setTimeout(
+            onAbort,
+            Math.max(0, request.deadline - performance.now()),
+          );
       };
-      const timer = setTimeout(
+      timer = setTimeout(
         onAbort,
         Math.max(0, request.deadline - performance.now()),
       );

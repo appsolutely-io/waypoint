@@ -2006,6 +2006,77 @@ for (const skin of skins)
                 screen.queryByRole("button", { name: /^Back to latest/ }),
               ).toBeNull();
             });
+        for (const terminal of ["timeout", "abort"] as const)
+          it(`navigation-timeout: early callback then ${terminal}`, async () => {
+            const f = await fixture(skin, windowed, false, rows(40));
+            const held = holdLoad(f);
+            const caller = new AbortController();
+            const done = vi.fn();
+            const timers = vi.spyOn(globalThis, "setTimeout");
+            const cleared = vi.spyOn(globalThis, "clearTimeout");
+            try {
+              const result = f.navigate(destination("older"), {
+                focus,
+                signal: caller.signal,
+                timeoutMs: 10,
+              });
+              void result.then(done);
+              await act(async () => {
+                await vi.dynamicImportSettled();
+              });
+              await settle();
+              expect(held.load).toHaveBeenCalledExactlyOnceWith("older");
+              expect(done).not.toHaveBeenCalled();
+              const firstIndex = timers.mock.calls.findIndex(
+                ([, delay]) => delay === 10,
+              );
+              expect(firstIndex).toBeGreaterThanOrEqual(0);
+              const first = timers.mock.calls[firstIndex]![0];
+              if (typeof first !== "function")
+                throw new Error("Deadline callback is not callable");
+              act(() => {
+                clearTimeout(timers.mock.results[firstIndex]!.value);
+                vi.advanceTimersByTime(9);
+                first();
+              });
+              await settle();
+              expect(done).not.toHaveBeenCalled();
+              const replacementIndex = timers.mock.calls.findIndex(
+                ([, delay]) => delay === 1,
+              );
+              expect(replacementIndex).toBeGreaterThanOrEqual(0);
+              const replacement = timers.mock.calls[replacementIndex]![0];
+              if (typeof replacement !== "function")
+                throw new Error(
+                  "Replacement deadline callback is not callable",
+                );
+              act(() => {
+                if (terminal === "abort") caller.abort();
+                else vi.advanceTimersByTime(1);
+              });
+              await settle();
+              const expected = {
+                ok: false,
+                code: terminal === "abort" ? "cancelled" : "timeout",
+              } as const;
+              expect(done).toHaveBeenCalledExactlyOnceWith(expected);
+              expect(await result).toEqual(expected);
+              expect(cleared).toHaveBeenCalledWith(
+                timers.mock.results[replacementIndex]!.value,
+              );
+              const armed = timers.mock.calls.length;
+              act(() => {
+                first();
+                replacement();
+              });
+              await settle();
+              expect(timers.mock.calls).toHaveLength(armed);
+              expect(done).toHaveBeenCalledTimes(1);
+            } finally {
+              timers.mockRestore();
+              cleared.mockRestore();
+            }
+          });
         for (const kind of ["hidden", "inert"] as const)
           it(`modal-during-load: ${kind}`, async () => {
             const f = await fixture(skin, windowed, false, rows(40));

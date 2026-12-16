@@ -335,6 +335,215 @@ for (const method of ["send", "reply", "replyOutcome"] as const)
     });
   });
 
+for (const echoes of [false, true])
+  for (const scenario of [
+    "acceptance",
+    "claim",
+    "claim-before-storage",
+    "dispatch",
+    "queued writes",
+    "queued failures",
+  ] as const)
+    it(`recovers ${scenario} publication failures ${echoes ? "with" : "without"} client message ids`, () => {
+      const result = spawnSync(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          "--input-type=module",
+          "-e",
+          `
+        import { createMemoryStorage, createWaypointClient } from "./src/core/client.ts";
+        import { config, flush } from "./tests/support/client.ts";
+        const scenario = ${JSON.stringify(scenario)};
+        const errors = [];
+        process.on("unhandledRejection", error => errors.push(error.message));
+        const memory = createMemoryStorage();
+        let durable = { pending: [], draft: "" };
+        let holdWrite = false;
+        let release;
+        const storage = { ...memory, compareAndSet: async (key, expected, value) => {
+          if (holdWrite) {
+            holdWrite = false;
+            await new Promise(resolve => { release = resolve; });
+          }
+          const committed = await memory.compareAndSet(key, expected, value);
+          if (committed) durable = JSON.parse(value);
+          return committed;
+        }};
+        let accepted = false;
+        let armed = false;
+        let failures = 0;
+        const contents = [];
+        const base = config();
+        const settings = { ...base, storage, transport: { ...base.transport,
+          negotiate: async () => ({ protocol: "1.0", capabilities: ${echoes ? '["client-message-ids"]' : "[]"} }),
+          send: async reply => { accepted = true; contents.push(reply.content); return { id: reply.clientReplyId }; },
+        }};
+        const client = createWaypointClient(settings);
+        await client.ready;
+        let output;
+        if (scenario.startsWith("queued")) {
+          const firstError = new Error("first-subscriber");
+          const secondError = new Error("second-subscriber");
+          holdWrite = true;
+          const first = client.setDraft("first");
+          const firstOutcome = first.then(() => "resolved", error => error === firstError ? "first error" : "wrong error");
+          await flush(20);
+          if (!release) throw new Error("write was not held");
+          const second = client.setDraft("second");
+          const secondOutcome = second.then(() => "resolved", error => error === secondError ? "second error" : "wrong error");
+          const off = client.subscribe(() => {
+            if (durable.draft === "first") { failures++; throw firstError; }
+            if (scenario === "queued failures" && durable.draft === "second") { failures++; throw secondError; }
+          });
+          release();
+          const outcomes = await Promise.all([firstOutcome, secondOutcome]);
+          off();
+          const recovery = await client.setDraft("third").then(() => "resolved", () => "rejected");
+          const restored = createWaypointClient(settings);
+          await restored.ready;
+          output = { outcomes, recovery, durableDraft: durable.draft, restoredDraft: restored.getSnapshot().draft, contents };
+          restored.dispose();
+        } else {
+          await client.setDraft("first");
+          client.on(event => { if (event.type === "send") armed = true; });
+          const off = client.subscribe(() => {
+            const snapshot = client.getSnapshot();
+            const claimed = durable.pending.some(row => row.open.length > 0);
+            if ((scenario === "acceptance" && accepted) ||
+                (scenario === "claim" && claimed) ||
+                (scenario === "claim-before-storage" && snapshot.pending.some(row => row.failure === null)) ||
+                (scenario === "dispatch" && armed && snapshot.sending)) {
+              failures++;
+              throw new Error("temporary-subscriber");
+            }
+          });
+          const admitted = await client.send();
+          await flush(40);
+          off();
+          const before = { contents: [...contents], sending: client.getSnapshot().sending,
+            open: durable.pending.flatMap(row => row.open),
+            failure: client.getSnapshot().pending[0]?.failure?.code ?? null };
+          let recovery;
+          if (scenario === "acceptance") {
+            recovery = await client.setDraft("second").then(() => "resolved", () => "rejected");
+            await client.send();
+          } else {
+            const id = client.getSnapshot().pending[0]?.id;
+            if (!id) throw new Error("unsent row was lost");
+            await client.retry(id);
+          }
+          await flush(40);
+          const restored = createWaypointClient(settings);
+          await restored.ready;
+          output = { admitted, before, recovery: recovery ?? "retry", contents,
+            sending: client.getSnapshot().sending, pending: client.getSnapshot().pending,
+            restoredPending: restored.getSnapshot().pending, restoredDraft: restored.getSnapshot().draft,
+            surfaced: errors.length > 0 && errors.every(error => error === "temporary-subscriber") };
+          restored.dispose();
+        }
+        client.dispose();
+        console.log(JSON.stringify({ failures, output }));
+      `,
+        ],
+        { encoding: "utf8", timeout: 4000 },
+      );
+      expect(result.error).toBeUndefined();
+      expect(result.status, result.stderr).toBe(0);
+      const { failures, output } = JSON.parse(result.stdout);
+      expect(failures).toBeGreaterThan(0);
+      if (scenario.startsWith("queued")) {
+        expect(output).toEqual({
+          outcomes: [
+            "first error",
+            scenario === "queued failures" ? "second error" : "resolved",
+          ],
+          recovery: "resolved",
+          durableDraft: "third",
+          restoredDraft: "third",
+          contents: [],
+        });
+      } else {
+        expect(output.admitted).toBe(true);
+        expect(output.before.sending).toBe(false);
+        expect(output.before.open).toEqual([]);
+        expect(output.before.contents).toEqual(
+          scenario === "acceptance" ? ["first"] : [],
+        );
+        if (scenario !== "acceptance")
+          expect(output.before.failure).toBe("unavailable");
+        expect(output.recovery).toBe(
+          scenario === "acceptance" ? "resolved" : "retry",
+        );
+        expect(output.contents).toEqual(
+          scenario === "acceptance" ? ["first", "second"] : ["first"],
+        );
+        expect(output.sending).toBe(false);
+        expect(output.pending).toEqual([]);
+        expect(output.restoredPending).toEqual([]);
+        expect(output.restoredDraft).toBe("");
+        expect(output.surfaced).toBe(true);
+      }
+    });
+
+for (const mode of ["ordinary", "attachment-only", "form-fill"] as const)
+  it(`releases the ${mode} send gate when its initial publication throws`, async () => {
+    const base = config();
+    const send = vi.fn(base.transport.send);
+    const { createFormSession } = await import("../../src/core/form-session");
+    const session = createFormSession({
+      fields: [{ name: "title", label: "Title", tier: "low", value: "" }],
+      ids: () => "form-request",
+    });
+    const client = track(
+      createWaypointClient({
+        ...base,
+        formSession: session,
+        attachments: { upload: async () => ({ id: "file" }) },
+        transport: {
+          ...base.transport,
+          send,
+          negotiate: async () => ({
+            protocol: "1.1",
+            capabilities: ["attachment-only-messages", "form-fill"],
+          }),
+          read: async (id) => ({
+            protocol: "1.1",
+            id,
+            title: "Chat",
+            messages: [],
+            ...(mode === "form-fill" && { mode: "form-fill" as const }),
+          }),
+        },
+      }),
+    );
+    await client.ready;
+    if (mode !== "attachment-only") await client.setDraft("Hi");
+    const files =
+      mode === "attachment-only"
+        ? [
+            {
+              name: "note.txt",
+              mediaType: "text/plain",
+              data: new Uint8Array([1]),
+            },
+          ]
+        : undefined;
+    const error = new Error("busy-subscriber");
+    const off = client.subscribe(() => {
+      if (client.getSnapshot().sending) throw error;
+    });
+    await expect(client.send(files)).rejects.toBe(error);
+    off();
+    expect(client.getSnapshot().sending).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    expect(await client.send(files)).toBe(true);
+    await flush(20);
+    expect(send).toHaveBeenCalledOnce();
+    expect(client.getSnapshot().sending).toBe(false);
+  });
+
 const reference = {
   id: "file-1",
   name: "report.txt",

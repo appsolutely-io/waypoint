@@ -42,6 +42,27 @@ async function setup(
   return client;
 }
 
+it("releases feedback ownership after a synchronous failure and throwing problem publication", async () => {
+  const send = vi.fn((_input: FeedbackInput): Promise<void> => {
+    if (send.mock.calls.length === 1)
+      throw { code: "unavailable", id: "feedback-failure" };
+    return Promise.resolve();
+  });
+  const client = await setup(send);
+  try {
+    const error = new Error("feedback-subscriber");
+    const off = client.subscribe(() => {
+      if (client.getSnapshot().problem?.code === "unavailable") throw error;
+    });
+    await expect(client.sendFeedback("a", "positive")).rejects.toBe(error);
+    off();
+    await expect(client.sendFeedback("a", "positive")).resolves.toBe(true);
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally {
+    client.dispose();
+  }
+});
+
 it("sends a rating once, with one reply id while it is in flight", async () => {
   const calls: FeedbackInput[] = [];
   let release = () => {};

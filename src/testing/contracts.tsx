@@ -27,7 +27,7 @@ const realWait = (ms: number) =>
 const realNow = performance.now.bind(performance);
 export type Skin = Partial<Omit<WaypointProviderProps, "client" | "children">>;
 function withWaypoint(
-  element: ReactElement,
+  element: ReactNode,
   client: WaypointClient,
   skin?: Skin,
 ): ReactElement {
@@ -40,7 +40,7 @@ export function renderWithWaypoint(
   const { client, skin } = options;
   return render(element, {
     wrapper: ({ children }: { children?: ReactNode }) =>
-      createElement(WaypointProvider, { client, ...skin }, children),
+      withWaypoint(children, client, skin),
   });
 }
 export interface ContractAssertions {

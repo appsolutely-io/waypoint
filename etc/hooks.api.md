@@ -800,6 +800,10 @@ export const english: {
     readonly "chat.historyOlder": "Load older messages";
     readonly "chat.historyLoading": "Loading older messages…";
     readonly "chat.historyFailed": "Earlier messages could not be loaded.";
+    readonly "chat.navigation.loading": "Loading message.";
+    readonly "chat.navigation.shown": "Message shown. Following new messages is paused.";
+    readonly "chat.navigation.unavailable": "Message could not be shown.";
+    readonly "chat.navigation.timeout": "Message navigation timed out.";
     readonly "chat.latest": "Back to latest";
     readonly "chat.latestShortcut": "{keys}";
     readonly "chat.latestNew": "{count, plural, one {Back to latest, # new reply} other {Back to latest, # new replies}}";
@@ -2747,6 +2751,7 @@ export interface WaypointClient {
     setFavourite(id: string, favourite: boolean): Promise<void>;
     // (undocumented)
     setPlan(plan: PlanRecord): void;
+    readonly signal?: AbortSignal;
     // (undocumented)
     stopPlan(id?: string): void;
     stopReply(): Promise<void>;

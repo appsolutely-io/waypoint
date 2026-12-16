@@ -944,6 +944,10 @@ export const english: {
     readonly "chat.historyOlder": "Load older messages";
     readonly "chat.historyLoading": "Loading older messages…";
     readonly "chat.historyFailed": "Earlier messages could not be loaded.";
+    readonly "chat.navigation.loading": "Loading message.";
+    readonly "chat.navigation.shown": "Message shown. Following new messages is paused.";
+    readonly "chat.navigation.unavailable": "Message could not be shown.";
+    readonly "chat.navigation.timeout": "Message navigation timed out.";
     readonly "chat.latest": "Back to latest";
     readonly "chat.latestShortcut": "{keys}";
     readonly "chat.latestNew": "{count, plural, one {Back to latest, # new reply} other {Back to latest, # new replies}}";
@@ -1883,7 +1887,39 @@ export interface MessageAttachment {
 }
 
 // @public (undocumented)
+export interface MessageDestination {
+    // (undocumented)
+    readonly conversationId: string;
+    // (undocumented)
+    readonly messageId: string;
+    // (undocumented)
+    readonly version: 1;
+}
+
+// @public (undocumented)
 export type MessageKey = keyof typeof english | keyof RecoveryCatalogue | keyof ConfirmationCatalogue | keyof BlockCatalogue | keyof ProblemCatalogue | keyof ReplyCatalogue | keyof FormCatalogue | keyof ComposerCatalogue;
+
+// @public (undocumented)
+export type MessageNavigationCode = "invalid-destination" | "wrong-conversation" | "unavailable" | "cancelled" | "superseded" | "interrupted" | "timeout" | "detached" | "disposed" | "client-changed";
+
+// @public (undocumented)
+export interface MessageNavigationOptions {
+    // (undocumented)
+    readonly focus?: "message" | "preserve";
+    // (undocumented)
+    readonly signal?: AbortSignal;
+    // (undocumented)
+    readonly timeoutMs?: number;
+}
+
+// @public (undocumented)
+export type MessageNavigationResult = {
+    readonly ok: true;
+    readonly focus: "message" | "preserved";
+} | {
+    readonly ok: false;
+    readonly code: MessageNavigationCode;
+};
 
 // @public (undocumented)
 export interface MessageSender {
@@ -3229,6 +3265,12 @@ export function visibleProblem(problem: Problem | null, options?: ProblemDisplay
 export function WaypointChat(props: WaypointChatProps): react.JSX.Element;
 
 // @public (undocumented)
+export interface WaypointChatHandle {
+    // (undocumented)
+    navigateToMessage(destination: MessageDestination, options?: MessageNavigationOptions): Promise<MessageNavigationResult>;
+}
+
+// @public (undocumented)
 export interface WaypointChatProps extends Partial<Omit<WaypointProviderProps, "children">> {
     // (undocumented)
     conversations?: readonly ConversationSummary[];
@@ -3243,6 +3285,8 @@ export interface WaypointChatProps extends Partial<Omit<WaypointProviderProps, "
     onStop?: () => void;
     // (undocumented)
     quota?: ReactNode;
+    // (undocumented)
+    ref?: Ref<WaypointChatHandle>;
     shortcuts?: {
         focusComposer?: string | false;
         send?: string | false;
@@ -3335,6 +3379,7 @@ export interface WaypointClient {
     setFavourite(id: string, favourite: boolean): Promise<void>;
     // (undocumented)
     setPlan(plan: PlanRecord): void;
+    readonly signal?: AbortSignal;
     // (undocumented)
     stopPlan(id?: string): void;
     stopReply(): Promise<void>;

@@ -11,6 +11,7 @@ import {
 import { WaypointChat } from "../../src/react/index";
 import { createWaypointClient } from "../../src/core/client";
 import { cardReplyId } from "../../src/react/block-reply";
+import { antdPrimitives } from "../../src/skin-antd/index";
 import { config } from "../support/client";
 import { createCardHost } from "../support/card-host";
 afterEach(cleanup);
@@ -324,6 +325,70 @@ it("keeps every card control disabled through an in-flight answer and remount", 
     client.dispose();
   }
 }, 40000);
+
+it.each([
+  ["neutral", {}],
+  ["antd", { primitives: antdPrimitives }],
+] as const)(
+  "an immediately accepted form card hands focus to the composer (%s)",
+  async (_, skin) => {
+    const base = config();
+    let answered = false;
+    const client = createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        read: async (id) => ({
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages: [
+            {
+              id: "form-message",
+              role: "assistant",
+              content: "",
+              createdAt: 0,
+              blocks: [
+                {
+                  type: "form",
+                  id: "details",
+                  fallback: "Details",
+                  answered,
+                  body: { fields: [{ name: "note", label: "Note" }] },
+                },
+              ],
+            },
+          ],
+        }),
+        send: async (reply) => {
+          answered = true;
+          return { id: reply.clientReplyId };
+        },
+      },
+    });
+    try {
+      await client.ready;
+      render(<WaypointChat client={client} {...skin} />);
+      const note = await screen.findByRole("textbox", { name: "Note" });
+      fireEvent.change(note, { target: { value: "A note" } });
+      const submit = screen.getByRole("button", { name: "Submit" });
+      submit.focus();
+      fireEvent.click(submit);
+      await waitFor(() =>
+        expect(
+          client.getSnapshot().conversation?.messages[0]?.blocks[0]?.answered,
+        ).toBe(true),
+      );
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          screen.getByRole("textbox", { name: "Message" }),
+        ),
+      );
+    } finally {
+      client.dispose();
+    }
+  },
+);
 
 // A browser moves focus off a control that becomes disabled (jsdom does
 // not, and does not blur a disabled control, so the test does it for it).

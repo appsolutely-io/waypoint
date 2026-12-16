@@ -127,7 +127,6 @@ describe.each([
       );
       const row = await screen.findByRole("button", {
         name: "Rename",
-        exact: true,
       });
       row.focus();
       const user = userEvent.setup();

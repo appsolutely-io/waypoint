@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The chat never takes focus from anything outside it, arriving content
-// never takes focus, and only explicit user actions in the chat move it.
+// Arriving content never takes focus. User actions and removed controls
+// move it only within their chat, without taking it from the host.
 import { afterEach, describe, expect, it } from "vitest";
 import {
   act,
@@ -291,9 +291,7 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
         render(<WaypointChat client={client} {...skin} />);
         let focused: HTMLElement;
         if (control === "editor") {
-          fireEvent.click(
-            await screen.findByRole("button", { name: "Edit", exact: true }),
-          );
+          fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
           focused = await screen.findByRole("textbox", {
             name: "Edit message",
           });
@@ -307,7 +305,6 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
         } else if (control === "flow drawer") {
           const row = await screen.findByRole("button", {
             name: "Rename",
-            exact: true,
           });
           row.focus();
           fireEvent.click(row);
@@ -318,7 +315,6 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
         } else
           focused = await screen.findByRole("button", {
             name: control === "rating" ? "Good response" : "Copy",
-            exact: true,
           });
         focused.focus();
         expect(document.activeElement).toBe(focused);
@@ -757,7 +753,6 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
         const view = render(<WaypointChat client={earlier} {...props} />);
         const button = await screen.findByRole("button", {
           name: action === "flow" ? "Run report" : "Other",
-          exact: true,
         });
         button.focus();
         fireEvent.click(button);

@@ -21,6 +21,7 @@ import type {
   ConversationSummary,
 } from "../../src/core/form-fill";
 import { createTestPlatform } from "../../src/testing/transport";
+import { antdSkin } from "../../src/skin-antd/index";
 import {
   WaypointChat,
   WaypointProvider,
@@ -35,6 +36,10 @@ const kind = new URLSearchParams(location.search).get("kind");
 const walkPlan = new URLSearchParams(location.search).get("surface") === "plan";
 const outlineCount =
   new URLSearchParams(location.search).get("messages") === "40" ? 40 : 2;
+const skin: Partial<typeof antdSkin> =
+  new URLSearchParams(location.search).get("skin") === "antd" ? antdSkin : {};
+let cardAnswered = false;
+let releaseNavigation: (() => void) | undefined;
 type Replacement = "loaded" | "loading" | "failed";
 const releases = new Map<string, () => void>();
 let finishEdit: (() => void) | undefined;
@@ -70,6 +75,14 @@ function make(label: string, held = false, failed = false) {
       }),
       read: async (id): Promise<Conversation> => {
         if (label === "Earlier") earlierReads++;
+        if (
+          kind === "stale-navigation" &&
+          label === "Earlier" &&
+          id === "another"
+        )
+          await new Promise<void>((resolve) => {
+            releaseNavigation = resolve;
+          });
         if (held)
           await new Promise<void>((resolve) => releases.set(label, resolve));
         if (failed) throw new ConversationReadError(id, 404);
@@ -92,6 +105,7 @@ function make(label: string, held = false, failed = false) {
                 id: "field",
                 type: "form",
                 fallback: "Form",
+                answered: kind === "card-focus" && cardAnswered,
                 body: {
                   fields: [{ name: "name", label: "Name", value: label }],
                 },
@@ -121,10 +135,13 @@ function make(label: string, held = false, failed = false) {
           protocol: "1.0",
           id,
           title: label + " conversation",
-          messages,
+          messages: kind === "navigation" && id !== "same" ? [] : messages,
         };
       },
-      send: async (reply) => ({ id: reply.clientReplyId }),
+      send: async (reply) => {
+        if (kind === "card-focus") cardAnswered = true;
+        return { id: reply.clientReplyId };
+      },
       subscribe: (_id, on) => {
         if (kind === "reply-focus" && label === "Earlier") replyListener = on;
         return () => {};
@@ -245,6 +262,7 @@ const visitClient = {
     };
   },
 };
+let restoreClient: () => void;
 let swap: (state: Replacement) => void;
 let swapSource: (state: Replacement) => void;
 function App() {
@@ -254,6 +272,7 @@ function App() {
   const [source, setSource] = useState(oldSource);
   const [handoffShown, setHandoffShown] = useState(true);
   showHandoff = (shown) => flushSync(() => setHandoffShown(shown));
+  restoreClient = () => flushSync(() => setClient(first));
   swap = (state) => flushSync(() => setClient(clients[state]));
   swapSource = (state) =>
     flushSync(() =>
@@ -296,9 +315,12 @@ function App() {
         </WaypointProvider>
       ) : (
         <WaypointChat
+          {...skin}
           client={client}
           primitives={
-            kind === "outline-throws" ? { input: OutlineInput } : undefined
+            kind === "outline-throws"
+              ? { input: OutlineInput }
+              : skin.primitives
           }
           colorScheme={
             new URLSearchParams(location.search).get("scheme") === "dark"
@@ -342,6 +364,8 @@ root.render(
 declare global {
   interface Window {
     replacementFixture: {
+      restore(): void;
+      releaseNavigation(): void;
       swap(state: Replacement): void;
       source(state: Replacement): void;
       release(): Promise<void>;
@@ -361,6 +385,8 @@ declare global {
   }
 }
 window.replacementFixture = {
+  restore: () => restoreClient(),
+  releaseNavigation: () => releaseNavigation?.(),
   swap: (state) => swap(state),
   source: (state) => swapSource(state),
   editPending: () => finishEdit !== undefined,

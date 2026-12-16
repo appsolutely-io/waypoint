@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import { StrictMode } from "react";
 import { createWaypointClient } from "../../src/index";
 import type { Flow } from "../../src/protocol/generated";
 import { WaypointChat } from "../../src/react/index";
@@ -101,12 +102,23 @@ if (params.get("rtl") === "css")
     "beforeend",
     "<style>.waypoint [role=tablist] { direction: rtl; }</style>",
   );
-createRoot(document.getElementById("root")!).render(
+declare global {
+  interface Window {
+    flowFixture: { switchConversation(): Promise<unknown> };
+  }
+}
+window.flowFixture = {
+  switchConversation: () => client.switchConversation("another"),
+};
+const chat = (
   <WaypointChat
     client={client}
     {...skin}
     {...(scheme === "light" || scheme === "dark"
       ? { colorScheme: scheme }
       : {})}
-  />,
+  />
+);
+createRoot(document.getElementById("root")!).render(
+  params.get("strict") === "1" ? <StrictMode>{chat}</StrictMode> : chat,
 );

@@ -109,8 +109,13 @@ async function chat(
 it.each([
   ["neutral", {}],
   ["antd", { primitives: antdPrimitives }],
+  ["neutral without composer", { slots: { composer: (): null => null } }],
+  [
+    "antd without composer",
+    { primitives: antdPrimitives, slots: { composer: (): null => null } },
+  ],
 ] as const)(
-  "Stop hands focus to the composer when its controls disappear (%s)",
+  "Stop hands focus to the composer or transcript when its controls disappear (%s)",
   async (_, skin) => {
     const { client } = await chat(["reply-stop"], "en", true, {}, skin);
     try {
@@ -125,7 +130,8 @@ it.each([
       expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
       await waitFor(() =>
         expect(document.activeElement).toBe(
-          screen.getByRole("textbox", { name: "Message" }),
+          screen.queryByRole("textbox", { name: "Message" }) ??
+            screen.getByRole("region", { name: "Messages" }),
         ),
       );
     } finally {

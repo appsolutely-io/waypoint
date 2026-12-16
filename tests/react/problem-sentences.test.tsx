@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PlanRecord } from "../../src/protocol/generated";
 import samples from "../protocol/samples.json";
@@ -19,8 +26,9 @@ afterEach(async () => {
   cleanup();
   for (const client of clients.splice(0)) client.dispose();
   await vi.dynamicImportSettled();
+  vi.doUnmock("../../src/core/on-demand");
 });
-const alert = () => document.querySelector('main [role="alert"]')!;
+const alert = () => document.querySelector<HTMLElement>('main [role="alert"]')!;
 
 for (const [locale, sentence] of [
   ["en", RETRYABLE],
@@ -93,6 +101,44 @@ for (const [locale, name] of [
     const button = alert().querySelector("button")!;
     expect(button.textContent).toBe(name);
   });
+
+it.each(["default", "antd"] as const)(
+  "a successful repeated action removes the load problem and its Retry (%s)",
+  async (skin) => {
+    vi.doMock("../../src/core/on-demand", () => {
+      throw new Error("Actions unavailable");
+    });
+    const { WaypointChat } = await load();
+    const { harness } = await import("../support/reply-version");
+    const h = await harness();
+    clients.push(h.client);
+    const primitives =
+      skin === "antd" ? (await import("../../src/skin-antd")).antdSkin : {};
+    const { ConfigProvider } = await import("antd");
+    render(
+      <ConfigProvider theme={{ token: { colorBorder: "#767676" } }}>
+        <WaypointChat client={h.client} {...primitives} />
+      </ConfigProvider>,
+    );
+    await act(async () => h.client.selectVersion("a", 1));
+    const problemRow = within(alert()).getByText(RETRYABLE);
+    expect(problemRow.textContent).toContain(RETRYABLE);
+    expect(
+      within(problemRow).getByRole("button", { name: "Retry" }),
+    ).toBeTruthy();
+    expect(h.select).not.toHaveBeenCalled();
+    vi.doMock("../../src/core/on-demand", () =>
+      vi.importActual("../../src/core/on-demand"),
+    );
+    await act(async () => h.client.selectVersion("a", 1));
+    expect(h.select).toHaveBeenCalledTimes(1);
+    expect(h.shown().content).toBe("History 1");
+    expect(document.body.contains(problemRow)).toBe(false);
+    expect(alert().textContent).toBe("");
+    expect(screen.queryByText(RETRYABLE)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  },
+);
 
 it("a refused confirmation immediately says why it was refused", async () => {
   const { WaypointChat, createWaypointClient } = await load();

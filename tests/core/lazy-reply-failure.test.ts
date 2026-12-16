@@ -4,7 +4,8 @@ import type {
   TransportEvent,
   WaypointClient,
 } from "../../src/core/client";
-import type { Conversation } from "../../src/protocol/generated";
+import type { Conversation, ManifestEntry } from "../../src/protocol/generated";
+import samples from "../protocol/samples.json";
 import { config, createManualClock, flush } from "../support/client";
 
 const chunk: {
@@ -26,6 +27,7 @@ afterEach(async () => {
   chunk.finished = undefined;
   chunk.release = undefined;
   vi.doUnmock("../../src/core/on-demand");
+  vi.doUnmock("../../src/core/reads-impl");
   vi.resetModules();
   chunk.loads = 0;
   chunk.wait = undefined;
@@ -285,7 +287,89 @@ it("a later action retries a rejected shared module after it recovers", async ()
   await client.loadFlows();
   expect(list).toHaveBeenCalledExactlyOnceWith("recent");
   expect(client.getSnapshot().flows).toEqual({ recent: [] });
+  expect(client.getSnapshot().problem).toBeNull();
 });
+it("a successful observer load clears the same module's earlier action load problem", async () => {
+  const base = config();
+  let next = ordinary();
+  const client = await load({
+    transport: { ...base.transport, read: async () => next },
+    tabs: ["recent"],
+    flowSource: {
+      list: () => [],
+      setFavourite: () => {},
+      run: async () => ({ conversationId: "conversation-a" }),
+    },
+  });
+  await client.ready;
+  chunk.fail = true;
+  await client.loadFlows();
+  expect(client.getSnapshot().problem?.id).toBe("on-demand-load");
+  await recoverChunk();
+  next = refused();
+  expect(await client.refresh()).toMatchObject({ kind: "loaded" });
+  expect(client.getSnapshot().replyFailures).toMatchObject([
+    { active: true, failure: { id: "episode" } },
+  ]);
+  expect(client.getSnapshot().problem).toBeNull();
+});
+it.each([false, true])(
+  "loading another part preserves the current load failure (newer read failure: %s)",
+  async (failReads) => {
+    vi.doMock("../../src/core/reads-impl", async (original) => {
+      if (failReads) throw new Error("Read handlers unavailable");
+      return original();
+    });
+    const base = config();
+    let receive!: (event: TransportEvent) => void;
+    const request = vi.fn(async () => ({ title: "Safe" }));
+    const list = vi.fn(() => []);
+    const client = await load({
+      tabs: ["recent"],
+      flowSource: {
+        list,
+        setFavourite: () => {},
+        run: async () => ({ conversationId: "conversation-a" }),
+      },
+      reads: { manifest: [samples.ManifestEntry as ManifestEntry], request },
+      transport: {
+        ...base.transport,
+        subscribe: (_id, next) => {
+          receive = next;
+          return () => {};
+        },
+      },
+    });
+    await client.ready;
+    chunk.fail = true;
+    await client.loadFlows();
+    const actionProblem = client.getSnapshot().problem;
+    expect(actionProblem).toEqual({ code: "retryable", id: "on-demand-load" });
+    receive({
+      type: "frame",
+      frame: {
+        protocol: "1.0",
+        sequence: 1,
+        type: "tool.call",
+        call: samples.ToolCall,
+      },
+    });
+    if (failReads) {
+      await vi.waitFor(() =>
+        expect(client.getSnapshot().problem?.id).toBe("stream-reads-load"),
+      );
+    } else {
+      await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+      expect(client.getSnapshot().problem).toBe(actionProblem);
+    }
+    const currentProblem = client.getSnapshot().problem;
+    await recoverChunk();
+    await client.loadFlows();
+    expect(list).toHaveBeenCalledExactlyOnceWith("recent");
+    if (failReads) expect(client.getSnapshot().problem).toBe(currentProblem);
+    else expect(client.getSnapshot().problem).toBeNull();
+  },
+);
 it.each(["switch", "dispose"] as const)(
   "%s cancels a read waiting for the observer",
   async (operation) => {

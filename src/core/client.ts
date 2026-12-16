@@ -3329,7 +3329,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   let actionModule: Promise<typeof import("./on-demand")> | undefined;
   const loadActionModule = (): Promise<typeof import("./on-demand")> => {
     if (!actionModule) {
-      const attempt = import("./on-demand");
+      const attempt = import("./on-demand").then((module) => {
+        if (state.problem === actionLoadProblem) update({ problem: null });
+        return module;
+      });
       actionModule = attempt;
       void attempt.catch(() => {
         if (actionModule === attempt) actionModule = undefined;
@@ -3337,6 +3340,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     }
     return actionModule;
   };
+  const actionLoadProblem = {
+    code: "retryable",
+    id: "on-demand-load",
+  } as const;
   let onDemand: Promise<OnDemand> | undefined;
   let actionCode: OnDemand | undefined;
   const later = <T = void>(use: (actions: OnDemand) => Promise<T>) =>
@@ -3411,7 +3418,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       .catch((error: unknown) => {
         onDemand = undefined;
         throw error;
-      })).then(use, () => report({ code: "retryable", id: "on-demand-load" }));
+      })).then(
+      (actions) => {
+        if (state.problem === actionLoadProblem) update({ problem: null });
+        return use(actions);
+      },
+      () => report(actionLoadProblem),
+    );
   // Every plan record, from any source, is adopted only through the gate.
   const adoptPlan = (plan: PlanRecord): boolean => {
     if (restricted()) return false;

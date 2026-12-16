@@ -171,6 +171,51 @@ for (const owned of [false, true])
     }
   });
 
+it("keeps a refused legacy request from extending the previous user turn", async () => {
+  const base = config();
+  const manual = createManualClock(60_000);
+  let accepted = false;
+  const client = createWaypointClient({
+    ...base,
+    platform: { ...base.platform, clock: manual.clock },
+    transport: {
+      ...base.transport,
+      negotiate: async () => ({ protocol: "1.0", capabilities: [] }),
+      send: async (reply) => {
+        if (accepted) throw { code: "refused", id: reply.clientReplyId };
+        accepted = true;
+        await manual.advance(5_000);
+        return { id: reply.clientReplyId };
+      },
+      read: async (id) => ({
+        protocol: "1.0",
+        id,
+        title: "Chat",
+        messages: accepted ? [user] : [],
+      }),
+    },
+  });
+  const request = (id: string) =>
+    client.reply({
+      kind: "message",
+      clientReplyId: id,
+      clientMessageId: id,
+      content: "Hi",
+    });
+  try {
+    await client.ready;
+    expect(await request("first")).toBe(true);
+    await manual.advance(5_000);
+    expect(await request("second")).toBe(false);
+    await manual.advance(4_999);
+    expect(client.getSnapshot().replyState).toBe("writing");
+    await manual.advance(1);
+    expect(client.getSnapshot().replyState).toBe("overdue");
+  } finally {
+    client.dispose();
+  }
+});
+
 it("a reply being written is not overdue before the wait it was given ends", () => {
   const input = { messages: [user, streaming], pending: [], activityAt: 0 };
   expect(replyRow({ ...input, now: 20_000 })).toBe("overdue");

@@ -237,6 +237,101 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
     expect(document.activeElement).not.toBe(composer());
     client.dispose();
   });
+  it.each(["editor", "Copy", "rating", "outline", "flow drawer"])(
+    "a host conversation switch hands removed %s focus to the composer",
+    async (control) => {
+      const base = config();
+      const client = createWaypointClient({
+        ...base,
+        tabs: ["presets"],
+        feedback: { send: async () => {} },
+        versions: {
+          edit: async () => {},
+          regenerate: async () => {},
+          select: async () => {},
+        },
+        flowSource: {
+          list: () => [{ id: "rename", title: "Rename" }],
+          setFavourite: () => {},
+          run: () => ({ conversationId: "conversation-b" }),
+          load: () => ({
+            format: "1.0",
+            id: "rename",
+            title: "Rename",
+            kind: "prompt",
+            parameters: [
+              { name: "title", label: "Title", type: "string", required: true },
+            ],
+            tags: [],
+            body: "Rename",
+          }),
+        },
+        transport: {
+          ...base.transport,
+          read: async (id) =>
+            conversation(
+              id,
+              id === "conversation-a"
+                ? [
+                    {
+                      id: "user",
+                      role: control === "rating" ? "assistant" : "user",
+                      status: "completed",
+                      content: "Hello",
+                      blocks: [],
+                      createdAt: 0,
+                    },
+                  ]
+                : [],
+            ),
+        },
+      });
+      try {
+        await client.ready;
+        render(<WaypointChat client={client} {...skin} />);
+        let focused: HTMLElement;
+        if (control === "editor") {
+          fireEvent.click(
+            await screen.findByRole("button", { name: "Edit", exact: true }),
+          );
+          focused = await screen.findByRole("textbox", {
+            name: "Edit message",
+          });
+        } else if (control === "outline") {
+          fireEvent.click(
+            await screen.findByRole("button", { name: "Message outline" }),
+          );
+          focused = await screen.findByRole("searchbox", {
+            name: "Filter messages",
+          });
+        } else if (control === "flow drawer") {
+          const row = await screen.findByRole("button", {
+            name: "Rename",
+            exact: true,
+          });
+          row.focus();
+          fireEvent.click(row);
+          const drawer = await screen.findByRole("dialog", { name: "Rename" });
+          focused = await within(drawer).findByRole("textbox", {
+            name: "Title (required)",
+          });
+        } else
+          focused = await screen.findByRole("button", {
+            name: control === "rating" ? "Good response" : "Copy",
+            exact: true,
+          });
+        focused.focus();
+        expect(document.activeElement).toBe(focused);
+        await act(async () => {
+          await client.switchConversation("conversation-b");
+        });
+        expect(focused.isConnected).toBe(false);
+        await waitFor(() => expect(document.activeElement).toBe(composer()));
+      } finally {
+        client.dispose();
+      }
+    },
+  );
   it("a switch the host starts moves no focus, even from inside the chat", async () => {
     const base = config();
     const client = createWaypointClient({

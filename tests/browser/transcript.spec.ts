@@ -1157,3 +1157,181 @@ for (const skin of ["neutral", "antd"])
             expect(await page.evaluate(() => scrollY)).toBe(pageTop);
           });
         });
+
+for (const skin of ["neutral", "antd"])
+  for (const focus of ["preserve", "message"] as const)
+    for (const decoration of [
+      "behind",
+      "behind-no-pointer",
+      "lower-stack",
+      "front",
+      "front-no-pointer",
+      "sticky-header",
+      "clipped-sticky",
+      "top-layer",
+      "equal-behind",
+      "equal-front",
+      "animated-context",
+      "preserve-3d",
+    ] as const)
+      test(`focus-not-obscured: paint order ${decoration}, ${focus}, ${skin}`, async ({
+        page,
+      }, info) => {
+        await openHostNavigation(page, skin, "light", 1280, "ltr");
+        await show(page, rows(10, "40"));
+        const geometry = await page.evaluate((kind) => {
+          const chat = document.querySelector<HTMLElement>(".waypoint")!;
+          const scroller =
+            document.querySelector<HTMLElement>(".wp-transcript")!;
+          const style = document.createElement("style");
+          style.textContent =
+            'article[data-message-id="m2"] { block-size:40px; min-block-size:0; overflow:hidden; box-sizing:border-box } article[data-message-id="m2"] [data-sized] {height:8px!important}';
+          document.head.append(style);
+          const overlay = document.createElement("div");
+          overlay.dataset.paintOverlay = "";
+          Object.assign(overlay.style, {
+            position: "fixed",
+            inset: "0px",
+            background: "rgb(215, 230, 240)",
+            zIndex: kind.startsWith("behind") ? "-1" : "10000",
+            pointerEvents: kind.endsWith("no-pointer") ? "none" : "auto",
+          });
+          if (kind === "lower-stack" || kind.startsWith("equal-")) {
+            Object.assign(chat.style, { position: "relative", zIndex: "20" });
+            overlay.style.zIndex = kind === "lower-stack" ? "10" : "20";
+          }
+          if (kind === "sticky-header") {
+            Object.assign(overlay.style, {
+              position: "sticky",
+              inset: "auto",
+              top: "0px",
+              height: "64px",
+              minHeight: "64px",
+              width: "100%",
+            });
+            scroller.prepend(overlay);
+          } else if (kind === "clipped-sticky") {
+            const panel = document.createElement("div");
+            Object.assign(panel.style, {
+              position: "fixed",
+              top: "0px",
+              left: "0px",
+              height: "24px",
+              width: "100%",
+              overflow: "auto",
+              zIndex: "10000",
+            });
+            Object.assign(overlay.style, {
+              position: "sticky",
+              inset: "auto",
+              top: "0px",
+              height: "100vh",
+              width: "100%",
+            });
+            panel.append(overlay);
+            document.body.append(panel);
+            panel.scrollTop = 1;
+          } else if (kind === "animated-context" || kind === "preserve-3d") {
+            const parent = document.createElement("div");
+            overlay.style.zIndex = "-1";
+            if (kind === "animated-context") {
+              style.textContent +=
+                "@keyframes paint-stack { from { opacity: 1 } to { opacity: 1 } }";
+              parent.style.animation = "paint-stack 1ms forwards";
+            } else {
+              Object.assign(parent.style, {
+                position: "absolute",
+                inset: "0px",
+                width: "100vw",
+                height: "100vh",
+                transformStyle: "preserve-3d",
+              });
+              overlay.style.transform = "translateZ(100px)";
+            }
+            parent.append(overlay);
+            document.body.append(parent);
+          } else if (kind === "equal-behind") {
+            document.querySelector("#root")!.before(overlay);
+          } else {
+            document.body.append(overlay);
+          }
+          if (kind === "top-layer") {
+            overlay.setAttribute("popover", "manual");
+            Object.assign(overlay.style, {
+              zIndex: "-1",
+              width: "100vw",
+              height: "100vh",
+              margin: "0px",
+              border: "0px",
+              padding: "0px",
+            });
+            overlay.showPopover();
+          }
+          return {
+            rawBottom: overlay.getBoundingClientRect().bottom,
+            rawHeight: overlay.getBoundingClientRect().height,
+            panelBottom: overlay.parentElement!.getBoundingClientRect().bottom,
+            transcriptTop: scroller.getBoundingClientRect().top,
+            pointerEvents: getComputedStyle(overlay).pointerEvents,
+          };
+        }, decoration);
+        if (decoration.endsWith("no-pointer"))
+          expect(geometry.pointerEvents).toBe("none");
+        if (decoration === "preserve-3d" || decoration === "animated-context")
+          expect(geometry.rawHeight).toBeGreaterThan(0);
+        if (decoration === "clipped-sticky") {
+          expect(geometry.rawBottom).toBeGreaterThan(geometry.transcriptTop);
+          expect(geometry.panelBottom).toBeLessThan(geometry.transcriptTop);
+        }
+        const field = page.getByRole("textbox", { name: "Host field" });
+        await field.evaluate((element) =>
+          element.focus({ preventScroll: true }),
+        );
+        const top = await box(page).evaluate((element) => element.scrollTop);
+        const blocked = [
+          "front",
+          "front-no-pointer",
+          "top-layer",
+          "equal-front",
+          "animated-context",
+          "preserve-3d",
+        ].includes(decoration);
+        expect(await hostNavigate(page, "m2", focus)).toEqual(
+          blocked
+            ? { ok: false, code: "unavailable" }
+            : {
+                ok: true,
+                focus: focus === "message" ? "message" : "preserved",
+              },
+        );
+        if (blocked) {
+          await expect(field).toBeFocused();
+          expect(await box(page).evaluate((element) => element.scrollTop)).toBe(
+            top,
+          );
+        } else {
+          const article = page.locator('article[data-message-id="m2"]');
+          if (focus === "message") await expect(article).toBeFocused();
+          else await expect(field).toBeFocused();
+          if (decoration === "sticky-header") {
+            const visible = await article.evaluate((element) => {
+              const target = element.getBoundingClientRect();
+              const header = document
+                .querySelector("[data-paint-overlay]")!
+                .getBoundingClientRect();
+              const clip = element
+                .closest(".wp-transcript")!
+                .getBoundingClientRect();
+              return (
+                Math.min(target.bottom, clip.bottom) -
+                Math.max(target.top, header.bottom, clip.top)
+              );
+            });
+            expect(visible).toBeGreaterThan(0);
+          }
+          if (focus === "message" && decoration === "behind")
+            await page.screenshot({
+              path: info.outputPath(`paint-order-${skin}.png`),
+            });
+        }
+      });

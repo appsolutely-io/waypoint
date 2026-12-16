@@ -49,6 +49,176 @@ function exposed(
   }
   return pieces.length > 0;
 }
+function ancestry(element: Element): Element[] {
+  const result: Element[] = [];
+  for (let node: Element | null = element; node; node = node.parentElement)
+    result.unshift(node);
+  return result;
+}
+function topLayer(path: readonly Element[]): Element | null | undefined {
+  try {
+    return (
+      [...path]
+        .reverse()
+        .find((node) => node.matches(":modal, :popover-open, :fullscreen")) ??
+      null
+    );
+  } catch {
+    return undefined;
+  }
+}
+function stackingContext(element: Element): boolean {
+  const style = element.ownerDocument.defaultView!.getComputedStyle(element);
+  const parent = element.parentElement;
+  const layout =
+    parent &&
+    element.ownerDocument.defaultView!.getComputedStyle(parent).display;
+  return (
+    style.position === "fixed" ||
+    style.position === "sticky" ||
+    (style.zIndex !== "" &&
+      style.zIndex !== "auto" &&
+      (style.position === "relative" ||
+        style.position === "absolute" ||
+        !!layout?.includes("flex") ||
+        !!layout?.includes("grid"))) ||
+    (style.opacity !== "" && Number(style.opacity) < 1) ||
+    style.isolation === "isolate" ||
+    (style.mixBlendMode !== "" && style.mixBlendMode !== "normal") ||
+    [
+      "transform",
+      "translate",
+      "rotate",
+      "scale",
+      "filter",
+      "backdrop-filter",
+      "perspective",
+      "clip-path",
+      "mask-image",
+    ].some((property) => {
+      const value = style.getPropertyValue(property);
+      return value !== "" && value !== "none";
+    }) ||
+    /(^|\s)(layout|paint|strict|content)(\s|$)/.test(style.contain) ||
+    (style.containerType !== "" && style.containerType !== "normal") ||
+    /(^|,\s*)(transform|translate|rotate|scale|opacity|filter|backdrop-filter|perspective|clip-path|mask)(\s*,|$)/.test(
+      style.willChange,
+    )
+  );
+}
+// CSS painting order is independent of hit testing, including pointer-events:none.
+function inFront(element: Element, target: Element): boolean | undefined {
+  const a = ancestry(element),
+    b = ancestry(target);
+  const layerA = topLayer(a),
+    layerB = topLayer(b);
+  if (layerA === undefined || layerB === undefined) return;
+  if (layerA !== layerB) return layerA ? (layerB ? undefined : true) : false;
+  let common = 0;
+  while (common < Math.min(a.length, b.length) && a[common] === b[common])
+    common++;
+  if (!common || common === a.length || common === b.length) return;
+  // Final 2D styles cannot rank animated contexts or shared 3D depth.
+  if (
+    [...a.slice(common), ...b.slice(common)].some((node) => {
+      const style = node.ownerDocument.defaultView!.getComputedStyle(node);
+      return (
+        style.transformStyle === "preserve-3d" ||
+        style.animationName
+          .split(",")
+          .some((name) => name.trim() !== "" && name.trim() !== "none")
+      );
+    })
+  )
+    return;
+  const branch = (path: Element[]) => {
+    const below = path.slice(common);
+    const context = below.find(stackingContext);
+    const positioned = below.find((node) =>
+      ["relative", "absolute", "fixed", "sticky"].includes(
+        node.ownerDocument.defaultView!.getComputedStyle(node).position,
+      ),
+    );
+    const node = context ?? positioned;
+    const z =
+      context &&
+      context.ownerDocument.defaultView!.getComputedStyle(context).zIndex;
+    return {
+      node,
+      level: z && z !== "auto" ? Number(z) : 0,
+      path: node ? below.slice(0, below.indexOf(node) + 1) : [],
+    };
+  };
+  const left = branch(a),
+    right = branch(b);
+  if (!Number.isFinite(left.level) || !Number.isFinite(right.level)) return;
+  if (left.level !== right.level) return left.level > right.level;
+  if (!!left.node !== !!right.node) return !!left.node;
+  if (!left.node || !right.node) return;
+  // Flex/grid ordering and fragmented inline painting need more than DOM order.
+  if (
+    [...left.path, ...right.path].some((node) => {
+      const style = node.ownerDocument.defaultView!.getComputedStyle(node);
+      const parent =
+        node.parentElement &&
+        node.ownerDocument.defaultView!.getComputedStyle(node.parentElement);
+      return (
+        style.display === "inline" ||
+        parent?.display.includes("flex") ||
+        parent?.display.includes("grid")
+      );
+    })
+  )
+    return;
+  const order = right.node.compareDocumentPosition(left.node);
+  if (order & Node.DOCUMENT_POSITION_DISCONNECTED) return;
+  return !!(order & Node.DOCUMENT_POSITION_FOLLOWING);
+}
+function stickyRect(
+  element: Element,
+  rect: Rect,
+  normalize: (rect: DOMRect) => Rect,
+): Rect | undefined {
+  for (
+    let parent = element.parentElement;
+    parent;
+    parent = parent.parentElement
+  ) {
+    const style = element.ownerDocument.defaultView!.getComputedStyle(parent);
+    const clipsX = /^(auto|scroll|hidden|clip)$/.test(style.overflowX);
+    const clipsY = /^(auto|scroll|hidden|clip)$/.test(style.overflowY);
+    if (clipsX || clipsY) {
+      const bounds = parent.getBoundingClientRect();
+      const clip = normalize(bounds);
+      if (clipsX) {
+        rect = {
+          ...rect,
+          left: Math.max(rect.left, clip.left + parent.clientLeft),
+          right: Math.min(
+            rect.right,
+            bounds.width
+              ? bounds.left + parent.clientLeft + parent.clientWidth
+              : clip.right,
+          ),
+        };
+      }
+      if (clipsY) {
+        rect = {
+          ...rect,
+          top: Math.max(rect.top, clip.top + parent.clientTop),
+          bottom: Math.min(
+            rect.bottom,
+            bounds.top + parent.clientTop + parent.clientHeight,
+          ),
+        };
+      }
+      if (!area(rect)) return;
+    }
+    if (topLayer([parent])) break;
+  }
+  return rect;
+}
+
 /** One position rule for newly focused articles and retained reader controls. */
 export function messagePosition(
   box: HTMLElement,
@@ -97,11 +267,18 @@ export function messagePosition(
         (style.position !== "fixed" && style.position !== "sticky") ||
         style.display === "none" ||
         style.visibility !== "visible" ||
-        Number(style.opacity) === 0
+        Number(style.opacity) === 0 ||
+        (inFront(element, article) === false &&
+          (!focus || inFront(element, focus) === false))
       )
         return [];
-      const rect = element.getBoundingClientRect();
-      return rect.width && rect.height ? [normalize(rect)] : [];
+      const bounds = element.getBoundingClientRect();
+      if (!bounds.width || !bounds.height) return [];
+      const rect =
+        style.position === "sticky"
+          ? stickyRect(element, normalize(bounds), normalize)
+          : normalize(bounds);
+      return rect && area(rect) ? [rect] : [];
     },
   );
   const clamp = (top: number) => Math.max(0, Math.min(top, maxTop(box)));

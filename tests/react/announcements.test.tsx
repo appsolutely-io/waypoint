@@ -254,6 +254,30 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
     );
   });
 
+  it("disposing the client cancels a queued batch", async () => {
+    const h = await chat([], { skin });
+    await loaded(h);
+    await h.set("a", [reply("f1", "Queued text")]);
+    act(() => h.client.dispose());
+    await quiet();
+    expect(h.emissions).toEqual([]);
+    expect(h.region().textContent).toBe("");
+  });
+
+  it("disposing the client cancels delivery held by an inert region", async () => {
+    const h = await chat([], { skin });
+    await loaded(h);
+    h.region().setAttribute("inert", "");
+    await h.set("a", [reply("f1", "Held text")]);
+    await quiet();
+    expect(h.emissions).toEqual([]);
+    act(() => h.client.dispose());
+    h.region().removeAttribute("inert");
+    await quiet();
+    expect(h.emissions).toEqual([]);
+    expect(h.region().textContent).toBe("");
+  });
+
   it("a failed reply", async () => {
     const h = await chat([], { skin });
     await loaded(h);
@@ -504,6 +528,20 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
       await frames.release();
       await quiet();
       expect(h.emissions).toEqual([]);
+    });
+    it("disposing the client cancels a queued delivery frame", async () => {
+      const h = await chat([], { skin });
+      await loaded(h);
+      const frames = holdFrames();
+      await h.set("a", [reply("f1", "Frame text")]);
+      await frames.waitForFrame();
+      expect(h.emissions).toEqual([]);
+      expect(h.region().textContent).toBe("");
+      act(() => h.client.dispose());
+      await frames.release();
+      await quiet();
+      expect(h.emissions).toEqual([]);
+      expect(h.region().textContent).toBe("");
     });
     it("the message removed says nothing", async () => {
       const h = await chat([], { skin });

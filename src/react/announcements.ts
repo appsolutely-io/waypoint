@@ -4,6 +4,8 @@
 // against the current transcript before anything is said.
 import { createContext, useContext, useEffect, useMemo } from "react";
 import { useOwnedState, useOwnedValue } from "./headless";
+import { clientVisit } from "../core/client-visit";
+import { onAbort } from "../core/scope";
 import type { Conversation, Message } from "../protocol/generated";
 import type { FormatMessage } from "./i18n";
 
@@ -105,6 +107,17 @@ export function useAnnouncements(
   }));
   let state = attachment.current;
   state.latest = { conversation, excerptOf, t, failures, region };
+  const visit = clientVisit(chatClient);
+  const active = () => !visit?.aborted && clientVisit(chatClient) === visit;
+  useEffect(() => {
+    if (!visit) return;
+    return onAbort(visit, () => {
+      const current = attachment.current;
+      stopAnnouncements(new Set([current]));
+      current.pending.clear();
+      current.showing++;
+    });
+  }, [visit, attachment]);
 
   const eligible = (id: string, stage: Stage) => {
     const failure = state.latest!.failures?.get(id);
@@ -120,7 +133,7 @@ export function useAnnouncements(
   // decided at the frame that says it, from the transcript shown then.
   const emit = () => {
     state.timer = undefined;
-    if (!state.publish) return;
+    if (!state.publish || !active()) return;
     const pending = [...state.pending];
     const batchFor = state.batchFor;
     const batchShowing = state.batchShowing;
@@ -128,7 +141,7 @@ export function useAnnouncements(
     state.publish("");
     state.frame = nextFrame(() => {
       state.frame = undefined;
-      if (!state.publish) return;
+      if (!state.publish || !active()) return;
       if (batchShowing !== state.showing) return;
       for (const [id, stage] of pending)
         if (state.pending.get(id) === stage) state.pending.delete(id);
@@ -138,6 +151,7 @@ export function useAnnouncements(
     });
   };
   const deliver = (pending: [string, Stage][], batchFor?: string) => {
+    if (!active()) return;
     const element = state.latest!.region?.current;
     if (element?.closest("[inert]")) {
       // Said once the region is live again, from the transcript shown then.
@@ -260,6 +274,7 @@ export function useAnnouncements(
     };
   }, [registry, states, attachment, setText, identity, owner, instanceKey]);
   useEffect(() => {
+    if (!active()) return;
     if (!conversation) {
       // A switch or a held read: the next shown read sets a new baseline.
       state.baselineFor = undefined;

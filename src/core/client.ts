@@ -1,6 +1,7 @@
 import type { FormSession } from "./form-fill";
 import { confirmationOf } from "./confirmation";
 import { registerReadConfirmation } from "./read-confirmation";
+import { registerClientVisit } from "./client-visit";
 import { loadReadHandlers, STREAM_READS_UNAVAILABLE } from "./reads";
 import { load as loadReads, loaded as readCode } from "./reads-load";
 import { createPlanRunner, PlanReadRefused, type RunnerPorts } from "./runner";
@@ -4402,6 +4403,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     },
   };
   registerReadConfirmation(client, () => appliedRead?.result);
+  registerClientVisit(client, () => conversationScope.signal);
   const endedReply = () => {
     const last = conversationTail(
       displayedState().conversation?.messages ?? [],

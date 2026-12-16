@@ -2492,8 +2492,6 @@ function ChatBody({
     const timer = setTimeout(ask, 0);
     return () => clearTimeout(timer);
   }, []);
-  // Neither mount, a conversation switch nor arriving content takes focus;
-  // only a user's action in this chat does (see chat-focus).
   // Every focus decision belongs to this client and the conversation it
   // shows: a replaced client owns nothing the previous one started.
   const chatFocus = useChatFocusRoot(

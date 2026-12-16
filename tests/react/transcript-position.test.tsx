@@ -17,6 +17,7 @@ import { createFormatter, english } from "../../src/react/i18n";
 import { createWaypointClient as makeClient } from "../../src/core/client";
 import { installBrowserClock } from "../support/browser-clock";
 import { GESTURE_IDLE_MS } from "../../src/react/transcript";
+import { messagePosition } from "../../src/react/navigation-position";
 import type { Conversation, Message } from "../../src/protocol/generated";
 import { config } from "../support/client";
 import { keptOrigins } from "../../src/react/focus";
@@ -1263,4 +1264,41 @@ describe("exact latest combinations", () => {
       warn.mockRestore();
     }
   });
+});
+
+it("focus-not-obscured: browser measurement cleanup on throw", async () => {
+  await chat(many(10));
+  const box = geometry.box();
+  const article = box.querySelector<HTMLElement>("article[data-message-id]")!;
+  const before = document.body.childElementCount;
+  const computed = window.getComputedStyle.bind(window);
+  let measuring: HTMLElement | null = null;
+  let connectedAtFailure = false;
+  const spy = vi
+    .spyOn(window, "getComputedStyle")
+    .mockImplementation((element, pseudo) => {
+      if (element === box) {
+        const style = computed(element, pseudo);
+        Object.defineProperty(style, "scrollPaddingTop", {
+          configurable: true,
+          value: "min(10%, 60px)",
+        });
+        return style;
+      }
+      if (document.body.contains(element) && !box.contains(element)) {
+        measuring = element.parentElement;
+        connectedAtFailure = !!measuring?.isConnected;
+        throw new Error("measurement failure");
+      }
+      return computed(element, pseudo);
+    });
+  try {
+    expect(() => messagePosition(box, article)).toThrow("measurement failure");
+    expect(connectedAtFailure).toBe(true);
+    expect(measuring).not.toBeNull();
+    expect((measuring as HTMLElement | null)?.isConnected).toBe(false);
+    expect(document.body.childElementCount).toBe(before);
+  } finally {
+    spy.mockRestore();
+  }
 });

@@ -983,12 +983,19 @@ for (const skin of ["neutral", "antd"])
           }) => {
             await openHostNavigation(page, skin, scheme, width, dir);
             for (const count of [10, 600]) {
-              await show(page, rows(count, "40"));
-              await page.evaluate(() => {
+              const id = count === 600 ? "m60" : "m2";
+              await show(
+                page,
+                count === 600
+                  ? Array.from({ length: count }, (_, index) =>
+                      String(40 + ((index * 73) % 300)),
+                    )
+                  : rows(count, "40"),
+              );
+              await page.evaluate((id) => {
                 document.querySelector("[data-nav-overlay]")?.remove();
                 const style = document.createElement("style");
-                style.textContent =
-                  'article[data-message-id="m2"] { block-size:40px; min-block-size:0; overflow:hidden; box-sizing:border-box } article[data-message-id="m2"] [data-sized] {height:8px!important}';
+                style.textContent = `article[data-message-id="${id}"] { block-size:40px; min-block-size:0; overflow:hidden; box-sizing:border-box } article[data-message-id="${id}"] [data-sized] {height:8px!important}`;
                 document.head.append(style);
                 const scroller =
                   document.querySelector<HTMLElement>(".wp-transcript")!;
@@ -1008,16 +1015,16 @@ for (const skin of ["neutral", "antd"])
                 document
                   .querySelector<HTMLElement>("#host-navigation")!
                   .focus({ preventScroll: true });
-              });
+              }, id);
               const pageBefore = await page.evaluate(() => ({
                 x: scrollX,
                 y: scrollY,
               }));
-              expect(await hostNavigate(page, "m2", "message")).toEqual({
+              expect(await hostNavigate(page, id, "message")).toEqual({
                 ok: true,
                 focus: "message",
               });
-              const article = page.locator('article[data-message-id="m2"]');
+              const article = page.locator(`article[data-message-id="${id}"]`);
               await expect(article).toBeFocused();
               const exposed = await article.evaluate((element) => {
                 const target = element.getBoundingClientRect();
@@ -1032,8 +1039,8 @@ for (const skin of ["neutral", "antd"])
                 return { height: target.height, visible: bottom - top };
               });
               expect(exposed.height).toBe(40);
-              expect(exposed.visible).toBeGreaterThan(0);
-              expect(await hostNavigate(page, "m2", "message")).toEqual({
+              expect(exposed.visible).toBeCloseTo(40, 0);
+              expect(await hostNavigate(page, id, "message")).toEqual({
                 ok: true,
                 focus: "message",
               });
@@ -1041,7 +1048,7 @@ for (const skin of ["neutral", "antd"])
               await page
                 .getByRole("textbox", { name: "Host field" })
                 .evaluate((element) => element.focus({ preventScroll: true }));
-              expect(await hostNavigate(page, "m2")).toEqual({
+              expect(await hostNavigate(page, id)).toEqual({
                 ok: true,
                 focus: "preserved",
               });
@@ -1081,13 +1088,22 @@ for (const skin of ["neutral", "antd"])
             page,
           }) => {
             await openHostNavigation(page, skin, scheme, width, dir);
-            const tall = rows(600);
+            const tall = Array.from({ length: 600 }, (_, index) =>
+              String(40 + ((index * 73) % 300)),
+            );
             tall[589] = "900";
             await show(page, tall);
-            expect(await hostNavigate(page, "m590", "message")).toEqual({
-              ok: true,
-              focus: "message",
-            });
+            const initial = await settledNavigationGeometry(
+              page,
+              "m590",
+              "message",
+            );
+            expect(initial.result).toEqual({ ok: true, focus: "message" });
+            expect(
+              initial.visible,
+              "initial tall target is visible before reader scrolling",
+            ).toBeGreaterThanOrEqual(1);
+            expect(Math.abs(initial.alignment)).toBeLessThanOrEqual(0.5);
             const control = page.locator(
               'article[data-message-id="m590"] [data-message-control]',
             );
@@ -1096,6 +1112,7 @@ for (const skin of ["neutral", "antd"])
               element.focus({ preventScroll: true });
               const a = element.getBoundingClientRect(),
                 b = box.getBoundingClientRect();
+              box.dispatchEvent(new WheelEvent("wheel", { deltaY: 1 }));
               box.scrollTop += a.bottom - b.bottom + 32;
             });
             await expect(control).toBeFocused();
@@ -1107,6 +1124,9 @@ for (const skin of ["neutral", "antd"])
                   ),
                 ),
             );
+            // End the reader gesture before admitting a host request.
+            await page.waitForTimeout(200);
+            await expect(control).toBeInViewport();
             const position = await control.evaluate(
               (element) =>
                 element.getBoundingClientRect().top -
@@ -1488,3 +1508,447 @@ for (const skin of ["neutral", "antd"])
             path: info.outputPath(`article-start-${skin}.png`),
           });
       });
+
+async function settledNavigationGeometry(
+  page: Page,
+  id: string,
+  focus: "preserve" | "message" | null,
+) {
+  return page.evaluate(
+    async ({ id, focus }) => {
+      const result =
+        focus === null
+          ? null
+          : await (
+              window as unknown as {
+                fixture: {
+                  navigate(
+                    id: string,
+                    options: { focus: "preserve" | "message" },
+                  ): Promise<{ ok: boolean; code?: string; focus?: string }>;
+                };
+              }
+            ).fixture.navigate(id, { focus });
+      const scroller = document.querySelector<HTMLElement>(".wp-transcript")!;
+      const target = scroller.querySelector<HTMLElement>(
+        `article[data-message-id="${id}"]`,
+      )!;
+      const bounds = scroller.getBoundingClientRect();
+      const rect = target.getBoundingClientRect();
+      const top = Math.max(bounds.top + scroller.clientTop, 0);
+      const bottom = Math.min(
+        bounds.top + scroller.clientTop + scroller.clientHeight,
+        innerHeight,
+      );
+      const preferred = Math.max(
+        0,
+        Math.min(
+          scroller.scrollHeight - scroller.clientHeight,
+          scroller.scrollTop + rect.top - top,
+        ),
+      );
+      return {
+        result,
+        visible: Math.min(rect.bottom, bottom) - Math.max(rect.top, top),
+        alignment: scroller.scrollTop - preferred,
+        active: document.activeElement
+          ?.closest("article")
+          ?.getAttribute("data-message-id"),
+        x: scrollX,
+        y: scrollY,
+      };
+    },
+    { id, focus },
+  );
+}
+
+async function unequalTranscript(
+  page: Page,
+  skin: string,
+  start: "top" | "end",
+) {
+  await openHostNavigation(page, skin, "light", 1280, "ltr");
+  await show(
+    page,
+    Array.from({ length: 600 }, (_, index) =>
+      String(40 + ((index * 73) % 300)),
+    ),
+  );
+  await expect.poll(() => end(page)).toBeLessThanOrEqual(1);
+  if (start === "top") {
+    await userScrollTo(page, () => 0);
+    // The independent wheel gesture must end before a host request is admitted.
+    await page.waitForTimeout(200);
+  }
+  await page
+    .getByRole("textbox", { name: "Host field" })
+    .evaluate((element) => element.focus({ preventScroll: true }));
+}
+
+for (const skin of ["neutral", "antd"])
+  for (const start of ["top", "end"] as const)
+    for (const focus of ["preserve", "message"] as const)
+      for (const id of ["m60", "m300", "m540"])
+        test(`windowed-settled-geometry: ${start}, ${focus}, ${id}, ${skin}`, async ({
+          page,
+        }) => {
+          await unequalTranscript(page, skin, start);
+          const pageBefore = await page.evaluate(() => ({
+            x: scrollX,
+            y: scrollY,
+          }));
+          for (const visit of [1, 2]) {
+            const first = await settledNavigationGeometry(page, id, focus);
+            expect(first.result).toEqual({
+              ok: true,
+              focus: focus === "message" ? "message" : "preserved",
+            });
+            expect(
+              first.visible,
+              `visible at settlement, visit ${visit}`,
+            ).toBeGreaterThanOrEqual(1);
+            expect(
+              Math.abs(first.alignment),
+              `preferred position at settlement, visit ${visit}`,
+            ).toBeLessThanOrEqual(0.5);
+            if (focus === "message") expect(first.active).toBe(id);
+            else
+              await expect(
+                page.getByRole("textbox", { name: "Host field" }),
+              ).toBeFocused();
+            await page.waitForTimeout(1000);
+            const after = await settledNavigationGeometry(page, id, null);
+            expect(
+              after.visible,
+              `visible without input, visit ${visit}`,
+            ).toBeGreaterThanOrEqual(1);
+            expect(Math.abs(after.alignment)).toBeLessThanOrEqual(0.5);
+            expect({ x: after.x, y: after.y }).toEqual(pageBefore);
+          }
+        });
+
+for (const skin of ["neutral", "antd"])
+  for (const start of ["top", "end"] as const)
+    for (const id of ["m60", "m300", "m540"])
+      test(`windowed-settled-geometry: outline ${start}, ${id}, ${skin}`, async ({
+        page,
+      }) => {
+        await unequalTranscript(page, skin, start);
+        await page
+          .getByRole("button", { name: "Message outline", exact: true })
+          .click();
+        await page.locator(`[data-outline-link="${id}"]`).click();
+        await expect(
+          page.locator(`article[data-message-id="${id}"]`),
+        ).toBeFocused();
+        const first = await settledNavigationGeometry(page, id, null);
+        expect(
+          first.visible,
+          "outline target is visible after activation",
+        ).toBeGreaterThanOrEqual(1);
+        expect(Math.abs(first.alignment)).toBeLessThanOrEqual(0.5);
+        await page.waitForTimeout(1000);
+        const after = await settledNavigationGeometry(page, id, null);
+        expect(after.visible).toBeGreaterThanOrEqual(1);
+        expect(Math.abs(after.alignment)).toBeLessThanOrEqual(0.5);
+      });
+
+for (const skin of ["neutral", "antd"])
+  for (const terminal of ["interrupted", "timeout"] as const)
+    test(`windowed-settled-geometry: ${terminal} between layouts, ${skin}`, async ({
+      page,
+    }) => {
+      await unequalTranscript(page, skin, "end");
+      const outcome = await page.evaluate(async (terminal) => {
+        const scroller = document.querySelector<HTMLElement>(".wp-transcript")!;
+        const rect = Element.prototype.getBoundingClientRect;
+        const now = performance.now.bind(performance);
+        let offset = 0;
+        let placed = false;
+        let fired = false;
+        let activeBefore: string | undefined;
+        Element.prototype.getBoundingClientRect = function () {
+          const result = rect.call(this);
+          if (
+            this.getAttribute("data-message-id") === "m60" &&
+            result.top >= 0 &&
+            result.top < innerHeight
+          )
+            placed = true;
+          return result;
+        };
+        Object.defineProperty(performance, "now", {
+          configurable: true,
+          value: () => now() + offset,
+        });
+        const originals = new Map<string, (...args: Node[]) => Node>();
+        const prototype = Node.prototype as unknown as Record<
+          string,
+          (this: Node, ...args: Node[]) => Node
+        >;
+        for (const method of ["appendChild", "insertBefore", "removeChild"]) {
+          const original = prototype[method]!;
+          originals.set(method, original);
+          prototype[method] = function (...args) {
+            const result = Reflect.apply(original, this, args) as Node;
+            if (
+              placed &&
+              !fired &&
+              this instanceof Element &&
+              (this === scroller || scroller.contains(this))
+            ) {
+              fired = true;
+              activeBefore =
+                document.activeElement?.getAttribute("aria-label") ?? undefined;
+              if (terminal === "timeout") offset = 1000000;
+              else {
+                scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: 80 }));
+                scroller.scrollTop += 80;
+                scroller.dispatchEvent(new Event("scroll"));
+              }
+            }
+            return result;
+          };
+        }
+        try {
+          const result = await (
+            window as unknown as {
+              fixture: {
+                navigate(
+                  id: string,
+                  options: { focus: "message"; timeoutMs: number },
+                ): Promise<{ ok: boolean; code?: string }>;
+              };
+            }
+          ).fixture.navigate("m60", { focus: "message", timeoutMs: 5000 });
+          return {
+            result,
+            placed,
+            fired,
+            activeBefore,
+            success:
+              document
+                .querySelector("[data-navigation-status]")
+                ?.textContent?.includes("Message shown") ?? false,
+          };
+        } finally {
+          Element.prototype.getBoundingClientRect = rect;
+          for (const [method, original] of originals)
+            prototype[method] = original;
+          Object.defineProperty(performance, "now", {
+            configurable: true,
+            value: now,
+          });
+        }
+      }, terminal);
+      expect(outcome.placed).toBe(true);
+      expect(
+        outcome.fired,
+        "the interruption happened after initial placement",
+      ).toBe(true);
+      expect(outcome.result).toEqual({ ok: false, code: terminal });
+      expect(
+        outcome.activeBefore,
+        "focus is not committed before the final layout",
+      ).toBe("Host field");
+      expect(outcome.success).toBe(false);
+      await expect(
+        page.getByRole("textbox", { name: "Host field" }),
+      ).toBeFocused();
+    });
+
+for (const skin of ["neutral", "antd"])
+  for (const dir of ["ltr", "rtl"])
+    for (const logical of [false, true])
+      for (const kind of [
+        "min",
+        "max",
+        "clamp",
+        "nested",
+        "horizontal-empty",
+      ] as const)
+        test(`focus-not-obscured: browser math ${kind}, logical=${logical}, ${dir}, ${skin}`, async ({
+          page,
+        }) => {
+          await openHostNavigation(page, skin, "light", 1280, dir);
+          await show(page, rows(40, "40"));
+          const before = await page.evaluate(
+            ({ kind, logical }) => {
+              const scroller =
+                document.querySelector<HTMLElement>(".wp-transcript")!;
+              const values = {
+                min: "min(10%, 60px)",
+                max: "max(10%, 60px)",
+                clamp: "clamp(10px, 10%, 60px)",
+                nested: "calc(min(10%, 60px) + max(2px, 1%))",
+                "horizontal-empty": "min(100%, 9999px)",
+              };
+              if (logical) {
+                scroller.style.scrollPaddingBlockStart =
+                  kind === "horizontal-empty" ? "0px" : values[kind];
+                scroller.style.scrollPaddingInlineStart = values[kind];
+              } else {
+                scroller.style.scrollPaddingTop =
+                  kind === "horizontal-empty" ? "0px" : values[kind];
+                scroller.style.scrollPaddingLeft = values[kind];
+              }
+              return {
+                x: scrollX,
+                y: scrollY,
+                children: document.body.childElementCount,
+              };
+            },
+            { kind, logical },
+          );
+          await page
+            .getByRole("textbox", { name: "Host field" })
+            .evaluate((element) => element.focus({ preventScroll: true }));
+          expect(await hostNavigate(page, "m9", "preserve")).toEqual(
+            kind === "horizontal-empty"
+              ? { ok: false, code: "unavailable" }
+              : { ok: true, focus: "preserved" },
+          );
+          await expect(
+            page.getByRole("textbox", { name: "Host field" }),
+          ).toBeFocused();
+          const after = await page
+            .locator('article[data-message-id="m9"]')
+            .evaluate((element, kind) => {
+              const scroller = element.closest<HTMLElement>(".wp-transcript")!;
+              const axis = scroller.clientHeight;
+              const padding =
+                kind === "min"
+                  ? Math.min(axis * 0.1, 60)
+                  : kind === "max"
+                    ? Math.max(axis * 0.1, 60)
+                    : kind === "clamp"
+                      ? Math.min(60, Math.max(10, axis * 0.1))
+                      : Math.min(axis * 0.1, 60) + Math.max(2, axis * 0.01);
+              return {
+                top: element.getBoundingClientRect().top,
+                expected:
+                  scroller.getBoundingClientRect().top +
+                  scroller.clientTop +
+                  padding,
+                x: scrollX,
+                y: scrollY,
+                children: document.body.childElementCount,
+              };
+            }, kind);
+          if (kind !== "horizontal-empty")
+            expect(Math.abs(after.top - after.expected)).toBeLessThanOrEqual(
+              0.5,
+            );
+          expect({ x: after.x, y: after.y, children: after.children }).toEqual(
+            before,
+          );
+        });
+
+for (const skin of ["neutral", "antd"])
+  test(`windowed-settled-geometry: changing measurements reach the deadline, ${skin}`, async ({
+    page,
+  }) => {
+    await unequalTranscript(page, skin, "end");
+    const result = await page.evaluate(async () => {
+      const rect = Element.prototype.getBoundingClientRect;
+      const now = performance.now.bind(performance);
+      let elapsed = 0;
+      let reads = 0;
+      Element.prototype.getBoundingClientRect = function () {
+        if (
+          this instanceof HTMLElement &&
+          this.getAttribute("data-message-id") === "m60" &&
+          elapsed < 5000
+        ) {
+          elapsed += 100;
+          this.style.marginBottom = ++reads % 2 ? "20px" : "40px";
+        }
+        return rect.call(this);
+      };
+      Object.defineProperty(performance, "now", {
+        configurable: true,
+        value: () => now() + elapsed,
+      });
+      try {
+        const outcome = await (
+          window as unknown as {
+            fixture: {
+              navigate(
+                id: string,
+                options: { focus: "message"; timeoutMs: number },
+              ): Promise<{ ok: boolean; code?: string }>;
+            };
+          }
+        ).fixture.navigate("m60", { focus: "message", timeoutMs: 5000 });
+        return {
+          outcome,
+          elapsed,
+          reads,
+          active: document.activeElement?.getAttribute("aria-label"),
+        };
+      } finally {
+        Element.prototype.getBoundingClientRect = rect;
+        Object.defineProperty(performance, "now", {
+          configurable: true,
+          value: now,
+        });
+      }
+    });
+    expect(result.reads).toBeGreaterThan(1);
+    expect(result.outcome).toEqual({ ok: false, code: "timeout" });
+    expect(result.active).toBe("Host field");
+  });
+
+for (const skin of ["neutral", "antd"])
+  test(`windowed-settled-geometry: continuous layout reaches the real deadline, ${skin}`, async ({
+    page,
+  }) => {
+    await unequalTranscript(page, skin, "end");
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const result = await page.evaluate(async () => {
+      const original = Element.prototype.getBoundingClientRect;
+      let reads = 0;
+      const started = performance.now();
+      Element.prototype.getBoundingClientRect = function () {
+        if (
+          this instanceof HTMLElement &&
+          this.getAttribute("data-message-id") === "m60"
+        )
+          this.style.marginBottom = ++reads % 2 ? "20px" : "40px";
+        return original.call(this);
+      };
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const outcome = await Promise.race([
+          (
+            window as unknown as {
+              fixture: {
+                navigate(
+                  id: string,
+                  options: { focus: "message"; timeoutMs: number },
+                ): Promise<{ ok: true | false; code?: string }>;
+              };
+            }
+          ).fixture.navigate("m60", { focus: "message", timeoutMs: 5000 }),
+          new Promise<{ pending: true }>((resolve) => {
+            timer = setTimeout(() => resolve({ pending: true }), 7000);
+          }),
+        ]);
+        return {
+          outcome,
+          reads,
+          elapsed: performance.now() - started,
+          active: document.activeElement?.getAttribute("aria-label"),
+        };
+      } finally {
+        clearTimeout(timer);
+        Element.prototype.getBoundingClientRect = original;
+      }
+    });
+    expect(result.reads).toBeGreaterThan(1);
+    expect(result.outcome).toEqual({ ok: false, code: "timeout" });
+    expect(result.elapsed).toBeGreaterThanOrEqual(5000);
+    expect(result.active).toBe("Host field");
+    expect(errors).toEqual([]);
+  });

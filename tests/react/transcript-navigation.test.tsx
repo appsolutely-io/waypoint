@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -136,7 +137,10 @@ async function fixture(
   });
   tick();
   const box = geometry.box();
-  const host = screen.getByRole("button", { name: "Host navigation" });
+  const host = screen.getByText("Host navigation", {
+    selector: "button",
+    exact: true,
+  });
   act(() => host.focus());
   return {
     client,
@@ -199,6 +203,12 @@ async function settle() {
     await Promise.resolve();
   });
   tick();
+}
+function latestRegion() {
+  return within(
+    document.querySelector<HTMLElement>("[data-back-to-latest]") ??
+      document.createElement("div"),
+  );
 }
 function holdLoad(f: Awaited<ReturnType<typeof fixture>>) {
   const held = deferred<boolean>();
@@ -270,7 +280,7 @@ for (const skin of skins)
       expect(f.box.scrollTop).toBe(top);
       expect(document.activeElement).toBe(f.host);
       expect(
-        screen.queryByRole("button", { name: /^Back to latest/ }),
+        latestRegion().queryByRole("button", { name: /^Back to latest/ }),
       ).toBeNull();
     });
     it.each([
@@ -307,14 +317,14 @@ for (const skin of skins)
         await f.navigate(destination(), { signal: controller.signal }),
       ).toEqual({ ok: false, code: "cancelled" });
       expect(
-        screen.queryByRole("button", { name: /^Back to latest/ }),
+        latestRegion().queryByRole("button", { name: /^Back to latest/ }),
       ).toBeNull();
     });
     it("missing-lifetime", async () => {
       const f = await fixture(skin, false, true);
       expect(await f.navigate()).toEqual({ ok: false, code: "unavailable" });
       expect(
-        screen.queryByRole("button", { name: /^Back to latest/ }),
+        latestRegion().queryByRole("button", { name: /^Back to latest/ }),
       ).toBeNull();
     });
     it("custom-client-renders", async () => {
@@ -433,7 +443,11 @@ for (const skin of skins)
             focus === "preserve" ? "loaded-preserve" : "loaded-focus",
             async () => {
               const f = await start(rows(40));
-              expect(await f.navigate(destination(), { focus })).toEqual({
+              const result = f.navigate(destination(), { focus });
+              await act(async () => {
+                await import("../../src/react/message-navigation");
+              });
+              expect(await result).toEqual({
                 ok: true,
                 focus: focus === "message" ? "message" : "preserved",
               });
@@ -443,7 +457,7 @@ for (const skin of skins)
                 focus === "message" ? f.article("m2") : f.host,
               );
               expect(
-                screen.getByRole("button", { name: /^Back to latest/ }),
+                latestRegion().getByRole("button", { name: /^Back to latest/ }),
               ).toBeDefined();
             },
           );
@@ -454,7 +468,7 @@ for (const skin of skins)
             );
             expect(geometry.end()).toBe(0);
             expect(
-              screen.getByRole("button", { name: /^Back to latest/ }),
+              latestRegion().getByRole("button", { name: /^Back to latest/ }),
             ).toBeDefined();
           });
           it("end-still-paused: fitting transcript", async () => {
@@ -466,7 +480,7 @@ for (const skin of skins)
             });
             expect(geometry.end()).toBe(0);
             expect(
-              screen.getByRole("button", { name: /^Back to latest/ }),
+              latestRegion().getByRole("button", { name: /^Back to latest/ }),
             ).toBeDefined();
             expect(document.activeElement).toBe(
               focus === "message" ? f.article("m1") : f.host,
@@ -480,13 +494,16 @@ for (const skin of skins)
             const result = f
               .navigate(destination("older"), { focus })
               .then(done);
+            await act(async () => {
+              await import("../../src/react/message-navigation");
+            });
             await settle();
             expect(held.load).toHaveBeenCalledOnce();
             expect(done).not.toHaveBeenCalled();
             expect(f.box.scrollTop).toBe(top);
             expect(document.activeElement).toBe(f.host);
             expect(
-              screen.getByRole("button", { name: /^Back to latest/ }),
+              latestRegion().getByRole("button", { name: /^Back to latest/ }),
             ).toBeDefined();
             act(() => held.resolve(false));
             await settle();
@@ -593,14 +610,14 @@ for (const skin of skins)
             const held = holdLoad(f);
             const result = f.navigate(destination("older"), { focus });
             fireEvent.click(
-              screen.getByRole("button", { name: /^Back to latest/ }),
+              latestRegion().getByRole("button", { name: /^Back to latest/ }),
             );
             expect(await result).toEqual({ ok: false, code: "superseded" });
             act(() => held.resolve(false));
             await settle();
             expect(geometry.end()).toBe(0);
             expect(
-              screen.queryByRole("button", { name: /^Back to latest/ }),
+              latestRegion().queryByRole("button", { name: /^Back to latest/ }),
             ).toBeNull();
           });
           it("load-lifecycle-race", async () => {
@@ -626,7 +643,7 @@ for (const skin of skins)
             await settle();
             expect((await result).ok).toBe(true);
             expect(
-              screen.getByRole("button", { name: /^Back to latest/ }),
+              latestRegion().getByRole("button", { name: /^Back to latest/ }),
             ).toBeDefined();
           });
           it("empty-snapshot-paused", async () => {
@@ -635,7 +652,7 @@ for (const skin of skins)
             await f.update([]);
             expect(f.box.scrollTop).toBe(0);
             expect(
-              screen.getByRole("button", { name: /^Back to latest/ }),
+              latestRegion().getByRole("button", { name: /^Back to latest/ }),
             ).toBeDefined();
           });
           it("append-preserves-target", async () => {
@@ -645,7 +662,7 @@ for (const skin of skins)
             await f.update(rows(12));
             expect(f.box.scrollTop).toBe(top);
             expect(
-              screen.getByRole("button", { name: /^Back to latest/ }),
+              latestRegion().getByRole("button", { name: /^Back to latest/ }),
             ).toBeDefined();
           });
         });
@@ -938,7 +955,7 @@ for (const skin of skins)
           expect(f.box.scrollTop).toBe(top);
           expect(navigationStatus(f).textContent).toBe("");
           expect(
-            screen.queryByRole("button", { name: /^Back to latest/ }),
+            latestRegion().queryByRole("button", { name: /^Back to latest/ }),
           ).toBeNull();
         });
         for (const focus of ["preserve", "message"] as const)
@@ -976,7 +993,7 @@ for (const skin of skins)
           const f = await fixture(skin, windowed, false, initial());
           await f.navigate(destination(), { focus: "message" });
           fireEvent.click(
-            screen.getByRole("button", { name: /^Back to latest/ }),
+            latestRegion().getByRole("button", { name: /^Back to latest/ }),
           );
           const link = f.article("m2")!.querySelector<HTMLAnchorElement>("a")!;
           act(() => link.focus());
@@ -984,7 +1001,7 @@ for (const skin of skins)
           expect(link.isConnected).toBe(false);
           expect(document.activeElement).toBe(f.article("m2"));
           expect(
-            screen.queryByRole("button", { name: /^Back to latest/ }),
+            latestRegion().queryByRole("button", { name: /^Back to latest/ }),
           ).toBeNull();
           expect(geometry.end()).toBe(0);
         });
@@ -993,7 +1010,7 @@ for (const skin of skins)
             const f = await fixture(skin, windowed, false, initial());
             await f.navigate(destination(), { focus: "message" });
             fireEvent.click(
-              screen.getByRole("button", { name: /^Back to latest/ }),
+              latestRegion().getByRole("button", { name: /^Back to latest/ }),
             );
             const target =
               focused === "article"
@@ -1008,7 +1025,7 @@ for (const skin of skins)
             expect(target.isConnected).toBe(true);
             expect(document.activeElement).toBe(target);
             expect(
-              screen.queryByRole("button", { name: /^Back to latest/ }),
+              latestRegion().queryByRole("button", { name: /^Back to latest/ }),
             ).toBeNull();
             expect(geometry.end()).toBe(0);
           });
@@ -1245,7 +1262,7 @@ for (const skin of skins)
         );
         if (retirement === "supersede")
           fireEvent.click(
-            screen.getByRole("button", { name: /^Back to latest/ }),
+            latestRegion().getByRole("button", { name: /^Back to latest/ }),
           );
         if (retirement === "dispose") act(() => f.client.dispose());
         if (retirement === "visit")
@@ -1272,7 +1289,7 @@ for (const skin of skins)
         if (retirement === "dispose") act(() => f.client.dispose());
         else
           fireEvent.click(
-            screen.getByRole("button", { name: /^Back to latest/ }),
+            latestRegion().getByRole("button", { name: /^Back to latest/ }),
           );
         expect(await result).toEqual({
           ok: false,
@@ -1469,6 +1486,7 @@ for (const skin of skins)
       const f = await fixture(skin, windowed);
       f.article("m2")!.remove();
       const result = f.navigate(destination(), { timeoutMs: 10 });
+      await settle();
       act(() => vi.advanceTimersByTime(10));
       expect(await result).toEqual({ ok: false, code: "unavailable" });
     });
@@ -1485,9 +1503,11 @@ for (const skin of skins)
         ids.map((id) => message(id)),
       );
       for (const id of ids) {
-        expect(await f.navigate(destination(id), { focus: "message" })).toEqual(
-          { ok: true, focus: "message" },
-        );
+        const result = f.navigate(destination(id), { focus: "message" });
+        await act(async () => {
+          await import("../../src/react/message-navigation");
+        });
+        expect(await result).toEqual({ ok: true, focus: "message" });
         expect(document.activeElement?.getAttribute("data-message-id")).toBe(
           id,
         );
@@ -1689,7 +1709,9 @@ for (const skin of skins)
       });
       expect(held.load).toHaveBeenCalledExactlyOnceWith("older");
       expect(done).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole("button", { name: /^Back to latest/ }));
+      fireEvent.click(
+        latestRegion().getByRole("button", { name: /^Back to latest/ }),
+      );
       await settle();
       expect(done).toHaveBeenCalledExactlyOnceWith({
         ok: false,
@@ -1701,7 +1723,7 @@ for (const skin of skins)
       expect(await result).toEqual({ ok: false, code: "superseded" });
       expect(geometry.end()).toBe(0);
       expect(
-        screen.queryByRole("button", { name: /^Back to latest/ }),
+        latestRegion().queryByRole("button", { name: /^Back to latest/ }),
       ).toBeNull();
     });
     it("focus-return-race", async () => {
@@ -1750,7 +1772,7 @@ for (const skin of skins)
       tick();
       expect(geometry.end()).toBe(0);
       expect(
-        screen.queryByRole("button", { name: /^Back to latest/ }),
+        latestRegion().queryByRole("button", { name: /^Back to latest/ }),
       ).toBeNull();
     });
     it("removed-after-success", async () => {
@@ -1839,7 +1861,7 @@ for (const skin of skins)
           void result.then(done);
           await result;
           fireEvent.click(
-            screen.getByRole("button", { name: /^Back to latest/ }),
+            latestRegion().getByRole("button", { name: /^Back to latest/ }),
           );
         } else if (phase !== "not-started") {
           held = holdLoad(f);
@@ -1873,7 +1895,7 @@ for (const skin of skins)
         await f.update(updated);
         expect(geometry.end()).toBe(0);
         expect(
-          screen.queryByRole("button", { name: /^Back to latest/ }),
+          latestRegion().queryByRole("button", { name: /^Back to latest/ }),
         ).toBeNull();
         const input = screen.getByRole("textbox", { name: "Host input" });
         act(() => input.focus());
@@ -1895,7 +1917,7 @@ for (const skin of skins)
         expect(document.activeElement).toBe(input);
         expect(geometry.end()).toBe(0);
         expect(
-          screen.queryByRole("button", { name: /^Back to latest/ }),
+          latestRegion().queryByRole("button", { name: /^Back to latest/ }),
         ).toBeNull();
         expect(load).not.toHaveBeenCalled();
         if (held) {
@@ -1949,6 +1971,10 @@ for (const skin of skins)
                 expect(done).not.toHaveBeenCalled();
                 act(() => queued[0]!.run());
                 await settle();
+                expect(queued).toHaveLength(2);
+                expect(done).not.toHaveBeenCalled();
+                act(() => queued[1]!.run());
+                await settle();
                 expect(await result).toEqual({
                   ok: true,
                   focus: focus === "message" ? "message" : "preserved",
@@ -1975,7 +2001,9 @@ for (const skin of skins)
               }
               expect(geometry.end()).toBe(0);
               expect(
-                screen.queryByRole("button", { name: /^Back to latest/ }),
+                latestRegion().queryByRole("button", {
+                  name: /^Back to latest/,
+                }),
               ).toBeNull();
               const expectedFocus = action === "reader" ? readerFocus : f.box;
               expect(document.activeElement).toBe(expectedFocus);
@@ -2003,7 +2031,9 @@ for (const skin of skins)
               expect(navigationStatus(f).textContent).toBe(status);
               expect(speech).toEqual(said);
               expect(
-                screen.queryByRole("button", { name: /^Back to latest/ }),
+                latestRegion().queryByRole("button", {
+                  name: /^Back to latest/,
+                }),
               ).toBeNull();
             });
         for (const terminal of ["timeout", "abort"] as const)
@@ -2213,6 +2243,11 @@ for (const skin of skins)
             act(() => queued[0]!.run());
             await settle();
             if (change === "live") {
+              expect(queued).toHaveLength(2);
+              expect(done).not.toHaveBeenCalled();
+              expect(document.activeElement).toBe(f.host);
+              act(() => queued[1]!.run());
+              await settle();
               expect(await result).toEqual({ ok: true, focus: "message" });
               expect(document.activeElement).toBe(f.article("older"));
               expect(geometry.behaviors.length).toBeGreaterThan(positioned);
@@ -2485,5 +2520,79 @@ for (const skin of skins)
         } finally {
           refused?.mockRestore();
           history.replaceState(null, "", location.pathname);
+        }
+      });
+
+for (const skin of skins)
+  for (const windowed of [false, true])
+    for (const phase of ["loading", "revealing", "completed"] as const)
+      it(`body-replaces-focused-descendant: one handoff, ${phase}, windowed=${windowed}, ${skin}`, async () => {
+        let holding = false;
+        const queued = holdReveals(
+          (id) => holding && phase === "revealing" && id === "m2",
+        );
+        const initial = rows(windowed ? 24 : 10).map((row) =>
+          row.id === "m2"
+            ? {
+                ...row,
+                content: "[Read details](https://example.test/details)",
+              }
+            : row,
+        );
+        const f = await fixture(skin, windowed, false, initial);
+        const prepared = f.navigate(destination("m2"), { focus: "message" });
+        await act(async () => {
+          await import("../../src/react/message-navigation");
+        });
+        await settle();
+        expect(await prepared).toEqual({ ok: true, focus: "message" });
+        holding = true;
+        const article = f.article("m2")!;
+        const link = article.querySelector<HTMLAnchorElement>("a")!;
+        act(() => link.focus());
+        const held = phase === "loading" ? holdLoad(f) : undefined;
+        const result = f.navigate(destination(held ? "older" : "m2"), {
+          focus: "message",
+        });
+        const done = vi.fn();
+        void result.then(done);
+        await act(async () => {
+          await import("../../src/react/message-navigation");
+        });
+        await settle();
+        if (phase === "completed") {
+          expect(await result).toEqual({ ok: true, focus: "message" });
+          expect(document.activeElement).toBe(link);
+        } else {
+          expect(done).not.toHaveBeenCalled();
+          if (held) expect(held.load).toHaveBeenCalledExactlyOnceWith("older");
+          else expect(queued).toHaveLength(1);
+        }
+        const status = navigationStatus(f).textContent;
+        const speech = recordNavigationSpeech(f);
+        const moves = vi.spyOn(HTMLElement.prototype, "focus");
+        try {
+          await f.replace("regenerate", "m2", "Replacement plain text");
+          expect(link.isConnected).toBe(false);
+          if (phase === "completed") {
+            expect(moves).toHaveBeenCalledTimes(1);
+            expect(moves.mock.instances[0]).toBe(article);
+            expect(document.activeElement).toBe(article);
+            expect(navigationStatus(f).textContent).toBe(status);
+          } else {
+            expect(await result).toEqual({ ok: false, code: "interrupted" });
+            expect(moves).not.toHaveBeenCalled();
+            expect(document.activeElement).toBe(document.body);
+            expect(navigationStatus(f).textContent).toBe("");
+          }
+          const count = moves.mock.calls.length;
+          if (held) act(() => held.resolve(true));
+          for (const callback of queued) act(() => callback.run());
+          await settle();
+          expect(moves).toHaveBeenCalledTimes(count);
+          expect(done).toHaveBeenCalledTimes(1);
+          expect(speech).toEqual([]);
+        } finally {
+          moves.mockRestore();
         }
       });

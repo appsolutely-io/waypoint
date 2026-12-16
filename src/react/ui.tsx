@@ -3375,6 +3375,7 @@ function ChatBody({
           origin,
           owner: key,
           stillCurrent: () =>
+            !isReplaced(period) &&
             !!owner &&
             chatFocus.value.owner() === owner &&
             pressed.getSnapshot().conversation?.id === opened,

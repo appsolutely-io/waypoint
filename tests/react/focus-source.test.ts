@@ -260,6 +260,28 @@ describe("fixtures", () => {
       ),
     ).toEqual([]);
   });
+  it("a string navigation option is not an element focus method", () => {
+    expect(
+      checkFocusUses(
+        plus(
+          'interface Options { focus?: "message" | "preserve" }\nexport function read(options: Options) { return options.focus; }',
+        ),
+        allowFocusOnly,
+        SENTINELS,
+      ),
+    ).toEqual([]);
+  });
+  it("a method mixed with a string remains a focus use", () => {
+    expect(
+      checkFocusUses(
+        plus(
+          "export function read(value: { focus: string | (() => void) }) { return value.focus; }",
+        ),
+        allowFocusOnly,
+        SENTINELS,
+      ),
+    ).not.toEqual([]);
+  });
   it("a focus key in a type or an unrelated identifier is not a use", () => {
     expect(
       checkFocusUses(

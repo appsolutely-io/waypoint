@@ -140,6 +140,25 @@ export function findFocusUses(files: readonly SourceFile[]): FocusUse[] {
       true,
       kindOf(file.path),
     );
+    const host = ts.createCompilerHost({});
+    host.getSourceFile = (name) => (name === file.path ? source : undefined);
+    const checker = ts
+      .createProgram(
+        [file.path],
+        { noLib: true, noResolve: true, strict: true },
+        host,
+      )
+      .getTypeChecker();
+    const stringValue = (node: ts.Node): boolean => {
+      const type = checker.getTypeAtLocation(node);
+      const members = type.isUnion() ? type.types : [type];
+      return members.every(
+        (member) =>
+          (member.flags &
+            (ts.TypeFlags.StringLike | ts.TypeFlags.Undefined)) !==
+          0,
+      );
+    };
     const visit = (node: ts.Node) => {
       const isUse =
         (ts.isPropertyAccessExpression(node) &&
@@ -154,7 +173,7 @@ export function findFocusUses(files: readonly SourceFile[]): FocusUse[] {
           ts.isShorthandPropertyAssignment(node)) &&
           keyName(node.name) === "focus" &&
           assignmentTarget(node.parent));
-      if (isUse)
+      if (isUse && !stringValue(node))
         uses.push({
           path: file.path,
           line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1,

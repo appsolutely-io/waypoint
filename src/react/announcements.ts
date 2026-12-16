@@ -1,6 +1,14 @@
 // History stays silent; a reply still being written on load has an outcome
 // during this visit. Batches use the current transcript at delivery.
-import { createContext, useContext, useEffect, useMemo } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from "react";
+import type { WaypointClient } from "../core/client";
 import { useOwnedState, useOwnedValue } from "./headless";
 import { clientLoadedWriters, clientVisit } from "../core/client-visit";
 import { onAbort } from "../core/scope";
@@ -51,6 +59,7 @@ export function createAnnouncementState() {
     writing: new Set<string>(),
     held: undefined as MutationObserver | undefined,
     pending: new Map<string, Stage>(),
+    draftSwitch: false,
     batchFor: undefined as string | undefined,
     timer: undefined as ReturnType<typeof setTimeout> | undefined,
     frame: undefined as number | ReturnType<typeof setTimeout> | undefined,
@@ -93,7 +102,7 @@ export function useAnnouncements(
   region?: { current: Element | null },
   failures?: ReadonlyMap<string, string>,
   instanceKey?: string,
-  chatClient: object = client,
+  chatClient: object & Partial<Pick<WaypointClient, "getSnapshot">> = client,
 ): string {
   const owner = useMemo(() => ({}), [client, instanceKey, chatClient]);
   const [text, setText] = useOwnedState(owner, "");
@@ -107,6 +116,17 @@ export function useAnnouncements(
   state.latest = { conversation, excerptOf, t, failures, region };
   const visit = clientVisit(chatClient);
   const active = () => !visit?.aborted && clientVisit(chatClient) === visit;
+  const committed = useRef(chatClient);
+  useLayoutEffect(() => {
+    const previous = committed.current;
+    committed.current = chatClient;
+    if (
+      previous !== chatClient &&
+      !clientVisit(previous)?.aborted &&
+      previous.getSnapshot?.().draft.trim()
+    )
+      state.draftSwitch = true;
+  }, [chatClient]);
   useEffect(() => {
     if (!visit) return;
     return onAbort(visit, () => {
@@ -134,7 +154,7 @@ export function useAnnouncements(
     if (!state.publish || !active()) return;
     const pending = [...state.pending];
     const batchFor = state.batchFor;
-    const batchShowing = state.batchShowing;
+    const batchShowing = state.draftSwitch ? state.showing : state.batchShowing;
     if (state.frame !== undefined) cancelFrame(state.frame);
     state.publish("");
     state.frame = nextFrame(() => {
@@ -172,7 +192,13 @@ export function useAnnouncements(
       excerptOf: excerptFor,
       t: format,
     } = state.latest!;
-    if (!shown || shown.id !== batchFor) return;
+    const notice = state.draftSwitch ? format("chat.draftLeftBehind") : "";
+    const say = (text = ""): void => {
+      state.draftSwitch = false;
+      if (notice || text)
+        state.publish?.([notice, text].filter(Boolean).join(" "));
+    };
+    if (!shown || shown.id !== batchFor) return say();
     const byId = new Map(
       shown.messages.map((message) => [message.id, message]),
     );
@@ -185,7 +211,7 @@ export function useAnnouncements(
         ? [{ id, stage, message }]
         : [];
     });
-    if (!entries.length) return;
+    if (!entries.length) return say();
     // Transcript order, so "latest" is the newest of them.
     const order = new Map(
       shown.messages.map((message, at) => [message.id, at]),
@@ -235,7 +261,7 @@ export function useAnnouncements(
       state.announced.set(entry.id, stages);
     }
     // Emptied a frame before, so the same text twice is two changes.
-    state.publish?.(said);
+    say(said);
   };
 
   useEffect(() => {
@@ -327,6 +353,14 @@ export function useAnnouncements(
     )
       state.timer = setTimeout(emit, ANNOUNCEMENT_BATCH_MS);
   }, [client, conversation, failures, owner]);
+  useEffect(() => {
+    if (
+      state.draftSwitch &&
+      state.timer === undefined &&
+      state.frame === undefined
+    )
+      emit();
+  }, [owner, conversation]);
   return text;
 }
 

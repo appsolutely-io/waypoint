@@ -5,6 +5,34 @@ import {
   type FlowTab,
 } from "../../src/core/client";
 import { config } from "../support/client";
+it("releases flow loading when its initial publication throws", async () => {
+  const list = vi.fn(() => []);
+  const client = createWaypointClient({
+    ...config(),
+    flowSource: {
+      list,
+      setFavourite: () => {},
+      run: () => ({ conversationId: "conversation-a" }),
+    },
+  });
+  try {
+    await client.ready;
+    const error = new Error("flow-subscriber");
+    const off = client.subscribe(() => {
+      if (client.getSnapshot().flowsLoad === "loading") throw error;
+    });
+    await expect(async () => client.loadFlows()).rejects.toBe(error);
+    off();
+    expect(client.getSnapshot().flowsLoad).toBe("failed");
+    expect(list).not.toHaveBeenCalled();
+    await client.loadFlows();
+    expect(client.getSnapshot().flowsLoad).toBe("done");
+    expect(list).toHaveBeenCalledTimes(4);
+  } finally {
+    client.dispose();
+  }
+});
+
 it("FlowSource uses the four default tabs in order and the first nonempty result", async () => {
   const requested: FlowTab[] = [];
   const client = createWaypointClient({

@@ -208,14 +208,15 @@ for (const [skinName, skin] of [
           expect(next.client.getSnapshot().draft).toBe("Second words");
         });
 
-        it("announces non-empty whitespace input", async () => {
+        it("keeps whitespace-only input silent without changing the stored draft", async () => {
           const h = await show();
           h.type(" \n ");
           const next = make("next");
           await next.client.ready;
           h.replace(next.client);
           await settle();
-          expect(h.emissions).toEqual([notice]);
+          expect(h.emissions).toEqual([]);
+          expect(h.client.getSnapshot().draft).toBe(" \n ");
         });
 
         it("waits for the existing status region to stop being inert", async () => {

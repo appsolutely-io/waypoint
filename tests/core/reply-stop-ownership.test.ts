@@ -679,7 +679,7 @@ it("withdraws an unsent Stop when the conversation becomes restricted", async ()
   expect(h.sent).not.toHaveBeenCalled();
   expect(h.shown().status).toBe("writing");
   expect(h.client.getSnapshot().problem).toBeNull();
-  expect(h.client.canStopReply()).toBe(true);
+  expect(h.client.canStopReply()).toBe(false);
 });
 
 it.each(
@@ -2567,12 +2567,15 @@ it("disposes quietly when a subscriber throws as a waiting Stop is withdrawn", a
   h.holdChunk();
   const stopping = h.client.stopReply();
   let disposing = false;
+  const offers: boolean[] = [];
+  h.client.subscribe(() => offers.push(h.client.canStopReply()));
   const thrown = throwOnce(h, () => disposing);
   disposing = true;
   h.client.dispose();
   await stopping;
   await releaseChunk();
   expect(thrown()).toBe(true);
+  expect(offers).toEqual([false]);
   expect(uncaught).toEqual([]);
   expect(h.client.isStoppingReply()).toBe(false);
   expect(h.sent).not.toHaveBeenCalled();

@@ -4311,7 +4311,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // Marked stopped once it is handed to the transport, not before.
     stopReply() {
       const message = displayedStoppable();
-      if (!message || disposing || !stopOffered()) return Promise.resolve();
+      if (!message || !stopOffered()) return Promise.resolve();
       const pending = stopping.get(message.id);
       if (pending) return pending.promise;
       const owner = createScope("reply-stop", conversationScope.signal);
@@ -4412,8 +4412,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       );
     },
     dispose() {
+      const withdrawingStop = client.isStoppingReply();
       disposing = true;
       for (const stop of stopping.values()) stop.abort();
+      if (withdrawingStop)
+        try {
+          update({});
+        } catch {
+          // Disposal has no caller for a withdrawn Stop's listener error.
+        }
       heldFrames = [];
       heldSequences.clear();
       streamStopped = false;
@@ -4465,7 +4472,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // Stop is offered, a press accepted, kept and sent under one test (a client
   // being disposed accepts no press).
   const stopOffered = () =>
-    !!agreement && !negotiating && state.capabilities.includes("reply-stop");
+    !disposing &&
+    !isDisposed() &&
+    negotiated &&
+    !restricted() &&
+    !state.conversationUnavailable &&
+    !!agreement &&
+    !negotiating &&
+    state.capabilities.includes("reply-stop");
   // A reply owned by a connection (a tool or planning result) is dropped, and
   // its side effects skipped, once that connection has closed.
   const sendReply = async (

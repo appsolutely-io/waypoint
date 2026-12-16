@@ -192,6 +192,8 @@ const budgets = [
       "./reply-controls-*",
       "../message-actions-*",
       "./message-actions-*",
+      "../message-navigation-*",
+      "./message-navigation-*",
       "../transcript-outline-*",
       "./transcript-outline-*",
     ],
@@ -319,6 +321,16 @@ const budgets = [
     ignore: ["react", "react-dom", "./chunk-*"],
   },
   {
+    name: "lazy message navigation",
+    path: "dist/message-navigation-*.js",
+    // Destination admission, loading and reveal run only after a host call.
+    // Node 22 measures 3,056 B; keep headroom below 10%.
+    limit: "3.3 KB",
+    gzip: true,
+    brotli: false,
+    ignore: ["react", "react-dom", "./chunk-*"],
+  },
+  {
     name: "lazy message actions",
     path: "dist/message-actions-*.js",
     // Host-selected regeneration shares message actions and their scoped recovery guard.
@@ -419,6 +431,8 @@ const budgets = [
       "./reply-controls-*",
       "../message-actions-*",
       "./message-actions-*",
+      "../message-navigation-*",
+      "./message-navigation-*",
       "../transcript-outline-*",
       "./transcript-outline-*",
     ],

@@ -1,0 +1,153 @@
+// @vitest-environment jsdom
+import { createRef } from "react";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import type { WaypointChatHandle } from "../../src/react/index";
+import type { WaypointClient } from "../../src/index";
+import { config } from "../support/client";
+import { installBrowserClock } from "../support/browser-clock";
+import {
+  installGeometry,
+  installResizeObserver,
+} from "../support/transcript-geometry";
+
+const clients: WaypointClient[] = [];
+const restores: (() => void)[] = [];
+let release = () => {};
+afterEach(async () => {
+  release();
+  await vi.dynamicImportSettled();
+  cleanup();
+  for (const client of clients.splice(0)) client.dispose();
+  for (const restore of restores.splice(0).reverse()) restore();
+  vi.doUnmock("../../src/react/message-navigation");
+  vi.resetModules();
+});
+async function fixture(skin: "neutral" | "antd", fails = false, held = false) {
+  vi.resetModules();
+  let calls = 0;
+  const gate = held
+    ? new Promise<void>((resolve) => {
+        release = resolve;
+      })
+    : Promise.resolve();
+  vi.doMock("../../src/react/message-navigation", async (original) => {
+    calls++;
+    await gate;
+    if (fails) throw new Error("Private chunk download detail");
+    return original();
+  });
+  restores.push(installBrowserClock(), installResizeObserver());
+  const geometry = installGeometry();
+  restores.push(geometry.restore);
+  const { WaypointChat } = await import("../../src/react/index");
+  const { createWaypointClient } = await import("../../src/index");
+  const { antdPrimitives } = await import("../../src/skin-antd/index");
+  const base = config();
+  const client = createWaypointClient({
+    ...base,
+    conversationId: "a",
+    transport: {
+      ...base.transport,
+      read: async (id) => ({
+        protocol: "1.0",
+        id,
+        title: "Chat",
+        messages: Array.from({ length: 10 }, (_, i) => ({
+          id: `m${i + 1}`,
+          role: "assistant" as const,
+          content: "Message",
+          blocks: [],
+          createdAt: 1,
+        })),
+      }),
+    },
+  });
+  clients.push(client);
+  await client.ready;
+  const ref = createRef<WaypointChatHandle>();
+  const view = render(
+    <>
+      <button>Host navigation</button>
+      <WaypointChat
+        client={client}
+        ref={ref}
+        {...(skin === "antd" ? { primitives: antdPrimitives } : {})}
+      />
+    </>,
+  );
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
+  act(() => vi.advanceTimersByTime(0));
+  const host = screen.getByRole("button", { name: "Host navigation" });
+  act(() => host.focus());
+  const call = () => {
+    let result!: ReturnType<WaypointChatHandle["navigateToMessage"]>;
+    act(() => {
+      result = ref.current!.navigateToMessage(
+        { version: 1, conversationId: "a", messageId: "m2" },
+        { focus: "message" },
+      );
+    });
+    return result;
+  };
+  return { call, calls: () => calls, host, box: geometry.box(), view, client };
+}
+for (const skin of ["neutral", "antd"] as const) {
+  it(`navigation chunk loads only on the first handle call (${skin})`, async () => {
+    const f = await fixture(skin);
+    expect(f.calls()).toBe(0);
+    const result = f.call();
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    expect(await result).toEqual({ ok: true, focus: "message" });
+    expect(f.calls()).toBe(1);
+    expect(document.activeElement?.getAttribute("data-message-id")).toBe("m2");
+  });
+  it(`navigation chunk failure resolves unavailable without changing the view (${skin})`, async () => {
+    const f = await fixture(skin, true);
+    const top = f.box.scrollTop;
+    const result = f.call();
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    expect(await result).toEqual({ ok: false, code: "unavailable" });
+    expect(f.box.scrollTop).toBe(top);
+    expect(document.activeElement).toBe(f.host);
+    expect(f.view.container.textContent).not.toContain(
+      "Private chunk download detail",
+    );
+    expect(
+      f.view.container.querySelector("[data-navigation-status]")?.textContent,
+    ).toBe("");
+  });
+  it(`a cold navigation keeps its mount owner while the chunk loads (${skin})`, async () => {
+    const f = await fixture(skin, false, true);
+    const result = f.call();
+    f.view.unmount();
+    await act(async () => {
+      release();
+      await vi.dynamicImportSettled();
+    });
+    expect(await result).toEqual({ ok: false, code: "detached" });
+  });
+  it(`reader focus changes retire a cold navigation before its chunk arrives (${skin})`, async () => {
+    const f = await fixture(skin, false, true);
+    const result = f.call();
+    const field = f.view.container.querySelector("textarea")!;
+    act(() => {
+      field.focus();
+      f.host.focus();
+    });
+    const top = f.box.scrollTop;
+    await act(async () => {
+      release();
+      await vi.dynamicImportSettled();
+    });
+    expect(await result).toEqual({ ok: false, code: "interrupted" });
+    expect(document.activeElement).toBe(f.host);
+    expect(f.box.scrollTop).toBe(top);
+  });
+}

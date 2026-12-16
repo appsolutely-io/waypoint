@@ -36,7 +36,11 @@ import type {
 import { excerpt } from "./excerpt";
 import { ExcerptCache, ShownCache } from "./excerpt-cache";
 import { useTranscriptPosition } from "./transcript";
-import { useMessageNavigation, type WaypointChatHandle } from "./navigation";
+import {
+  useMessageNavigation,
+  type WaypointChatHandle,
+  type NavigationEffects,
+} from "./navigation";
 import { useClockDeadline } from "./clock";
 import { createRetryWait } from "../core/retry-wait";
 import { production } from "./production";
@@ -2738,9 +2742,15 @@ function ChatBody({
   const [pageTarget, setPageTarget] = useOwnedState<{
     id: string;
     onReveal: () => void;
+    effects: NavigationEffects;
   }>(period);
   useEffect(() => {
-    if (!pageTarget || !messageIds.includes(pageTarget.id)) return;
+    if (!pageTarget) return;
+    if (!pageTarget.effects.valid()) {
+      setPageTarget(undefined);
+      return;
+    }
+    if (!messageIds.includes(pageTarget.id)) return;
     transcriptWindow.reveal(pageTarget.id, pageTarget.onReveal);
     setPageTarget(undefined);
   }, [pageTarget, messageIds, transcriptWindow]);
@@ -2748,13 +2758,18 @@ function ChatBody({
     id: string,
     onReveal: () => void,
     onMissed?: () => void,
+    effects = navigation.effects(),
   ) => {
-    if (messageIds.includes(id)) transcriptWindow.reveal(id, onReveal);
+    if (!effects.valid()) return;
+    const reveal = () => effects.run(onReveal);
+    const missed = () => effects.run(() => onMissed?.());
+    if (messageIds.includes(id)) transcriptWindow.reveal(id, reveal);
     else
       void client.loadMessage(id).then((loaded) => {
-        if (loaded) setPageTarget({ id, onReveal });
-        else onMissed?.();
-      });
+        if (!effects.valid()) return;
+        if (loaded) setPageTarget({ id, onReveal: reveal, effects });
+        else missed();
+      }, missed);
   };
   useEffect(() => {
     const element = transcript.current;
@@ -2785,8 +2800,10 @@ function ChatBody({
     const linked = hash.startsWith(`${anchorPrefix}-`)
       ? messageIds.find((id) => anchor(id) === hash)
       : undefined;
-    if (linked)
-      transcriptWindow.reveal(linked, () => position.toMessage(linked));
+    if (linked) {
+      navigation.supersede();
+      revealMessage(linked, () => position.toMessage(linked));
+    }
   };
   const revealLinkedNow = useRef(revealLinked);
   revealLinkedNow.current = revealLinked;
@@ -2832,6 +2849,8 @@ function ChatBody({
       const next = before ? candidates.at(-1) : candidates[0];
       if (!next) return;
       event.preventDefault();
+      navigation.activation(event.nativeEvent);
+      navigation.supersede();
       focusFor(chatFocus.value, next, { origin, owner });
       return;
     }
@@ -2855,6 +2874,8 @@ function ChatBody({
     const next = at + (event.key === "PageDown" ? 1 : -1);
     if (at < 0 || next < 0 || next >= firstOrder.length + after.length) return;
     event.preventDefault();
+    navigation.activation(event.nativeEvent);
+    navigation.supersede();
     if (next >= firstOrder.length) {
       focusFor(chatFocus.value, after[next - firstOrder.length]!, {
         origin,
@@ -2881,6 +2902,8 @@ function ChatBody({
         kind: "message" | "link" | "latest" | "placeholder" | "unshown";
         id?: string;
         element: Element;
+        active: Element;
+        effects: NavigationEffects;
         owner: string;
         shown?: string;
         order: string[];
@@ -2894,6 +2917,8 @@ function ChatBody({
       owner: chatFocus.value.owner(),
       shown: shownId,
       order,
+      active: target,
+      effects: navigation.effects(false),
     };
     const link = target.closest("[data-outline-link]");
     const latest = target.closest("[data-back-to-latest]");
@@ -2932,7 +2957,24 @@ function ChatBody({
   useLayoutEffect(() => {
     const was = transcriptFocus.current;
     if (!was) return;
+    if (!was.effects.valid()) {
+      transcriptFocus.current = undefined;
+      return;
+    }
     if (was.element.isConnected) {
+      if (!was.active.isConnected) {
+        transcriptFocus.current = undefined;
+        const effects = navigation.effects();
+        effects.run(() =>
+          focusFor(chatFocus.value, was.element as HTMLElement, {
+            owner: was.owner,
+            removed: was.active,
+            stillCurrent: () =>
+              was.effects.valid() && effects.valid() && !navigation.pending(),
+          }),
+        );
+        return;
+      }
       // A placeholder a message took is that message from now on.
       const id = was.element.getAttribute("data-message-id");
       if (was.kind === "placeholder" && id !== null)
@@ -2993,9 +3035,12 @@ function ChatBody({
         ...(box?.querySelectorAll<HTMLElement>("article[data-message-id]") ??
           []),
       ].find((element) => element.getAttribute("data-message-id") === id);
+    const removalEffects = navigation.effects();
     const guard = {
       owner: was.owner,
       stillCurrent: () =>
+        was.effects.valid() &&
+        removalEffects.valid() &&
         chatFocus.value.owner() === was.owner &&
         client.getSnapshot().conversation?.id === was.shown,
       removed: was.element,
@@ -3010,6 +3055,7 @@ function ChatBody({
         copy,
         () => focusFor(chatFocus.value, position.toMessage(copy), guard),
         () => focusFor(chatFocus.value, box, guard),
+        removalEffects,
       );
       return;
     }
@@ -3881,6 +3927,7 @@ function ChatBody({
                     visibleOf={visibleOf}
                     requestMarkdown={() => markdownChunk.request()}
                     onNavigate={(messageId) => {
+                      navigation.supersede();
                       const origin = chatFocus.value.originFor("outline");
                       const owner = chatFocus.value.owner();
                       revealMessage(messageId, () =>

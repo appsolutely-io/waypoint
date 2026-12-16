@@ -70,10 +70,28 @@ async function fixture(
   initial = rows(),
 ) {
   let shown = initial;
+  let replacement = "Replacement body";
+  const replaceBody = (id: string, content: string, index?: number) => {
+    shown = shown.map((row) =>
+      row.id === id
+        ? {
+            ...row,
+            content,
+            ...(index === undefined ? {} : { versionIndex: index }),
+          }
+        : row,
+    );
+  };
   const base = config();
   const client = createWaypointClient({
     ...base,
     conversationId: "a",
+    versions: {
+      edit: async (value) => replaceBody(value.messageId, value.content),
+      regenerate: async (value) => replaceBody(value.messageId, replacement),
+      select: async (value) =>
+        replaceBody(value.messageId, replacement, value.index),
+    },
     transport: {
       ...base.transport,
       read: async (id) =>
@@ -116,6 +134,21 @@ async function fixture(
     box,
     host,
     tree,
+    replace: async (
+      producer: "edit" | "regenerate" | "select",
+      id: string,
+      content: string,
+    ) => {
+      replacement = content;
+      await act(async () => {
+        if (producer === "edit") await client.editMessage(id, content);
+        if (producer === "regenerate") await client.regenerate(id);
+        if (producer === "select") await client.selectVersion(id, 2);
+        await vi.dynamicImportSettled();
+      });
+      geometry.layout();
+      tick();
+    },
     article: (id: string) =>
       [...box.querySelectorAll<HTMLElement>("article[data-message-id]")].find(
         (el) => el.dataset.messageId === id,
@@ -517,5 +550,200 @@ for (const skin of skins)
           expect(
             screen.getByRole("button", { name: /^Back to latest/ }),
           ).toBeDefined();
+        });
+      });
+
+async function outline(f: Awaited<ReturnType<typeof fixture>>) {
+  fireEvent.click(screen.getByRole("button", { name: "Message outline" }));
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
+  return (id: string) =>
+    f.box
+      .closest(".waypoint")!
+      .querySelector<HTMLElement>(`[data-outline-link="${id}"]`)!;
+}
+for (const skin of skins)
+  for (const producer of ["outline", "feed", "fragment"] as const)
+    describe(`${skin}, ${producer}`, () => {
+      it("internal-navigation-after-host", async () => {
+        const f = await fixture(skin, true, false, rows(40));
+        const link = producer === "outline" ? await outline(f) : undefined;
+        if (producer === "feed") act(() => f.article("m40")!.focus());
+        const held = holdLoad(f);
+        const result = f.navigate(destination("older"));
+        if (producer === "outline") fireEvent.click(link!("m39"));
+        if (producer === "feed")
+          fireEvent.keyDown(f.article("m40")!, { key: "PageUp" });
+        if (producer === "fragment") {
+          const anchor = f.article("m39")!.id;
+          act(() => {
+            history.replaceState(null, "", `#${anchor}`);
+            window.dispatchEvent(new HashChangeEvent("hashchange"));
+          });
+        }
+        expect(await result).toEqual({ ok: false, code: "superseded" });
+        act(() => held.resolve(false));
+        await settle();
+        history.replaceState(null, "", location.pathname);
+      });
+      it("internal-reveal-before-host", async () => {
+        const f = await fixture(skin, true, false, rows(40));
+        const link = producer === "outline" ? await outline(f) : undefined;
+        const first = f.box.querySelector<HTMLElement>(
+          "article[data-message-id]",
+        )!;
+        const previous = `m${Number(first.dataset.messageId!.slice(1)) - 1}`;
+        if (producer === "feed") act(() => first.focus());
+        const prefix = f.article("m40")!.id.slice(0, -3);
+        let result!: Promise<MessageNavigationResult>;
+        act(() => {
+          if (producer === "outline") fireEvent.click(link!("m2"));
+          if (producer === "feed") fireEvent.keyDown(first, { key: "PageUp" });
+          if (producer === "fragment") {
+            history.replaceState(null, "", `#${prefix}m2`);
+            window.dispatchEvent(new HashChangeEvent("hashchange"));
+          }
+          result = f.ref.current!.navigateToMessage(destination("m40"), {
+            focus: "message",
+          });
+        });
+        expect(await result).toEqual({ ok: true, focus: "message" });
+        expect(document.activeElement).toBe(f.article("m40"));
+        expect(geometry.end()).toBe(0);
+        expect(f.article(previous)?.contains(document.activeElement)).not.toBe(
+          true,
+        );
+        history.replaceState(null, "", location.pathname);
+      });
+      it("queued-effect-generation", async () => {
+        const f = await fixture(skin, true, false, rows(40));
+        const link = producer === "outline" ? await outline(f) : undefined;
+        const first = f.box.querySelector<HTMLElement>(
+          "article[data-message-id]",
+        )!;
+        if (producer === "feed") act(() => first.focus());
+        const prefix = f.article("m40")!.id.slice(0, -3);
+        act(() => {
+          if (producer === "outline") fireEvent.click(link!("m2"));
+          if (producer === "feed") fireEvent.keyDown(first, { key: "PageUp" });
+          if (producer === "fragment") {
+            history.replaceState(null, "", `#${prefix}m2`);
+            window.dispatchEvent(new HashChangeEvent("hashchange"));
+          }
+          fireEvent.wheel(f.box);
+        });
+        await settle();
+        expect(geometry.end()).toBe(0);
+        expect(document.activeElement).toBe(
+          producer === "feed" ? first : f.host,
+        );
+        history.replaceState(null, "", location.pathname);
+      });
+    });
+
+for (const skin of skins)
+  for (const windowed of [false, true])
+    for (const producer of ["edit", "regenerate", "select"] as const)
+      describe(`${skin}, windowed=${windowed}, ${producer}`, () => {
+        const initial = () =>
+          rows().map((row) =>
+            row.id === "m2"
+              ? {
+                  ...row,
+                  role:
+                    producer === "edit"
+                      ? ("user" as const)
+                      : ("assistant" as const),
+                  content: "[Read details](https://example.test/details)",
+                  versionIndex: 1,
+                  versionCount: 2,
+                }
+              : row,
+          );
+        it("body-replaces-focused-descendant", async () => {
+          const f = await fixture(skin, windowed, false, initial());
+          await f.navigate(destination(), { focus: "message" });
+          fireEvent.click(
+            screen.getByRole("button", { name: /^Back to latest/ }),
+          );
+          const link = f.article("m2")!.querySelector<HTMLAnchorElement>("a")!;
+          act(() => link.focus());
+          await f.replace(producer, "m2", "Replacement body");
+          expect(link.isConnected).toBe(false);
+          expect(document.activeElement).toBe(f.article("m2"));
+          expect(
+            screen.queryByRole("button", { name: /^Back to latest/ }),
+          ).toBeNull();
+          expect(geometry.end()).toBe(0);
+        });
+        for (const focused of ["article", "descendant"])
+          it(`body-replacement-retains-completed-focus: ${focused}`, async () => {
+            const f = await fixture(skin, windowed, false, initial());
+            await f.navigate(destination(), { focus: "message" });
+            fireEvent.click(
+              screen.getByRole("button", { name: /^Back to latest/ }),
+            );
+            const target =
+              focused === "article"
+                ? f.article("m2")!
+                : f.article("m2")!.querySelector<HTMLAnchorElement>("a")!;
+            act(() => target.focus());
+            await f.replace(
+              producer,
+              "m2",
+              "[Updated details](https://example.test/details)",
+            );
+            expect(target.isConnected).toBe(true);
+            expect(document.activeElement).toBe(target);
+            expect(
+              screen.queryByRole("button", { name: /^Back to latest/ }),
+            ).toBeNull();
+            expect(geometry.end()).toBe(0);
+          });
+        it("body-replacement-reader-focus", async () => {
+          const f = await fixture(skin, windowed, false, initial());
+          await f.navigate(destination(), { focus: "message" });
+          act(() =>
+            f.article("m2")!.querySelector<HTMLAnchorElement>("a")!.focus(),
+          );
+          act(() => f.host.focus());
+          await f.replace(producer, "m2", "Replacement body");
+          expect(document.activeElement).toBe(f.host);
+        });
+        it("body-replacement-interrupts-pending", async () => {
+          const f = await fixture(skin, windowed, false, initial());
+          act(() =>
+            f.article("m2")!.querySelector<HTMLAnchorElement>("a")!.focus(),
+          );
+          const held = holdLoad(f);
+          const result = f.navigate(destination("older"), { focus: "message" });
+          await f.replace(producer, "m2", "Replacement body");
+          expect(await result).toEqual({ ok: false, code: "interrupted" });
+          expect(document.activeElement).toBe(document.body);
+          act(() => held.resolve(false));
+          await settle();
+          expect(document.activeElement).toBe(document.body);
+        });
+        it("body-replacement-keeps-pending", async () => {
+          const f = await fixture(skin, windowed, false, initial());
+          act(() =>
+            f.article("m2")!.querySelector<HTMLAnchorElement>("a")!.focus(),
+          );
+          const held = holdLoad(f);
+          const result = f.navigate(destination("older"));
+          const done = vi.fn();
+          void result.then(done);
+          const before = document.activeElement;
+          await f.replace(
+            producer,
+            "m2",
+            "[Updated details](https://example.test/details)",
+          );
+          expect(document.activeElement).toBe(before);
+          expect(done).not.toHaveBeenCalled();
+          act(() => held.resolve(false));
+          await settle();
+          expect(await result).toEqual({ ok: false, code: "unavailable" });
         });
       });

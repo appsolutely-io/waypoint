@@ -208,6 +208,8 @@ export function useMessageNavigation(value: NavigationInput) {
   const mounted = useRef(false);
   const composing = useRef(new Set<Element>());
   const generation = useRef(0);
+  const readerEpoch = useRef(0);
+  const activations = useRef(new WeakSet<Event>());
   const active = useRef<Request | undefined>(undefined);
   const [, changed] = useState(0);
   const identity = useRef<Owner>({
@@ -266,12 +268,14 @@ export function useMessageNavigation(value: NavigationInput) {
     return true;
   };
   // Queued effects keep the generation and owner at creation, including descendants.
-  const effects = (): NavigationEffects => {
+  const effects = (trackReader = true): NavigationEffects => {
     const owner = current();
     const at = generation.current;
+    const reader = readerEpoch.current;
     const valid = () =>
       owner === current() &&
       at === generation.current &&
+      (!trackReader || reader === readerEpoch.current) &&
       mounted.current &&
       !owner.client.signal?.aborted &&
       !owner.visit?.aborted &&
@@ -298,7 +302,7 @@ export function useMessageNavigation(value: NavigationInput) {
       request.readerLost = true;
       observe(request);
     }
-    generation.current++;
+    readerEpoch.current++;
   };
   const commit = (request: Request) => {
     if (request.generation !== generation.current || !observe(request)) return;
@@ -424,7 +428,7 @@ export function useMessageNavigation(value: NavigationInput) {
       if (latest.current.transcript.current?.contains(target)) interrupt();
     };
     const key = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || activations.current.has(event)) return;
       if (
         [
           "ArrowUp",
@@ -573,5 +577,6 @@ export function useMessageNavigation(value: NavigationInput) {
     supersede,
     interrupt,
     pending: () => active.current !== undefined,
+    activation: (event: Event) => activations.current.add(event),
   };
 }

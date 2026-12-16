@@ -24,6 +24,7 @@ import type {
   Reply,
 } from "../../src/protocol/generated";
 import { config } from "../support/client";
+import { antdPrimitives } from "../../src/skin-antd/index";
 // A pressed Stop reaches the transport only once this opens.
 const handOff = vi.hoisted(() => ({
   wait: Promise.resolve(),
@@ -56,6 +57,7 @@ async function chat(
   locale?: string,
   agreed = true,
   deadline: Partial<Conversation> = {},
+  skin: object = {},
 ) {
   const sent: Reply[] = [];
   let status: Message["status"] = "writing";
@@ -97,12 +99,40 @@ async function chat(
   // Cold module transformation must finish before timing the Stop interaction.
   await import("../../src/react/reply-controls");
   await import("../../src/core/on-demand");
-  render(<WaypointChat client={client} locale={locale} />);
+  render(<WaypointChat client={client} locale={locale} {...skin} />);
   await waitFor(() =>
     expect(document.querySelector('[data-message-id="a"]')).not.toBeNull(),
   );
   return { client, sent };
 }
+
+it.each([
+  ["neutral", {}],
+  ["antd", { primitives: antdPrimitives }],
+] as const)(
+  "Stop hands focus to the composer when its controls disappear (%s)",
+  async (_, skin) => {
+    const { client } = await chat(["reply-stop"], "en", true, {}, skin);
+    try {
+      const stop = await screen.findByRole("button", { name: "Stop" });
+      stop.focus();
+      await userEvent.setup().keyboard("{Enter}");
+      await waitFor(() =>
+        expect(client.getSnapshot().conversation?.messages.at(-1)?.status).toBe(
+          "stopped",
+        ),
+      );
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          screen.getByRole("textbox", { name: "Message" }),
+        ),
+      );
+    } finally {
+      client.dispose();
+    }
+  },
+);
 
 async function renewalChat() {
   const base = config();

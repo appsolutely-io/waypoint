@@ -21,6 +21,8 @@ import {
 } from "../../src/core/client";
 import type { Flow } from "../../src/protocol/generated";
 import { config } from "../support/client";
+import { antdPrimitives } from "../../src/skin-antd/index";
+import userEvent from "@testing-library/user-event";
 afterEach(cleanup);
 
 const conversation = (id: string) => ({
@@ -100,6 +102,49 @@ const settle = () =>
   act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
+
+describe.each([
+  ["neutral", {}],
+  ["antd", { primitives: antdPrimitives }],
+] as const)("a saved request under StrictMode (%s)", (_, skin) => {
+  it("enters its drawer on Enter and Escape returns to its row", async () => {
+    const client = createWaypointClient({
+      ...config(),
+      tabs: ["presets"],
+      flowSource: {
+        list: () => [{ id: "flow-a", title: "Rename" }],
+        setFavourite: () => {},
+        run: () => ({ conversationId: "conversation-a" }),
+        load: () => flowDocument(parameters),
+      },
+    });
+    try {
+      await client.ready;
+      render(
+        <StrictMode>
+          <WaypointChat client={client} {...skin} />
+        </StrictMode>,
+      );
+      const row = await screen.findByRole("button", {
+        name: "Rename",
+        exact: true,
+      });
+      row.focus();
+      const user = userEvent.setup();
+      await user.keyboard("{Enter}");
+      const dialog = await screen.findByRole("dialog", { name: "Rename" });
+      await within(dialog).findByRole("textbox", { name: "Title (required)" });
+      await waitFor(() =>
+        expect(dialog.contains(document.activeElement)).toBe(true),
+      );
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(document.activeElement).toBe(row);
+    } finally {
+      client.dispose();
+    }
+  });
+});
 
 describe("the flow parameter drawer", () => {
   it("opens on the press with a loading state, then asks for typed values and runs once", async () => {

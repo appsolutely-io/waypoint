@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ConfigProvider } from "antd";
 import { WaypointChat } from "../../src/react";
+import { antdSkin } from "../../src/skin-antd";
+import { lightTheme } from "../../src/tokens";
 import { createWaypointClient } from "../../src/core/client";
 import type { Conversation, ReplyFailure } from "../../src/protocol/generated";
 import { config } from "../support/client";
@@ -39,6 +42,113 @@ const failed = (value: ReplyFailure | null = failure): Conversation => ({
   messages: [user, assistant],
   replyStatus: "failed",
   replyFailure: value,
+});
+
+describe.each([
+  { name: "neutral", skin: {} },
+  { name: "antd", skin: { ...antdSkin, theme: lightTheme } },
+])("hidden host failures ($name)", ({ skin }) => {
+  it.each(
+    ["en", "zh-Hans"].flatMap((locale) =>
+      ["failed", "unavailable"].flatMap((status) =>
+        [false, true].map((empty) => ({ locale, status, empty })),
+      ),
+    ),
+  )(
+    "shows only the current reason ($locale, $status, empty=$empty)",
+    async ({ locale, status, empty }) => {
+      const words =
+        locale === "en"
+          ? [
+              "The service is being maintained.",
+              "Your allowance has been reached.",
+            ]
+          : ["服务正在维护。", "你的使用额度已用完。"];
+      const base = config();
+      let current: Conversation = {
+        ...failed(),
+        messages: empty ? [] : [user],
+        replyStatus: status as "failed" | "unavailable",
+      };
+      const client = createWaypointClient({
+        ...base,
+        transport: { ...base.transport, read: async () => current },
+      });
+      await client.ready;
+      const explain = vi.fn((value: ReplyFailure) => ({
+        text: words[value.reason?.code === "limit" ? 1 : 0]!,
+        action: <button>Host recovery action</button>,
+      }));
+      render(
+        <ConfigProvider
+          theme={{ token: { colorBorder: lightTheme.controlBorder } }}
+        >
+          <WaypointChat
+            client={client}
+            {...skin}
+            locale={locale}
+            replyFailureText={explain}
+          />
+        </ConfigProvider>,
+      );
+      const first = await screen.findByText(words[0]!);
+      const notice = first.closest("[data-reply-failure]")!;
+      expect(notice.getAttribute("role")).toBe("status");
+      expect(notice.closest("article")).toBeNull();
+      const feed = document.querySelector('[role="feed"]');
+      if (feed)
+        expect(
+          feed.compareDocumentPosition(notice) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      expect(screen.getAllByText(words[0]!)).toHaveLength(1);
+      expect(screen.queryByText("Partial answer")).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Host recovery action" }),
+      ).toBeNull();
+      expect(
+        document.querySelector('article[data-message-id="assistant"]'),
+      ).toBeNull();
+      expect(notice.textContent).not.toContain("availability");
+      expect(notice.textContent).not.toContain("assistant");
+      current = {
+        ...current,
+        replyFailure: {
+          ...failure,
+          id: "new-failure",
+          forMessageId: "another-hidden-reply",
+          reason: { code: "limit" },
+        },
+      };
+      await act(async () => {
+        await client.refresh();
+      });
+      expect(await screen.findByText(words[1]!)).toBeTruthy();
+      expect(screen.queryByText(words[0]!)).toBeNull();
+      expect(document.querySelectorAll("[data-reply-failure]")).toHaveLength(1);
+      for (const reason of [null, undefined]) {
+        explain.mockClear();
+        current = {
+          ...current,
+          replyFailure: { ...current.replyFailure!, reason },
+        };
+        await act(async () => {
+          await client.refresh();
+        });
+        expect(screen.queryByText(words[1]!)).toBeNull();
+        expect(document.querySelector("[data-reply-failure]")).toBeNull();
+        expect(
+          explain.mock.calls.some(([value]) => value.id === "new-failure"),
+        ).toBe(false);
+      }
+      current = { ...current, replyFailure: null, replyStatus: undefined };
+      await act(async () => {
+        await client.refresh();
+      });
+      expect(document.querySelector("[data-reply-failure]")).toBeNull();
+      client.dispose();
+    },
+  );
 });
 
 it("host failure is shown below partial assistant text exactly once", async () => {

@@ -584,6 +584,8 @@ export type ConversationReadResult =
   | { kind: "missing"; conversationId: string; status: 404 | 410 }
   | { kind: "unavailable" | "superseded"; conversationId: string };
 export interface WaypointClient {
+  /** Stable client lifetime; synchronously aborted before disposal cleanup. */
+  readonly signal?: AbortSignal;
   /** The injected clock shared by client behavior and renderer deadlines. */
   readonly clock: PlatformPorts["clock"];
   ready: Promise<void>;
@@ -3553,6 +3555,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     return entry.done;
   };
   const client: WaypointClient = {
+    signal: clientScope.signal,
     get clock() {
       return config.platform.clock;
     },
@@ -4402,7 +4405,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       );
     },
     dispose() {
+      if (disposing) return;
       disposing = true;
+      clientScope.abort();
       for (const stop of stopping.values()) stop.abort();
       heldFrames = [];
       heldSequences.clear();
@@ -4414,7 +4419,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       runner?.dispose();
       if (replyTimer !== undefined)
         config.platform.clock.clearTimeout(replyTimer);
-      clientScope.abort();
       failureMemory.clear();
       replySteps.clear();
       actionCode?.dispose();
@@ -4876,7 +4880,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const within = <T>(
     work: Promise<T>,
     ms: number,
-    signal = clientScope.signal,
+    signal: ScopeSignal = clientScope.signal,
   ): Promise<T | typeof budgetExceeded> =>
     new Promise((resolve, reject) => {
       // The wait ends at its budget or when its scope (the client's by

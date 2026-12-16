@@ -173,6 +173,47 @@ it("withdraws the Stop offer when a read becomes form-fill", async () => {
   }
 });
 
+for (const status of [404, 503] as const)
+  it(`does not offer or send Stop while the conversation is ${status === 404 ? "missing" : "unknown"}`, async () => {
+    const base = config();
+    let available = false;
+    const send = vi.fn(base.transport.send);
+    const client = createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        negotiate: async () => ({
+          protocol: "1.0",
+          capabilities: ["reply-stop"],
+          agreementId: "binding",
+        }),
+        send,
+        read: async (id) => {
+          if (!available) throw new ConversationReadError(id, status);
+          return { protocol: "1.0", id, title: "Chat", messages: [writing] };
+        },
+      },
+    });
+    try {
+      await client.ready;
+      expect(client.canStopReply()).toBe(false);
+      await client.stopReply();
+      expect(
+        await client.reply({
+          kind: "stop",
+          clientReplyId: "direct",
+          messageId: "a",
+        }),
+      ).toBe(false);
+      expect(send).not.toHaveBeenCalled();
+      available = true;
+      await client.switchConversation("conversation-a");
+      expect(client.canStopReply()).toBe(true);
+    } finally {
+      client.dispose();
+    }
+  });
+
 it("requires an agreement before offering or sending Stop", async () => {
   const { client, sent, shown } = await setup(["reply-stop"], {}, null);
   try {

@@ -87,7 +87,7 @@ async function legacyRequests(initial: Message[] = []) {
 
 for (const method of ["send", "reply", "replyOutcome"] as const)
   it(`leaves a stale legacy user overdue and waits for the new user through ${method}`, async () => {
-    const host = await legacyRequests([user]);
+    const host = await legacyRequests([user, { ...user, id: "previous" }]);
     const { client, manual, pending } = host;
     try {
       expect(client.getSnapshot().replyState).toBe("overdue");
@@ -98,6 +98,9 @@ for (const method of ["send", "reply", "replyOutcome"] as const)
       await sent;
       await flush();
       expect(client.getSnapshot().pending).toEqual([]);
+      expect(client.getSnapshot().replyState).toBe("overdue");
+      host.show([user]);
+      await client.refresh();
       expect(client.getSnapshot().replyState).toBe("overdue");
       await manual.advance(5_000);
       host.show([user, { ...user, id: "next" }]);

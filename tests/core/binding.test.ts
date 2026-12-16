@@ -228,6 +228,132 @@ it("does not authenticate a newer sign-in wait by reusing an adopted read", asyn
   }
 });
 
+async function stalledRetry() {
+  const host = bindingHost();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let replacements = 0;
+  let failure: 404 | 503 | undefined;
+  const client = createWaypointClient({
+    ...config(),
+    transport: {
+      ...host.transport,
+      read: async (id, context) => {
+        if (context?.agreementId === "agreement-2" && replacements++ === 0)
+          await held;
+        const result = await host.transport.read(id, context);
+        if (failure) throw new ConversationReadError(id, failure);
+        return { ...result, id };
+      },
+      send: async (reply, id, context) => {
+        if (reply.clientReplyId.startsWith("refused")) {
+          host.log.sends.push({
+            id: reply.clientReplyId,
+            agreement: context?.agreementId,
+          });
+          throw expiredError;
+        }
+        return host.transport.send(reply, id, context);
+      },
+    },
+  });
+  const action = (clientReplyId: string) =>
+    client.reply({
+      kind: "action",
+      clientReplyId,
+      blockId: "card",
+      actionId: "yes",
+    });
+  await client.ready;
+  host.expire("agreement-1");
+  const original = client.refresh();
+  await flush();
+  await action("refused-before");
+  await action("accepted");
+  expect(client.getSnapshot().problem).toEqual({
+    code: "unavailable",
+    id: "agreement",
+  });
+  return {
+    client,
+    host,
+    action,
+    original,
+    release,
+    fail(status: 404 | 503) {
+      failure = status;
+    },
+  };
+}
+
+for (const ending of ["switch", "dispose", "new refusal"] as const)
+  it(`preserves the current problem when a waiting agreement Retry encounters ${ending}`, async () => {
+    const fixture = await stalledRetry();
+    const { client, host, action, original, release } = fixture;
+    let publications = 0;
+    client.subscribe(() => publications++);
+    try {
+      const retry = client.refresh();
+      await flush();
+      if (ending === "switch") {
+        await client.switchConversation("conversation-b");
+        client.report({ code: "refused", id: "new-visit" });
+      } else if (ending === "dispose") client.dispose();
+      else await action("refused-after");
+      const problem = client.getSnapshot().problem;
+      const before = publications;
+      const reads = host.log.reads.length;
+      release();
+      const result = await retry;
+      await original;
+      await flush();
+      expect(client.getSnapshot().problem).toBe(problem);
+      expect(result.kind).toBe(
+        ending === "new refusal" ? "loaded" : "superseded",
+      );
+      expect(client.getSnapshot().conversationId).toBe(
+        ending === "switch" ? "conversation-b" : "conversation-a",
+      );
+      if (ending === "dispose") expect(publications).toBe(before);
+      expect(host.log.sends.map(({ id }) => id)).toEqual(
+        ending === "new refusal"
+          ? ["refused-before", "accepted", "refused-after"]
+          : ["refused-before", "accepted"],
+      );
+      expect(host.log.negotiate).toHaveLength(2);
+      expect(host.log.reads).toHaveLength(reads + 1);
+    } finally {
+      release();
+      client.dispose();
+    }
+  });
+
+for (const status of [404, 503] as const)
+  it(`preserves the latest ${status === 404 ? "missing" : "unavailable"} read problem while agreement Retry waits`, async () => {
+    const fixture = await stalledRetry();
+    const { client, host, original, release } = fixture;
+    try {
+      const retry = client.refresh();
+      fixture.fail(status);
+      const latest = await client.refresh();
+      expect(latest.kind).toBe(status === 404 ? "missing" : "unavailable");
+      const problem = client.getSnapshot().problem;
+      expect(problem).toEqual({ code: "unavailable", id: "conversation-read" });
+      release();
+      await retry;
+      await original;
+      expect(client.getSnapshot().problem).toBe(problem);
+      expect(host.log.sends).toHaveLength(2);
+      expect(host.log.negotiate).toHaveLength(2);
+      expect(host.log.reads).toHaveLength(5);
+    } finally {
+      release();
+      client.dispose();
+    }
+  });
+
 describe("agreement offer and context", () => {
   it("negotiation intersects the offered capabilities and keeps a two-argument host legacy", () => {
     expect(

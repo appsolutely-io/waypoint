@@ -92,6 +92,42 @@ for (const outcome of ["success", "failure"] as const)
     unsubscribe();
   });
 
+for (const method of ["send", "reply", "replyOutcome"] as const)
+  it(`ignores transport acceptance after disposal through ${method}`, async () => {
+    const base = config();
+    let accept!: () => void;
+    const read = vi.fn(base.transport.read);
+    const send = vi.fn(
+      (reply: Parameters<typeof base.transport.send>[0]) =>
+        new Promise<{ id: string }>((resolve) => {
+          accept = () => resolve({ id: reply.clientReplyId });
+        }),
+    );
+    const client = track(
+      createWaypointClient({
+        ...base,
+        transport: { ...base.transport, read, send },
+      }),
+    );
+    await client.ready;
+    await client.setDraft("Hi");
+    const sent = method === "send" ? client.send() : client[method](message);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    const changed = vi.fn();
+    client.subscribe(changed);
+    client.dispose();
+    const snapshot = client.getSnapshot();
+    const publications = changed.mock.calls.length;
+    const reads = read.mock.calls.length;
+    accept();
+    await sent;
+    await flush();
+    expect(client.getSnapshot()).toBe(snapshot);
+    expect(changed).toHaveBeenCalledTimes(publications);
+    expect(read).toHaveBeenCalledTimes(reads);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
 it("ends the post-send read with the visit without reporting its timeout on the next conversation", async () => {
   const base = config();
   const manual = createManualClock();
@@ -223,6 +259,80 @@ for (const method of ["reply", "replyOutcome"] as const)
     await expect(client[method](message)).rejects.toThrow("subscriber");
     expect(client.getSnapshot().problem).toBeNull();
     expect(client.getSnapshot().awaitedReplies?.[0]?.status).toBe("sent");
+  });
+
+for (const method of ["send", "reply", "replyOutcome"] as const)
+  it(`keeps delivery accepted when only its following read publication throws through ${method}`, () => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        "--input-type=module",
+        "-e",
+        `
+      import { createMemoryStorage, createWaypointClient } from "./src/core/client.ts";
+      import { config, flush } from "./tests/support/client.ts";
+      const errors = [];
+      process.on("unhandledRejection", error => errors.push(error.message));
+      const storage = createMemoryStorage();
+      const base = config();
+      let accepted = false;
+      let sends = 0;
+      const settings = { ...base, storage, transport: {
+        ...base.transport,
+        negotiate: async () => ({ protocol: "1.0", capabilities: ["client-message-ids"] }),
+        send: async reply => { sends++; accepted = true; return { id: reply.clientReplyId }; },
+        read: async id => ({ protocol: "1.0", id, title: accepted ? "accepted-read" : "initial", messages: [] }),
+      }};
+      const client = createWaypointClient(settings);
+      await client.ready;
+      await client.setDraft("Hi");
+      let acceptancePublications = 0;
+      let readErrors = 0;
+      client.subscribe(() => {
+        const state = client.getSnapshot();
+        if (!accepted) return;
+        if (state.conversation?.title === "initial" && state.awaitedReplies?.some(row => row.status === "sent"))
+          acceptancePublications++;
+        if (state.conversation?.title === "accepted-read" && !readErrors) {
+          readErrors++;
+          throw new Error("read subscriber");
+        }
+      });
+      let delivered = false;
+      try {
+        const outcome = await client.${method}(${method === "send" ? "" : '{ kind: "message", clientReplyId: "direct", clientMessageId: "direct", content: "Hi" }'});
+        delivered = outcome === true || outcome.accepted === true;
+      } catch (error) { errors.push(error.message); }
+      await flush(20);
+      const { problem, pending, awaitedReplies } = client.getSnapshot();
+      const sent = awaitedReplies?.some(row => row.status === "sent") ?? false;
+      client.dispose();
+      const restored = createWaypointClient(settings);
+      await restored.ready;
+      await flush();
+      const reloadedPending = restored.getSnapshot().pending;
+      restored.dispose();
+      console.log(JSON.stringify({ delivered, acceptancePublished: acceptancePublications > 0,
+        readErrors, errors, sends, pending, reloadedPending, sent, problem }));
+    `,
+      ],
+      { encoding: "utf8", timeout: 4000 },
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      delivered: true,
+      acceptancePublished: true,
+      readErrors: 1,
+      errors: [],
+      sends: 1,
+      pending: [],
+      reloadedPending: [],
+      sent: true,
+      problem: { code: "unavailable", id: "conversation-read" },
+    });
   });
 
 const reference = {

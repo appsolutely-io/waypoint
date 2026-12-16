@@ -299,10 +299,7 @@ export async function createPreview(
           }
         : {}),
     });
-    dispose = () => {
-      client.dispose();
-      form?.dispose();
-    };
+    dispose = () => client.dispose();
     await client.ready;
     // The harness reads what the client holds while it measures.
     if (measuring)

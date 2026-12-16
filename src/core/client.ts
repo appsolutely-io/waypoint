@@ -1793,7 +1793,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (isDisposed()) return storageWrites;
     const port = config.storage;
     const at = storedKey;
-    storageWrites = storageWrites.then(async () => {
+    const work = storageWrites.then(async () => {
       const batch = [...queued, ...committing];
       committing = [];
       let next = stored;
@@ -1827,7 +1827,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       queued = queued.filter((operation) => !batch.includes(operation));
       if (!isDisposed()) derive();
     });
-    return storageWrites;
+    storageWrites = work.catch(() => {});
+    return work;
   };
   const hydrate = async (id: string, token: ScopeSignal) => {
     try {
@@ -2410,13 +2411,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       !olderRead.owner?.aborted
     )
       return olderRead.done;
-    if (!pages || !state.history?.hasOlder || scope.aborted || isDisposed())
+    const history = state.history;
+    if (!pages || !history?.hasOlder || scope.aborted || isDisposed())
       return Promise.resolve(false);
     const id = state.conversationId,
       bound = agreement;
     const pager = pages;
-    update({ history: { ...state.history, loading: true, failed: false } });
     const done = (async () => {
+      update({ history: { ...history, loading: true, failed: false } });
       try {
         const candidate = await pager.older(
           id,
@@ -3039,34 +3041,35 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const settledAbroad = async () => {
       if (conversationId === state.conversationId) await persist();
     };
-    update({ sending: true });
     const attempt = Math.random().toString(36).slice(2);
-    inFlight.add(attempt);
-    // Nothing is sent until the claim is committed; a claim that cannot be
-    // committed sends nothing.
-    const claim: Operation = { kind: "claim", id, attempt };
-    record(claim);
-    await persist();
-    const row = queued.includes(claim)
-      ? undefined
-      : stored.pending.find((p) => p.id === id);
     const finish = (failure: Problem) => {
       record({ kind: "finish", id, attempt, failure });
       return persist();
     };
-    if (queued.includes(claim)) {
-      // Not committed: the message stays unsent, and can be withdrawn.
-      queued = queued.filter((operation) => operation !== claim);
-      dropEntry(id);
-      record({
-        kind: "finish",
-        id,
-        attempt,
-        failure: { code: "unavailable", id },
-      });
-    }
     let accepted = false;
+    let preparing = true;
     try {
+      update({ sending: true });
+      inFlight.add(attempt);
+      // Nothing is sent until the claim is committed.
+      const claim: Operation = { kind: "claim", id, attempt };
+      record(claim);
+      await persist();
+      const row = queued.includes(claim)
+        ? undefined
+        : stored.pending.find((p) => p.id === id);
+      if (queued.includes(claim)) {
+        // Not committed: the message stays unsent, and can be withdrawn.
+        queued = queued.filter((operation) => operation !== claim);
+        dropEntry(id);
+        record({
+          kind: "finish",
+          id,
+          attempt,
+          failure: { code: "unavailable", id },
+        });
+      }
+      preparing = false;
       if (isDisposed() || scope.aborted || !row?.open.includes(attempt)) return;
       if (state.conversationUnavailable) {
         dropEntry(id);
@@ -3147,6 +3150,23 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       await refresh();
     } catch (error) {
       if (accepted) throw error;
+      if (preparing) {
+        try {
+          if (!scope.aborted) {
+            // Close an unsent claim before another publication can fail.
+            queued.push({
+              kind: "finish",
+              id,
+              attempt,
+              failure: { code: "unavailable", id },
+            });
+            await persist();
+          }
+        } catch {
+          throw error;
+        }
+        throw error;
+      }
       if (scope.aborted) {
         await settledAbroad();
         return;
@@ -3162,8 +3182,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (problem.code === "agreement-expired") bindingRefused(bound);
     } finally {
       if (entries.find((entry) => entry.id === id)?.inFlight) dropEntry(id);
-      if (inFlight.delete(attempt)) derive();
-      if (!scope.aborted) update({ sending: false });
+      try {
+        if (inFlight.delete(attempt)) derive();
+      } finally {
+        if (!scope.aborted) update({ sending: false });
+      }
     }
   };
   // A protected plan record passes one monotone gate wherever it comes from
@@ -3682,8 +3705,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (!draft.trim()) {
           if (formMode() || !attachments?.length) return false;
           // A second send waits for this one, as during any send in flight.
-          update({ sending: true });
           marked = true;
+          update({ sending: true });
           // Every file of a message without text is checked before anything
           // runs: such a message is never queued to fail later.
           let sendable: boolean | undefined;
@@ -3724,8 +3747,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             report({ code: "refused", id: "form-session" });
             return false;
           }
-          owned = true;
+          marked = true;
           update({ sending: true });
+          owned = true;
           try {
             const material = { text: draft, field: state.conversation?.field };
             const key = JSON.stringify([
@@ -3757,8 +3781,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           state.conversation?.messages ?? [],
           state.history?.outline,
         );
-        owned = true;
+        marked = true;
         update({ sending: true });
+        owned = true;
       } finally {
         // Every early return above, and a throw, leave the gate this send
         // marked; a send that went on holds it as its own.
@@ -4198,19 +4223,21 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     setPlan(plan) {
       adoptPlan(plan);
     },
-    loadFlows() {
+    async loadFlows() {
       if (!config.flowSource) return sendsNothing;
       // A newer load supersedes this one from its call.
       flowLoad?.abort();
       const load = (flowLoad = createScope("flow-load", clientScope.signal));
-      update({
-        // A load that supersedes a retry is still a retry.
-        flowsLoad:
-          state.flowsLoad === "failed" || state.flowsLoad === "retrying"
-            ? "retrying"
-            : "loading",
-      });
-      return later((actions) => actions.loadFlows(load)).then(() => {
+      try {
+        update({
+          // A load that supersedes a retry is still a retry.
+          flowsLoad:
+            state.flowsLoad === "failed" || state.flowsLoad === "retrying"
+              ? "retrying"
+              : "loading",
+        });
+        await later((actions) => actions.loadFlows(load));
+      } finally {
         // The client actions' code could not load, so no load ended it.
         if (
           flowLoad === load &&
@@ -4218,7 +4245,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           (state.flowsLoad === "loading" || state.flowsLoad === "retrying")
         )
           update({ flowsLoad: "failed" });
-      });
+      }
     },
     selectFlowTab(tab) {
       const flowTab = flowTabId(tab);
@@ -4286,7 +4313,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             },
           );
           if (!attempt) return Promise.resolve();
-          return attempt.then(() => {
+          return attempt.finally(() => {
             if (live() && entry.inFlight) {
               entry.inFlight = false;
               update({});

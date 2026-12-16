@@ -1004,6 +1004,7 @@ for (const skin of ["neutral", "antd"])
                   background: "#888",
                 });
                 scroller.prepend(overlay);
+                scroller.style.scrollPaddingTop = "64px";
                 document
                   .querySelector<HTMLElement>("#host-navigation")!
                   .focus({ preventScroll: true });
@@ -1056,6 +1057,10 @@ for (const skin of ["neutral", "antd"])
                 document.querySelector<HTMLElement>("[data-nav-overlay]")!;
               overlay.style.height = `${document.querySelector(".wp-transcript")!.clientHeight}px`;
               overlay.style.minHeight = overlay.style.height;
+              document.querySelector<HTMLElement>(
+                ".wp-transcript",
+              )!.style.scrollPaddingTop =
+                `${document.querySelector(".wp-transcript")!.clientHeight}px`;
             });
             expect(await hostNavigate(page, "m2", "message")).toEqual({
               ok: false,
@@ -1160,224 +1165,193 @@ for (const skin of ["neutral", "antd"])
 
 for (const skin of ["neutral", "antd"])
   for (const focus of ["preserve", "message"] as const)
-    for (const decoration of [
-      "behind",
-      "behind-no-pointer",
-      "lower-stack",
-      "static-z-index",
-      "static-zero",
-      "contents-context",
-      "container-context",
-      "will-change-z-index",
-      "front",
-      "front-no-pointer",
+    for (const padding of [
+      "auto",
       "sticky-header",
-      "clipped-sticky",
-      "top-layer",
-      "equal-behind",
-      "equal-front",
-      "animated-context",
-      "preserve-3d",
+      "percentage",
+      "calc",
+      "no-area",
+      "no-horizontal-area",
+      "zero-height",
+      "zero-width",
+      "undeclared",
     ] as const)
-      test(`focus-not-obscured: paint order ${decoration}, ${focus}, ${skin}`, async ({
+      test(`focus-not-obscured: declared area ${padding}, ${focus}, ${skin}`, async ({
         page,
-      }, info) => {
+      }) => {
         await openHostNavigation(page, skin, "light", 1280, "ltr");
-        await show(page, rows(10, "40"));
-        const geometry = await page.evaluate((kind) => {
-          const chat = document.querySelector<HTMLElement>(".waypoint")!;
+        await show(page, rows(40, "40"));
+        await page.evaluate((kind) => {
           const scroller =
             document.querySelector<HTMLElement>(".wp-transcript")!;
           const style = document.createElement("style");
           style.textContent =
-            'article[data-message-id="m2"] { block-size:40px; min-block-size:0; overflow:hidden; box-sizing:border-box } article[data-message-id="m2"] [data-sized] {height:8px!important}';
+            'article[data-message-id="m9"] { block-size:40px; min-block-size:0; overflow:hidden; box-sizing:border-box } article[data-message-id="m9"] [data-sized] {height:8px!important}';
           document.head.append(style);
-          const overlay = document.createElement("div");
-          overlay.dataset.paintOverlay = "";
-          Object.assign(overlay.style, {
-            position: "fixed",
-            inset: "0px",
-            background: "rgb(215, 230, 240)",
-            zIndex: kind.startsWith("behind") ? "-1" : "10000",
-            pointerEvents: kind.endsWith("no-pointer") ? "none" : "auto",
-          });
-          if (kind === "lower-stack" || kind.startsWith("equal-")) {
-            Object.assign(chat.style, { position: "relative", zIndex: "20" });
-            overlay.style.zIndex = kind === "lower-stack" ? "10" : "20";
-          }
-          if (kind === "static-z-index" || kind === "static-zero") {
-            Object.assign(chat.style, {
-              position: "static",
-              opacity: "0.9",
-              zIndex: kind === "static-z-index" ? "999" : "0",
-            });
-            overlay.style.zIndex = "1";
-          }
-          if (kind === "contents-context") {
-            Object.assign(document.querySelector<HTMLElement>("#root")!.style, {
-              display: "contents",
-              opacity: "0.9",
-              zIndex: "999",
-            });
-            overlay.style.zIndex = "1";
-          }
-          if (kind === "container-context" || kind === "will-change-z-index") {
-            Object.assign(chat.style, {
-              position: kind === "container-context" ? "static" : "relative",
-              zIndex: "auto",
-              containerType:
-                kind === "container-context" ? "inline-size" : "normal",
-              willChange: kind === "container-context" ? "auto" : "z-index",
-              background: "transparent",
-            });
-            Object.assign(
-              document.querySelector<HTMLElement>(
-                'article[data-message-id="m2"]',
-              )!.style,
-              {
-                position: "relative",
-                zIndex: kind === "container-context" ? "-3" : "9",
-              },
-            );
-            overlay.style.zIndex = kind === "container-context" ? "-1" : "1";
-          }
+          if (kind === "percentage")
+            scroller.style.scrollPadding = "10% 20% 15% 25%";
+          if (kind === "calc")
+            scroller.style.scrollPadding = "calc(10% + 16px) calc(5% + 8px)";
+          if (kind === "no-area") scroller.style.scrollPaddingTop = "100%";
+          if (kind === "no-horizontal-area")
+            scroller.style.scrollPaddingRight = "100%";
           if (kind === "sticky-header") {
-            Object.assign(overlay.style, {
+            const header = document.createElement("div");
+            header.dataset.declaredHeader = "";
+            Object.assign(header.style, {
               position: "sticky",
-              inset: "auto",
               top: "0px",
               height: "64px",
               minHeight: "64px",
-              width: "100%",
+              background: "#888",
             });
-            scroller.prepend(overlay);
-          } else if (kind === "clipped-sticky") {
-            const panel = document.createElement("div");
-            Object.assign(panel.style, {
-              position: "fixed",
-              top: "0px",
-              left: "0px",
-              height: "24px",
-              width: "100%",
-              overflow: "auto",
-              zIndex: "10000",
-            });
-            Object.assign(overlay.style, {
-              position: "sticky",
-              inset: "auto",
-              top: "0px",
-              height: "100vh",
-              width: "100%",
-            });
-            panel.append(overlay);
-            document.body.append(panel);
-            panel.scrollTop = 1;
-          } else if (kind === "animated-context" || kind === "preserve-3d") {
-            const parent = document.createElement("div");
-            overlay.style.zIndex = "-1";
-            if (kind === "animated-context") {
-              style.textContent +=
-                "@keyframes paint-stack { from { opacity: 1 } to { opacity: 1 } }";
-              parent.style.animation = "paint-stack 1ms forwards";
-            } else {
-              Object.assign(parent.style, {
-                position: "absolute",
-                inset: "0px",
-                width: "100vw",
-                height: "100vh",
-                transformStyle: "preserve-3d",
+            scroller.prepend(header);
+            scroller.style.scrollPaddingTop = "64px";
+          }
+          if (kind === "zero-height" || kind === "zero-width") {
+            const article = document.querySelector<HTMLElement>(
+              'article[data-message-id="m9"]',
+            )!;
+            if (kind === "zero-height")
+              Object.assign(article.style, {
+                height: "0px",
+                minHeight: "0px",
+                padding: "0px",
+                border: "0px",
               });
-              overlay.style.transform = "translateZ(100px)";
-            }
-            parent.append(overlay);
-            document.body.append(parent);
-          } else if (kind === "equal-behind") {
-            document.querySelector("#root")!.before(overlay);
-          } else {
-            document.body.append(overlay);
+            else
+              Object.assign(article.style, {
+                width: "0px",
+                minWidth: "0px",
+                padding: "0px",
+                border: "0px",
+              });
           }
-          if (kind === "top-layer") {
-            overlay.setAttribute("popover", "manual");
+          if (kind === "undeclared") {
+            style.textContent +=
+              "@keyframes backdrop-opacity { from { opacity:.7 } to { opacity:.9 } }";
+            const overlay = document.createElement("div"),
+              toast = document.createElement("div"),
+              background = document.createElement("div");
             Object.assign(overlay.style, {
-              zIndex: "-1",
-              width: "100vw",
-              height: "100vh",
-              margin: "0px",
-              border: "0px",
-              padding: "0px",
+              position: "fixed",
+              inset: "0px",
+              zIndex: "9999",
+              background: "#888",
+              pointerEvents: "none",
             });
-            overlay.showPopover();
+            Object.assign(toast.style, {
+              position: "fixed",
+              inset: "0px",
+              zIndex: "10000",
+              pointerEvents: "none",
+            });
+            Object.assign(background.style, {
+              position: "fixed",
+              inset: "0px",
+              zIndex: "-1",
+              background: "#eee",
+              animation: "backdrop-opacity 1s infinite alternate",
+              pointerEvents: "none",
+            });
+            document.body.append(overlay, toast, background);
           }
-          return {
-            rawBottom: overlay.getBoundingClientRect().bottom,
-            rawHeight: overlay.getBoundingClientRect().height,
-            panelBottom: overlay.parentElement!.getBoundingClientRect().bottom,
-            transcriptTop: scroller.getBoundingClientRect().top,
-            pointerEvents: getComputedStyle(overlay).pointerEvents,
-          };
-        }, decoration);
-        if (decoration.endsWith("no-pointer"))
-          expect(geometry.pointerEvents).toBe("none");
-        if (decoration === "preserve-3d" || decoration === "animated-context")
-          expect(geometry.rawHeight).toBeGreaterThan(0);
-        if (decoration === "clipped-sticky") {
-          expect(geometry.rawBottom).toBeGreaterThan(geometry.transcriptTop);
-          expect(geometry.panelBottom).toBeLessThan(geometry.transcriptTop);
-        }
+        }, padding);
         const field = page.getByRole("textbox", { name: "Host field" });
         await field.evaluate((element) =>
           element.focus({ preventScroll: true }),
         );
-        const top = await box(page).evaluate((element) => element.scrollTop);
-        const blocked = [
-          "static-z-index",
-          "static-zero",
-          "contents-context",
-          "container-context",
-          "will-change-z-index",
-          "front",
-          "front-no-pointer",
-          "top-layer",
-          "equal-front",
-          "animated-context",
-          "preserve-3d",
-        ].includes(decoration);
-        expect(await hostNavigate(page, "m2", focus)).toEqual(
-          blocked
+        const pageBefore = await page.evaluate(() => ({
+          x: scrollX,
+          y: scrollY,
+        }));
+        const before = await box(page).evaluate((element) => element.scrollTop);
+        const unavailable = [
+          "no-area",
+          "no-horizontal-area",
+          "zero-height",
+          "zero-width",
+        ].includes(padding);
+        expect(await hostNavigate(page, "m9", focus)).toEqual(
+          unavailable
             ? { ok: false, code: "unavailable" }
             : {
                 ok: true,
                 focus: focus === "message" ? "message" : "preserved",
               },
         );
-        if (blocked) {
+        expect(await page.evaluate(() => ({ x: scrollX, y: scrollY }))).toEqual(
+          pageBefore,
+        );
+        if (unavailable) {
           await expect(field).toBeFocused();
           expect(await box(page).evaluate((element) => element.scrollTop)).toBe(
-            top,
+            before,
           );
         } else {
-          const article = page.locator('article[data-message-id="m2"]');
+          const article = page.locator('article[data-message-id="m9"]');
           if (focus === "message") await expect(article).toBeFocused();
           else await expect(field).toBeFocused();
-          if (decoration === "sticky-header") {
-            const visible = await article.evaluate((element) => {
+          if (padding !== "undeclared") {
+            const visible = await article.evaluate((element, kind) => {
               const target = element.getBoundingClientRect();
-              const header = document
-                .querySelector("[data-paint-overlay]")!
-                .getBoundingClientRect();
-              const clip = element
-                .closest(".wp-transcript")!
-                .getBoundingClientRect();
-              return (
-                Math.min(target.bottom, clip.bottom) -
-                Math.max(target.top, header.bottom, clip.top)
-              );
-            });
-            expect(visible).toBeGreaterThan(0);
+              const scroller = element.closest<HTMLElement>(".wp-transcript")!;
+              const bounds = scroller.getBoundingClientRect();
+              const topPadding =
+                kind === "sticky-header"
+                  ? 64
+                  : kind === "percentage"
+                    ? scroller.clientHeight * 0.1
+                    : kind === "calc"
+                      ? scroller.clientHeight * 0.1 + 16
+                      : 0;
+              const bottomPadding =
+                kind === "percentage"
+                  ? scroller.clientHeight * 0.15
+                  : kind === "calc"
+                    ? scroller.clientHeight * 0.1 + 16
+                    : 0;
+              const leftPadding =
+                kind === "percentage"
+                  ? scroller.clientWidth * 0.25
+                  : kind === "calc"
+                    ? scroller.clientWidth * 0.05 + 8
+                    : 0;
+              const rightPadding =
+                kind === "percentage"
+                  ? scroller.clientWidth * 0.2
+                  : kind === "calc"
+                    ? scroller.clientWidth * 0.05 + 8
+                    : 0;
+              return {
+                height:
+                  Math.min(
+                    target.bottom,
+                    bounds.top +
+                      scroller.clientTop +
+                      scroller.clientHeight -
+                      bottomPadding,
+                  ) -
+                  Math.max(
+                    target.top,
+                    bounds.top + scroller.clientTop + topPadding,
+                  ),
+                width:
+                  Math.min(
+                    target.right,
+                    bounds.left +
+                      scroller.clientLeft +
+                      scroller.clientWidth -
+                      rightPadding,
+                  ) -
+                  Math.max(
+                    target.left,
+                    bounds.left + scroller.clientLeft + leftPadding,
+                  ),
+              };
+            }, padding);
+            expect(visible.height).toBeGreaterThanOrEqual(1);
+            expect(visible.width).toBeGreaterThanOrEqual(1);
           }
-          if (focus === "message" && decoration === "behind")
-            await page.screenshot({
-              path: info.outputPath(`paint-order-${skin}.png`),
-            });
         }
       });

@@ -90,6 +90,7 @@ const ROWS = `article, ${GAP}`;
  */
 export function installGeometry({
   clientHeight = 300,
+  clientWidth = 300,
   defaultHeight = 100,
 } = {}): Geometry {
   const tops = new WeakMap<Element, number>();
@@ -154,6 +155,7 @@ export function installGeometry({
       "scrollTop",
       "scrollHeight",
       "clientHeight",
+      "clientWidth",
       "scrollTo",
       "getBoundingClientRect",
     ] as const
@@ -173,6 +175,7 @@ export function installGeometry({
     scrollTop: inherited("scrollTop"),
     scrollHeight: inherited("scrollHeight"),
     clientHeight: inherited("clientHeight"),
+    clientWidth: inherited("clientWidth"),
     scrollTo: inherited("scrollTo"),
     rect: inherited("getBoundingClientRect"),
   };
@@ -204,6 +207,14 @@ export function installGeometry({
         : (base.clientHeight?.get?.call(this) ?? 0);
     },
   });
+  Object.defineProperty(proto, "clientWidth", {
+    configurable: true,
+    get(this: HTMLElement) {
+      return isBox(this)
+        ? clientWidth
+        : (base.clientWidth?.get?.call(this) ?? 0);
+    },
+  });
   Object.defineProperty(proto, "scrollTo", {
     configurable: true,
     writable: true,
@@ -218,7 +229,11 @@ export function installGeometry({
     writable: true,
     value(this: HTMLElement) {
       if (isBox(this))
-        return DOMRect.fromRect({ y: 0, height: geometry.clientHeight });
+        return DOMRect.fromRect({
+          y: 0,
+          width: clientWidth,
+          height: geometry.clientHeight,
+        });
       const box = this.closest(`.${BOX}`);
       if (box && this.matches(ROWS)) {
         const layout = layoutOf(box);
@@ -226,8 +241,21 @@ export function installGeometry({
         const position = layout.positions.get(this)!;
         return DOMRect.fromRect({
           y: position.top - top(box),
+          width: clientWidth,
           height: position.height,
         });
+      }
+      const row = box && this.closest(ROWS);
+      if (box && row) {
+        const position = layoutOf(box).positions.get(row);
+        if (position) {
+          const height = Math.min(24, position.height);
+          return DOMRect.fromRect({
+            y: position.top - top(box) + position.height - height,
+            width: clientWidth,
+            height,
+          });
+        }
       }
       return (base.rect?.value as (this: Element) => DOMRect).call(this);
     },

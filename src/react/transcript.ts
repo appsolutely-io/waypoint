@@ -55,6 +55,7 @@ const idOf = (element: Element) => element.getAttribute("data-message-id")!;
 
 export interface TranscriptPosition {
   gestureActive(): boolean;
+  reconcile(): void;
   pinned: boolean;
   /** T8: to the end, pinned. */
   toLatest(): void;
@@ -135,15 +136,23 @@ export function useTranscriptPosition(
         .reverse()
         .map((id) => byId.get(id))
         .find(Boolean);
-    if (!target) setTop(element, 0);
-    else {
-      const delta =
-        target.getBoundingClientRect().top -
-        element.getBoundingClientRect().top -
-        anchor.offset;
-      if (Math.abs(delta) > 0.5) setTop(element, element.scrollTop + delta);
+    if (!target) {
+      setTop(element, 0);
+      return recordAnchor(element);
     }
-    recordAnchor(element);
+    const delta =
+      target.getBoundingClientRect().top -
+      element.getBoundingClientRect().top -
+      anchor.offset;
+    const next = element.scrollTop + delta;
+    if (Math.abs(delta) > 0.5) setTop(element, next);
+    if (next < 0 || next > maxTop(element)) return recordAnchor(element);
+    // Keep the desired offset so native scroll rounding cannot accumulate.
+    state.anchor = {
+      id: idOf(target),
+      offset: anchor.offset,
+      order: [...byId.keys()],
+    };
   };
   const reconcile = () => {
     const element = box.current;
@@ -249,7 +258,7 @@ export function useTranscriptPosition(
         )
           setPinned(true);
       }
-      if (!state.pinned) recordAnchor(element);
+      if (!state.pinned && !geometry) recordAnchor(element);
     };
     element.addEventListener("wheel", onWheel, { passive: true });
     element.addEventListener("touchstart", onHeld, { passive: true });
@@ -295,6 +304,7 @@ export function useTranscriptPosition(
 
   return {
     pinned,
+    reconcile,
     gestureActive: () =>
       !!state.token &&
       (state.token.held || state.token.used || !!state.token.independent),
@@ -328,7 +338,12 @@ export function useTranscriptPosition(
       setTop(element, target);
       const pin = !options.paused && maxTop(element) - target <= PIN_DISTANCE;
       setPinned(pin);
-      if (!pin) recordAnchor(element);
+      if (!pin) {
+        recordAnchor(element);
+        // Restore the requested coordinate rather than its rounded first landing.
+        if (state.anchor)
+          state.anchor.offset += element.scrollTop - Math.max(0, target);
+      }
       return message;
     },
   };

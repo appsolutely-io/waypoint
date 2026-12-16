@@ -2,12 +2,12 @@ import type { NavigationContext } from "./navigation";
 import type { NavigationRequest } from "./navigation-requests";
 import { visible } from "./navigation";
 import { deepActiveElement, moveFocus } from "./focus";
-import { messagePosition } from "./navigation-position";
+import { messagePosition, messageVisible } from "./navigation-position";
 
 export function createMessageNavigation(context: NavigationContext) {
   const { latest, generation, changed, publish } = context;
   const { active, observe, finish } = context.requests;
-  const commit = (request: NavigationRequest) => {
+  const target = (request: NavigationRequest) => {
     if (request.generation !== generation.current || !observe(request)) return;
     const env = latest.current;
     const box = env.transcript.current;
@@ -38,14 +38,14 @@ export function createMessageNavigation(context: NavigationContext) {
         box!.contains(request.source))
         ? request.source
         : article;
-    const top = messagePosition(box!, article, focused);
-    if (top === undefined)
+    return { env, box: box!, article, retained, focused };
+  };
+  const commit = (request: NavigationRequest) => {
+    const current = target(request);
+    if (!current) return;
+    const { env, box, article, retained, focused } = current;
+    if (!messageVisible(box, article, focused))
       return finish(request, { ok: false, code: "unavailable" });
-    if (!observe(request)) return;
-    env.position.toMessage(request.destination.messageId, {
-      paused: true,
-      top,
-    });
     if (!observe(request)) return;
     if (request.options.focus === "message" && !retained) {
       request.committing = { source: request.source, target: article };
@@ -55,15 +55,34 @@ export function createMessageNavigation(context: NavigationContext) {
         authorize: () => observe(request),
       });
       if (!observe(request)) return;
-      request.committing = undefined;
       if (!moved || deepActiveElement(article.ownerDocument) !== article)
         return finish(request, { ok: false, code: "unavailable" });
     }
+    if (!messageVisible(box, article, focused))
+      return finish(request, { ok: false, code: "unavailable" });
+    if (!observe(request)) return;
+    request.committing = undefined;
     if (retained) env.recordFocus(request.source!);
     finish(request, {
       ok: true,
       focus: request.options.focus === "message" ? "message" : "preserved",
     });
+  };
+  const place = (request: NavigationRequest) => {
+    const current = target(request);
+    if (!current) return;
+    const { env, box, article, focused } = current;
+    const top = messagePosition(box, article, focused);
+    if (top === undefined)
+      return finish(request, { ok: false, code: "unavailable" });
+    if (!observe(request)) return;
+    env.position.toMessage(request.destination.messageId, {
+      paused: true,
+      top,
+    });
+    if (!observe(request)) return;
+    // Placement can mount another window whose measurements change the spacers.
+    env.reveal(request.destination.messageId, () => commit(request));
   };
   const begin = (request: NavigationRequest) => {
     const env = latest.current;
@@ -113,7 +132,7 @@ export function createMessageNavigation(context: NavigationContext) {
       if (request.queued) return;
       request.queued = true;
       latest.current.reveal(request.destination.messageId, () =>
-        commit(request),
+        place(request),
       );
     },
   };

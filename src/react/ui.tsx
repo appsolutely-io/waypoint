@@ -2729,6 +2729,7 @@ function ChatBody({
     position.pinned,
     position.anchorId(),
     period,
+    position.reconcile,
   );
   const navigation = useMessageNavigation({
     client,

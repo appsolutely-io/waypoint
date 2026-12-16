@@ -7,6 +7,7 @@ import type {
 import { focusFor, ownerKey, useChatFocus } from "./chat-focus";
 import { deepTarget, FOCUSABLE, useHandoff } from "./focus";
 import { context } from "./ui";
+import { isReplaced } from "./headless";
 import { isSafeUrl } from "./urls";
 export interface ConversationRailProps {
   conversations: readonly ConversationSummary[];
@@ -65,7 +66,7 @@ export function ConversationRail(input: ConversationRailProps) {
   );
 }
 function Rail({ conversations, source, onChoose }: ConversationRailProps) {
-  const { client, format: t, primitives, extraUrlSchemes } = context();
+  const { client, format: t, primitives, extraUrlSchemes, period } = context();
   const { conversationId } = useSyncExternalStore(
     client.subscribe,
     client.getSnapshot,
@@ -140,6 +141,7 @@ function Rail({ conversations, source, onChoose }: ConversationRailProps) {
               origin,
               owner,
               stillCurrent: () =>
+                !isReplaced(period) &&
                 result.kind === "loaded" &&
                 focus?.owner() === owner &&
                 client.getSnapshot().conversation?.id === item.id,

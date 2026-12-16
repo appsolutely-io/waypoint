@@ -92,7 +92,6 @@ import {
   deepTarget,
   FOCUSABLE,
   focusable,
-  moveFocus,
   retireOrigin,
   useHandoff,
 } from "./focus";
@@ -2395,6 +2394,7 @@ function ChatBody({
     });
   };
   const transcript = useRef<HTMLDivElement>(null);
+  const conversationAlert = useRef<HTMLDivElement>(null);
   const transcriptContent = useRef<HTMLDivElement>(null);
   // Message bodies whose stock rendering failed, said once below. Kept in
   // place, with a version to render again, so many reports stay linear.
@@ -2428,8 +2428,6 @@ function ChatBody({
     { chunk: blocksChunk, load: useChunk(blocksChunk) },
     { chunk: markdownChunk, load: markdownLoad },
   ].filter(({ chunk, load }) => lostChunks.has(chunk) && notLoaded(load));
-  // A notice that leaves hands its focus to the messages it was about.
-  const noticeHandoff = useHandoff(() => [transcript.current]);
   const { isAnswered, reply: answerCard } = useBlockReply();
   // The answer pressed on a card loses focus while the card waits for the
   // host. Once the card shows what the host holds, focus goes back to it
@@ -2492,8 +2490,6 @@ function ChatBody({
     const timer = setTimeout(ask, 0);
     return () => clearTimeout(timer);
   }, []);
-  // Neither mount, a conversation switch nor arriving content takes focus;
-  // only a user's action in this chat does (see chat-focus).
   // Every focus decision belongs to this client and the conversation it
   // shows: a replaced client owns nothing the previous one started.
   const chatFocus = useChatFocusRoot(
@@ -2502,7 +2498,10 @@ function ChatBody({
     field,
     transcript,
     (id) => ownerKey(client, id),
+    conversationAlert,
   );
+  // Notices can disappear and a composer can become disabled after a handoff.
+  const transcriptHandoff = useHandoff(() => [chatFocus.value.transcript()]);
   const messages = state.conversation?.messages ?? [];
   const indexed = state.history?.outline;
   const outlineMessages = useMemo<readonly TranscriptEntry[]>(() => {
@@ -2853,9 +2852,9 @@ function ChatBody({
     );
   };
   const replacementFocus = useHandoff(
-    () => [transcript.current],
+    () => [field.current, chatFocus.value.transcript()],
     undefined,
-    client,
+    shownIn,
   );
   // F6: the message, outline link or Back to latest that had focus, so its
   // removal can hand focus on within the same shown conversation; under
@@ -3371,6 +3370,7 @@ function ChatBody({
           origin,
           owner: key,
           stillCurrent: () =>
+            !isReplaced(period) &&
             !!owner &&
             chatFocus.value.owner() === owner &&
             pressed.getSnapshot().conversation?.id === opened,
@@ -3451,15 +3451,18 @@ function ChatBody({
   };
   useLayoutEffect(() => {
     const pressed = pressedAnswer.current;
-    const root = chatFocus.value.root();
     pressedAnswer.current = null;
     // Only while focus is still nowhere: not once the user went on.
-    if (pressed && root)
-      moveFocus(focusable(pressed) ? pressed : chatFocus.value.composer(), {
-        root,
-        owner: "",
-        removed: pressed,
-      });
+    if (pressed)
+      focusFor(
+        chatFocus.value,
+        [pressed, chatFocus.value.composer()].find(focusable),
+        {
+          owner: chatFocus.value.owner(),
+          removed: pressed,
+          fallback: chatFocus.value.transcript(),
+        },
+      );
   }, [settledCards]);
   const elsewhere =
     !!state.problem && state.problem === answeredElsewhere.current;
@@ -3742,8 +3745,10 @@ function ChatBody({
           if (
             ownsShortcut(event.currentTarget, event.nativeEvent) ||
             !composedContains(event.currentTarget, target)
-          )
+          ) {
             replacementFocus({ target });
+            if (target === field.current) transcriptHandoff({ target });
+          }
         }}
         onFocus={(event) =>
           setKeysHeld(keepsKeys(deepTarget(event.nativeEvent)))
@@ -4235,7 +4240,7 @@ function ChatBody({
                       }
                       retrying={lost.some(({ load }) => retryingLoad(load))}
                       again={lost.some(({ load }) => failedAgain(load))}
-                      onFocus={noticeHandoff}
+                      onFocus={transcriptHandoff}
                       onRetry={() => {
                         for (const { chunk } of lost) chunk.retry();
                         setRenderRetry((count) => count + 1);
@@ -4651,8 +4656,10 @@ function ChatBody({
               {announcement}
             </div>
             <div
+              ref={conversationAlert}
               id={alertId}
               role="alert"
+              tabIndex={-1}
               data-announcement={state.announcement}
             >
               {state.conversationUnavailable && (

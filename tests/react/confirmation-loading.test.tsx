@@ -704,8 +704,11 @@ it.each(["loading", "failed", "shown"] as const)(
       });
       view.rerender(<WaypointChat client={replacement} />);
       expect(view.container.querySelector("[data-plan]")).toBeNull();
-      const transcript = view.container.querySelector(".wp-transcript");
-      expect(document.activeElement === transcript).toBe(true);
+      const composer = within(view.container).getByRole("textbox", {
+        name: "Message",
+      });
+      expect(composer.matches(":disabled")).toBe(false);
+      expect(document.activeElement === composer).toBe(true);
       expect(oldControl.isConnected).toBe(false);
       await act(async () => {
         release();
@@ -733,7 +736,7 @@ it.each(["loading", "failed", "shown"] as const)(
       expect(view.container.querySelector("[data-plan-values]")).toBeNull();
       expect(panel().getByText("Current changes")).toBeTruthy();
       expect(view.container.textContent).not.toContain("Earlier changes");
-      expect(document.activeElement === transcript).toBe(true);
+      expect(document.activeElement === composer).toBe(true);
       fireEvent.click(apply);
       expect(currentConfirm).not.toHaveBeenCalled();
       expect(confirm).not.toHaveBeenCalled();

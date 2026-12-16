@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The chat never takes focus from anything outside it, arriving content
-// never takes focus, and only explicit user actions in the chat move it.
+// Arriving content never takes focus. User actions and removed controls
+// move it only within their chat, without taking it from the host.
 import { afterEach, describe, expect, it } from "vitest";
 import {
   act,
@@ -12,7 +12,7 @@ import {
   within,
 } from "@testing-library/react";
 import { createPortal } from "react-dom";
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { WaypointChat, type ButtonProps } from "../../src/react/index";
 import { antdPrimitives } from "../../src/skin-antd/index";
 import { english } from "../../src/react/i18n";
@@ -237,6 +237,97 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
     expect(document.activeElement).not.toBe(composer());
     client.dispose();
   });
+  it.each(["editor", "Copy", "rating", "outline", "flow drawer"])(
+    "a host conversation switch hands removed %s focus to the composer",
+    async (control) => {
+      const base = config();
+      const client = createWaypointClient({
+        ...base,
+        tabs: ["presets"],
+        feedback: { send: async () => {} },
+        versions: {
+          edit: async () => {},
+          regenerate: async () => {},
+          select: async () => {},
+        },
+        flowSource: {
+          list: () => [{ id: "rename", title: "Rename" }],
+          setFavourite: () => {},
+          run: () => ({ conversationId: "conversation-b" }),
+          load: () => ({
+            format: "1.0",
+            id: "rename",
+            title: "Rename",
+            kind: "prompt",
+            parameters: [
+              { name: "title", label: "Title", type: "string", required: true },
+            ],
+            tags: [],
+            body: "Rename",
+          }),
+        },
+        transport: {
+          ...base.transport,
+          read: async (id) =>
+            conversation(
+              id,
+              id === "conversation-a"
+                ? [
+                    {
+                      id: "user",
+                      role: control === "rating" ? "assistant" : "user",
+                      status: "completed",
+                      content: "Hello",
+                      blocks: [],
+                      createdAt: 0,
+                    },
+                  ]
+                : [],
+            ),
+        },
+      });
+      try {
+        await client.ready;
+        render(<WaypointChat client={client} {...skin} />);
+        let focused: HTMLElement;
+        if (control === "editor") {
+          fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+          focused = await screen.findByRole("textbox", {
+            name: "Edit message",
+          });
+        } else if (control === "outline") {
+          fireEvent.click(
+            await screen.findByRole("button", { name: "Message outline" }),
+          );
+          focused = await screen.findByRole("searchbox", {
+            name: "Filter messages",
+          });
+        } else if (control === "flow drawer") {
+          const row = await screen.findByRole("button", {
+            name: "Rename",
+          });
+          row.focus();
+          fireEvent.click(row);
+          const drawer = await screen.findByRole("dialog", { name: "Rename" });
+          focused = await within(drawer).findByRole("textbox", {
+            name: "Title (required)",
+          });
+        } else
+          focused = await screen.findByRole("button", {
+            name: control === "rating" ? "Good response" : "Copy",
+          });
+        focused.focus();
+        expect(document.activeElement).toBe(focused);
+        await act(async () => {
+          await client.switchConversation("conversation-b");
+        });
+        expect(focused.isConnected).toBe(false);
+        await waitFor(() => expect(document.activeElement).toBe(composer()));
+      } finally {
+        client.dispose();
+      }
+    },
+  );
   it("a switch the host starts moves no focus, even from inside the chat", async () => {
     const base = config();
     const client = createWaypointClient({
@@ -624,6 +715,65 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
       client.dispose();
     },
   );
+  it.each(["flow", "conversation"])(
+    "an old %s completion cannot move focus after returning to its client",
+    async (action) => {
+      const base = config();
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const earlier = createWaypointClient({
+        ...base,
+        tabs: ["presets"],
+        transport: {
+          ...base.transport,
+          read: async (id) => {
+            if (action === "conversation" && id === "conversation-b")
+              await held;
+            return conversation(id);
+          },
+        },
+        flowSource: {
+          list: () => [{ id: "report", title: "Run report" }],
+          setFavourite: () => {},
+          run: async () => {
+            await held;
+            return { conversationId: "conversation-b" };
+          },
+        },
+      });
+      const other = createWaypointClient(config());
+      try {
+        await Promise.all([earlier.ready, other.ready]);
+        const props = {
+          ...skin,
+          conversations: [{ id: "conversation-b", title: "Other" }],
+        };
+        const view = render(<WaypointChat client={earlier} {...props} />);
+        const button = await screen.findByRole("button", {
+          name: action === "flow" ? "Run report" : "Other",
+        });
+        button.focus();
+        fireEvent.click(button);
+        view.rerender(<WaypointChat client={other} {...props} />);
+        view.rerender(<WaypointChat client={earlier} {...props} />);
+        const transcript = screen.getByRole("region", { name: "Messages" });
+        transcript.focus();
+        await act(async () => {
+          release();
+        });
+        await waitFor(() =>
+          expect(earlier.getSnapshot().conversation?.id).toBe("conversation-b"),
+        );
+        expect(document.activeElement).toBe(transcript);
+      } finally {
+        release();
+        earlier.dispose();
+        other.dispose();
+      }
+    },
+  );
   it("a flow held on a replaced client moves no focus in its replacement", async () => {
     const base = config();
     let release!: () => void;
@@ -790,4 +940,87 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
     expect(document.activeElement).toBe(screen.getAllByRole("tab")[1]);
     client.dispose();
   });
+});
+
+describe.each(skins)("ready client replacement (%s)", (_, skin) => {
+  it.each(
+    (["usable", "absent", "disabled", "hidden"] as const).flatMap((composer) =>
+      (["removed", "outside"] as const).map((place) => ({ composer, place })),
+    ),
+  )(
+    "prefers composer before transcript (composer=$composer, focus=$place)",
+    async ({ composer, place }) => {
+      const base = config();
+      const earlier = createWaypointClient({
+        ...base,
+        transport: {
+          ...base.transport,
+          read: async (id) => ({
+            protocol: "1.0",
+            id,
+            title: "Earlier",
+            messages: [
+              {
+                id: "message",
+                role: "assistant",
+                content: "Earlier reply",
+                createdAt: 0,
+                blocks: [],
+              },
+            ],
+          }),
+        },
+      });
+      const next = createWaypointClient(base);
+      await Promise.all([
+        earlier.ready,
+        next.ready,
+        import("../../src/react/message-actions"),
+      ]);
+      const slots =
+        composer === "usable"
+          ? undefined
+          : {
+              composer: ({ children }: { children?: ReactNode }) =>
+                composer === "absent" ? null : composer === "hidden" ? (
+                  <div hidden>{children}</div>
+                ) : (
+                  <fieldset disabled>{children}</fieldset>
+                ),
+            };
+      const view = render(
+        <>
+          <button>Outside</button>
+          <WaypointChat client={earlier} {...skin} slots={slots} />
+        </>,
+      );
+      try {
+        const copy = await screen.findByRole("button", { name: "Copy" });
+        const field = screen.queryByRole("textbox", { name: "Message" });
+        copy.focus();
+        const outside = screen.getByRole("button", { name: "Outside" });
+        if (place === "outside") outside.focus();
+        view.rerender(
+          <>
+            <button>Outside</button>
+            <WaypointChat client={next} {...skin} slots={slots} />
+          </>,
+        );
+        expect(copy.isConnected).toBe(false);
+        if (composer === "usable")
+          expect(screen.getByRole("textbox", { name: "Message" })).toBe(field);
+        expect(document.activeElement).toBe(
+          place === "outside"
+            ? outside
+            : composer === "usable"
+              ? field
+              : screen.getByRole("region", { name: "Messages" }),
+        );
+      } finally {
+        view.unmount();
+        earlier.dispose();
+        next.dispose();
+      }
+    },
+  );
 });

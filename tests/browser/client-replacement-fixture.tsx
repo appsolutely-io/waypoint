@@ -21,6 +21,7 @@ import type {
   ConversationSummary,
 } from "../../src/core/form-fill";
 import { createTestPlatform } from "../../src/testing/transport";
+import { antdSkin } from "../../src/skin-antd/index";
 import {
   WaypointChat,
   WaypointProvider,
@@ -32,13 +33,20 @@ import "../../src/react/blocks";
 import "../../src/react/styles.css";
 
 const kind = new URLSearchParams(location.search).get("kind");
+const composerMode = new URLSearchParams(location.search).get("composer");
 const walkPlan = new URLSearchParams(location.search).get("surface") === "plan";
 const outlineCount =
   new URLSearchParams(location.search).get("messages") === "40" ? 40 : 2;
+const skin: Partial<typeof antdSkin> =
+  new URLSearchParams(location.search).get("skin") === "antd" ? antdSkin : {};
+let cardAnswered = false;
+let releaseNavigation: (() => void) | undefined;
 type Replacement = "loaded" | "loading" | "failed";
 const releases = new Map<string, () => void>();
 let finishEdit: (() => void) | undefined;
 let earlierReads = 0;
+let recoveryStage: "writing" | "failed" | "completed" = "writing";
+const recoverySequence = kind === "recovery-sequence";
 let replyListener: ((event: TransportEvent) => void) | undefined;
 function make(label: string, held = false, failed = false) {
   return createWaypointClient({
@@ -55,6 +63,7 @@ function make(label: string, held = false, failed = false) {
       regenerate: async () => {},
       select: async () => {},
     },
+    replies: { recover: async () => {} },
     attachments: { upload: async () => ({ id: "attachment" }) },
     transport: {
       negotiate: async () => ({
@@ -62,14 +71,24 @@ function make(label: string, held = false, failed = false) {
         capabilities:
           kind === "confirmation" || walkPlan
             ? ["plans"]
-            : kind === "reply-focus"
+            : kind === "reply-focus" || recoverySequence
               ? ["reply-stop"]
               : [],
         // Stop is offered only under an agreement.
-        ...(kind === "reply-focus" && { agreementId: "binding" }),
+        ...((kind === "reply-focus" || recoverySequence) && {
+          agreementId: "binding",
+        }),
       }),
       read: async (id): Promise<Conversation> => {
         if (label === "Earlier") earlierReads++;
+        if (
+          kind === "stale-navigation" &&
+          label === "Earlier" &&
+          id === "another"
+        )
+          await new Promise<void>((resolve) => {
+            releaseNavigation = resolve;
+          });
         if (held)
           await new Promise<void>((resolve) => releases.set(label, resolve));
         if (failed) throw new ConversationReadError(id, 404);
@@ -84,6 +103,7 @@ function make(label: string, held = false, failed = false) {
           {
             id: "reply",
             role: "assistant",
+            ...(recoverySequence && { status: recoveryStage }),
             ...(kind === "visit-walk" && { versionIndex: 2, versionCount: 3 }),
             content: "A [reference](https://example.test/).",
             createdAt: 2,
@@ -92,6 +112,7 @@ function make(label: string, held = false, failed = false) {
                 id: "field",
                 type: "form",
                 fallback: "Form",
+                answered: kind === "card-focus" && cardAnswered,
                 body: {
                   fields: [{ name: "name", label: "Name", value: label }],
                 },
@@ -121,12 +142,36 @@ function make(label: string, held = false, failed = false) {
           protocol: "1.0",
           id,
           title: label + " conversation",
-          messages,
+          ...(recoverySequence && {
+            replyStatus:
+              recoveryStage === "failed"
+                ? "failed"
+                : recoveryStage === "completed"
+                  ? "complete"
+                  : undefined,
+            replyFailure:
+              recoveryStage === "failed"
+                ? {
+                    id: "failure",
+                    forMessageId: "reply",
+                    recovery: { kind: "regenerate", messageId: "reply" },
+                  }
+                : null,
+          }),
+          messages:
+            (kind === "navigation" && id !== "same") ||
+            (kind === "empty-replacement" && label !== "Earlier")
+              ? []
+              : messages,
         };
       },
-      send: async (reply) => ({ id: reply.clientReplyId }),
+      send: async (reply) => {
+        if (kind === "card-focus") cardAnswered = true;
+        return { id: reply.clientReplyId };
+      },
       subscribe: (_id, on) => {
-        if (kind === "reply-focus" && label === "Earlier") replyListener = on;
+        if ((kind === "reply-focus" || recoverySequence) && label === "Earlier")
+          replyListener = on;
         return () => {};
       },
     },
@@ -245,6 +290,7 @@ const visitClient = {
     };
   },
 };
+let restoreClient: () => void;
 let swap: (state: Replacement) => void;
 let swapSource: (state: Replacement) => void;
 function App() {
@@ -254,6 +300,7 @@ function App() {
   const [source, setSource] = useState(oldSource);
   const [handoffShown, setHandoffShown] = useState(true);
   showHandoff = (shown) => flushSync(() => setHandoffShown(shown));
+  restoreClient = () => flushSync(() => setClient(first));
   swap = (state) => flushSync(() => setClient(clients[state]));
   swapSource = (state) =>
     flushSync(() =>
@@ -296,9 +343,12 @@ function App() {
         </WaypointProvider>
       ) : (
         <WaypointChat
+          {...skin}
           client={client}
           primitives={
-            kind === "outline-throws" ? { input: OutlineInput } : undefined
+            kind === "outline-throws"
+              ? { input: OutlineInput }
+              : skin.primitives
           }
           colorScheme={
             new URLSearchParams(location.search).get("scheme") === "dark"
@@ -310,7 +360,19 @@ function App() {
               ? [{ type: "form", render: DialogWidget }]
               : undefined
           }
-          slots={kind === "no-composer" ? { composer: () => null } : undefined}
+          slots={
+            kind === "no-composer" || composerMode === "absent"
+              ? { composer: () => null }
+              : composerMode === "hidden"
+                ? { composer: ({ children }) => <div hidden>{children}</div> }
+                : composerMode === "disabled"
+                  ? {
+                      composer: ({ children }) => (
+                        <fieldset disabled>{children}</fieldset>
+                      ),
+                    }
+                  : undefined
+          }
           conversationSource={kind === "visit-walk" ? source : undefined}
           conversations={client === first ? oldRows : currentRows}
         />
@@ -342,12 +404,15 @@ root.render(
 declare global {
   interface Window {
     replacementFixture: {
+      restore(): void;
+      releaseNavigation(): void;
       swap(state: Replacement): void;
       source(state: Replacement): void;
       release(): Promise<void>;
       editPending(): ReturnType<typeof Boolean>;
       finishEdit(): void;
       readCount(): number;
+      recovery(stage: "failed" | "completed"): Promise<void>;
       startReply(): void;
       atomicVisit(): void;
       revisit(): Promise<unknown>;
@@ -361,6 +426,8 @@ declare global {
   }
 }
 window.replacementFixture = {
+  restore: () => restoreClient(),
+  releaseNavigation: () => releaseNavigation?.(),
   swap: (state) => swap(state),
   source: (state) => swapSource(state),
   editPending: () => finishEdit !== undefined,
@@ -371,6 +438,10 @@ window.replacementFixture = {
     releases.clear();
     releaseSource?.();
     await Promise.all([loading.ready, failed.ready]);
+  },
+  async recovery(stage) {
+    recoveryStage = stage;
+    await first.refresh();
   },
   startReply: () => {
     if (!replyListener) throw new Error("Reply stream is not subscribed");

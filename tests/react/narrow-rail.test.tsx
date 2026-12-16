@@ -204,7 +204,7 @@ describe.each(skins)("the narrow conversation list (%s)", (_, skin) => {
     });
     expect(document.activeElement).toBe(toggle());
   });
-  it("a host switch while the drawer is open closes it and moves no focus into the new conversation", async () => {
+  it("a host switch hands focus from the removed conversation drawer to the composer", async () => {
     const client = await chat(skin);
     await measure(300);
     toggle()!.focus();
@@ -216,7 +216,7 @@ describe.each(skins)("the narrow conversation list (%s)", (_, skin) => {
     });
     await flushFocus();
     expect(dialog()).toBeNull();
-    expect(document.activeElement).not.toBe(composer());
+    expect(document.activeElement).toBe(composer());
   });
   it("the current conversation is marked in the drawer and the page rail", async () => {
     await chat(skin);

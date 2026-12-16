@@ -92,7 +92,6 @@ import {
   deepTarget,
   FOCUSABLE,
   focusable,
-  moveFocus,
   retireOrigin,
   useHandoff,
 } from "./focus";
@@ -3456,15 +3455,18 @@ function ChatBody({
   };
   useLayoutEffect(() => {
     const pressed = pressedAnswer.current;
-    const root = chatFocus.value.root();
     pressedAnswer.current = null;
     // Only while focus is still nowhere: not once the user went on.
-    if (pressed && root)
-      moveFocus(focusable(pressed) ? pressed : chatFocus.value.composer(), {
-        root,
-        owner: "",
-        removed: pressed,
-      });
+    if (pressed)
+      focusFor(
+        chatFocus.value,
+        [pressed, chatFocus.value.composer()].find(focusable),
+        {
+          owner: chatFocus.value.owner(),
+          removed: pressed,
+          fallback: chatFocus.value.transcript(),
+        },
+      );
   }, [settledCards]);
   const elsewhere =
     !!state.problem && state.problem === answeredElsewhere.current;

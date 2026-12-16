@@ -108,6 +108,71 @@ async function setup(
   };
 }
 
+it("does not offer or dispatch Stop after disposal", async () => {
+  const { client, sent } = await setup(["reply-stop"]);
+  expect(client.canStopReply()).toBe(true);
+  const changed = vi.fn();
+  client.subscribe(changed);
+  client.dispose();
+  expect(client.canStopReply()).toBe(false);
+  await client.stopReply();
+  expect(
+    await client.reply({
+      kind: "stop",
+      clientReplyId: "direct",
+      messageId: "a",
+    }),
+  ).toBe(false);
+  expect(sent).toEqual([]);
+  expect(changed).not.toHaveBeenCalled();
+});
+
+it("withdraws the Stop offer when a read becomes form-fill", async () => {
+  const base = config();
+  let mode: "form-fill" | undefined;
+  const send = vi.fn(base.transport.send);
+  const client = createWaypointClient({
+    ...base,
+    transport: {
+      ...base.transport,
+      negotiate: async () => ({
+        protocol: "1.1",
+        capabilities: ["reply-stop", "form-fill"],
+        agreementId: "binding",
+      }),
+      send,
+      read: async (id) => ({
+        protocol: "1.1",
+        id,
+        title: "Chat",
+        mode,
+        messages: [writing],
+      }),
+    },
+  });
+  try {
+    await client.ready;
+    expect(client.canStopReply()).toBe(true);
+    const offers: boolean[] = [];
+    client.subscribe(() => offers.push(client.canStopReply()));
+    mode = "form-fill";
+    await client.refresh();
+    expect(client.canStopReply()).toBe(false);
+    expect(offers).toContain(false);
+    await client.stopReply();
+    expect(
+      await client.reply({
+        kind: "stop",
+        clientReplyId: "direct",
+        messageId: "a",
+      }),
+    ).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    client.dispose();
+  }
+});
+
 it("requires an agreement before offering or sending Stop", async () => {
   const { client, sent, shown } = await setup(["reply-stop"], {}, null);
   try {

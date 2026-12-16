@@ -125,6 +125,9 @@ describe.each([
           <WaypointChat client={client} {...skin} />
         </StrictMode>,
       );
+      await act(async () => {
+        await vi.dynamicImportSettled();
+      });
       const row = await screen.findByRole("button", {
         name: "Rename",
       });

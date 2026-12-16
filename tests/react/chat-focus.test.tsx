@@ -719,6 +719,66 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
       client.dispose();
     },
   );
+  it.each(["flow", "conversation"])(
+    "an old %s completion cannot move focus after returning to its client",
+    async (action) => {
+      const base = config();
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const earlier = createWaypointClient({
+        ...base,
+        tabs: ["presets"],
+        transport: {
+          ...base.transport,
+          read: async (id) => {
+            if (action === "conversation" && id === "conversation-b")
+              await held;
+            return conversation(id);
+          },
+        },
+        flowSource: {
+          list: () => [{ id: "report", title: "Run report" }],
+          setFavourite: () => {},
+          run: async () => {
+            await held;
+            return { conversationId: "conversation-b" };
+          },
+        },
+      });
+      const other = createWaypointClient(config());
+      try {
+        await Promise.all([earlier.ready, other.ready]);
+        const props = {
+          ...skin,
+          conversations: [{ id: "conversation-b", title: "Other" }],
+        };
+        const view = render(<WaypointChat client={earlier} {...props} />);
+        const button = await screen.findByRole("button", {
+          name: action === "flow" ? "Run report" : "Other",
+          exact: true,
+        });
+        button.focus();
+        fireEvent.click(button);
+        view.rerender(<WaypointChat client={other} {...props} />);
+        view.rerender(<WaypointChat client={earlier} {...props} />);
+        const transcript = screen.getByRole("region", { name: "Messages" });
+        transcript.focus();
+        await act(async () => {
+          release();
+        });
+        await waitFor(() =>
+          expect(earlier.getSnapshot().conversation?.id).toBe("conversation-b"),
+        );
+        expect(document.activeElement).toBe(transcript);
+      } finally {
+        release();
+        earlier.dispose();
+        other.dispose();
+      }
+    },
+  );
   it("a flow held on a replaced client moves no focus in its replacement", async () => {
     const base = config();
     let release!: () => void;

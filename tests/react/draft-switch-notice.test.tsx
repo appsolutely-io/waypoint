@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { StrictMode } from "react";
+import { ConfigProvider } from "antd";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { WaypointChat, WaypointProvider } from "../../src/react/index";
@@ -64,7 +65,15 @@ for (const [skinName, skin] of [
             ) : (
               <WaypointChat client={client} {...skin} locale={locale} />
             );
-            return strict ? <StrictMode>{chat}</StrictMode> : chat;
+            const content =
+              skinName === "antd" ? (
+                <ConfigProvider theme={{ token: { colorBorder: "#767676" } }}>
+                  {chat}
+                </ConfigProvider>
+              ) : (
+                chat
+              );
+            return strict ? <StrictMode>{content}</StrictMode> : content;
           };
           const view = render(tree(first.client));
           const region = view.container.querySelector("[data-announcements]")!;
@@ -197,6 +206,50 @@ for (const [skinName, skin] of [
           expect(h.emissions).toEqual([notice, notice]);
           expect(h.field).toHaveProperty("value", "First words");
           expect(next.client.getSnapshot().draft).toBe("Second words");
+        });
+
+        it("announces non-empty whitespace input", async () => {
+          const h = await show();
+          h.type(" \n ");
+          const next = make("next");
+          await next.client.ready;
+          h.replace(next.client);
+          await settle();
+          expect(h.emissions).toEqual([notice]);
+        });
+
+        it("waits for the existing status region to stop being inert", async () => {
+          const h = await show();
+          h.type("Earlier words");
+          h.region.setAttribute("inert", "");
+          const next = make("next");
+          await next.client.ready;
+          h.replace(next.client);
+          await settle();
+          expect(h.emissions).toEqual([]);
+          h.region.removeAttribute("inert");
+          await settle();
+          expect(h.emissions).toEqual([notice]);
+        });
+
+        it("announces only the current replacement when a loading client also has input", async () => {
+          const h = await show();
+          h.type("First words");
+          const next = make("next", true);
+          const last = make("last");
+          await last.client.ready;
+          h.replace(next.client);
+          fireEvent.change(h.field, { target: { value: "Loading words" } });
+          h.replace(last.client);
+          await settle();
+          expect(h.emissions).toEqual([notice]);
+          await act(async () => {
+            next.release();
+            await next.client.ready;
+          });
+          await settle();
+          expect(h.emissions).toEqual([notice]);
+          expect(next.client.getSnapshot().draft).toBe("Loading words");
         });
 
         it("uses the shipped Simplified Chinese notice", async () => {

@@ -3060,6 +3060,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         failure: { code: "unavailable", id },
       });
     }
+    let accepted = false;
     try {
       if (isDisposed() || scope.aborted || !row?.open.includes(attempt)) return;
       if (state.conversationUnavailable) {
@@ -3126,15 +3127,20 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           ? { ...(error as object), code: "refused", id }
           : error;
       }
+      accepted = true;
       if (scope.aborted) return;
-      boundResponse(bound);
       inFlight.delete(attempt);
       acceptEntry(id);
-      update({ problem: null });
-      record({ kind: "remove", id });
-      await persist();
+      try {
+        record({ kind: "remove", id });
+        boundResponse(bound);
+        update({ problem: null });
+      } finally {
+        await persist();
+      }
       await refresh();
     } catch (error) {
+      if (accepted) throw error;
       if (scope.aborted) {
         await settledAbroad();
         return;
@@ -4588,6 +4594,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       }
       if (!current() || state.conversationUnavailable || canSend?.() === false)
         return notSent;
+      let accepted = false;
       try {
         let sending: Promise<ReplyDelivery>;
         try {
@@ -4613,12 +4620,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             // A listener's error says nothing about the delivery under way.
           }
         const delivery = await sending;
+        accepted = true;
         // An answer after the conversation was left is not this attempt's.
         if (!current()) return notSent;
         delivered?.(delivery);
         if (!current()) return notSent;
+        if (reply.kind === "message") {
+          acceptEntry(reply.clientMessageId);
+          update({});
+        }
         boundResponse(bound);
-        if (reply.kind === "message") acceptEntry(reply.clientMessageId);
         // An answered retry of a confirmation settles the doubt its lost
         // attempt left; any other problem stays.
         if (
@@ -4630,6 +4641,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (current()) await readAfter(refresh(owner), owner ?? scope);
         return current() ? { accepted: true } : notSent;
       } catch (error) {
+        if (accepted) throw error;
         // Nor is a failure after it: how a transport that cancels with the
         // signal ends the request.
         if (!current()) return notSent;

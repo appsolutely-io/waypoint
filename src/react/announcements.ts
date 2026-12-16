@@ -123,7 +123,7 @@ export function useAnnouncements(
     if (
       previous !== chatClient &&
       !clientVisit(previous)?.aborted &&
-      previous.getSnapshot?.().draft
+      previous.getSnapshot?.().draft.trim()
     )
       state.draftSwitch = true;
   }, [chatClient]);

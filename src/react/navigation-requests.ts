@@ -163,7 +163,6 @@ export function createNavigationRequests(context: NavigationEnvironment) {
   const active: { current: NavigationRequest | undefined } = {
     current: undefined,
   };
-  const waiting = new Set<NavigationRequest>();
   const check = (
     request: NavigationRequest,
   ): MessageNavigationCode | undefined => {
@@ -193,7 +192,6 @@ export function createNavigationRequests(context: NavigationEnvironment) {
     if (request.settled) return;
     request.settled = true;
     request.cleanup();
-    waiting.delete(request);
     if (active.current === request) active.current = undefined;
     latest.current.keepEmptyPaused.current = result.ok;
     if (result.ok && result.focus === "preserved")
@@ -211,12 +209,8 @@ export function createNavigationRequests(context: NavigationEnvironment) {
     else clearStatus();
     request.finish(result);
   };
-  const observe = (request?: NavigationRequest): boolean => {
-    if (!request) {
-      for (const pending of waiting) observe(pending);
-      return false;
-    }
-    if (request.settled || !waiting.has(request)) return false;
+  const observe = (request = active.current): boolean => {
+    if (!request || request.settled || active.current !== request) return false;
     const code = check(request);
     if (code) {
       finish(request, { ok: false, code });
@@ -236,7 +230,8 @@ export function createNavigationRequests(context: NavigationEnvironment) {
       }
     },
     interrupt() {
-      for (const request of waiting) {
+      const request = active.current;
+      if (request) {
         request.readerLost = true;
         observe(request);
       }
@@ -258,15 +253,8 @@ export function createNavigationRequests(context: NavigationEnvironment) {
       );
     },
     editing: (target: EventTarget | null): boolean =>
-      [...waiting].some((request) => request.source === target),
-    pending: (): boolean => waiting.size > 0,
-    claim(request: NavigationRequest): boolean {
-      if (!observe(request)) return false;
-      supersede();
-      request.generation = generation.current;
-      active.current = request;
-      return true;
-    },
+      !!active.current && active.current.source === target,
+    pending: (): boolean => active.current !== undefined,
     admit(
       call: NavigationCall,
       destination: MessageDestination,
@@ -297,11 +285,12 @@ export function createNavigationRequests(context: NavigationEnvironment) {
           !preservesFocus(latest.current, parsed, source),
       });
       if (code) return { result: Promise.resolve({ ok: false, code }) };
+      supersede();
       const request: NavigationRequest = {
         ...parsed,
         owner: call.owner,
         source,
-        generation: call.generation,
+        generation: generation.current,
         phase: call.owner.client
           .getSnapshot()
           .conversation?.messages.some(
@@ -320,7 +309,7 @@ export function createNavigationRequests(context: NavigationEnvironment) {
       const result = new Promise<MessageNavigationResult>((resolve) => {
         request.finish = resolve;
       });
-      waiting.add(request);
+      active.current = request;
       const onAbort = () => {
         observe(request);
       };

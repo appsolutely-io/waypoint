@@ -7,6 +7,7 @@ import type {
   WaypointChatHandle,
 } from "../../src/react/index";
 import type { WaypointClient } from "../../src/index";
+import { antdPrimitives } from "../../src/skin-antd/index";
 import { config } from "../support/client";
 import { installBrowserClock } from "../support/browser-clock";
 import {
@@ -45,7 +46,6 @@ async function fixture(skin: "neutral" | "antd", fails = false, held = false) {
   restores.push(geometry.restore);
   const { WaypointChat } = await import("../../src/react/index");
   const { createWaypointClient } = await import("../../src/index");
-  const { antdPrimitives } = await import("../../src/skin-antd/index");
   const base = config();
   const client = createWaypointClient({
     ...base,
@@ -141,6 +141,51 @@ for (const skin of ["neutral", "antd"] as const) {
             ?.textContent,
         ).toBe(status);
       });
+  it(`newest-wins before the navigation chunk loads (${skin})`, async () => {
+    const f = await fixture(skin, false, true);
+    const done = vi.fn();
+    const first = f.call();
+    void first.then(done);
+    const second = f.call(undefined, "m3");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(done).toHaveBeenCalledExactlyOnceWith({
+      ok: false,
+      code: "superseded",
+    });
+    await act(async () => {
+      release();
+      await vi.dynamicImportSettled();
+    });
+    expect(await second).toEqual({ ok: true, focus: "message" });
+    expect(await first).toEqual({ ok: false, code: "superseded" });
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(document.activeElement?.getAttribute("data-message-id")).toBe("m3");
+  });
+  it(`invalid-keeps-current before the navigation chunk loads (${skin})`, async () => {
+    const f = await fixture(skin, false, true);
+    const done = vi.fn();
+    const rejected = vi.fn();
+    const result = f.call();
+    void result.then(done);
+    void f.call(undefined, "").then(rejected);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(rejected).toHaveBeenCalledExactlyOnceWith({
+      ok: false,
+      code: "invalid-destination",
+    });
+    expect(done).not.toHaveBeenCalled();
+    await act(async () => {
+      release();
+      await vi.dynamicImportSettled();
+    });
+    expect(await result).toEqual({ ok: true, focus: "message" });
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(document.activeElement?.getAttribute("data-message-id")).toBe("m2");
+  });
   it(`navigation chunk loads only on the first handle call (${skin})`, async () => {
     const f = await fixture(skin);
     expect(f.calls()).toBe(0);

@@ -79,7 +79,6 @@ export interface NavigationEffects {
 export interface NavigationCall {
   owner: Owner;
   source: Element | null;
-  generation: number;
   reader: number;
   at: number;
 }
@@ -337,14 +336,13 @@ export function useMessageNavigation(value: NavigationInput) {
         const call: NavigationCall = {
           owner,
           source,
-          generation: generation.current,
           reader: readerEpoch.current,
           at: performance.now(),
         };
         const { request, result } = requests.admit(call, destination, options);
         if (!request) return result;
         const run = (module: NavigationModule) => {
-          if (!requests.claim(request)) return;
+          if (!requests.observe(request)) return;
           (controller.current ??=
             module.createMessageNavigation(context)).start(request);
         };

@@ -4407,8 +4407,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     dispose() {
       if (disposing) return;
       disposing = true;
-      clientScope.abort();
       for (const stop of stopping.values()) stop.abort();
+      clientScope.abort();
       heldFrames = [];
       heldSequences.clear();
       streamStopped = false;

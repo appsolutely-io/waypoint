@@ -1776,15 +1776,23 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       );
       if (ungated) return scope.aborted ? notSent : run();
     } else gateHeld++;
+    let failed = false;
     try {
       if (scope.aborted) return notSent;
       update({});
       return await run();
+    } catch (error) {
+      failed = true;
+      throw error;
     } finally {
       // A hold ends with its conversation: a request still running from
       // the one before does not release the next conversation's gate.
       if (!scope.aborted) gateHeld--;
-      update({});
+      try {
+        update({});
+      } catch (error) {
+        if (!failed) throw error;
+      }
     }
   };
   // Edit time, strictly after the draft this client last saw.
@@ -4313,11 +4321,19 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             },
           );
           if (!attempt) return Promise.resolve();
-          return attempt.finally(() => {
+          const release = () => {
             if (live() && entry.inFlight) {
               entry.inFlight = false;
               update({});
             }
+          };
+          return attempt.then(release, (error: unknown) => {
+            try {
+              release();
+            } catch {
+              // The failed dispatch keeps its original publication error.
+            }
+            throw error;
           });
         }
         return client.refresh().then(() => {});
@@ -4602,34 +4618,51 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           !state.capabilities.includes("form-fill"))
       )
         return notSent;
-      if (reply.kind === "message") {
-        replySteps.begin(
-          state.conversation?.messages ?? [],
-          state.history?.outline,
-          reply.clientMessageId,
-        );
-        awaitEntry(reply.clientMessageId, reply.content, false);
-        update({});
-      }
-      emit({
-        type: "reply",
-        conversationId,
-        replyId: reply.clientReplyId,
-      });
-      const bound = agreement;
-      // A reply observer may have left, disposed, ended the reply or started a
-      // negotiation. A pressed Stop that is no longer live is withdrawn, which
-      // aborts its owner, also when a listener's error kept that from happening.
-      if (reply.kind === "stop") {
-        const pressed = stopping.get(reply.messageId);
-        if (pressed && !pressed.live()) pressed.abort();
-        if (!stopOffered()) return notSent;
-      }
-      if (!current() || state.conversationUnavailable || canSend?.() === false)
-        return notSent;
       let accepted = false;
-      const requested = reply.kind === "message" ? requestReply() : undefined;
+      let dispatched = false;
+      let failed = false;
+      let undoMessage: (() => void) | undefined;
+      let requested: ReturnType<typeof requestReply>;
+      let bound = agreement;
       try {
+        if (reply.kind === "message") {
+          const previous = entries;
+          const undoSteps = replySteps.begin(
+            state.conversation?.messages ?? [],
+            state.history?.outline,
+            reply.clientMessageId,
+          );
+          awaitEntry(reply.clientMessageId, reply.content, false);
+          undoMessage = () => {
+            if (!current()) return;
+            entries = previous;
+            undoSteps?.();
+            update({});
+          };
+          update({});
+        }
+        emit({
+          type: "reply",
+          conversationId,
+          replyId: reply.clientReplyId,
+        });
+        bound = agreement;
+        // A reply observer may have left, disposed, ended the reply or started a
+        // negotiation. A pressed Stop that is no longer live is withdrawn, which
+        // aborts its owner, also when a listener's error kept that from happening.
+        if (reply.kind === "stop") {
+          const pressed = stopping.get(reply.messageId);
+          if (pressed && !pressed.live()) pressed.abort();
+          if (!stopOffered()) return notSent;
+        }
+        if (
+          !current() ||
+          state.conversationUnavailable ||
+          canSend?.() === false
+        )
+          return notSent;
+        requested = reply.kind === "message" ? requestReply() : undefined;
+        dispatched = true;
         let sending: Promise<ReplyDelivery>;
         try {
           sending = config.transport.send(
@@ -4675,7 +4708,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (current()) await readAfter(refresh(owner), owner ?? scope);
         return current() ? { accepted: true } : notSent;
       } catch (error) {
-        if (accepted) throw error;
+        failed = true;
+        if (!dispatched || accepted) throw error;
         // Nor is a failure after it: how a transport that cancels with the
         // signal ends the request.
         if (!current()) return notSent;
@@ -4690,6 +4724,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (current() && isAgreementRefusal(error)) void bindingRefused(bound);
         else if (current()) await readAfter(refresh(owner), owner ?? scope);
         return current() ? { accepted: false, problem } : notSent;
+      } finally {
+        if (!dispatched)
+          try {
+            undoMessage?.();
+          } catch (error) {
+            if (!failed) throw error;
+          }
       }
     };
     let cancel!: () => void;

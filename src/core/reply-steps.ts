@@ -61,6 +61,7 @@ export class ReplySteps {
   private order = new Map<string, number>();
   private local: ReplyStep[] = [];
   generation = 0;
+  private nextGeneration = 0;
 
   clear(): void {
     this.user = undefined;
@@ -70,7 +71,7 @@ export class ReplySteps {
     this.reset();
   }
   private reset(): void {
-    this.generation++;
+    this.generation = ++this.nextGeneration;
     this.local = [];
     this.order.clear();
   }
@@ -78,14 +79,35 @@ export class ReplySteps {
     messages: readonly Message[],
     outline: readonly OutlineMessage[] = [],
     clientMessageId?: string,
-  ): void {
+  ): (() => void) | undefined {
     if (clientMessageId && clientMessageId === this.clientMessageId) return;
+    const previous = {
+      user: this.user,
+      awaitingUser: this.awaitingUser,
+      clientMessageId: this.clientMessageId,
+      excluded: this.excluded,
+      order: new Map(this.order),
+      local: this.local,
+      generation: this.generation,
+    };
     this.excluded = new Set(
       [...outline, ...messages].map((message) => message.id),
     );
     this.awaitingUser = true;
     this.clientMessageId = clientMessageId;
     this.reset();
+    const generation = this.generation;
+    return () => {
+      if (this.generation !== generation) return;
+      this.user = previous.user;
+      this.awaitingUser = previous.awaitingUser;
+      this.clientMessageId = previous.clientMessageId;
+      this.excluded = previous.excluded;
+      this.order = previous.order;
+      this.local = previous.local;
+      // Restore prior work without reusing the abandoned generation later.
+      this.generation = previous.generation;
+    };
   }
   bind(clientMessageId: string): void {
     this.clientMessageId = clientMessageId;

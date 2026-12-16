@@ -29,6 +29,7 @@ import {
   type Geometry,
 } from "../support/transcript-geometry";
 import { TranscriptWindowThresholdContext } from "../../src/react/windowing";
+import * as transcriptWindow from "../../src/react/windowing";
 
 const skins = ["neutral", "antd"] as const;
 const clients = new Set<WaypointClient>();
@@ -1598,6 +1599,147 @@ for (const skin of skins)
         expect(done).toHaveBeenCalledTimes(settled);
       });
   });
+
+for (const skin of skins)
+  for (const windowed of [false, true])
+    describe(`${skin}, windowed=${windowed}, post-load lifecycle`, () => {
+      let f: Awaited<ReturnType<typeof fixture>>;
+      let queued: Array<{
+        run: () => void;
+        mounted: boolean;
+        windowed: boolean;
+      }>;
+      let restore = () => {};
+      beforeEach(async () => {
+        queued = [];
+        const original = transcriptWindow.useTranscriptWindow;
+        const seam = vi
+          .spyOn(transcriptWindow, "useTranscriptWindow")
+          .mockImplementation((...args) => {
+            const current = original(...args);
+            return {
+              ...current,
+              reveal(id: string, then: () => void, missing?: () => void): void {
+                current.reveal(
+                  id,
+                  id === "older"
+                    ? () => {
+                        const mounted = [
+                          ...(args[1].current?.querySelectorAll(
+                            "article[data-message-id]",
+                          ) ?? []),
+                        ].some(
+                          (row) => row.getAttribute("data-message-id") === id,
+                        );
+                        queued.push({
+                          run: then,
+                          mounted,
+                          windowed: current.windowed,
+                        });
+                      }
+                    : then,
+                  missing,
+                );
+              },
+            };
+          });
+        restore = () => seam.mockRestore();
+        f = await fixture(skin, windowed, false, rows(40));
+        act(() => {
+          geometry.user("wheel", -10000);
+          vi.advanceTimersByTime(1000);
+        });
+        await settle();
+        if (windowed) {
+          expect(f.box.querySelector("[data-transcript-gap]")).not.toBeNull();
+          expect(
+            f.box.querySelectorAll("article[data-message-id]").length,
+          ).toBeLessThan(40);
+        }
+      });
+      afterEach(() => restore());
+      for (const change of ["dispose", "replace", "live"] as const)
+        it(
+          change === "live"
+            ? "reveal-commit: queued live callback"
+            : `load-lifecycle-race: load resolved before ${change}`,
+          async () => {
+            const held = holdLoad(f);
+            const done = vi.fn();
+            const speech = recordNavigationSpeech(f);
+            const result = f.navigate(destination("older"), {
+              focus: "message",
+            });
+            void result.then(done);
+            await act(async () => {
+              await vi.dynamicImportSettled();
+            });
+            expect(held.load).toHaveBeenCalledExactlyOnceWith("older");
+            await f.update([message("older"), ...rows(40)]);
+            expect(queued).toHaveLength(0);
+            expect(done).not.toHaveBeenCalled();
+            await act(async () => {
+              held.resolve(true);
+              await Promise.resolve();
+            });
+            await settle();
+            expect(queued).toHaveLength(1);
+            expect(queued[0]).toMatchObject({ mounted: true, windowed });
+            expect(done).not.toHaveBeenCalled();
+            expect(document.activeElement).toBe(f.host);
+            if (change === "dispose") act(() => f.client.dispose());
+            if (change === "replace") {
+              const next = createWaypointClient(
+                config({ conversationId: "a" }),
+              );
+              clients.add(next);
+              await next.ready;
+              f.view.rerender(f.tree(next));
+            }
+            if (change !== "live") {
+              expect(await result).toEqual({
+                ok: false,
+                code: change === "dispose" ? "disposed" : "client-changed",
+              });
+              await settle();
+              expect(done).toHaveBeenCalledTimes(1);
+            }
+            const top = f.box.scrollTop;
+            const focus = document.activeElement;
+            const status = navigationStatus(f).textContent;
+            const said = [...speech];
+            const positioned = geometry.behaviors.length;
+            act(() => queued[0]!.run());
+            await settle();
+            if (change === "live") {
+              expect(await result).toEqual({ ok: true, focus: "message" });
+              expect(document.activeElement).toBe(f.article("older"));
+              expect(geometry.behaviors.length).toBeGreaterThan(positioned);
+              expect(navigationStatus(f).textContent).toBe("");
+            } else {
+              expect(f.box.scrollTop).toBe(top);
+              expect(geometry.behaviors).toHaveLength(positioned);
+              expect(document.activeElement).toBe(focus);
+              expect(navigationStatus(f).textContent).toBe(status);
+              expect(speech).toEqual(said);
+            }
+            expect(done).toHaveBeenCalledTimes(1);
+            const finalTop = f.box.scrollTop;
+            const finalFocus = document.activeElement;
+            const finalStatus = navigationStatus(f).textContent;
+            const finalSaid = [...speech];
+            const finalPositions = geometry.behaviors.length;
+            act(() => queued[0]!.run());
+            await settle();
+            expect(f.box.scrollTop).toBe(finalTop);
+            expect(geometry.behaviors).toHaveLength(finalPositions);
+            expect(document.activeElement).toBe(finalFocus);
+            expect(navigationStatus(f).textContent).toBe(finalStatus);
+            expect(speech).toEqual(finalSaid);
+            expect(done).toHaveBeenCalledTimes(1);
+          },
+        );
+    });
 
 for (const skin of skins) {
   it(`shared-loader-race: ${skin}`, async () => {

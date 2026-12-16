@@ -101,8 +101,13 @@ export function useChatFocusRoot(
       },
       composer: () => composer.current,
       transcript: () =>
-        [transcript.current, transcriptFallback?.current].find(focusable) ??
-        null,
+        [transcript.current, transcriptFallback?.current].find(
+          (element) =>
+            focusable(element) &&
+            (typeof element.checkVisibility !== "function" ||
+              (element.getBoundingClientRect().width > 0 &&
+                element.getBoundingClientRect().height > 0)),
+        ) ?? null,
     }),
     // A new value per owner, so what it opened can retire.
     [root, composer, transcript, owner, transcriptFallback],

@@ -157,9 +157,7 @@ export function focusable(
     !element.matches('input[type="hidden"], :disabled') &&
     !element.closest("[hidden], [inert]") &&
     (typeof element.checkVisibility !== "function" ||
-      (element.checkVisibility({ visibilityProperty: true }) &&
-        element.getBoundingClientRect().width > 0 &&
-        element.getBoundingClientRect().height > 0))
+      element.checkVisibility({ visibilityProperty: true }))
   );
 }
 // The nearest focusable element from `start` up to `root`, across shadow

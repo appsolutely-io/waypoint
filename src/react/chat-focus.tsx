@@ -401,9 +401,11 @@ export function useDrawerFocus(
         // After the commit that closes the drawer: React restores the element
         // focused before a commit, which would undo a move made during it.
         const entry = { origin: was.origin, key: was.key };
-        queueMicrotask(() =>
-          restoreDrawer(focus, element, entry, back.current?.()),
-        );
+        queueMicrotask(() => {
+          // Effect replay has reopened the drawer before this close settled.
+          if (opened.current) return retireOrigin(entry.origin);
+          restoreDrawer(focus, element, entry, back.current?.());
+        });
       },
       // The drawer closed in a way that moves focus itself: its opening
       // record ends without a restore.

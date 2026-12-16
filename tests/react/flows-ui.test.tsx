@@ -137,7 +137,10 @@ describe.each([
       await waitFor(() =>
         expect(dialog.contains(document.activeElement)).toBe(true),
       );
-      await user.keyboard("{Escape}");
+      fireEvent.keyDown(document.activeElement!, {
+        key: "Escape",
+        keyCode: 27,
+      });
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       expect(document.activeElement).toBe(row);
     } finally {

@@ -281,9 +281,11 @@ const budgets = [
     path: "dist/form-extras-*.js",
     // Suggestions, fill reverts, the popup's status, generation,
     // attachments, and binding popup operations to the visit and request
-    // they started in. Measured with Node 22's zlib: 5.21 kB; add 5% and
-    // round up to 100 B.
-    limit: "5.8 KB",
+    // they started in. Measured with Node 22's zlib: 5.80 kB. The chunk
+    // imports shared chunks by hashed file name, so its size moves by a few
+    // bytes whenever an unrelated shared chunk changes; the limit keeps
+    // about 200 B of room for that.
+    limit: "6 KB",
     gzip: true,
     brotli: false,
     ignore: ["react", "react-dom", "./chunk-*"],

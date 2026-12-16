@@ -382,6 +382,35 @@ describe.each(skins)("drawer focus (%s)", (_, skin) => {
     await wait(0);
     expect(document.activeElement).toBe(screen.getByTestId("transcript"));
   });
+  it.each(["removed", "disabled"])(
+    "a programmatic drawer keeps its native transcript fallback when the opener is %s",
+    async (state) => {
+      const control: Control = {};
+      render(<App skin={skin} control={control} />);
+      const transcript = screen.getByTestId("transcript");
+      Object.defineProperty(transcript, "checkVisibility", {
+        value: () => true,
+      });
+      expect(transcript.getBoundingClientRect().height).toBe(0);
+      const around = document.createElement("div");
+      around.tabIndex = -1;
+      const opener = document.createElement("button");
+      around.append(opener);
+      screen.getByTestId("chat").append(around);
+      opener.focus();
+      act(() => control.open!(true));
+      await wait(0);
+      expect(dialog()!.contains(document.activeElement)).toBe(true);
+      if (state === "removed") opener.remove();
+      else opener.disabled = true;
+      fireEvent.click(
+        within(dialog()!).getByRole("button", { name: "Cancel" }),
+      );
+      await wait(0);
+      expect(around.isConnected).toBe(true);
+      expect(document.activeElement).toBe(transcript);
+    },
+  );
   it("a drawer opened by code returns focus to its own way back, not to what held the opener", async () => {
     const Drawer =
       "primitives" in skin ? antdPrimitives.drawer! : defaults.drawer;

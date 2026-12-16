@@ -925,6 +925,7 @@ export const english: {
     readonly "chat.arrival": "New reply";
     readonly "chat.arrivalExcerpt": "New reply: {excerpt}";
     readonly "chat.arrivalFailed": "A reply could not be completed.";
+    readonly "chat.draftLeftBehind": "Conversation switched. Your earlier input stays in the previous conversation.";
     readonly "chat.arrivalMany": "{count} new replies. Latest: {excerpt}";
     readonly "chat.arrivalManyPlain": "{count} new replies";
     readonly "chat.arrivalManyFailed": "{count} new replies; {failed} could not be completed.";

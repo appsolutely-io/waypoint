@@ -24,6 +24,7 @@ import type {
   Reply,
 } from "../../src/protocol/generated";
 import { config } from "../support/client";
+import { antdPrimitives } from "../../src/skin-antd/index";
 // A pressed Stop reaches the transport only once this opens.
 const handOff = vi.hoisted(() => ({
   wait: Promise.resolve(),
@@ -56,6 +57,7 @@ async function chat(
   locale?: string,
   agreed = true,
   deadline: Partial<Conversation> = {},
+  skin: object = {},
 ) {
   const sent: Reply[] = [];
   let status: Message["status"] = "writing";
@@ -97,12 +99,46 @@ async function chat(
   // Cold module transformation must finish before timing the Stop interaction.
   await import("../../src/react/reply-controls");
   await import("../../src/core/on-demand");
-  render(<WaypointChat client={client} locale={locale} />);
+  render(<WaypointChat client={client} locale={locale} {...skin} />);
   await waitFor(() =>
     expect(document.querySelector('[data-message-id="a"]')).not.toBeNull(),
   );
   return { client, sent };
 }
+
+it.each([
+  ["neutral", {}],
+  ["antd", { primitives: antdPrimitives }],
+  ["neutral without composer", { slots: { composer: (): null => null } }],
+  [
+    "antd without composer",
+    { primitives: antdPrimitives, slots: { composer: (): null => null } },
+  ],
+] as const)(
+  "Stop hands focus to the composer or transcript when its controls disappear (%s)",
+  async (_, skin) => {
+    const { client } = await chat(["reply-stop"], "en", true, {}, skin);
+    try {
+      const stop = await screen.findByRole("button", { name: "Stop" });
+      stop.focus();
+      await userEvent.setup().keyboard("{Enter}");
+      await waitFor(() =>
+        expect(client.getSnapshot().conversation?.messages.at(-1)?.status).toBe(
+          "stopped",
+        ),
+      );
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          screen.queryByRole("textbox", { name: "Message" }) ??
+            screen.getByRole("region", { name: "Messages" }),
+        ),
+      );
+    } finally {
+      client.dispose();
+    }
+  },
+);
 
 async function renewalChat() {
   const base = config();
@@ -179,21 +215,19 @@ async function renewalChat() {
 }
 
 it.each([false, true])(
-  "moves focus from a Stop that a refused agreement takes away to its group, and leaves it there when Stop returns (failed %s)",
+  "moves focus from a removed Stop to the composer and leaves it there when Stop returns (failed %s)",
   async (failed) => {
     const h = await renewalChat();
     const stop = () => screen.queryByRole("button", { name: "Stop" });
-    const group = stop()!.closest("[data-reply-recovery]");
+    const composer = screen.getByRole("textbox", { name: "Message" });
     try {
       stop()!.focus();
       await h.expire(failed);
       expect(stop()).toBeNull();
-      expect(document.activeElement).toBe(group);
+      expect(document.activeElement).toBe(composer);
       await act(async () => h.releaseNegotiation());
       expect(stop()).not.toBeNull();
-      expect(document.activeElement).toBe(group);
-      await userEvent.setup().tab();
-      expect(document.activeElement).toBe(stop());
+      expect(document.activeElement).toBe(composer);
     } finally {
       h.releaseNegotiation();
       h.releaseRead();
@@ -636,14 +670,12 @@ async function streamingChat(withSteps = false) {
 }
 
 it.each(["another conversation", "reselection"])(
-  "keeps the stopped reply's recovery anchor focused after %s",
+  "keeps the composer focused after Stop and %s",
   async (navigation) => {
     const h = await streamingChat();
     try {
       await userEvent.click(screen.getByRole("button", { name: "Stop" }));
-      const anchor = screen.getByRole("group", {
-        name: "Reply recovery",
-      });
+      const anchor = screen.getByRole("textbox", { name: "Message" });
       await waitFor(() => expect(document.activeElement).toBe(anchor));
       await act(async () => {
         await h.client.switchConversation(
@@ -651,30 +683,24 @@ it.each(["another conversation", "reselection"])(
         );
       });
       expect(document.activeElement).toBe(anchor);
-      expect(screen.getByRole("group", { name: "Reply recovery" })).toBe(
-        anchor,
-      );
+      expect(screen.getByRole("textbox", { name: "Message" })).toBe(anchor);
     } finally {
       h.client.dispose();
     }
   },
 );
 
-it("keeps client replacement's transcript handoff after Stop", async () => {
+it("keeps the mounted composer focused after Stop and client replacement", async () => {
   const h = await streamingChat();
   const next = createWaypointClient(config());
   try {
     await next.ready;
     await userEvent.click(screen.getByRole("button", { name: "Stop" }));
-    const anchor = screen.getByRole("group", {
-      name: "Reply recovery",
-    });
+    const anchor = screen.getByRole("textbox", { name: "Message" });
     await waitFor(() => expect(document.activeElement).toBe(anchor));
     h.view.rerender(<WaypointChat client={next} />);
-    expect(anchor.isConnected).toBe(false);
-    expect(document.activeElement).toBe(
-      document.querySelector(".wp-transcript"),
-    );
+    expect(anchor.isConnected).toBe(true);
+    expect(document.activeElement).toBe(anchor);
   } finally {
     h.client.dispose();
     next.dispose();

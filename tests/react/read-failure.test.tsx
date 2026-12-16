@@ -75,6 +75,88 @@ describe.each(skins)(
       );
       client.dispose();
     });
+    it.each(
+      ["composer", "copy"].flatMap((start) =>
+        ["composer", "host", "transcript"].map((target) => ({ start, target })),
+      ),
+    )(
+      "a replacement's missing conversation hands on only disabled composer focus (start=$start, end=$target)",
+      async ({ start, target }) => {
+        const base = config();
+        const earlier = createWaypointClient({
+          ...base,
+          transport: {
+            ...base.transport,
+            read: async (id) => ({
+              ...conversation(id),
+              messages: [
+                {
+                  id: "message",
+                  role: "assistant",
+                  content: "Earlier reply",
+                  createdAt: 0,
+                  blocks: [],
+                },
+              ],
+            }),
+          },
+        });
+        let reject!: (error: Error) => void;
+        const next = createWaypointClient({
+          ...base,
+          transport: {
+            ...base.transport,
+            read: (id) =>
+              new Promise<Conversation>((_, fail) => {
+                reject = () => fail(new ConversationReadError(id, 404));
+              }),
+          },
+        });
+        try {
+          await Promise.all([
+            earlier.ready,
+            import("../../src/react/message-actions"),
+          ]);
+          const view = render(<WaypointChat client={earlier} {...skin} />);
+          const field = screen.getByRole<HTMLTextAreaElement>("textbox", {
+            name: "Message",
+          });
+          if (start === "copy")
+            (await screen.findByRole("button", { name: "Copy" })).focus();
+          else field.focus();
+          view.rerender(<WaypointChat client={next} {...skin} />);
+          await waitFor(() => expect(reject).toBeTypeOf("function"));
+          expect(field.disabled).toBe(false);
+          expect(document.activeElement).toBe(field);
+          const transcript = screen.getByRole("region", { name: "Messages" });
+          Object.defineProperty(transcript, "checkVisibility", {
+            value: () => true,
+          });
+          const host = document.createElement("button");
+          document.body.append(host);
+          if (target === "host") host.focus();
+          if (target === "transcript") transcript.focus();
+          await act(async () => {
+            reject(new Error("gone"));
+            await next.ready;
+          });
+          expect(field.disabled).toBe(true);
+          await waitFor(() =>
+            expect(document.activeElement).toBe(
+              target === "host"
+                ? host
+                : target === "transcript"
+                  ? transcript
+                  : screen.getByRole("alert"),
+            ),
+          );
+          host.remove();
+        } finally {
+          earlier.dispose();
+          next.dispose();
+        }
+      },
+    );
     it("a conversation that is gone keeps its own text", async () => {
       const base = config();
       const client = createWaypointClient({

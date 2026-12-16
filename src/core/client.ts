@@ -954,6 +954,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const isDisposed = () => clientScope.signal.aborted;
   let negotiated = false;
   let conversationScope = createScope("conversation", clientScope.signal);
+  let navigationEpoch = 0;
   let loadedWriters = new Set<string>();
   let pages: ConversationPages | undefined;
   let pageNavigation: Scope | undefined;
@@ -3492,6 +3493,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     );
     if (!message || isDisposed()) return Promise.resolve();
     const version = held?.version(message) ?? versionOf(message);
+    const navigation = navigationEpoch;
     const generation = startGenerations.get(message.id) ?? 0;
     const selected = held?.holding(message.id);
     const current = () => {
@@ -3499,6 +3501,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         (message) => message.id === request.messageId,
       );
       return (
+        navigation === navigationEpoch &&
         !!now &&
         (!selected || held?.holding(now.id)) &&
         (held?.version(now) ?? versionOf(now)) === version &&
@@ -3536,7 +3539,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           actions.recover(
             owner.signal,
             request,
-            selected ? () => (current() ? offered() : undefined) : offered,
+            () => (current() ? offered() : undefined),
             version === undefined ? `start:${generation}` : version,
             hooks,
           ),
@@ -3992,6 +3995,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     report,
     confirmPlan() {
       const scope = conversationScope.signal;
+      const navigation = navigationEpoch;
       const plan = state.plan;
       if (formMode() || isDisposed() || !plan) return sendsNothing;
       if (readOnly(plan)) {
@@ -4031,6 +4035,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           digest,
           replyId: attempt.id,
           current: () => confirmations.get(key) === attempt,
+          canSend: () =>
+            navigation === navigationEpoch &&
+            confirmations.get(key) === attempt &&
+            state.plan?.id === plan.id &&
+            confirmationOf(state.plan, state.conversationId)?.token === token &&
+            !stale(),
           stale,
           // A protected run starts only under its private acceptance, and an
           // acceptance for a plan that turned read-only since the press is
@@ -4466,35 +4476,40 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     owner: ScopeSignal | undefined,
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
+    canSend?: () => boolean,
   ): Promise<boolean> =>
-    (await sendReplyOutcome(owner, reply, delivered)).accepted;
+    (await sendReplyOutcome(owner, reply, delivered, canSend)).accepted;
   const sendReplyOutcome = (
     owner: ScopeSignal | undefined,
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
+    canSend?: () => boolean,
   ): Promise<ReplyOutcome> =>
     // A message asks for a new reply and waits its turn; an answer to
     // something already in the conversation never waits: the host may need
     // it to finish the reply in progress.
     reply.kind === "message"
       ? ready.then(() =>
-          gated(() => deliverReply(owner, reply, delivered), {
+          gated(() => deliverReply(owner, reply, delivered, canSend), {
             accepted: false,
           }),
         )
-      : deliverReply(owner, reply, delivered);
+      : deliverReply(owner, reply, delivered, canSend);
   const deliverReply = (
     owner: ScopeSignal | undefined,
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
+    canSend?: () => boolean,
   ): Promise<ReplyOutcome> => {
     const notSent = { accepted: false } as const;
     const conversationId = state.conversationId;
     const scope = conversationScope.signal;
+    const navigation = navigationEpoch;
     const current = () =>
       !isDisposed() &&
       !scope.aborted &&
       !owner?.aborted &&
+      navigation === navigationEpoch &&
       conversationId === state.conversationId;
     const operation = async (): Promise<ReplyOutcome> => {
       await ready;
@@ -4502,6 +4517,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         !negotiated ||
         state.conversationUnavailable ||
         !current() ||
+        canSend?.() === false ||
         (reply.kind === "stop" && !stopOffered())
       )
         return notSent;
@@ -4536,8 +4552,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (reply.kind === "stop") {
         const pressed = stopping.get(reply.messageId);
         if (pressed && !pressed.live()) pressed.abort();
-        if (!(current() && stopOffered())) return notSent;
+        if (!stopOffered()) return notSent;
       }
+      if (!current() || state.conversationUnavailable || canSend?.() === false)
+        return notSent;
       try {
         let sending: Promise<ReplyDelivery>;
         try {
@@ -4619,6 +4637,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     id: string,
     owners: readonly ScopeSignal[] = [],
   ): Promise<ConversationReadResult> => {
+    // A switch retires unsent presses before storage can delay navigation.
+    navigationEpoch++;
     await ready;
     await persist();
     // Ownership is checked immediately before navigating; the navigation

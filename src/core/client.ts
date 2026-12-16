@@ -4917,15 +4917,25 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     return attempt;
   };
   const retryBinding = async (): Promise<ConversationReadResult> => {
+    const scope = conversationScope.signal;
+    const bound = agreement;
+    const problem = state.problem;
     bindingStalled = false;
     replacementPending = false;
     const pending = rebinding ?? bindingRefused(agreement);
-    return (
-      (await pending) ?? {
-        kind: "unavailable",
-        conversationId: state.conversationId,
-      }
-    );
+    const result = (await pending) ?? {
+      kind: "unavailable" as const,
+      conversationId: state.conversationId,
+    };
+    if (
+      result.kind === "loaded" &&
+      !isDisposed() &&
+      !scope.aborted &&
+      bound === agreement &&
+      state.problem === problem
+    )
+      boundResponse(bound);
+    return result;
   };
   // One owner per client retries startup: bounded backoff, explicit refresh,
   // and online/visibility changes. It never resends a message or reply and

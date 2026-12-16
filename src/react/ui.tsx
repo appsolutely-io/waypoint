@@ -2738,6 +2738,7 @@ function ChatBody({
     position,
     keepEmptyPaused: navigationEmptyPause,
     format: t,
+    recordFocus: (target) => recordTranscriptFocus({ target }),
     reveal: (id, callback) => transcriptWindow.reveal(id, callback, callback),
   });
   const [pageTarget, setPageTarget] = useOwnedState<{

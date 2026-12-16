@@ -784,6 +784,37 @@ for (const skin of skins)
             screen.queryByRole("button", { name: /^Back to latest/ }),
           ).toBeNull();
         });
+        for (const focus of ["preserve", "message"] as const)
+          it(`body-replaces-focused-descendant: retained ${focus}`, async () => {
+            const f = await fixture(skin, windowed, false, initial());
+            const article = f.article("m2")!;
+            const link = article.querySelector<HTMLAnchorElement>("a")!;
+            const speech = recordNavigationSpeech(f);
+            act(() => link.focus());
+            const result = f.navigate(destination(), { focus });
+            const done = vi.fn();
+            void result.then(done);
+            await act(async () => {
+              await vi.dynamicImportSettled();
+            });
+            expect(await result).toEqual({
+              ok: true,
+              focus: focus === "message" ? "message" : "preserved",
+            });
+            expect(document.activeElement).toBe(link);
+            await settle();
+            const top = f.box.scrollTop;
+            const status = navigationStatus(f).textContent;
+            const said = [...speech];
+            await f.replace(producer, "m2", "Replacement plain text");
+            expect(link.isConnected).toBe(false);
+            expect(f.article("m2")).toBe(article);
+            expect(document.activeElement).toBe(article);
+            expect(f.box.scrollTop).toBe(top);
+            expect(navigationStatus(f).textContent).toBe(status);
+            expect(speech).toEqual(said);
+            expect(done).toHaveBeenCalledTimes(1);
+          });
         it("body-replaces-focused-descendant", async () => {
           const f = await fixture(skin, windowed, false, initial());
           await f.navigate(destination(), { focus: "message" });

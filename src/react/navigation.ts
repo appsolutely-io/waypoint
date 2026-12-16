@@ -70,6 +70,7 @@ export interface NavigationInput {
   position: TranscriptPosition;
   keepEmptyPaused: RefObject<boolean>;
   format: FormatMessage;
+  recordFocus(element: Element): void;
   reveal(id: string, callback: () => void): void;
 }
 export interface NavigationEffects {

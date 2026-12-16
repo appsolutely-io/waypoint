@@ -59,6 +59,7 @@ export function createMessageNavigation(context: NavigationContext) {
       if (!moved || deepActiveElement(article.ownerDocument) !== article)
         return finish(request, { ok: false, code: "unavailable" });
     }
+    if (retained) env.recordFocus(request.source!);
     finish(request, {
       ok: true,
       focus: request.options.focus === "message" ? "message" : "preserved",

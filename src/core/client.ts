@@ -3326,13 +3326,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   // Actions that wait for readiness first and are not needed for the
   // first render load with their own chunk on first use.
+  let actionLoadProblem: Problem | undefined;
+  const recoverActionLoad = <T>(load: Promise<T>): Promise<T> => {
+    const previous = actionLoadProblem;
+    return load.then((module) => {
+      if (previous && state.problem === previous) update({ problem: null });
+      return module;
+    });
+  };
   let actionModule: Promise<typeof import("./on-demand")> | undefined;
   const loadActionModule = (): Promise<typeof import("./on-demand")> => {
     if (!actionModule) {
-      const attempt = import("./on-demand").then((module) => {
-        if (state.problem === actionLoadProblem) update({ problem: null });
-        return module;
-      });
+      const attempt = recoverActionLoad(import("./on-demand"));
       actionModule = attempt;
       void attempt.catch(() => {
         if (actionModule === attempt) actionModule = undefined;
@@ -3340,15 +3345,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     }
     return actionModule;
   };
-  const actionLoadProblem = {
-    code: "retryable",
-    id: "on-demand-load",
-  } as const;
   let onDemand: Promise<OnDemand> | undefined;
   let actionCode: OnDemand | undefined;
   const later = <T = void>(use: (actions: OnDemand) => Promise<T>) =>
-    (onDemand ??= loadActionModule()
-      .then(async (module) => {
+    (onDemand ??= recoverActionLoad(
+      loadActionModule().then(async (module) => {
         held ??= (await import("./version-display")).createVersionDisplay(
           () => state,
           versionOf,
@@ -3414,17 +3415,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
                 })
               : client.runPlan(planId, digest),
         }));
-      })
-      .catch((error: unknown) => {
-        onDemand = undefined;
-        throw error;
-      })).then(
-      (actions) => {
-        if (state.problem === actionLoadProblem) update({ problem: null });
-        return use(actions);
-      },
-      () => report(actionLoadProblem),
-    );
+      }),
+    ).catch((error: unknown) => {
+      onDemand = undefined;
+      throw error;
+    })).then(use, () => {
+      actionLoadProblem = { code: "retryable", id: "on-demand-load" };
+      report(actionLoadProblem);
+    });
   // Every plan record, from any source, is adopted only through the gate.
   const adoptPlan = (plan: PlanRecord): boolean => {
     if (restricted()) return false;

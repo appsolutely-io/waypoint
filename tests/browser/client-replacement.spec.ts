@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 const path = "/tests/browser/client-replacement.html";
 for (const navigation of ["another conversation", "reselection"] as const) {
-  test(`Stop keeps recovery focus through ${navigation} with the same client`, async ({
+  test(`Stop keeps composer focus through ${navigation} with the same client`, async ({
     page,
   }) => {
     const left = await open(page, "reply-focus");
@@ -15,8 +15,8 @@ for (const navigation of ["another conversation", "reselection"] as const) {
     ).toHaveValue("");
     await page.evaluate(() => window.replacementFixture.startReply());
     await left.getByRole("button", { name: "Stop", exact: true }).click();
-    const recovery = left.getByRole("group", {
-      name: "Reply recovery",
+    const recovery = left.getByRole("textbox", {
+      name: "Message",
       exact: true,
     });
     await expect(recovery).toBeFocused();

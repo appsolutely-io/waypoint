@@ -116,7 +116,10 @@ export function ReplyControls({
   useLayoutEffect(() => {
     const before = focused.current;
     if (before && !before.removed.isConnected) {
-      focusFor(focus, anchor.current, before);
+      focusFor(focus, actions.length ? anchor.current : focus?.composer(), {
+        ...before,
+        fallback: focus?.transcript(),
+      });
       focused.current = undefined;
     }
   });

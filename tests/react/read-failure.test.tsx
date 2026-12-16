@@ -75,6 +75,55 @@ describe.each(skins)(
       );
       client.dispose();
     });
+    it.each(["composer", "host", "transcript"])(
+      "a replacement's missing conversation hands on only disabled composer focus (%s)",
+      async (target) => {
+        const base = config();
+        const earlier = createWaypointClient(base);
+        let reject!: (error: Error) => void;
+        const next = createWaypointClient({
+          ...base,
+          transport: {
+            ...base.transport,
+            read: (id) =>
+              new Promise<Conversation>((_, fail) => {
+                reject = () => fail(new ConversationReadError(id, 404));
+              }),
+          },
+        });
+        try {
+          await earlier.ready;
+          const view = render(<WaypointChat client={earlier} {...skin} />);
+          const field = screen.getByRole<HTMLTextAreaElement>("textbox", {
+            name: "Message",
+          });
+          field.focus();
+          view.rerender(<WaypointChat client={next} {...skin} />);
+          await waitFor(() => expect(reject).toBeTypeOf("function"));
+          expect(field.disabled).toBe(false);
+          expect(document.activeElement).toBe(field);
+          const transcript = screen.getByRole("region", { name: "Messages" });
+          const host = document.createElement("button");
+          document.body.append(host);
+          if (target === "host") host.focus();
+          if (target === "transcript") transcript.focus();
+          await act(async () => {
+            reject(new Error("gone"));
+            await next.ready;
+          });
+          expect(field.disabled).toBe(true);
+          await waitFor(() =>
+            expect(document.activeElement).toBe(
+              target === "host" ? host : transcript,
+            ),
+          );
+          host.remove();
+        } finally {
+          earlier.dispose();
+          next.dispose();
+        }
+      },
+    );
     it("a conversation that is gone keeps its own text", async () => {
       const base = config();
       const client = createWaypointClient({

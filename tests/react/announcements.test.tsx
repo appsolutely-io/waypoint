@@ -203,6 +203,74 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
     expect(h.sameRegion()).toBe(true);
   });
 
+  describe.each(["en", "zh-Hans"])("a loaded writer (%s)", (locale) => {
+    const expected = (content: string, status: string) =>
+      status === "completed"
+        ? locale === "en"
+          ? `New reply: ⁨${content}⁩`
+          : `收到新回复：⁨${content}⁩`
+        : locale === "en"
+          ? "A reply could not be completed."
+          : "有一条回复未能完成。";
+    it.each(["completed", "failed", "unavailable"])(
+      "stays silent on load, then announces %s once",
+      async (status) => {
+        const content = locale === "en" ? "Finished answer" : "已完成的回复";
+        const h = await chat([reply("w1", "Partial", "writing")], {
+          skin,
+          extra: { locale },
+        });
+        await loaded(h);
+        await quiet();
+        expect(h.emissions).toEqual([]);
+        expect(h.region().textContent).toBe("");
+        await h.frame({ type: "text.delta", messageId: "w1", text: " more" });
+        await quiet();
+        expect(h.emissions).toEqual([]);
+        await h.set("a", [reply("w1", content, "writing")]);
+        await h.frame({ type: "message.end", messageId: "w1", status });
+        await waitFor(() =>
+          expect(h.emissions).toEqual([expected(content, status)]),
+        );
+        await h.set("a", [reply("w1", content, status)]);
+        await quiet();
+        expect(h.emissions).toEqual([expected(content, status)]);
+        h.client.dispose();
+      },
+    );
+    it("a remount during writing still announces the end once", async () => {
+      const content = locale === "en" ? "Finished answer" : "已完成的回复";
+      const h = await chat([reply("w1", "Partial", "writing")], {
+        skin,
+        extra: { locale },
+      });
+      await loaded(h);
+      h.remount();
+      await quiet();
+      expect(h.emissions).toEqual([]);
+      await h.set("a", [reply("w1", content, "writing")]);
+      await h.frame({
+        type: "message.end",
+        messageId: "w1",
+        status: "completed",
+      });
+      await waitFor(() =>
+        expect(h.emissions).toEqual([expected(content, "completed")]),
+      );
+      await quiet();
+      expect(h.emissions).toEqual([expected(content, "completed")]);
+      h.client.dispose();
+    });
+    it("a reply already completed on load stays silent", async () => {
+      const h = await chat([reply("w1")], { skin, extra: { locale } });
+      await loaded(h);
+      await quiet();
+      expect(h.emissions).toEqual([]);
+      expect(h.region().textContent).toBe("");
+      h.client.dispose();
+    });
+  });
+
   it("after a remount the baseline is set again", async () => {
     const h = await chat([reply("old1")], { skin });
     await loaded(h);

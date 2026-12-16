@@ -2,4 +2,4 @@
 "@appsolutely-io/waypoint": patch
 ---
 
-Keep navigation and type-ahead keys in focused host menus, menubars, menu items, trees and tree items inside messages. Chat shortcuts still work on ordinary chat controls.
+Keep navigation and type-ahead keys for a focused menu or tree inside the chat, including host slots such as the top bar. This applies to the `menu`, `menubar`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `tree` and `treeitem` roles. Chat shortcuts still work on ordinary chat controls.

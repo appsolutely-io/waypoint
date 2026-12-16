@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   ConversationReadError,
@@ -142,6 +143,87 @@ it("settles a direct card answer locally even when it never settles at the trans
   await client.switchConversation("conversation-b");
   await vi.waitFor(() => expect(accepted).toBe(false));
 });
+
+it("preserves accepted delivery and surfaces a background subscriber error", () => {
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "--input-type=module",
+      "-e",
+      `
+    import { createWaypointClient } from "./src/core/client.ts";
+    import { config, flush } from "./tests/support/client.ts";
+    const errors = [];
+    process.on("unhandledRejection", error => errors.push(error.message));
+    let accepted = false;
+    let sends = 0;
+    const base = config();
+    const client = createWaypointClient({ ...base, transport: {
+      ...base.transport,
+      send: async reply => { sends++; accepted = true; return { id: reply.clientReplyId }; },
+    }});
+    await client.ready;
+    await client.setDraft("Hi");
+    let thrown = false;
+    client.subscribe(() => {
+      if (!accepted || thrown) return;
+      thrown = true;
+      throw new Error("subscriber");
+    });
+    const admitted = await client.send();
+    await flush();
+    const { pending, problem, sending } = client.getSnapshot();
+    client.dispose();
+    console.log(JSON.stringify({ admitted, sends, errors, pending, problem, sending }));
+  `,
+    ],
+    { encoding: "utf8", timeout: 4000 },
+  );
+  expect(result.error).toBeUndefined();
+  expect(result.status, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)).toEqual({
+    admitted: true,
+    sends: 1,
+    errors: ["subscriber"],
+    pending: [],
+    problem: null,
+    sending: false,
+  });
+});
+
+for (const method of ["reply", "replyOutcome"] as const)
+  it(`preserves accepted delivery when a subscriber throws through ${method}`, async () => {
+    const base = config();
+    let accepted = false;
+    const client = track(
+      createWaypointClient({
+        ...base,
+        transport: {
+          ...base.transport,
+          negotiate: async () => ({
+            protocol: "1.0",
+            capabilities: ["client-message-ids"],
+          }),
+          send: async (reply) => {
+            accepted = true;
+            return { id: reply.clientReplyId };
+          },
+        },
+      }),
+    );
+    await client.ready;
+    let thrown = false;
+    client.subscribe(() => {
+      if (!accepted || thrown) return;
+      thrown = true;
+      throw new Error("subscriber");
+    });
+    await expect(client[method](message)).rejects.toThrow("subscriber");
+    expect(client.getSnapshot().problem).toBeNull();
+    expect(client.getSnapshot().awaitedReplies?.[0]?.status).toBe("sent");
+  });
 
 const reference = {
   id: "file-1",

@@ -64,3 +64,15 @@ it("signal-survives-actions", async () => {
     client.dispose();
   }
 });
+it("signal-platform-types", async () => {
+  expect("document" in globalThis).toBe(false);
+  const client = createWaypointClient(config());
+  try {
+    await client.ready;
+    const signal: AbortSignal | undefined = client.signal;
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(() => signal?.throwIfAborted()).not.toThrow();
+  } finally {
+    client.dispose();
+  }
+});

@@ -326,14 +326,28 @@ it("keeps every card control disabled through an in-flight answer and remount", 
   }
 }, 40000);
 
-it.each([
-  ["neutral", {}],
-  ["antd", { primitives: antdPrimitives }],
-] as const)(
-  "an immediately accepted form card hands focus to the composer (%s)",
-  async (_, skin) => {
+it.each(
+  (
+    [
+      ["neutral", {}],
+      ["antd", { primitives: antdPrimitives }],
+    ] as const
+  ).flatMap(([skinName, skin]) =>
+    (["usable", "absent", "disabled", "hidden"] as const).flatMap((composer) =>
+      (["card", "outside"] as const).map((place) => ({
+        skinName,
+        skin,
+        composer,
+        place,
+      })),
+    ),
+  ),
+)(
+  "an accepted form card preserves focus ($skinName, composer=$composer, focus=$place)",
+  async ({ skin, composer, place }) => {
     const base = config();
     let answered = false;
+    let release: (() => void) | undefined;
     const client = createWaypointClient({
       ...base,
       transport: {
@@ -361,6 +375,10 @@ it.each([
           ],
         }),
         send: async (reply) => {
+          if (place === "outside")
+            await new Promise<void>((resolve) => {
+              release = resolve;
+            });
           answered = true;
           return { id: reply.clientReplyId };
         },
@@ -368,12 +386,40 @@ it.each([
     });
     try {
       await client.ready;
-      render(<WaypointChat client={client} {...skin} />);
+      render(
+        <>
+          <button>Outside</button>
+          <WaypointChat
+            client={client}
+            {...skin}
+            slots={
+              composer === "usable"
+                ? undefined
+                : {
+                    composer: ({ children }) =>
+                      composer === "absent" ? null : composer === "hidden" ? (
+                        <div hidden>{children}</div>
+                      ) : (
+                        <fieldset disabled>{children}</fieldset>
+                      ),
+                  }
+            }
+          />
+        </>,
+      );
       const note = await screen.findByRole("textbox", { name: "Note" });
       fireEvent.change(note, { target: { value: "A note" } });
       const submit = screen.getByRole("button", { name: "Submit" });
       submit.focus();
       fireEvent.click(submit);
+      const outside = screen.getByRole("button", { name: "Outside" });
+      if (place === "outside") {
+        await waitFor(() => expect(release).toBeTypeOf("function"));
+        outside.focus();
+        await act(async () => {
+          release!();
+        });
+      }
       await waitFor(() =>
         expect(
           client.getSnapshot().conversation?.messages[0]?.blocks[0]?.answered,
@@ -381,10 +427,15 @@ it.each([
       );
       await waitFor(() =>
         expect(document.activeElement).toBe(
-          screen.getByRole("textbox", { name: "Message" }),
+          place === "outside"
+            ? outside
+            : composer === "usable"
+              ? screen.getByRole("textbox", { name: "Message" })
+              : screen.getByRole("region", { name: "Messages" }),
         ),
       );
     } finally {
+      release?.();
       client.dispose();
     }
   },

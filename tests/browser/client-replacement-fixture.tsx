@@ -33,6 +33,7 @@ import "../../src/react/blocks";
 import "../../src/react/styles.css";
 
 const kind = new URLSearchParams(location.search).get("kind");
+const composerMode = new URLSearchParams(location.search).get("composer");
 const walkPlan = new URLSearchParams(location.search).get("surface") === "plan";
 const outlineCount =
   new URLSearchParams(location.search).get("messages") === "40" ? 40 : 2;
@@ -336,7 +337,19 @@ function App() {
               ? [{ type: "form", render: DialogWidget }]
               : undefined
           }
-          slots={kind === "no-composer" ? { composer: () => null } : undefined}
+          slots={
+            kind === "no-composer" || composerMode === "absent"
+              ? { composer: () => null }
+              : composerMode === "hidden"
+                ? { composer: ({ children }) => <div hidden>{children}</div> }
+                : composerMode === "disabled"
+                  ? {
+                      composer: ({ children }) => (
+                        <fieldset disabled>{children}</fieldset>
+                      ),
+                    }
+                  : undefined
+          }
           conversationSource={kind === "visit-walk" ? source : undefined}
           conversations={client === first ? oldRows : currentRows}
         />

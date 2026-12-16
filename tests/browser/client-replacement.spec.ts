@@ -69,6 +69,21 @@ for (const skin of ["neutral", "antd"]) {
       left.getByRole("textbox", { name: "Message", exact: true }),
     ).toBeFocused();
   });
+  for (const composer of ["absent", "disabled", "hidden"]) {
+    test(`an accepted form card falls back past a ${composer} composer: ${skin}`, async ({
+      page,
+    }) => {
+      const left = await open(page, "card-focus", skin, composer);
+      await left
+        .getByRole("textbox", { name: "Name", exact: true })
+        .fill("A note");
+      const submit = left.getByRole("button", { name: "Submit", exact: true });
+      await submit.focus();
+      await page.keyboard.press("Enter");
+      await expect(submit).toBeDisabled();
+      await expectVisibleFocus(left.getByRole("region", { name: "Messages" }));
+    });
+  }
   for (const control of ["editor", "Copy", "outline", "drawer"] as const) {
     test(`host navigation hands on removed ${control} focus: ${skin}`, async ({
       page,
@@ -174,8 +189,13 @@ async function expectVisibleFocus(target: Locator): Promise<void> {
   expect(size.width).toBeGreaterThan(0);
   expect(size.height).toBeGreaterThan(0);
 }
-async function open(page: Page, kind = "", skin = "neutral") {
-  await page.goto(path + "?" + new URLSearchParams({ kind, skin }));
+async function open(
+  page: Page,
+  kind = "",
+  skin = "neutral",
+  composer = "usable",
+) {
+  await page.goto(path + "?" + new URLSearchParams({ kind, skin, composer }));
   const left = page.getByTestId("left");
   await expect(
     kind === "drawer"

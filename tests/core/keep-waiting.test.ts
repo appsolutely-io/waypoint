@@ -3,7 +3,7 @@
 import { it, expect } from "vitest";
 import { createWaypointClient, replyRow } from "../../src/core/client";
 import type { Message } from "../../src/protocol/generated";
-import { config, createManualClock } from "../support/client";
+import { config, createManualClock, flush } from "../support/client";
 
 const user: Message = {
   id: "u",
@@ -20,6 +20,156 @@ const streaming: Message = {
   createdAt: 1,
   status: "writing",
 };
+
+for (const method of ["send", "reply", "replyOutcome"] as const)
+  it(`keeps a legacy accepted message waiting for its local request minimum through ${method}`, async () => {
+    const base = config();
+    const manual = createManualClock(60_000);
+    let accepted = false;
+    const client = createWaypointClient({
+      ...base,
+      platform: { ...base.platform, clock: manual.clock },
+      transport: {
+        ...base.transport,
+        negotiate: async () => ({ protocol: "1.0", capabilities: [] }),
+        send: async (reply) => {
+          accepted = true;
+          return { id: reply.clientReplyId };
+        },
+        read: async (id) => ({
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages: accepted ? [user] : [],
+        }),
+      },
+    });
+    try {
+      await client.ready;
+      if (method === "send") {
+        await client.setDraft("Hi");
+        expect(await client.send()).toBe(true);
+      } else {
+        await client[method]({
+          kind: "message",
+          clientReplyId: "request",
+          clientMessageId: "request",
+          content: "Hi",
+        });
+      }
+      await flush();
+      expect(client.getSnapshot().pending).toEqual([]);
+      expect(client.getSnapshot().replyState).toBe("writing");
+      await manual.advance(14_999);
+      expect(client.getSnapshot().replyState).toBe("writing");
+      await manual.advance(1);
+      expect(client.getSnapshot().replyState).toBe("overdue");
+    } finally {
+      client.dispose();
+    }
+  });
+
+for (const ending of [
+  "user turn",
+  "switch",
+  "revisit",
+  "assistant",
+  "empty",
+] as const)
+  it(`retires the legacy request minimum when its ${ending} changes`, async () => {
+    const base = config();
+    const manual = createManualClock(60_000);
+    let messages: Message[] = [];
+    const client = createWaypointClient({
+      ...base,
+      platform: { ...base.platform, clock: manual.clock },
+      transport: {
+        ...base.transport,
+        negotiate: async () => ({ protocol: "1.0", capabilities: [] }),
+        send: async (reply) => {
+          messages = [user];
+          return { id: reply.clientReplyId };
+        },
+        read: async (id) => ({ protocol: "1.0", id, title: "Chat", messages }),
+      },
+    });
+    try {
+      await client.ready;
+      await client.reply({
+        kind: "message",
+        clientReplyId: "request",
+        clientMessageId: "request",
+        content: "Hi",
+      });
+      if (ending === "switch" || ending === "revisit")
+        await client.switchConversation(
+          ending === "switch" ? "conversation-b" : "conversation-a",
+        );
+      else {
+        messages =
+          ending === "user turn"
+            ? [{ ...user, id: "next" }]
+            : ending === "assistant"
+              ? [user, { ...streaming, status: "completed" }]
+              : [];
+        await client.refresh();
+        if (ending !== "user turn") {
+          messages = [user];
+          await client.refresh();
+        }
+      }
+      expect(client.getSnapshot().replyState).toBe("overdue");
+    } finally {
+      client.dispose();
+    }
+  });
+
+for (const owned of [false, true])
+  it(`uses the ${owned ? "host-owned" : "unowned"} deadline with a legacy local request minimum`, async () => {
+    const base = config();
+    const manual = createManualClock(60_000);
+    let accepted = false;
+    const client = createWaypointClient({
+      ...base,
+      platform: { ...base.platform, clock: manual.clock },
+      transport: {
+        ...base.transport,
+        negotiate: async () => ({ protocol: "1.0", capabilities: [] }),
+        send: async (reply) => {
+          accepted = true;
+          return { id: reply.clientReplyId };
+        },
+        read: async (id) => ({
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages: accepted ? [user] : [],
+          replyOverdueAt: owned ? 0 : 90_000,
+          ...(owned && { replyOverdueFor: "u", replyOverdueVersion: 1 }),
+        }),
+      },
+    });
+    try {
+      await client.ready;
+      await client.reply({
+        kind: "message",
+        clientReplyId: "request",
+        clientMessageId: "request",
+        content: "Hi",
+      });
+      expect(client.getSnapshot().replyState).toBe(
+        owned ? "overdue" : "writing",
+      );
+      if (!owned) {
+        await manual.advance(29_999);
+        expect(client.getSnapshot().replyState).toBe("writing");
+        await manual.advance(1);
+        expect(client.getSnapshot().replyState).toBe("overdue");
+      }
+    } finally {
+      client.dispose();
+    }
+  });
 
 it("a reply being written is not overdue before the wait it was given ends", () => {
   const input = { messages: [user, streaming], pending: [], activityAt: 0 };

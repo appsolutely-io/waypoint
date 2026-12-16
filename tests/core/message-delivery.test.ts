@@ -102,14 +102,23 @@ for (const source of ["transport", "storage", "upload"] as const)
         process.on("unhandledRejection", error => unhandled.push(error.message));
         const session = new Session();
         session.connect();
+        await session.post("Debugger.enable");
         await session.post("Profiler.enable");
         await session.post("Profiler.startPreciseCoverage", { callCount: true, detailed: false });
         const calls = async () => {
           const { result } = await session.post("Profiler.takePreciseCoverage");
-          return result.filter(script => script.url.endsWith("/src/core/client.ts"))
-            .flatMap(script => script.functions)
-            .filter(fn => fn.functionName === "containAutomaticError")
-            .reduce((sum, fn) => sum + fn.ranges[0].count, 0);
+          let count = 0;
+          for (const script of result) {
+            if (!script.url.endsWith("/src/core/client.ts")) continue;
+            const { scriptSource } = await session.post("Debugger.getScriptSource", { scriptId: script.scriptId });
+            for (const fn of script.functions) {
+              const range = fn.ranges[0];
+              // The TypeScript loader can name an otherwise anonymous arrow after compilation.
+              const suffix = scriptSource.slice(range.endOffset, range.endOffset + 64).replaceAll(" ", "");
+              if (fn.functionName === "containAutomaticError" || suffix.startsWith(',"containAutomaticError")')) count += range.count;
+            }
+          }
+          return count;
         };
         const base = config();
         const memory = createMemoryStorage();

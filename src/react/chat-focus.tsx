@@ -66,6 +66,7 @@ export function useChatFocusRoot(
   composer: RefObject<HTMLElement | null>,
   transcript: RefObject<HTMLElement | null>,
   ownerOf: (conversationId: string) => string = (id) => id,
+  transcriptFallback?: RefObject<HTMLElement | null>,
 ) {
   const attach = useCallback(
     (element: HTMLElement | null) => {
@@ -99,10 +100,12 @@ export function useChatFocusRoot(
           : undefined;
       },
       composer: () => composer.current,
-      transcript: () => transcript.current,
+      transcript: () =>
+        [transcript.current, transcriptFallback?.current].find(focusable) ??
+        null,
     }),
     // A new value per owner, so what it opened can retire.
-    [root, composer, transcript, owner],
+    [root, composer, transcript, owner, transcriptFallback],
   );
   // The event is the one being handled until the task that dispatched it
   // ends: its listeners and the renders it causes. A browser drains

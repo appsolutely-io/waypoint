@@ -2395,6 +2395,7 @@ function ChatBody({
     });
   };
   const transcript = useRef<HTMLDivElement>(null);
+  const conversationAlert = useRef<HTMLDivElement>(null);
   const transcriptContent = useRef<HTMLDivElement>(null);
   // Message bodies whose stock rendering failed, said once below. Kept in
   // place, with a version to render again, so many reports stay linear.
@@ -2500,6 +2501,7 @@ function ChatBody({
     field,
     transcript,
     (id) => ownerKey(client, id),
+    conversationAlert,
   );
   const messages = state.conversation?.messages ?? [];
   const indexed = state.history?.outline;
@@ -2854,7 +2856,7 @@ function ChatBody({
   const replacementFocus = useHandoff(
     () => [
       focusedClient.current === client ? field.current : undefined,
-      transcript.current,
+      chatFocus.value.transcript(),
     ],
     undefined,
     shownIn,
@@ -4656,8 +4658,10 @@ function ChatBody({
               {announcement}
             </div>
             <div
+              ref={conversationAlert}
               id={alertId}
               role="alert"
+              tabIndex={-1}
               data-announcement={state.announcement}
             >
               {state.conversationUnavailable && (

@@ -12,6 +12,7 @@ import { clientVisit } from "../core/client-visit";
 import type { ScopeSignal } from "../core/scope";
 import { deepActiveElement, deepTarget } from "./focus";
 import { MODAL_DIALOG_SELECTOR } from "./dialog-selectors";
+import { createNavigationRequests } from "./navigation-requests";
 import type { TranscriptPosition } from "./transcript";
 import type { FormatMessage, MessageKey } from "./i18n";
 
@@ -82,7 +83,11 @@ export interface NavigationCall {
   reader: number;
   at: number;
 }
-export interface NavigationContext {
+type NavigationRequests = ReturnType<typeof createNavigationRequests>;
+export interface NavigationContext extends NavigationEnvironment {
+  requests: NavigationRequests;
+}
+export interface NavigationEnvironment {
   latest: RefObject<NavigationInput>;
   mounted: RefObject<boolean>;
   composing: RefObject<Set<Element>>;
@@ -128,7 +133,7 @@ export function useMessageNavigation(value: NavigationInput) {
   latest.current = value;
   const mounted = useRef(false);
   const composing = useRef(new Set<Element>());
-  const waiting = useRef(new Set<Element>());
+  const requestsRef = useRef<NavigationRequests | undefined>(undefined);
   const generation = useRef(0);
   const readerEpoch = useRef(0);
   const activations = useRef(new WeakSet<Event>());
@@ -193,16 +198,16 @@ export function useMessageNavigation(value: NavigationInput) {
     };
   };
   const supersede = () => {
-    controller.current?.supersede();
+    requestsRef.current?.supersede();
     generation.current++;
     clearStatus();
     latest.current.keepEmptyPaused.current = false;
   };
   const interrupt = () => {
-    controller.current?.interrupt();
+    requestsRef.current?.interrupt();
     readerEpoch.current++;
   };
-  const context: NavigationContext = {
+  const environment: NavigationEnvironment = {
     latest,
     mounted,
     composing,
@@ -215,12 +220,13 @@ export function useMessageNavigation(value: NavigationInput) {
     clearStatus,
     changed: () => changed((count) => count + 1),
   };
+  const requests = (requestsRef.current ??=
+    createNavigationRequests(environment));
+  const context: NavigationContext = { ...environment, requests };
   useLayoutEffect(() => {
     mounted.current = true;
     const document = value.root.current!.ownerDocument;
-    const editing = (target: EventTarget | null) =>
-      controller.current?.editing(target) ||
-      (target instanceof Element && waiting.current.has(target));
+    const editing = (target: EventTarget | null) => requests.editing(target);
     const start = (event: Event) => {
       if (event.target instanceof Element) {
         composing.current.add(event.target);
@@ -232,7 +238,7 @@ export function useMessageNavigation(value: NavigationInput) {
         composing.current.delete(event.target);
     };
     const focus = (event: Event) => {
-      if (!controller.current?.ownsFocus(event)) interrupt();
+      if (!requests.ownsFocus(event)) interrupt();
     };
     const edit = (event: Event) => {
       if (editing(deepTarget(event))) interrupt();
@@ -270,7 +276,7 @@ export function useMessageNavigation(value: NavigationInput) {
       document.addEventListener(type, reader, true);
     document.defaultView?.addEventListener("blur", windowBlur);
     const mutations = new MutationObserver(() => {
-      controller.current?.observe();
+      requests.observe();
     });
     mutations.observe(document.documentElement, {
       attributes: true,
@@ -288,7 +294,7 @@ export function useMessageNavigation(value: NavigationInput) {
     return () => {
       mounted.current = false;
       clearStatus();
-      controller.current?.observe();
+      requests.observe();
       generation.current++;
       mutations.disconnect();
       document.removeEventListener("compositionstart", start, true);
@@ -306,7 +312,7 @@ export function useMessageNavigation(value: NavigationInput) {
   useLayoutEffect(() => {
     const observe = () => {
       current();
-      controller.current?.observe();
+      requests.observe();
     };
     const unsubscribe = value.client.subscribe(observe);
     const signal = value.client.signal;
@@ -335,25 +341,24 @@ export function useMessageNavigation(value: NavigationInput) {
           reader: readerEpoch.current,
           at: performance.now(),
         };
-        const run = (module: NavigationModule) =>
+        const { request, result } = requests.admit(call, destination, options);
+        if (!request) return result;
+        const run = (module: NavigationModule) => {
+          if (!requests.claim(request)) return;
           (controller.current ??=
-            module.createMessageNavigation(context)).navigate(
-            call,
-            destination,
-            options,
-          );
-        if (navigationModule) return run(navigationModule);
-        if (source) waiting.current.add(source);
-        return loadNavigation().then(
-          (module) => {
-            if (source) waiting.current.delete(source);
-            return run(module);
-          },
-          () => {
-            if (source) waiting.current.delete(source);
-            return { ok: false, code: "unavailable" };
-          },
-        );
+            module.createMessageNavigation(context)).start(request);
+        };
+        if (navigationModule) run(navigationModule);
+        else
+          void loadNavigation().then(run, () => {
+            if (requests.observe(request))
+              requests.finish(
+                request,
+                { ok: false, code: "unavailable" },
+                true,
+              );
+          });
+        return result;
       },
     }),
     [owner],
@@ -365,7 +370,7 @@ export function useMessageNavigation(value: NavigationInput) {
     effects,
     supersede,
     interrupt,
-    pending: () => controller.current?.pending() ?? false,
+    pending: requests.pending,
     activation: (event: Event) => activations.current.add(event),
   };
 }

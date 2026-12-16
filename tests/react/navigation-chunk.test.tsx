@@ -2,7 +2,10 @@
 import { createRef } from "react";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { WaypointChatHandle } from "../../src/react/index";
+import type {
+  MessageNavigationOptions,
+  WaypointChatHandle,
+} from "../../src/react/index";
 import type { WaypointClient } from "../../src/index";
 import { config } from "../support/client";
 import { installBrowserClock } from "../support/browser-clock";
@@ -82,12 +85,12 @@ async function fixture(skin: "neutral" | "antd", fails = false, held = false) {
   act(() => vi.advanceTimersByTime(0));
   const host = screen.getByRole("button", { name: "Host navigation" });
   act(() => host.focus());
-  const call = () => {
+  const call = (options?: MessageNavigationOptions, messageId = "m2") => {
     let result!: ReturnType<WaypointChatHandle["navigateToMessage"]>;
     act(() => {
       result = ref.current!.navigateToMessage(
-        { version: 1, conversationId: "a", messageId: "m2" },
-        { focus: "message" },
+        { version: 1, conversationId: "a", messageId },
+        { focus: "message", ...options },
       );
     });
     return result;
@@ -95,6 +98,49 @@ async function fixture(skin: "neutral" | "antd", fails = false, held = false) {
   return { call, calls: () => calls, host, box: geometry.box(), view, client };
 }
 for (const skin of ["neutral", "antd"] as const) {
+  for (const fails of [false, true])
+    for (const event of ["dispose", "abort", "timeout"] as const)
+      it(`cold navigation settles ${event} before the chunk ${fails ? "rejects" : "loads"} (${skin})`, async () => {
+        const f = await fixture(skin, fails, true);
+        const caller = new AbortController();
+        const done = vi.fn();
+        const top = f.box.scrollTop;
+        const result = f.call({ signal: caller.signal, timeoutMs: 1 });
+        void result.then(done);
+        act(() => {
+          if (event === "dispose") f.client.dispose();
+          if (event === "abort") caller.abort();
+          if (event === "timeout") vi.advanceTimersByTime(1);
+        });
+        await act(async () => {
+          await Promise.resolve();
+        });
+        const expected = {
+          ok: false,
+          code:
+            event === "abort"
+              ? "cancelled"
+              : event === "dispose"
+                ? "disposed"
+                : "timeout",
+        };
+        expect(done).toHaveBeenCalledExactlyOnceWith(expected);
+        const status = f.view.container.querySelector(
+          "[data-navigation-status]",
+        )?.textContent;
+        await act(async () => {
+          release();
+          await vi.dynamicImportSettled();
+        });
+        expect(await result).toEqual(expected);
+        expect(done).toHaveBeenCalledTimes(1);
+        expect(f.box.scrollTop).toBe(top);
+        expect(document.activeElement).toBe(f.host);
+        expect(
+          f.view.container.querySelector("[data-navigation-status]")
+            ?.textContent,
+        ).toBe(status);
+      });
   it(`navigation chunk loads only on the first handle call (${skin})`, async () => {
     const f = await fixture(skin);
     expect(f.calls()).toBe(0);

@@ -458,6 +458,9 @@ for (const skin of skins)
               focus,
               signal: controller.signal,
             });
+            await act(async () => {
+              await vi.dynamicImportSettled();
+            });
             act(() => controller.abort());
             expect(await result).toEqual({ ok: false, code: "cancelled" });
             expect(held.load).toHaveBeenCalledOnce();

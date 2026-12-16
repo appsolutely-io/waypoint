@@ -93,7 +93,7 @@ const destination: MessageDestination = {
 </>;
 ```
 
-Navigation code loads on the first `navigateToMessage` call; that call awaits the chunk before admission. A failed download resolves `unavailable` without moving the transcript or focus. Subsequent calls reuse the loaded code. Deploy the generated `dist/message-navigation-*.js` chunk alongside the other build outputs.
+Navigation execution code loads on the first `navigateToMessage` call. Validation, request ownership, cancellation and deadlines take effect synchronously, including while that chunk is downloading. A failed download resolves a still-pending request as `unavailable` without moving the transcript or focus; it cannot change a result that already settled. Subsequent calls reuse the loaded code. Deploy the generated `dist/message-navigation-*.js` chunk alongside the other build outputs.
 
 `showNavigationResult` is the host's own feedback. Use `focus: "message"` for a deliberate reader action: the complete message article takes focus, or a focused descendant keeps it. The default, `focus: "preserve"`, keeps the current control focused; use it for automatic restoration. If preserving a control in another transcript article cannot keep it visible, the request returns `interrupted`. Expose the chat in the page before calling; navigation scrolls only its transcript and does not move the surrounding page. Success resolves `{ ok: true, focus: "message" | "preserved" }` after loading the body when needed, mounting the article and positioning it. An admitted request pauses following new messages, including near the end. Back to latest or a real reader scroll to latest restores follow.
 

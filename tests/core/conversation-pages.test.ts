@@ -86,6 +86,25 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+it("releases history loading when its initial publication throws", async () => {
+  const h = setup();
+  const client = createWaypointClient(h.cfg);
+  try {
+    await client.ready;
+    const error = new Error("page-subscriber");
+    const off = client.subscribe(() => {
+      if (client.getSnapshot().history?.loading) throw error;
+    });
+    await expect(async () => client.loadOlder()).rejects.toBe(error);
+    off();
+    expect(client.getSnapshot().history?.loading).toBe(false);
+    expect(await client.loadOlder()).toBe(true);
+    expect(h.readPage).toHaveBeenCalledTimes(2);
+  } finally {
+    client.dispose();
+  }
+});
+
 it("adopts optional host steps from latest and historical bodies without rejecting malformed siblings", async () => {
   const h = setup();
   h.cfg.transport.negotiate = async () => ({

@@ -679,7 +679,7 @@ it("withdraws an unsent Stop when the conversation becomes restricted", async ()
   expect(h.sent).not.toHaveBeenCalled();
   expect(h.shown().status).toBe("writing");
   expect(h.client.getSnapshot().problem).toBeNull();
-  expect(h.client.canStopReply()).toBe(true);
+  expect(h.client.canStopReply()).toBe(false);
 });
 
 it.each(
@@ -1713,7 +1713,7 @@ it.each([
   },
 );
 
-it("tells the view nothing when a refresh after a refused replacement reports a reply that has ended", async () => {
+it("publishes the resolved agreement problem when Retry adopts an ended reply", async () => {
   const { h, read } = await renewedWithReadHeld();
   try {
     await refuseOnce(h);
@@ -1725,7 +1725,8 @@ it("tells the view nothing when a refresh after a refused replacement reports a 
     read.release();
     expect((await retried).kind).toBe("loaded");
     expect(h.client.canStopReply()).toBe(false);
-    expect(published).toBe(0);
+    expect(h.client.getSnapshot().problem).toBeNull();
+    expect(published).toBe(1);
   } finally {
     read.release();
   }
@@ -2567,12 +2568,15 @@ it("disposes quietly when a subscriber throws as a waiting Stop is withdrawn", a
   h.holdChunk();
   const stopping = h.client.stopReply();
   let disposing = false;
+  const offers: boolean[] = [];
+  h.client.subscribe(() => offers.push(h.client.canStopReply()));
   const thrown = throwOnce(h, () => disposing);
   disposing = true;
   h.client.dispose();
   await stopping;
   await releaseChunk();
   expect(thrown()).toBe(true);
+  expect(offers).toEqual([false]);
   expect(uncaught).toEqual([]);
   expect(h.client.isStoppingReply()).toBe(false);
   expect(h.sent).not.toHaveBeenCalled();

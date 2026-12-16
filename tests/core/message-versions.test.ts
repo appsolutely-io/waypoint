@@ -16,6 +16,22 @@ import { config } from "../support/client";
 
 const clients: WaypointClient[] = [];
 afterEach(() => clients.splice(0).forEach((client) => client.dispose()));
+it("releases version ownership after a synchronous failure and throwing problem publication", async () => {
+  const h = harness();
+  await h.client.ready;
+  h.versions.edit.mockImplementationOnce(() => {
+    throw { code: "unavailable", id: "version-failure" };
+  });
+  const error = new Error("version-subscriber");
+  const off = h.client.subscribe(() => {
+    if (h.client.getSnapshot().problem?.code === "unavailable") throw error;
+  });
+  await expect(h.client.editMessage("u", "Edited")).rejects.toBe(error);
+  off();
+  await expect(h.client.editMessage("u", "Edited")).resolves.toBeUndefined();
+  expect(h.versions.edit).toHaveBeenCalledTimes(2);
+});
+
 const refused = { code: "refused", id: "message-version" };
 const user: Message = {
   id: "u",

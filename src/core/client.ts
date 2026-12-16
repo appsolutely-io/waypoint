@@ -945,9 +945,23 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   let replyProgress: { id: string; content: string; at: number } | undefined;
   // Until when the user chose to keep waiting for an overdue reply.
   let waitUntil: number | undefined;
-  let askedReply: { at: number; after: number; messageId?: string } | undefined;
-  const askReply = (at: number) => {
-    if (!echoes()) askedReply = { at, after: readGeneration };
+  let replyRequestOrder = 0;
+  const requestReply = () =>
+    echoes()
+      ? undefined
+      : {
+          order: ++replyRequestOrder,
+          at: config.platform.clock.now(),
+          users: new Set(
+            (state.history?.outline ?? state.conversation?.messages ?? [])
+              .filter((message) => message.role === "user")
+              .map((message) => message.id),
+          ),
+        };
+  let askedReply: ReturnType<typeof requestReply>;
+  const askReply = (request: ReturnType<typeof requestReply>) => {
+    if (request && (!askedReply || request.order > askedReply.order))
+      askedReply = request;
   };
   // Scopes replace the ad-hoc tokens: the client scope is aborted on dispose,
   // and the conversation scope, its child, on every navigation. Effects check
@@ -1218,8 +1232,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     }
     const now = config.platform.clock.now();
     const latest = conversationTail(state.conversation?.messages ?? []);
-    if (askedReply?.messageId && askedReply.messageId !== latest?.id)
-      askedReply = undefined;
     const streaming =
       latest?.role === "assistant" && latest.status === "writing";
     if (!streaming) replyProgress = undefined;
@@ -1239,7 +1251,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       streamLost: state.streamUnavailable,
       activityAt: streaming ? replyProgress?.at : undefined,
       askedAt:
-        askedReply?.messageId === latest?.id ? askedReply?.at : undefined,
+        latest?.role === "user" && !askedReply?.users.has(latest.id)
+          ? askedReply?.at
+          : undefined,
       heldUntil: waitUntil,
       version:
         latest &&
@@ -2189,16 +2203,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         candidate?.tokens,
         selectedMessageId,
       );
-      if (askedReply && token > askedReply.after) {
-        const tail = conversationTail(adoptedConversation.messages);
-        if (
-          tail?.role !== "user" ||
-          (askedReply.messageId !== undefined &&
-            askedReply.messageId !== tail.id)
-        )
-          askedReply = undefined;
-        else askedReply.messageId = tail.id;
-      }
       completedTailId =
         conversation.replyStatus === "complete"
           ? conversationTail(conversation.messages)?.id
@@ -2323,7 +2327,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           status: error.status,
         };
         appliedRead = { scope, token, result };
-        askedReply = undefined;
         held?.clear();
         update({
           conversation: null,
@@ -3102,7 +3105,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         await settledAbroad();
         return;
       }
-      const askedAt = config.platform.clock.now();
+      const requested = requestReply();
       try {
         await config.transport.send(
           {
@@ -3128,7 +3131,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       }
       accepted = true;
       if (scope.aborted) return;
-      askReply(askedAt);
+      askReply(requested);
       inFlight.delete(attempt);
       acceptEntry(id);
       try {
@@ -4595,7 +4598,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (!current() || state.conversationUnavailable || canSend?.() === false)
         return notSent;
       let accepted = false;
-      const askedAt = config.platform.clock.now();
+      const requested = reply.kind === "message" ? requestReply() : undefined;
       try {
         let sending: Promise<ReplyDelivery>;
         try {
@@ -4626,7 +4629,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         delivered?.(delivery);
         if (!current()) return notSent;
         if (reply.kind === "message") {
-          askReply(askedAt);
+          askReply(requested);
           acceptEntry(reply.clientMessageId);
           update({});
         }

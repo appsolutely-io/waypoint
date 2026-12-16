@@ -300,12 +300,13 @@ export function rememberModalRemoval(element: HTMLElement): void {
 function handoff(removed: Element | null | undefined, document: Document) {
   if (!removed) return false;
   const { last } = tracker(document);
+  const disabled = last?.matches(":disabled");
   return (
     !!last &&
     // Focus may have been deep in a shadow tree inside the removed element.
     (composedContains(removed, last) || modalRemovals.get(removed) === last) &&
-    (!last.isConnected || last === tracker(document).disabled) &&
-    nowhere(document)
+    (!last.isConnected || last === tracker(document).disabled || disabled) &&
+    (nowhere(document) || (disabled && deepActiveElement(document) === last))
   );
 }
 
@@ -388,7 +389,10 @@ export function useHandoff(
   useLayoutEffect(() => {
     const waiting = waitingHandoffs(document);
     const entry = last.current;
-    if (!entry || entry.element.isConnected)
+    if (
+      !entry ||
+      (entry.element.isConnected && !entry.element.matches(":disabled"))
+    )
       return void waiting.delete(self.current);
     const removed = entry.element;
     if (scope !== undefined && entry.scope === scope) {

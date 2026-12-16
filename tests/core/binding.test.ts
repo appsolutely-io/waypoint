@@ -11,6 +11,7 @@ import { CAPABILITIES, negotiate } from "../../src/protocol/index";
 import type { Conversation, PlanRecord } from "../../src/protocol/generated";
 import { config, createManualClock, flush } from "../support/client";
 import samples from "../protocol/samples.json";
+import { protectedHost } from "../support/protected";
 
 const conversation: Conversation = {
   protocol: "1.0",
@@ -145,6 +146,87 @@ for (const unrelated of [false, true])
       client.dispose();
     }
   });
+
+it("does not authenticate a newer sign-in wait by reusing an adopted read", async () => {
+  const fixture = await protectedHost();
+  const host = bindingHost();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let replacements = 0;
+  let intents = 0;
+  const client = createWaypointClient({
+    ...config(),
+    conversationId: fixture.conversation,
+    transport: {
+      ...host.transport,
+      negotiate: async (supported, offer) => ({
+        ...(await host.transport.negotiate(supported, offer)),
+        capabilities: ["plans", "plan-recovery"],
+      }),
+      read: async (id, context) => {
+        if (context?.agreementId === "agreement-2" && replacements++ === 0)
+          await held;
+        return { ...(await host.transport.read(id, context)), id };
+      },
+      send: async (reply, id, context) => {
+        if (reply.clientReplyId === "refused") throw expiredError;
+        return host.transport.send(reply, id, context);
+      },
+    },
+    plans: {
+      read: async () => new Promise(() => {}),
+      heartbeat: async () => {},
+      request: async () => {},
+      intent: async () => {
+        intents++;
+        throw Object.assign(new Error("sign-in"), { status: 401 });
+      },
+    },
+  });
+  const reply = (id: string) =>
+    client.reply({
+      kind: "action",
+      clientReplyId: id,
+      blockId: "card",
+      actionId: "yes",
+    });
+  try {
+    await client.ready;
+    host.expire("agreement-1");
+    const original = client.refresh();
+    await flush();
+    expect(replacements).toBe(1);
+    await reply("refused");
+    expect(await reply("accepted")).toBe(true);
+    expect(client.getSnapshot().problem).toEqual({
+      code: "unavailable",
+      id: "agreement",
+    });
+    client.setPlan(await fixture.read());
+    await client.declinePlan();
+    expect(intents).toBe(1);
+    expect(
+      client.getSnapshot().intentOverlays["plan-p"]?.lastProblem?.cause,
+    ).toBe("sign-in");
+    const retried = client.refresh();
+    release();
+    expect((await retried).kind).toBe("loaded");
+    await original;
+    await flush();
+    expect(client.getSnapshot().problem).toEqual({
+      code: "sign-in",
+      id: "intent",
+    });
+    expect(intents).toBe(1);
+    expect(host.log.negotiate).toHaveLength(2);
+  } finally {
+    release();
+    client.dispose();
+    await fixture.close();
+  }
+});
 
 describe("agreement offer and context", () => {
   it("negotiation intersects the offered capabilities and keeps a two-argument host legacy", () => {

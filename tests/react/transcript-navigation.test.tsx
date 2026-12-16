@@ -32,6 +32,7 @@ import { TranscriptWindowThresholdContext } from "../../src/react/windowing";
 
 const skins = ["neutral", "antd"] as const;
 const clients = new Set<WaypointClient>();
+const speechObservers = new Set<MutationObserver>();
 let geometry: Geometry;
 let restoreClock: () => void;
 let restoreObserver: () => void;
@@ -41,6 +42,8 @@ beforeEach(() => {
   geometry = installGeometry();
 });
 afterEach(() => {
+  for (const observer of speechObservers) observer.disconnect();
+  speechObservers.clear();
   cleanup();
   for (const client of clients) client.dispose();
   clients.clear();
@@ -636,29 +639,115 @@ for (const skin of skins)
         );
         history.replaceState(null, "", location.pathname);
       });
-      it("queued-effect-generation", async () => {
-        const f = await fixture(skin, true, false, rows(40));
-        const link = producer === "outline" ? await outline(f) : undefined;
-        const first = f.box.querySelector<HTMLElement>(
-          "article[data-message-id]",
-        )!;
-        if (producer === "feed") act(() => first.focus());
-        const prefix = f.article("m40")!.id.slice(0, -3);
-        act(() => {
-          if (producer === "outline") fireEvent.click(link!("m2"));
-          if (producer === "feed") fireEvent.keyDown(first, { key: "PageUp" });
-          if (producer === "fragment") {
-            history.replaceState(null, "", `#${prefix}m2`);
-            window.dispatchEvent(new HashChangeEvent("hashchange"));
-          }
-          fireEvent.wheel(f.box);
+      describe("queued effects", () => {
+        let queued: Awaited<ReturnType<typeof fixture>>;
+        let link: Awaited<ReturnType<typeof outline>> | undefined;
+        beforeEach(async () => {
+          queued = await fixture(skin, true, false, rows(40));
+          link = producer === "outline" ? await outline(queued) : undefined;
         });
-        await settle();
-        expect(geometry.end()).toBe(0);
-        expect(document.activeElement).toBe(
-          producer === "feed" ? first : f.host,
-        );
-        history.replaceState(null, "", location.pathname);
+        for (const retirement of [
+          "wheel",
+          "dispose",
+          "visit",
+          "replace",
+          "unmount",
+          "announcement",
+        ] as const)
+          it(`queued-effect-generation: ${retirement}`, async () => {
+            const f = queued;
+            const speech = recordNavigationSpeech(f);
+            const first = f.box.querySelector<HTMLElement>(
+              "article[data-message-id]",
+            )!;
+            if (producer === "feed") act(() => first.focus());
+            const prefix = f.article("m40")!.id.slice(0, -3);
+            const next =
+              retirement === "replace"
+                ? createWaypointClient(config({ conversationId: "a" }))
+                : undefined;
+            if (next) {
+              clients.add(next);
+              await next.ready;
+            }
+            const top = f.box.scrollTop;
+            const done = vi.fn();
+            let result: Promise<MessageNavigationResult> | undefined;
+            let switched:
+              ReturnType<WaypointClient["switchConversation"]> | undefined;
+            act(() => {
+              if (producer === "outline") fireEvent.click(link!("m2"));
+              if (producer === "feed")
+                fireEvent.keyDown(first, { key: "PageUp" });
+              if (producer === "fragment") {
+                history.replaceState(null, "", `#${prefix}m2`);
+                window.dispatchEvent(new HashChangeEvent("hashchange"));
+                history.replaceState(null, "", location.pathname);
+              }
+              if (retirement === "wheel") fireEvent.wheel(f.box);
+              if (retirement === "dispose") f.client.dispose();
+              if (retirement === "visit")
+                switched = f.client.switchConversation("other");
+              if (retirement === "replace") f.view.rerender(f.tree(next!));
+              if (retirement === "unmount") f.view.unmount();
+              if (retirement === "announcement") {
+                result = f.ref.current!.navigateToMessage(
+                  destination(
+                    producer === "feed" ? first.dataset.messageId! : "m40",
+                  ),
+                );
+                void result.then(done);
+              }
+            });
+            await act(async () => {
+              await switched;
+              await vi.dynamicImportSettled();
+            });
+            await settle();
+            if (retirement === "announcement") {
+              expect(await result).toEqual({ ok: true, focus: "preserved" });
+              expect(done).toHaveBeenCalledExactlyOnceWith({
+                ok: true,
+                focus: "preserved",
+              });
+              expect(speech).toEqual([
+                "Message shown. Following new messages is paused.",
+              ]);
+              expect(document.activeElement).toBe(
+                producer === "feed" ? first : f.host,
+              );
+            } else {
+              expect(speech).toEqual([]);
+              expect(navigationStatus(f)?.textContent ?? "").toBe("");
+              if (
+                retirement === "unmount" ||
+                (retirement === "visit" && producer === "feed")
+              )
+                expect(document.activeElement).toBe(document.body);
+              else if (retirement === "replace" && producer === "feed")
+                expect(document.activeElement).toBe(f.box);
+              else
+                expect(document.activeElement).toBe(
+                  producer === "feed" ? first : f.host,
+                );
+            }
+            if (retirement === "unmount") expect(f.box.scrollTop).toBe(top);
+            else if (retirement === "announcement" && producer === "feed") {
+              const target = first.getBoundingClientRect();
+              const box = f.box.getBoundingClientRect();
+              expect(target.top).toBeGreaterThanOrEqual(box.top);
+              expect(target.bottom).toBeLessThanOrEqual(box.bottom);
+            } else expect(geometry.end()).toBe(0);
+            const finalTop = f.box.scrollTop;
+            const finalFocus = document.activeElement;
+            const finalSpeech = [...speech];
+            await settle();
+            expect(f.box.scrollTop).toBe(finalTop);
+            expect(document.activeElement).toBe(finalFocus);
+            expect(speech).toEqual(finalSpeech);
+            if (result) expect(done).toHaveBeenCalledTimes(1);
+            history.replaceState(null, "", location.pathname);
+          });
       });
     });
 
@@ -786,6 +875,21 @@ const navigationStatus = (f: Awaited<ReturnType<typeof fixture>>) =>
   f.box
     .closest(".waypoint")!
     .querySelector<HTMLElement>("[data-navigation-status]")!;
+function recordNavigationSpeech(f: Awaited<ReturnType<typeof fixture>>) {
+  const status = navigationStatus(f);
+  const writes: string[] = [];
+  const observer = new MutationObserver(() => {
+    const text = status.textContent;
+    if (text) writes.push(text);
+  });
+  observer.observe(status, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+  });
+  speechObservers.add(observer);
+  return writes;
+}
 for (const skin of skins)
   describe(`${skin}, focus and speech`, () => {
     it("navigation-status", async () => {
@@ -1384,9 +1488,13 @@ for (const skin of skins)
     ] as const)
       it(`inactive-navigation-writers: ${phase}`, async () => {
         const f = await fixture(skin);
+        const speech = recordNavigationSpeech(f);
+        const done = vi.fn();
         let held: ReturnType<typeof holdLoad> | undefined;
         if (phase === "completed") {
-          await f.navigate();
+          const result = f.navigate();
+          void result.then(done);
+          await result;
           fireEvent.click(
             screen.getByRole("button", { name: /^Back to latest/ }),
           );
@@ -1397,6 +1505,7 @@ for (const skin of skins)
             signal: controller.signal,
             timeoutMs: 1,
           });
+          void result.then(done);
           if (phase === "cancelled") act(() => controller.abort());
           if (phase === "timeout") act(() => vi.advanceTimersByTime(1));
           if (phase === "unavailable") act(() => held!.resolve(false));
@@ -1404,25 +1513,58 @@ for (const skin of skins)
           await result;
           held.load.mockRestore();
         }
+        await settle();
+        const settled = phase === "not-started" ? 0 : 1;
+        expect(done).toHaveBeenCalledTimes(settled);
+        const initialSpeech = [...speech];
+        const initialStatus = navigationStatus(f).textContent;
+        const load = vi.spyOn(f.client, "loadMessage");
         await f.update([]);
-        await f.update(rows(12));
+        const updated = rows(12).map((row) =>
+          row.id === "m3"
+            ? { ...row, role: "user" as const }
+            : row.id === "m4"
+              ? { ...row, versionIndex: 1, versionCount: 2 }
+              : row,
+        );
+        await f.update(updated);
         expect(geometry.end()).toBe(0);
         expect(
           screen.queryByRole("button", { name: /^Back to latest/ }),
         ).toBeNull();
-        act(() => screen.getByRole("textbox", { name: "Host input" }).focus());
-        fireEvent.input(screen.getByRole("textbox", { name: "Host input" }), {
-          target: { value: "reader" },
-        });
+        const input = screen.getByRole("textbox", { name: "Host input" });
+        act(() => input.focus());
+        fireEvent.compositionStart(input);
+        fireEvent.input(input, { target: { value: "reader" } });
+        fireEvent.compositionEnd(input);
+        await f.replace("edit", "m3", "Edited message");
+        expect(f.article("m3")?.textContent).toContain("Edited message");
         await f.replace("regenerate", "m2", "Updated message");
-        expect(document.activeElement).toBe(
-          screen.getByRole("textbox", { name: "Host input" }),
+        expect(f.article("m2")?.textContent).toContain("Updated message");
+        await f.replace("select", "m4", "Selected version");
+        expect(f.article("m4")?.textContent).toContain("Selected version");
+        await f.update(
+          f.client
+            .getSnapshot()
+            .conversation!.messages.filter((row) => row.id !== "m2"),
         );
+        expect(f.article("m2")).toBeUndefined();
+        expect(document.activeElement).toBe(input);
+        expect(geometry.end()).toBe(0);
+        expect(
+          screen.queryByRole("button", { name: /^Back to latest/ }),
+        ).toBeNull();
+        expect(load).not.toHaveBeenCalled();
         if (held) {
           act(() => held!.resolve(true));
           await settle();
-          expect(geometry.end()).toBe(0);
         }
+        await settle();
+        expect(document.activeElement).toBe(input);
+        expect(geometry.end()).toBe(0);
+        expect(speech).toEqual(initialSpeech);
+        expect(navigationStatus(f).textContent).toBe(initialStatus);
+        expect(done).toHaveBeenCalledTimes(settled);
       });
   });
 

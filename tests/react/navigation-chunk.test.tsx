@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { createRef } from "react";
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type {
   MessageNavigationOptions,
   WaypointChatHandle,
@@ -18,6 +24,13 @@ import {
 const clients: WaypointClient[] = [];
 const restores: (() => void)[] = [];
 let release = () => {};
+let WaypointChat: (typeof import("../../src/react/index"))["WaypointChat"];
+let createWaypointClient: (typeof import("../../src/index"))["createWaypointClient"];
+beforeEach(async () => {
+  vi.resetModules();
+  ({ WaypointChat } = await import("../../src/react/index"));
+  ({ createWaypointClient } = await import("../../src/index"));
+});
 afterEach(async () => {
   release();
   await vi.dynamicImportSettled();
@@ -28,7 +41,6 @@ afterEach(async () => {
   vi.resetModules();
 });
 async function fixture(skin: "neutral" | "antd", fails = false, held = false) {
-  vi.resetModules();
   let calls = 0;
   const gate = held
     ? new Promise<void>((resolve) => {
@@ -44,8 +56,6 @@ async function fixture(skin: "neutral" | "antd", fails = false, held = false) {
   restores.push(installBrowserClock(), installResizeObserver());
   const geometry = installGeometry();
   restores.push(geometry.restore);
-  const { WaypointChat } = await import("../../src/react/index");
-  const { createWaypointClient } = await import("../../src/index");
   const base = config();
   const client = createWaypointClient({
     ...base,
@@ -125,9 +135,15 @@ for (const skin of ["neutral", "antd"] as const) {
                 : "timeout",
         };
         expect(done).toHaveBeenCalledExactlyOnceWith(expected);
+        await act(async () => {
+          vi.advanceTimersByTime(1);
+        });
         const status = f.view.container.querySelector(
           "[data-navigation-status]",
         )?.textContent;
+        expect(status).toBe(
+          event === "timeout" ? "Message navigation timed out." : "",
+        );
         await act(async () => {
           release();
           await vi.dynamicImportSettled();
@@ -186,6 +202,87 @@ for (const skin of ["neutral", "antd"] as const) {
     expect(done).toHaveBeenCalledTimes(1);
     expect(document.activeElement?.getAttribute("data-message-id")).toBe("m2");
   });
+  it.each([
+    ["timeout", "dispose", "timeout"],
+    ["dispose", "timeout", "disposed"],
+    ["latest", "wheel", "superseded"],
+    ["wheel", "latest", "interrupted"],
+    ["abort", "dispose", "cancelled"],
+    ["dispose", "abort", "disposed"],
+    ["visit", "timeout", "wrong-conversation"],
+    ["unmount", "dispose", "detached"],
+  ] as const)(
+    `guard-precedence: cold %s then %s (${skin})`,
+    async (first, second, code) => {
+      const f = await fixture(skin, true, true);
+      const caller = new AbortController();
+      const done = vi.fn();
+      const result = f.call({ signal: caller.signal, timeoutMs: 1 });
+      void result.then(done);
+      const event = async (kind: typeof first | typeof second) => {
+        let visit: Promise<unknown> | undefined;
+        act(() => {
+          switch (kind) {
+            case "timeout":
+              vi.advanceTimersByTime(1);
+              break;
+            case "dispose":
+              f.client.dispose();
+              break;
+            case "abort":
+              caller.abort();
+              break;
+            case "wheel":
+              fireEvent.wheel(f.box);
+              break;
+            case "latest":
+              fireEvent.click(
+                screen.getByRole("button", { name: /^Back to latest/ }),
+              );
+              break;
+            case "visit":
+              visit = f.client.switchConversation("other");
+              break;
+            case "unmount":
+              f.view.unmount();
+              break;
+          }
+        });
+        if (visit)
+          await act(async () => {
+            await visit;
+          });
+      };
+      await event(first);
+      await event(second);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(done).toHaveBeenCalledExactlyOnceWith({ ok: false, code });
+      const top = f.box.scrollTop;
+      const focus = document.activeElement;
+      const latest = !!f.view.container.querySelector("[data-back-to-latest]");
+      const status =
+        f.view.container.querySelector("[data-navigation-status]")
+          ?.textContent ?? "";
+      expect(status).toBe("");
+      await act(async () => {
+        release();
+        await vi.dynamicImportSettled();
+      });
+      expect(await result).toEqual({ ok: false, code });
+      expect(done).toHaveBeenCalledTimes(1);
+      expect(f.box.scrollTop).toBe(top);
+      expect(document.activeElement).toBe(focus);
+      expect(!!f.view.container.querySelector("[data-back-to-latest]")).toBe(
+        latest,
+      );
+      expect(
+        f.view.container.querySelector("[data-navigation-status]")
+          ?.textContent ?? "",
+      ).toBe(status);
+    },
+  );
   it(`navigation chunk loads only on the first handle call (${skin})`, async () => {
     const f = await fixture(skin);
     expect(f.calls()).toBe(0);

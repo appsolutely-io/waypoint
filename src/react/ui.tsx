@@ -2428,8 +2428,6 @@ function ChatBody({
     { chunk: blocksChunk, load: useChunk(blocksChunk) },
     { chunk: markdownChunk, load: markdownLoad },
   ].filter(({ chunk, load }) => lostChunks.has(chunk) && notLoaded(load));
-  // A notice that leaves hands its focus to the messages it was about.
-  const noticeHandoff = useHandoff(() => [transcript.current]);
   const { isAnswered, reply: answerCard } = useBlockReply();
   // The answer pressed on a card loses focus while the card waits for the
   // host. Once the card shows what the host holds, focus goes back to it
@@ -2502,6 +2500,8 @@ function ChatBody({
     (id) => ownerKey(client, id),
     conversationAlert,
   );
+  // Notices can disappear and a composer can become disabled after a handoff.
+  const transcriptHandoff = useHandoff(() => [chatFocus.value.transcript()]);
   const messages = state.conversation?.messages ?? [];
   const indexed = state.history?.outline;
   const outlineMessages = useMemo<readonly TranscriptEntry[]>(() => {
@@ -2851,12 +2851,8 @@ function ChatBody({
       focusFor(chatFocus.value, position.toMessage(id), { origin, owner }),
     );
   };
-  const focusedClient = useRef(client);
   const replacementFocus = useHandoff(
-    () => [
-      focusedClient.current === client ? field.current : undefined,
-      chatFocus.value.transcript(),
-    ],
+    () => [field.current, chatFocus.value.transcript()],
     undefined,
     shownIn,
   );
@@ -3750,8 +3746,8 @@ function ChatBody({
             ownsShortcut(event.currentTarget, event.nativeEvent) ||
             !composedContains(event.currentTarget, target)
           ) {
-            focusedClient.current = client;
             replacementFocus({ target });
+            if (target === field.current) transcriptHandoff({ target });
           }
         }}
         onFocus={(event) =>
@@ -4244,7 +4240,7 @@ function ChatBody({
                       }
                       retrying={lost.some(({ load }) => retryingLoad(load))}
                       again={lost.some(({ load }) => failedAgain(load))}
-                      onFocus={noticeHandoff}
+                      onFocus={transcriptHandoff}
                       onRetry={() => {
                         for (const { chunk } of lost) chunk.retry();
                         setRenderRetry((count) => count + 1);

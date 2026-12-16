@@ -1658,7 +1658,7 @@ describe("a replaced client", () => {
     expect(forgetA).toHaveBeenCalledWith();
     expect(forgetB).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(
-      view.container.querySelector(".wp-transcript"),
+      screen.getByRole("textbox", { name: "Message" }),
     );
     a.client.dispose();
     b.client.dispose();

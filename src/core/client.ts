@@ -946,9 +946,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // Until when the user chose to keep waiting for an overdue reply.
   let waitUntil: number | undefined;
   let askedReply: { at: number; after: number; messageId?: string } | undefined;
-  const askReply = () => {
-    if (!echoes())
-      askedReply = { at: config.platform.clock.now(), after: readGeneration };
+  const askReply = (at: number) => {
+    if (!echoes()) askedReply = { at, after: readGeneration };
   };
   // Scopes replace the ad-hoc tokens: the client scope is aborted on dispose,
   // and the conversation scope, its child, on every navigation. Effects check
@@ -3103,8 +3102,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         await settledAbroad();
         return;
       }
+      const askedAt = config.platform.clock.now();
       try {
-        askReply();
         await config.transport.send(
           {
             kind: "message",
@@ -3129,6 +3128,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       }
       accepted = true;
       if (scope.aborted) return;
+      askReply(askedAt);
       inFlight.delete(attempt);
       acceptEntry(id);
       try {
@@ -4595,10 +4595,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (!current() || state.conversationUnavailable || canSend?.() === false)
         return notSent;
       let accepted = false;
+      const askedAt = config.platform.clock.now();
       try {
         let sending: Promise<ReplyDelivery>;
         try {
-          if (reply.kind === "message") askReply();
           sending = config.transport.send(
             { ...reply, protocol: state.protocol! },
             conversationId,
@@ -4626,6 +4626,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         delivered?.(delivery);
         if (!current()) return notSent;
         if (reply.kind === "message") {
+          askReply(askedAt);
           acceptEntry(reply.clientMessageId);
           update({});
         }

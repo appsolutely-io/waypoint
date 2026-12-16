@@ -3491,6 +3491,19 @@ function ChatBody({
       ? shownProblem
       : undefined;
   const conversationProblem = messageProblem ? undefined : shownProblem;
+  const problemFocus = useRef<{ element: Element; owner: string } | null>(null);
+  useLayoutEffect(() => {
+    const was = problemFocus.current;
+    if (!was || was.element.isConnected) return;
+    problemFocus.current = null;
+    if (conversationProblem) return;
+    focusFor(chatFocus.value, chatFocus.value.composer(), {
+      owner: was.owner,
+      removed: was.element,
+      stillCurrent: () => chatFocus.value.owner() === was.owner,
+      fallback: chatFocus.value.transcript(),
+    });
+  });
   const confirmEntry = planView?.actions.find(
     (entry) => entry.id === "confirm",
   );
@@ -4660,7 +4673,17 @@ function ChatBody({
                 </span>
               )}
               {conversationProblem && problem ? (
-                <span key={state.announcement}>
+                <span
+                  key={state.announcement}
+                  onFocus={(event) => {
+                    if (!composedContains(event.currentTarget, event.target))
+                      return;
+                    problemFocus.current = {
+                      element: event.target,
+                      owner: chatFocus.value.owner(),
+                    };
+                  }}
+                >
                   {problem.text}
                   {problem.action ??
                     (state.problem && !provider.problemText ? (

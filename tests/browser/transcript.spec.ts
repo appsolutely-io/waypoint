@@ -893,3 +893,267 @@ for (const skin of ["neutral", "antd"])
         await sendFixture(page, "releaseRead");
       });
   }
+
+const hostNavigate = (
+  page: Page,
+  id: string,
+  focus: "message" | "preserve" = "preserve",
+) =>
+  page.evaluate(
+    ({ id, focus }) =>
+      (
+        window as unknown as {
+          fixture: {
+            navigate(
+              id: string,
+              options: { focus: "message" | "preserve" },
+            ): Promise<{ ok: boolean; focus?: string; code?: string }>;
+          };
+        }
+      ).fixture.navigate(id, { focus }),
+    { id, focus },
+  );
+async function openHostNavigation(
+  page: Page,
+  skin: string,
+  scheme: string,
+  width: number,
+  dir: string,
+) {
+  await page.setViewportSize({ width, height: 900 });
+  await page.goto(
+    `/tests/browser/transcript.html?navigation=1&skin=${skin}&scheme=${scheme}&dir=${dir}`,
+    { waitUntil: "domcontentloaded" },
+  );
+  await expect(page.locator("article[data-message-id]")).toHaveCount(10);
+  await page.evaluate(() => document.fonts.ready);
+  await expect.poll(() => end(page)).toBeLessThanOrEqual(1);
+}
+for (const skin of ["neutral", "antd"])
+  for (const scheme of ["light", "dark"])
+    for (const width of [390, 768, 1280])
+      for (const dir of ["ltr", "rtl"])
+        test.describe(`host ${skin} ${scheme} ${width} ${dir}`, () => {
+          test("focus-order, focus-visible, feed-keyboard, host-route-ownership", async ({
+            page,
+          }, info) => {
+            await openHostNavigation(page, skin, scheme, width, dir);
+            const url = page.url();
+            const pageTop = await page.evaluate(() => scrollY);
+            await page.locator("#host-navigation").focus();
+            await page.keyboard.press("Enter");
+            await expect(page.locator("#navigation-result")).toHaveText(
+              '{"ok":true,"focus":"message"}',
+            );
+            const article = page.locator('article[data-message-id="m2"]');
+            await expect(article).toBeFocused();
+            const outline = await article.evaluate((element) => {
+              const style = getComputedStyle(element);
+              return {
+                style: style.outlineStyle,
+                width: parseFloat(style.outlineWidth),
+              };
+            });
+            expect(outline.style).not.toBe("none");
+            expect(outline.width).toBeGreaterThan(0);
+            expect(page.url()).toBe(url);
+            expect(await page.evaluate(() => scrollY)).toBe(pageTop);
+            await page.keyboard.press("Tab");
+            await expect(
+              article.locator("button[data-message-control]"),
+            ).toBeFocused();
+            await article.focus();
+            await page.keyboard.press("PageDown");
+            await expect(
+              page.locator('article[data-message-id="m3"]'),
+            ).toBeFocused();
+            await page.keyboard.press("Control+End");
+            expect(
+              await page
+                .locator('[role="feed"]')
+                .evaluate((feed) => feed.contains(document.activeElement)),
+            ).toBe(false);
+            if (width === 390 && dir === "ltr")
+              await page.screenshot({
+                path: info.outputPath(`host-${skin}-${scheme}.png`),
+              });
+          });
+          test("focus-not-obscured: loaded/windowed, new/retained, impossible and hidden views", async ({
+            page,
+          }) => {
+            await openHostNavigation(page, skin, scheme, width, dir);
+            for (const count of [10, 600]) {
+              await show(page, rows(count, "40"));
+              await page.evaluate(() => {
+                document.querySelector("[data-nav-overlay]")?.remove();
+                const style = document.createElement("style");
+                style.textContent =
+                  'article[data-message-id="m2"] { block-size:40px; min-block-size:0; overflow:hidden; box-sizing:border-box } article[data-message-id="m2"] [data-sized] {height:8px!important}';
+                document.head.append(style);
+                const scroller =
+                  document.querySelector<HTMLElement>(".wp-transcript")!;
+                const overlay = document.createElement("div");
+                overlay.dataset.navOverlay = "";
+                Object.assign(overlay.style, {
+                  position: "sticky",
+                  top: "0px",
+                  height: "64px",
+                  minHeight: "64px",
+                  width: "100%",
+                  zIndex: "100",
+                  background: "#888",
+                });
+                scroller.prepend(overlay);
+                document
+                  .querySelector<HTMLElement>("#host-navigation")!
+                  .focus({ preventScroll: true });
+              });
+              const pageBefore = await page.evaluate(() => ({
+                x: scrollX,
+                y: scrollY,
+              }));
+              expect(await hostNavigate(page, "m2", "message")).toEqual({
+                ok: true,
+                focus: "message",
+              });
+              const article = page.locator('article[data-message-id="m2"]');
+              await expect(article).toBeFocused();
+              const exposed = await article.evaluate((element) => {
+                const target = element.getBoundingClientRect();
+                const overlay = document
+                  .querySelector("[data-nav-overlay]")!
+                  .getBoundingClientRect();
+                const clip = element
+                  .closest(".wp-transcript")!
+                  .getBoundingClientRect();
+                const top = Math.max(target.top, overlay.bottom, clip.top);
+                const bottom = Math.min(target.bottom, clip.bottom);
+                return { height: target.height, visible: bottom - top };
+              });
+              expect(exposed.height).toBe(40);
+              expect(exposed.visible).toBeGreaterThan(0);
+              expect(await hostNavigate(page, "m2", "message")).toEqual({
+                ok: true,
+                focus: "message",
+              });
+              await expect(article).toBeFocused();
+              await page
+                .getByRole("textbox", { name: "Host field" })
+                .evaluate((element) => element.focus({ preventScroll: true }));
+              expect(await hostNavigate(page, "m2")).toEqual({
+                ok: true,
+                focus: "preserved",
+              });
+              await expect(
+                page.getByRole("textbox", { name: "Host field" }),
+              ).toBeFocused();
+              expect(
+                await page.evaluate(() => ({ x: scrollX, y: scrollY })),
+              ).toEqual(pageBefore);
+            }
+            await page.evaluate(() => {
+              const overlay =
+                document.querySelector<HTMLElement>("[data-nav-overlay]")!;
+              overlay.style.height = `${document.querySelector(".wp-transcript")!.clientHeight}px`;
+              overlay.style.minHeight = overlay.style.height;
+            });
+            expect(await hostNavigate(page, "m2", "message")).toEqual({
+              ok: false,
+              code: "unavailable",
+            });
+            await expect(
+              page.getByRole("textbox", { name: "Host field" }),
+            ).toBeFocused();
+            await page.evaluate(() =>
+              document.querySelector(".waypoint")!.setAttribute("inert", ""),
+            );
+            expect(await hostNavigate(page, "m2")).toEqual({
+              ok: false,
+              code: "unavailable",
+            });
+          });
+          test("already-focused-tall-article, focused-anchor-retention, preserve-other-article-focus", async ({
+            page,
+          }) => {
+            await openHostNavigation(page, skin, scheme, width, dir);
+            const tall = rows(600);
+            tall[589] = "900";
+            await show(page, tall);
+            expect(await hostNavigate(page, "m590", "message")).toEqual({
+              ok: true,
+              focus: "message",
+            });
+            const control = page.locator(
+              'article[data-message-id="m590"] [data-message-control]',
+            );
+            await control.evaluate((element) => {
+              const box = element.closest<HTMLElement>(".wp-transcript")!;
+              element.focus({ preventScroll: true });
+              const a = element.getBoundingClientRect(),
+                b = box.getBoundingClientRect();
+              box.scrollTop += a.bottom - b.bottom + 32;
+            });
+            await expect(control).toBeFocused();
+            await page.evaluate(
+              () =>
+                new Promise<void>((resolve) =>
+                  requestAnimationFrame(() =>
+                    requestAnimationFrame(() => resolve()),
+                  ),
+                ),
+            );
+            const position = await control.evaluate(
+              (element) =>
+                element.getBoundingClientRect().top -
+                element.closest(".wp-transcript")!.getBoundingClientRect().top,
+            );
+            const pageTop = await page.evaluate(() => scrollY);
+            expect(await hostNavigate(page, "m590", "message")).toEqual({
+              ok: true,
+              focus: "message",
+            });
+            expect(await hostNavigate(page, "m590")).toEqual({
+              ok: true,
+              focus: "preserved",
+            });
+            await expect(control).toBeFocused();
+            expect(
+              await control.evaluate(
+                (element) =>
+                  element.getBoundingClientRect().top -
+                  element.closest(".wp-transcript")!.getBoundingClientRect()
+                    .top,
+              ),
+            ).toBeCloseTo(position, 0);
+            const visible = await control.evaluate((element) => {
+              const a = element.getBoundingClientRect(),
+                b = element.closest(".wp-transcript")!.getBoundingClientRect();
+              return Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+            });
+            expect(visible).toBeGreaterThan(0);
+            expect(await hostNavigate(page, "m2")).toEqual({
+              ok: false,
+              code: "interrupted",
+            });
+            await expect(control).toBeFocused();
+            expect(
+              await control.evaluate(
+                (element) =>
+                  element.getBoundingClientRect().top -
+                  element.closest(".wp-transcript")!.getBoundingClientRect()
+                    .top,
+              ),
+            ).toBeCloseTo(position, 0);
+            await show(page, [...tall, "100"]);
+            await expect(control).toBeFocused();
+            expect(
+              await control.evaluate(
+                (element) =>
+                  element.getBoundingClientRect().top -
+                  element.closest(".wp-transcript")!.getBoundingClientRect()
+                    .top,
+              ),
+            ).toBeCloseTo(position, 0);
+            expect(await page.evaluate(() => scrollY)).toBe(pageTop);
+          });
+        });

@@ -31,7 +31,7 @@ const message = {
   content: "A direct message",
 } as const;
 
-it("logs an unawaited acknowledgement write error after another storage writer", () => {
+it("contains an unawaited acknowledgement callback error after another storage writer", () => {
   const result = spawnSync(
     process.execPath,
     [
@@ -43,10 +43,8 @@ it("logs an unawaited acknowledgement write error after another storage writer",
     import { createMemoryStorage, createWaypointClient } from "./src/core/client.ts";
     import { config, flush } from "./tests/support/client.ts";
     const unhandled = [];
-    const logged = [];
     const original = new Error("ack-publication");
     process.on("unhandledRejection", error => unhandled.push(error.message));
-    console.error = error => logged.push(error === original);
     const base = config();
     const memory = createMemoryStorage();
     const key = JSON.stringify(["waypoint", base.accountId, base.conversationId]);
@@ -71,20 +69,120 @@ it("logs an unawaited acknowledgement write error after another storage writer",
     off();
     const pending = client.getSnapshot().pending;
     client.dispose();
-    console.log(JSON.stringify({ thrown, logged, unhandled, pending }));
+    console.log(JSON.stringify({ thrown, unhandled, pending }));
   `,
     ],
     { encoding: "utf8", timeout: 4000 },
   );
   expect(result.error).toBeUndefined();
   expect(result.status, result.stderr).toBe(0);
+  expect(result.stderr).toBe("");
   expect(JSON.parse(result.stdout)).toEqual({
     thrown: true,
-    logged: [true],
     unhandled: [],
     pending: [],
   });
 });
+
+for (const source of ["transport", "storage", "upload"] as const)
+  it(`reports automatic ${source} failures before the late callback handler`, () => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        "--input-type=module",
+        "-e",
+        `
+        import { Session } from "node:inspector/promises";
+        import { createMemoryStorage, createWaypointClient } from "./src/core/client.ts";
+        import { config, flush } from "./tests/support/client.ts";
+        const source = ${JSON.stringify(source)};
+        const unhandled = [];
+        process.on("unhandledRejection", error => unhandled.push(error.message));
+        const session = new Session();
+        session.connect();
+        await session.post("Profiler.enable");
+        await session.post("Profiler.startPreciseCoverage", { callCount: true, detailed: false });
+        const calls = async () => {
+          const { result } = await session.post("Profiler.takePreciseCoverage");
+          return result.filter(script => script.url.endsWith("/src/core/client.ts"))
+            .flatMap(script => script.functions)
+            .filter(fn => fn.functionName === "containAutomaticError")
+            .reduce((sum, fn) => sum + fn.ranges[0].count, 0);
+        };
+        const base = config();
+        const memory = createMemoryStorage();
+        let armed = false;
+        let accepted = false;
+        let sends = 0;
+        let uploads = 0;
+        const client = createWaypointClient({ ...base,
+          storage: { ...memory, compareAndSet: async (...args) => {
+            if (armed && source === "storage") throw new Error("storage failure");
+            return memory.compareAndSet(...args);
+          }},
+          attachments: { upload: async () => {
+            uploads++;
+            throw { code: "rate-limited", retryAfter: 30 };
+          }},
+          transport: { ...base.transport, send: async reply => {
+            sends++;
+            if (armed && source === "transport") throw { code: "refused" };
+            accepted = true;
+            return { id: reply.clientReplyId };
+          }},
+        });
+        await client.ready;
+        await client.setDraft("A message");
+        await calls();
+        armed = true;
+        await client.send(source === "upload" ? [{ name: "report.txt", mediaType: "text/plain", data: new Uint8Array([1]) }] : undefined);
+        await flush(50);
+        const { pending, problem, sending } = client.getSnapshot();
+        const failure = pending[0]?.failure?.code;
+        const operationalCalls = await calls();
+        armed = false;
+        await client.setDraft("Callback control");
+        let callbackThrown = false;
+        const off = client.subscribe(() => {
+          if (accepted && !callbackThrown) {
+            callbackThrown = true;
+            throw new Error("late callback control");
+          }
+        });
+        await client.send();
+        await flush(50);
+        off();
+        const callbackCalls = await calls();
+        client.dispose();
+        await session.post("Profiler.stopPreciseCoverage");
+        session.disconnect();
+        console.log(JSON.stringify({ failure, problem: problem?.id, sending, sends, uploads, operationalCalls, callbackThrown, callbackCalls, unhandled }));
+      `,
+      ],
+      { encoding: "utf8", timeout: 4000 },
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toBe("");
+    const output = JSON.parse(result.stdout);
+    expect(output.operationalCalls).toBe(0);
+    expect(output.callbackThrown).toBe(true);
+    expect(output.callbackCalls).toBeGreaterThan(0);
+    expect(output.unhandled).toEqual([]);
+    expect(output.sending).toBe(false);
+    expect(output.failure).toBe(
+      source === "transport"
+        ? "refused"
+        : source === "upload"
+          ? "rate-limited"
+          : "unavailable",
+    );
+    if (source === "storage") expect(output.problem).toBe("storage-write");
+    expect(output.sends).toBe(source === "transport" ? 2 : 1);
+    expect(output.uploads).toBe(source === "upload" ? 1 : 0);
+  });
 
 for (const method of ["reply", "replyOutcome"] as const)
   for (const replaced of [false, true])
@@ -196,7 +294,7 @@ for (const method of ["reply", "replyOutcome"] as const)
 for (const method of ["send", "retry"] as const)
   for (const echoes of [false, true])
     for (const phase of ["acceptance", "claim", "cleanup"] as const)
-      it(`logs the original automatic ${method} ${phase} publication error ${echoes ? "with" : "without"} client message ids`, () => {
+      it(`contains the automatic ${method} ${phase} publication error ${echoes ? "with" : "without"} client message ids`, () => {
         const result = spawnSync(
           process.execPath,
           [
@@ -210,11 +308,9 @@ for (const method of ["send", "retry"] as const)
           const phase = ${JSON.stringify(phase)};
           const method = ${JSON.stringify(method)};
           const unhandled = [];
-          const logged = [];
           process.on("unhandledRejection", error => unhandled.push(error.message));
           const original = new Error("automatic-publication");
           const cleanup = new Error("secondary-publication");
-          console.error = error => logged.push(error === original ? "original" : error === cleanup ? "secondary" : "unexpected");
           const memory = createMemoryStorage();
           let durable = { pending: [] };
           const storage = { ...memory, compareAndSet: async (key, expected, value) => {
@@ -263,17 +359,17 @@ for (const method of ["send", "retry"] as const)
           await reopened.ready;
           const reload = reopened.getSnapshot().pending.map(row => ({ id: row.id, failure: row.failure?.code }));
           reopened.dispose();
-          console.log(JSON.stringify({ admitted, sends, readsAfterAcceptance, failures, logged, unhandled, before, reload }));
+          console.log(JSON.stringify({ admitted, sends, readsAfterAcceptance, failures, unhandled, before, reload }));
         `,
           ],
           { encoding: "utf8", timeout: 4000 },
         );
         expect(result.error).toBeUndefined();
         expect(result.status, result.stderr).toBe(0);
+        expect(result.stderr).toBe("");
         const output = JSON.parse(result.stdout);
         expect(output.admitted).toBe(true);
         expect(output.failures).toBeGreaterThan(0);
-        expect(output.logged).toEqual(["original"]);
         expect(output.unhandled).toEqual([]);
         expect(output.before.sending).toBe(false);
         expect(output.sends).toBe(phase === "claim" ? 0 : 1);
@@ -726,7 +822,7 @@ it("settles a direct card answer locally even when it never settles at the trans
   await vi.waitFor(() => expect(accepted).toBe(false));
 });
 
-it("preserves accepted delivery and surfaces a background subscriber error", () => {
+it("preserves accepted delivery and contains a background subscriber error", () => {
   const result = spawnSync(
     process.execPath,
     [
@@ -737,9 +833,7 @@ it("preserves accepted delivery and surfaces a background subscriber error", () 
       `
     import { createWaypointClient } from "./src/core/client.ts";
     import { config, flush } from "./tests/support/client.ts";
-    const errors = [];
     const unhandled = [];
-    console.error = error => errors.push(error.message);
     process.on("unhandledRejection", error => unhandled.push(error.message));
     let accepted = false;
     let sends = 0;
@@ -760,17 +854,17 @@ it("preserves accepted delivery and surfaces a background subscriber error", () 
     await flush();
     const { pending, problem, sending } = client.getSnapshot();
     client.dispose();
-    console.log(JSON.stringify({ admitted, sends, errors, unhandled, pending, problem, sending }));
+    console.log(JSON.stringify({ admitted, sends, unhandled, pending, problem, sending }));
   `,
     ],
     { encoding: "utf8", timeout: 4000 },
   );
   expect(result.error).toBeUndefined();
   expect(result.status, result.stderr).toBe(0);
+  expect(result.stderr).toBe("");
   expect(JSON.parse(result.stdout)).toEqual({
     admitted: true,
     sends: 1,
-    errors: ["subscriber"],
     unhandled: [],
     pending: [],
     problem: null,
@@ -871,6 +965,7 @@ for (const method of ["send", "reply", "replyOutcome"] as const)
     );
     expect(result.error).toBeUndefined();
     expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toBe("");
     expect(JSON.parse(result.stdout)).toEqual({
       delivered: true,
       acceptancePublished: true,
@@ -905,9 +1000,7 @@ for (const echoes of [false, true])
         import { createMemoryStorage, createWaypointClient } from "./src/core/client.ts";
         import { config, flush } from "./tests/support/client.ts";
         const scenario = ${JSON.stringify(scenario)};
-        const errors = [];
         const unhandled = [];
-        console.error = error => errors.push(error.message);
         process.on("unhandledRejection", error => unhandled.push(error.message));
         const memory = createMemoryStorage();
         let durable = { pending: [], draft: "" };
@@ -991,7 +1084,7 @@ for (const echoes of [false, true])
           output = { admitted, before, recovery: recovery ?? "retry", contents,
             sending: client.getSnapshot().sending, pending: client.getSnapshot().pending,
             restoredPending: restored.getSnapshot().pending, restoredDraft: restored.getSnapshot().draft,
-            surfaced: errors.length > 0 && errors.every(error => error === "temporary-subscriber") };
+          };
           restored.dispose();
         }
         client.dispose();
@@ -1002,6 +1095,7 @@ for (const echoes of [false, true])
       );
       expect(result.error).toBeUndefined();
       expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toBe("");
       const { failures, output, unhandled } = JSON.parse(result.stdout);
       expect(unhandled).toEqual([]);
       expect(failures).toBeGreaterThan(0);
@@ -1035,7 +1129,6 @@ for (const echoes of [false, true])
         expect(output.pending).toEqual([]);
         expect(output.restoredPending).toEqual([]);
         expect(output.restoredDraft).toBe("");
-        expect(output.surfaced).toBe(true);
       }
     });
 

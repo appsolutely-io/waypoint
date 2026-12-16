@@ -194,6 +194,9 @@ export function useMessageNavigation(value: NavigationInput) {
   const supersede = () => {
     requestsRef.current?.supersede();
     generation.current++;
+    const root = latest.current.root.current;
+    const active = root && deepActiveElement(root.ownerDocument);
+    if (active?.isConnected) latest.current.recordFocus(active);
     clearStatus();
     latest.current.keepEmptyPaused.current = false;
   };

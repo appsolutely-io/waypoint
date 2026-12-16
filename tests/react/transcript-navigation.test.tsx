@@ -2422,3 +2422,68 @@ for (const skin of skins) {
         }
       });
 }
+
+for (const skin of skins)
+  for (const producer of [
+    "fragment",
+    "outline",
+    "feed",
+    "feed-exit",
+    "latest",
+  ] as const)
+    for (const elsewhere of [false, true])
+      it(`inactive-navigation-writers: retained removal after ${producer}, elsewhere=${elsewhere}, ${skin}`, async () => {
+        const f = await fixture(skin, true);
+        const link = producer === "outline" ? await outline(f) : undefined;
+        const article = f.article("m2")!;
+        let refused: { mockRestore(): void } | undefined;
+        try {
+          if (producer === "latest")
+            act(() => {
+              geometry.user("wheel", -200);
+              vi.advanceTimersByTime(151);
+            });
+          act(() => article.focus());
+          expect(document.activeElement).toBe(article);
+          if (producer === "feed")
+            refused = vi
+              .spyOn(f.article("m3")!, "focus")
+              .mockImplementation(() => {});
+          if (producer === "feed-exit")
+            refused = vi
+              .spyOn(
+                screen.getByRole("button", { name: "Message outline" }),
+                "focus",
+              )
+              .mockImplementation(() => {});
+          if (producer === "latest")
+            refused = vi.spyOn(f.box, "focus").mockImplementation(() => {});
+          act(() => {
+            if (producer === "fragment") {
+              history.replaceState(null, "", `#${article.id}`);
+              window.dispatchEvent(new HashChangeEvent("hashchange"));
+            }
+            if (producer === "outline") fireEvent.click(link!("m2"));
+            if (producer === "feed")
+              fireEvent.keyDown(article, { key: "PageDown" });
+            if (producer === "feed-exit")
+              fireEvent.keyDown(article, { key: "Home", ctrlKey: true });
+            if (producer === "latest")
+              fireEvent.keyDown(article, { key: "ArrowDown", ctrlKey: true });
+          });
+          await settle();
+          if (refused) expect(refused).toHaveBeenCalled();
+          refused?.mockRestore();
+          refused = undefined;
+          expect(article.isConnected).toBe(true);
+          expect(document.activeElement).toBe(article);
+          if (elsewhere) act(() => f.host.focus());
+          await f.update(rows().filter((row) => row.id !== "m2"));
+          expect(document.activeElement).toBe(
+            elsewhere ? f.host : f.article("m3"),
+          );
+        } finally {
+          refused?.mockRestore();
+          history.replaceState(null, "", location.pathname);
+        }
+      });

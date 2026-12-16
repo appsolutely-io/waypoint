@@ -4945,9 +4945,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       !isDisposed() &&
       !scope.aborted &&
       bound === agreement &&
-      state.problem === problem
+      !bindingStalled &&
+      state.problem === problem &&
+      problem?.id === "agreement"
     )
-      boundResponse(bound);
+      update({ problem: null });
     return result;
   };
   // One owner per client retries startup: bounded backoff, explicit refresh,

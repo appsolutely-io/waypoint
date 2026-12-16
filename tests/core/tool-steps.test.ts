@@ -181,7 +181,7 @@ for (const method of ["reply", "replyOutcome"] as const)
             call,
             expect.objectContaining({ kind: "tool-result" }),
             expect.any(String),
-            expect.any(Object),
+            undefined,
           );
         expect(client.getSnapshot().problem).toBeNull();
       } finally {

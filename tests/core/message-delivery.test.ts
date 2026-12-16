@@ -31,6 +31,61 @@ const message = {
   content: "A direct message",
 } as const;
 
+it("logs an unawaited acknowledgement write error after another storage writer", () => {
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "--input-type=module",
+      "-e",
+      `
+    import { createMemoryStorage, createWaypointClient } from "./src/core/client.ts";
+    import { config, flush } from "./tests/support/client.ts";
+    const unhandled = [];
+    const logged = [];
+    const original = new Error("ack-publication");
+    process.on("unhandledRejection", error => unhandled.push(error.message));
+    console.error = error => logged.push(error === original);
+    const base = config();
+    const memory = createMemoryStorage();
+    const key = JSON.stringify(["waypoint", base.accountId, base.conversationId]);
+    let durable = { pending: [] };
+    const storage = { ...memory, compareAndSet: async (key, expected, value) => {
+      const committed = await memory.compareAndSet(key, expected, value);
+      if (committed) durable = JSON.parse(value);
+      return committed;
+    }};
+    const client = createWaypointClient({ ...base, storage, transport: { ...base.transport,
+      read: async id => ({ protocol: "1.0", id, title: "Chat", messages: [{ id: "stored", clientMessageId: "known", role: "user", content: "Known", blocks: [], createdAt: 0 }] }),
+    }});
+    await client.ready;
+    await memory.set(key, JSON.stringify({ revision: 100, draft: "", restored: [], pending: [{ id: "known", content: "Known", open: [], failure: { code: "refused", id: "known" } }] }));
+    durable = { pending: [{}] };
+    let thrown = false;
+    const off = client.subscribe(() => {
+      if (!thrown && durable.pending.length === 0) { thrown = true; throw original; }
+    });
+    await client.setDraft("Another writer");
+    await flush(40);
+    off();
+    const pending = client.getSnapshot().pending;
+    client.dispose();
+    console.log(JSON.stringify({ thrown, logged, unhandled, pending }));
+  `,
+    ],
+    { encoding: "utf8", timeout: 4000 },
+  );
+  expect(result.error).toBeUndefined();
+  expect(result.status, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)).toEqual({
+    thrown: true,
+    logged: [true],
+    unhandled: [],
+    pending: [],
+  });
+});
+
 for (const method of ["reply", "replyOutcome"] as const)
   for (const replaced of [false, true])
     it(`preserves current entries when ${method} preparation ${replaced ? "replaces an accepted id" : "adds a new id"} and a stream arrives`, async () => {

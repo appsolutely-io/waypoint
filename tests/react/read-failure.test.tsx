@@ -75,11 +75,32 @@ describe.each(skins)(
       );
       client.dispose();
     });
-    it.each(["composer", "host", "transcript"])(
-      "a replacement's missing conversation hands on only disabled composer focus (%s)",
-      async (target) => {
+    it.each(
+      ["composer", "copy"].flatMap((start) =>
+        ["composer", "host", "transcript"].map((target) => ({ start, target })),
+      ),
+    )(
+      "a replacement's missing conversation hands on only disabled composer focus (start=$start, end=$target)",
+      async ({ start, target }) => {
         const base = config();
-        const earlier = createWaypointClient(base);
+        const earlier = createWaypointClient({
+          ...base,
+          transport: {
+            ...base.transport,
+            read: async (id) => ({
+              ...conversation(id),
+              messages: [
+                {
+                  id: "message",
+                  role: "assistant",
+                  content: "Earlier reply",
+                  createdAt: 0,
+                  blocks: [],
+                },
+              ],
+            }),
+          },
+        });
         let reject!: (error: Error) => void;
         const next = createWaypointClient({
           ...base,
@@ -92,12 +113,17 @@ describe.each(skins)(
           },
         });
         try {
-          await earlier.ready;
+          await Promise.all([
+            earlier.ready,
+            import("../../src/react/message-actions"),
+          ]);
           const view = render(<WaypointChat client={earlier} {...skin} />);
           const field = screen.getByRole<HTMLTextAreaElement>("textbox", {
             name: "Message",
           });
-          field.focus();
+          if (start === "copy")
+            (await screen.findByRole("button", { name: "Copy" })).focus();
+          else field.focus();
           view.rerender(<WaypointChat client={next} {...skin} />);
           await waitFor(() => expect(reject).toBeTypeOf("function"));
           expect(field.disabled).toBe(false);

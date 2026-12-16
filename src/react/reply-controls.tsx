@@ -3,7 +3,8 @@
 // behalf.
 import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ReplyState, ToolStep, WaypointClient } from "../core/client";
-import { ChatFocusContext, focusFor } from "./chat-focus";
+import { ChatFocusContext, focusFor, type FocusForOptions } from "./chat-focus";
+import { recordOrigin, retireOrigin } from "./focus";
 import { addMessages } from "./i18n";
 import {
   replyRowView,
@@ -110,14 +111,24 @@ export function ReplyControls({
       ? []
       : view.actions;
   const anchor = useRef<HTMLDivElement>(null);
-  const focused = useRef<{ removed: Element; owner: string } | undefined>(
+  const focused = useRef<(FocusForOptions & { removed: Element }) | undefined>(
     undefined,
   );
+  useLayoutEffect(() => () => retireOrigin(focused.current?.origin), []);
   useLayoutEffect(() => {
     const before = focused.current;
-    if (before && !before.removed.isConnected) {
-      focusFor(focus, anchor.current, before);
+    if (
+      before &&
+      (!before.removed.isConnected ||
+        (before.removed === anchor.current && !actions.length))
+    ) {
+      // Focusing the group synchronously captures its next handoff.
       focused.current = undefined;
+      focusFor(focus, actions.length ? anchor.current : focus?.composer(), {
+        ...before,
+        stillCurrent: () => focus?.owner() === before.owner,
+        fallback: focus?.transcript(),
+      });
     }
   });
   // Under client-message-ids one reply request goes at a time: Retry stays
@@ -170,9 +181,20 @@ export function ReplyControls({
         ref={anchor}
         tabIndex={-1}
         onFocusCapture={(event) => {
+          retireOrigin(focused.current?.origin);
+          const owner = focus?.owner() ?? "";
           focused.current = {
             removed: event.target,
-            owner: focus?.owner() ?? "",
+            owner,
+            origin:
+              event.target === event.currentTarget
+                ? recordOrigin(
+                    event.nativeEvent,
+                    event.currentTarget,
+                    owner,
+                    "reply-recovery",
+                  )
+                : undefined,
           };
         }}
       >

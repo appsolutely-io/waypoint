@@ -120,8 +120,14 @@ for (const state of [
         if (
           event === "replace" &&
           (state === "ready" || state === "failed" || state === "threw")
-        )
-          await expect(page.locator(".wp-transcript")).toBeFocused();
+        ) {
+          const composer = page.getByRole("textbox", {
+            name: "Message",
+            exact: true,
+          });
+          await expect(composer).toBeEnabled();
+          await expect(composer).toBeFocused();
+        }
       } else {
         await expect(button).toHaveAttribute(
           "aria-expanded",

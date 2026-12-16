@@ -71,6 +71,23 @@ it("native rendered visibility remains authoritative for focus", () => {
   ]);
 });
 
+it.each([
+  [0, 20],
+  [40, 0],
+  [0, 0],
+])(
+  "native focusability allows a transient size of %s by %s",
+  (width, height) => {
+    const control = document.createElement("button");
+    Object.defineProperty(control, "checkVisibility", { value: () => true });
+    Object.defineProperty(control, "getBoundingClientRect", {
+      value: () => ({ width, height }),
+    });
+    document.body.append(control);
+    expect(focusable(control)).toBe(true);
+  },
+);
+
 describe("moveFocus with an origin", () => {
   it("an origin from an in-chat press moves focus", () => {
     const { root, control, target } = setup();

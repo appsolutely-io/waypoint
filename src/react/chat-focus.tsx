@@ -66,6 +66,7 @@ export function useChatFocusRoot(
   composer: RefObject<HTMLElement | null>,
   transcript: RefObject<HTMLElement | null>,
   ownerOf: (conversationId: string) => string = (id) => id,
+  transcriptFallback?: RefObject<HTMLElement | null>,
 ) {
   const attach = useCallback(
     (element: HTMLElement | null) => {
@@ -99,10 +100,22 @@ export function useChatFocusRoot(
           : undefined;
       },
       composer: () => composer.current,
-      transcript: () => transcript.current,
+      transcript: () => {
+        // Without a problem alternative, the host owns native focusability.
+        if (!transcriptFallback) return transcript.current;
+        return (
+          [transcript.current, transcriptFallback.current].find(
+            (element) =>
+              focusable(element) &&
+              (typeof element.checkVisibility !== "function" ||
+                (element.getBoundingClientRect().width > 0 &&
+                  element.getBoundingClientRect().height > 0)),
+          ) ?? null
+        );
+      },
     }),
     // A new value per owner, so what it opened can retire.
-    [root, composer, transcript, owner],
+    [root, composer, transcript, owner, transcriptFallback],
   );
   // The event is the one being handled until the task that dispatched it
   // ends: its listeners and the renders it causes. A browser drains
@@ -401,9 +414,11 @@ export function useDrawerFocus(
         // After the commit that closes the drawer: React restores the element
         // focused before a commit, which would undo a move made during it.
         const entry = { origin: was.origin, key: was.key };
-        queueMicrotask(() =>
-          restoreDrawer(focus, element, entry, back.current?.()),
-        );
+        queueMicrotask(() => {
+          // Effect replay has reopened the drawer before this close settled.
+          if (opened.current) return retireOrigin(entry.origin);
+          restoreDrawer(focus, element, entry, back.current?.());
+        });
       },
       // The drawer closed in a way that moves focus itself: its opening
       // record ends without a restore.

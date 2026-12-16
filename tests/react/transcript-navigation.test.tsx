@@ -681,6 +681,20 @@ for (const skin of skins)
                 }
               : row,
           );
+        it("inactive-navigation-writers: body replacement without navigation", async () => {
+          const f = await fixture(skin, windowed, false, initial());
+          const link = f.article("m2")!.querySelector<HTMLAnchorElement>("a")!;
+          act(() => link.focus());
+          const top = f.box.scrollTop;
+          await f.replace(producer, "m2", "Replacement plain text");
+          expect(link.isConnected).toBe(false);
+          expect(document.activeElement).toBe(document.body);
+          expect(f.box.scrollTop).toBe(top);
+          expect(navigationStatus(f).textContent).toBe("");
+          expect(
+            screen.queryByRole("button", { name: /^Back to latest/ }),
+          ).toBeNull();
+        });
         it("body-replaces-focused-descendant", async () => {
           const f = await fixture(skin, windowed, false, initial());
           await f.navigate(destination(), { focus: "message" });

@@ -2963,7 +2963,7 @@ function ChatBody({
       return;
     }
     if (was.element.isConnected) {
-      if (!was.active.isConnected) {
+      if (!was.active.isConnected && navigation.completed()) {
         transcriptFocus.current = undefined;
         const effects = navigation.effects();
         effects.run(() =>

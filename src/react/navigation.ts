@@ -369,6 +369,7 @@ export function useMessageNavigation(value: NavigationInput) {
     supersede,
     interrupt,
     pending: requests.pending,
+    completed: requests.completed,
     activation: (event: Event) => activations.current.add(event),
   };
 }

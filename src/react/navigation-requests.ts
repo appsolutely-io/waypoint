@@ -163,6 +163,7 @@ export function createNavigationRequests(context: NavigationEnvironment) {
   const active: { current: NavigationRequest | undefined } = {
     current: undefined,
   };
+  let completed: Owner | undefined;
   const check = (
     request: NavigationRequest,
   ): MessageNavigationCode | undefined => {
@@ -194,6 +195,7 @@ export function createNavigationRequests(context: NavigationEnvironment) {
     request.cleanup();
     if (active.current === request) active.current = undefined;
     latest.current.keepEmptyPaused.current = result.ok;
+    completed = result.ok ? request.owner : undefined;
     if (result.ok && result.focus === "preserved")
       publish("chat.navigation.shown");
     else if (
@@ -255,6 +257,8 @@ export function createNavigationRequests(context: NavigationEnvironment) {
     editing: (target: EventTarget | null): boolean =>
       !!active.current && active.current.source === target,
     pending: (): boolean => active.current !== undefined,
+    completed: (): boolean =>
+      completed !== undefined && completed === current(),
     admit(
       call: NavigationCall,
       destination: MessageDestination,
@@ -286,6 +290,7 @@ export function createNavigationRequests(context: NavigationEnvironment) {
       });
       if (code) return { result: Promise.resolve({ ok: false, code }) };
       supersede();
+      completed = undefined;
       const request: NavigationRequest = {
         ...parsed,
         owner: call.owner,

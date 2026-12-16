@@ -16,7 +16,11 @@ import {
   type TransportEvent,
 } from "../../src/core/client";
 import { config } from "../support/client";
-import type { Conversation, Frame } from "../../src/protocol/generated";
+import type {
+  Conversation,
+  Frame,
+  Message,
+} from "../../src/protocol/generated";
 import { ANNOUNCEMENT_BATCH_MS } from "../../src/react/announcements";
 import { ConfigProvider } from "antd";
 import {
@@ -323,8 +327,12 @@ const batch = () =>
   act(async () => {
     await vi.advanceTimersByTimeAsync(ANNOUNCEMENT_BATCH_MS + 50);
   });
-async function announcementChat(strict: boolean, trigger: Trigger) {
-  const host = awaitedHost({ messages: [assistant("history", "Old answer")] });
+async function announcementChat(
+  strict: boolean,
+  trigger: Trigger,
+  messages: Message[] = [assistant("history", "Old answer")],
+) {
+  const host = awaitedHost({ messages });
   opened.push(host);
   await host.ready();
   const view = render(controls(host.client, trigger, 0, strict));
@@ -433,6 +441,30 @@ for (const strict of [false, true]) {
         expect(h.emissions, "completed history must stay silent").toHaveLength(
           1,
         );
+      } finally {
+        h.disconnect();
+      }
+    });
+    it(`a reply writing on load stays silent at ${trigger} remount and ends once, StrictMode=${strict}`, async () => {
+      const h = await announcementChat(strict, trigger, [
+        { ...assistant("live", "Loaded answer"), status: "writing" },
+      ]);
+      try {
+        await batch();
+        expect(h.emissions).toEqual([]);
+        await h.remount();
+        await batch();
+        expect(h.emissions).toEqual([]);
+        await h.frame({
+          type: "message.end",
+          messageId: "live",
+          status: "completed",
+        });
+        await batch();
+        expect(h.emissions).toEqual(["New reply: ⁨Loaded answer⁩"]);
+        await h.remount();
+        await batch();
+        expect(h.emissions).toEqual(["New reply: ⁨Loaded answer⁩"]);
       } finally {
         h.disconnect();
       }

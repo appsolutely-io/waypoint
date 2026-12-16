@@ -1808,7 +1808,7 @@ export function WaypointChat(props: WaypointChatProps) {
 }
 // What keeps its own Page Up, Page Down, Home and End inside a message.
 const OWN_KEYS =
-  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="listbox"], [role="grid"], [role="slider"], [role="spinbutton"]';
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="listbox"], [role="grid"], [role="slider"], [role="spinbutton"], [role="menu"], [role="menubar"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="tree"], [role="treeitem"]';
 // A field, or a widget that handles its own keys: the chat's shortcuts and
 // the feed's keys leave the key to it.
 const keepsKeys = (target: EventTarget | null) =>
@@ -3259,11 +3259,12 @@ function ChatBody({
   const activeFailure = failurePresentations.find(
     (failure) => failure.record.active,
   );
-  const unanchoredFailure =
-    activeFailure &&
-    !messages.some((message) => message.id === activeFailure.record.messageId)
-      ? activeFailure
-      : undefined;
+  const unanchoredFailure = failurePresentations.find(
+    ({ record }) =>
+      record.failure.id === state.conversation?.replyFailure?.id &&
+      (record.active || (record.failure.reason && provider.replyFailureText)) &&
+      !messages.some((message) => message.id === record.messageId),
+  );
   const failureAnnouncements = useMemo(
     () =>
       new Map(
@@ -3487,6 +3488,19 @@ function ChatBody({
       ? shownProblem
       : undefined;
   const conversationProblem = messageProblem ? undefined : shownProblem;
+  const problemFocus = useRef<{ element: Element; owner: string } | null>(null);
+  useLayoutEffect(() => {
+    const was = problemFocus.current;
+    if (!was || was.element.isConnected) return;
+    problemFocus.current = null;
+    if (conversationProblem) return;
+    focusFor(chatFocus.value, chatFocus.value.composer(), {
+      owner: was.owner,
+      removed: was.element,
+      stillCurrent: () => chatFocus.value.owner() === was.owner,
+      fallback: chatFocus.value.transcript(),
+    });
+  });
   const confirmEntry = planView?.actions.find(
     (entry) => entry.id === "confirm",
   );
@@ -3696,7 +3710,8 @@ function ChatBody({
     heldRow === "expected" ||
     heldRow === "expected-overdue" ||
     endedInReply ||
-    activeFailure
+    activeFailure ||
+    unanchoredFailure
   );
   // An announced reply's words are the host-busy status, not the row's.
   const placeholderWords = rowWords
@@ -4286,7 +4301,13 @@ function ChatBody({
                 ) : null}
               </div>
               {unanchoredFailure ? (
-                <ReplyFailureText failure={unanchoredFailure} announce />
+                <ReplyFailureText
+                  failure={{
+                    ...unanchoredFailure,
+                    view: { text: unanchoredFailure.view.text },
+                  }}
+                  announce
+                />
               ) : null}
               <ReplyControls
                 client={client}
@@ -4647,7 +4668,17 @@ function ChatBody({
                 </span>
               )}
               {conversationProblem && problem ? (
-                <span key={state.announcement}>
+                <span
+                  key={state.announcement}
+                  onFocus={(event) => {
+                    if (!composedContains(event.currentTarget, event.target))
+                      return;
+                    problemFocus.current = {
+                      element: event.target,
+                      owner: chatFocus.value.owner(),
+                    };
+                  }}
+                >
                   {problem.text}
                   {problem.action ??
                     (state.problem && !provider.problemText ? (

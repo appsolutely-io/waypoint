@@ -106,6 +106,42 @@ it.each([undefined, 2, 3])(
   },
 );
 
+it("a successful display load clears its earlier load problem", async () => {
+  vi.resetModules();
+  vi.doMock("../../src/core/version-display", () => {
+    throw new Error("Display unavailable");
+  });
+  const { harness } = await import("../support/reply-version");
+  const h = await harness();
+  client = h.client;
+  await client.selectVersion("a", 1);
+  expect(client.getSnapshot().problem).toEqual({
+    code: "retryable",
+    id: "on-demand-load",
+  });
+  const problem = client.getSnapshot().problem;
+  h.setConversation({
+    ...client.getSnapshot().conversation!,
+    replyStatus: "failed",
+    replyFailure: {
+      id: "episode",
+      recovery: { kind: "regenerate", messageId: "a" },
+    },
+  });
+  expect(await client.refresh()).toMatchObject({ kind: "loaded" });
+  expect(client.getSnapshot().replyFailures).toMatchObject([
+    { active: true, failure: { id: "episode" } },
+  ]);
+  expect(client.getSnapshot().problem).toBe(problem);
+  vi.doMock("../../src/core/version-display", () =>
+    vi.importActual("../../src/core/version-display"),
+  );
+  await client.selectVersion("a", 1);
+  expect(h.select).toHaveBeenCalledTimes(1);
+  expect(h.shown().content).toBe("History 1");
+  expect(client.getSnapshot().problem).toBeNull();
+});
+
 it("recovery rechecks the selected version after its asynchronous action preparation", async () => {
   vi.resetModules();
   const gate = deferred<void>();

@@ -271,6 +271,23 @@ describe("fixtures", () => {
       ),
     ).toEqual([]);
   });
+  it("resolves string options across the supplied source files", () => {
+    expect(
+      checkFocusUses(
+        [
+          ...plus(
+            'import type { Options } from "./options"; export function read(options: Options) { return options.focus; }',
+          ),
+          {
+            path: "src/react/options.ts",
+            text: 'export interface Options { focus?: "message" | "preserve" }',
+          },
+        ],
+        allowFocusOnly,
+        SENTINELS,
+      ),
+    ).toEqual([]);
+  });
   it("a method mixed with a string remains a focus use", () => {
     expect(
       checkFocusUses(

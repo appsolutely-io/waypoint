@@ -384,6 +384,69 @@ describe.each(skins)("focus around the chat (%s)", (_, skin) => {
     expect(document.activeElement).toBe(widget);
     client.dispose();
   });
+  it.each(
+    ["menu", "tree"].flatMap((role) => ["End", "/"].map((key) => [role, key])),
+  )("a focused %s in the top bar keeps %s", async (role, key) => {
+    const client = createWaypointClient(config());
+    await client.ready;
+    render(
+      <WaypointChat
+        client={client}
+        {...skin}
+        shortcuts={{ focusComposer: key }}
+        slots={{
+          topBar: () => (
+            <div role={role} tabIndex={0}>
+              <span>Host navigation</span>
+            </div>
+          ),
+        }}
+      />,
+    );
+    const label = screen.getByText("Host navigation");
+    const widget = label.parentElement!;
+    expect(widget.closest('[data-part="topBar"]')).not.toBeNull();
+    expect(widget.closest("article")).toBeNull();
+    widget.focus();
+    expect(document.activeElement).toBe(widget);
+    expect(fireEvent.keyDown(label, { key })).toBe(true);
+    expect(document.activeElement).toBe(widget);
+    client.dispose();
+  });
+  it("a / from a plain top bar button or the transcript focuses the composer", async () => {
+    const base = config();
+    const client = createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        read: async (id) =>
+          conversation(id, [
+            { ...card("transcript-message"), content: "A reply", blocks: [] },
+          ]),
+      },
+    });
+    await client.ready;
+    render(
+      <WaypointChat
+        client={client}
+        {...skin}
+        slots={{ topBar: () => <button>Top bar action</button> }}
+        renderers={{ markdown: ({ text }) => <p>{text}</p> }}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Top bar action" });
+    expect(button.closest('[data-part="topBar"]')).not.toBeNull();
+    const reply = await screen.findByText("A reply");
+    const article = reply.closest<HTMLElement>("article")!;
+    expect(article).not.toBeNull();
+    for (const target of [button, article]) {
+      target.focus();
+      expect(document.activeElement).toBe(target);
+      expect(fireEvent.keyDown(target, { key: "/" })).toBe(false);
+      expect(document.activeElement).toBe(composer());
+    }
+    client.dispose();
+  });
   it("shortcuts.global no longer moves focus from the host", async () => {
     const client = createWaypointClient(config());
     render(

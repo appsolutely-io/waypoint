@@ -27,6 +27,7 @@ const MESSAGE = "[data-message-id]";
 interface Token {
   used: boolean;
   held: boolean;
+  independent?: boolean;
   lastInput: number;
   lastScroll: number;
   timer?: ReturnType<typeof setTimeout>;
@@ -53,6 +54,7 @@ const messagesIn = (box: Element) =>
 const idOf = (element: Element) => element.getAttribute("data-message-id")!;
 
 export interface TranscriptPosition {
+  gestureActive(): boolean;
   pinned: boolean;
   /** T8: to the end, pinned. */
   toLatest(): void;
@@ -179,7 +181,7 @@ export function useTranscriptPosition(
       };
       token.timer = setTimeout(check, GESTURE_IDLE_MS);
     };
-    const input = (held?: boolean) => {
+    const input = (held?: boolean, independent = false) => {
       const token = (state.token ??= {
         used: false,
         held: false,
@@ -188,6 +190,7 @@ export function useTranscriptPosition(
       });
       token.lastInput = now();
       if (held) token.held = true;
+      token.independent ||= independent;
       scheduleEnd(token);
     };
     const release = () => {
@@ -196,7 +199,7 @@ export function useTranscriptPosition(
       token.held = false;
       scheduleEnd(token);
     };
-    const onWheel = () => input();
+    const onWheel = () => input(false, true);
     const onHeld = () => input(true);
     const onKey = (event: KeyboardEvent) => {
       if (
@@ -285,6 +288,9 @@ export function useTranscriptPosition(
 
   return {
     pinned,
+    gestureActive: () =>
+      !!state.token &&
+      (state.token.held || state.token.used || !!state.token.independent),
     anchorId: () => (state.pinned ? undefined : state.anchor?.id),
     toLatest() {
       const element = box.current;

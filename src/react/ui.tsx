@@ -36,6 +36,7 @@ import type {
 import { excerpt } from "./excerpt";
 import { ExcerptCache, ShownCache } from "./excerpt-cache";
 import { useTranscriptPosition } from "./transcript";
+import { useMessageNavigation, type WaypointChatHandle } from "./navigation";
 import { useClockDeadline } from "./clock";
 import { createRetryWait } from "../core/retry-wait";
 import { production } from "./production";
@@ -1754,6 +1755,7 @@ export interface PlanDiagramProps {
 export interface WaypointChatProps extends Partial<
   Omit<WaypointProviderProps, "children">
 > {
+  ref?: Ref<WaypointChatHandle>;
   /** Stable identity within the provider for concurrent chats that remount. */
   instanceKey?: string;
   slots?: Slots;
@@ -2259,6 +2261,7 @@ const MessageRow = memo(function MessageRow({
   );
 });
 function ChatBody({
+  ref: handleRef,
   instanceKey,
   slots: givenSlots,
   features,
@@ -2538,6 +2541,7 @@ function ChatBody({
     messages.length,
     state,
   );
+  useMessageNavigation({ client, ref: handleRef, root, transcript, position });
   // Back to latest, pressed or by its key: the end, pinned, focus on the box.
   const toLatest = () => {
     const origin = chatFocus.value.originFor("latest");

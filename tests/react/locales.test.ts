@@ -24,6 +24,24 @@ it("the Back to latest shortcut hint is in every catalogue, as the keys alone", 
   for (const catalogue of [english, simplifiedChinese, en, zhHans])
     expect(catalogue["chat.latestShortcut"]).toBe("{keys}");
 });
+it("every core key has non-empty text in both shipped locale entries", () => {
+  for (const key of Object.keys(english)) {
+    for (const catalogue of [simplifiedChinese, en, zhHans])
+      expect(catalogue[key as keyof typeof english], key).toEqual(
+        expect.stringMatching(/\S/),
+      );
+  }
+});
+it("the draft switch notice is in every catalogue", () => {
+  for (const catalogue of [english, en])
+    expect(catalogue["chat.draftLeftBehind"]).toBe(
+      "Conversation switched. Your earlier input stays in the previous conversation.",
+    );
+  for (const catalogue of [simplifiedChinese, zhHans])
+    expect(catalogue["chat.draftLeftBehind"]).toBe(
+      "已切换对话，之前的输入留在原对话里。",
+    );
+});
 it("the Sent mark on a sent message is in every catalogue", () => {
   for (const catalogue of [english, en])
     expect(catalogue["chat.pendingSent"]).toBe("Sent");

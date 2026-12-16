@@ -1,6 +1,6 @@
 import { createFormSession } from "../core/form-session";
 import { FormFillFields } from "../react/form-fill";
-import { createElement, type ReactElement } from "react";
+import { createElement, type ReactElement, type ReactNode } from "react";
 import {
   render,
   fireEvent,
@@ -27,7 +27,7 @@ const realWait = (ms: number) =>
 const realNow = performance.now.bind(performance);
 export type Skin = Partial<Omit<WaypointProviderProps, "client" | "children">>;
 function withWaypoint(
-  element: ReactElement,
+  element: ReactNode,
   client: WaypointClient,
   skin?: Skin,
 ): ReactElement {
@@ -37,7 +37,11 @@ export function renderWithWaypoint(
   element: ReactElement,
   options: { client: WaypointClient; skin?: Skin },
 ): RenderResult {
-  return render(withWaypoint(element, options.client, options.skin));
+  const { client, skin } = options;
+  return render(element, {
+    wrapper: ({ children }: { children?: ReactNode }) =>
+      withWaypoint(children, client, skin),
+  });
 }
 export interface ContractAssertions {
   equal(actual: unknown, expected: unknown): void;

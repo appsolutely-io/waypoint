@@ -42,6 +42,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.arrival": "收到新回复",
   "chat.arrivalExcerpt": "收到新回复：{excerpt}",
   "chat.arrivalFailed": "有一条回复未能完成。",
+  "chat.draftLeftBehind": "已切换对话，之前的输入留在原对话里。",
   "chat.arrivalMany": "收到 {count} 条新回复。最新一条：{excerpt}",
   "chat.arrivalManyPlain": "收到 {count} 条新回复",
   "chat.arrivalManyFailed": "收到 {count} 条新回复，其中 {failed} 条未能完成。",

@@ -46,6 +46,8 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.arrival": "New reply",
   "chat.arrivalExcerpt": "New reply: {excerpt}",
   "chat.arrivalFailed": "A reply could not be completed.",
+  "chat.draftLeftBehind":
+    "Conversation switched. Your earlier input stays in the previous conversation.",
   "chat.arrivalMany": "{count} new replies. Latest: {excerpt}",
   "chat.arrivalManyPlain": "{count} new replies",
   "chat.arrivalManyFailed":

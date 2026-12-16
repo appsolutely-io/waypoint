@@ -78,6 +78,74 @@ function bindingHost(
   };
 }
 
+for (const unrelated of [false, true])
+  it(`${unrelated ? "preserves an unrelated" : "clears the resolved agreement"} problem when Retry adopts a newer read`, async () => {
+    const host = bindingHost();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let replacements = 0;
+    const client = createWaypointClient({
+      ...config(),
+      transport: {
+        ...host.transport,
+        read: async (id, context) => {
+          if (context?.agreementId === "agreement-2" && replacements++ === 0)
+            await held;
+          return host.transport.read(id, context);
+        },
+        send: async (reply, id, context) => {
+          if (
+            context?.agreementId === "agreement-2" &&
+            reply.clientReplyId === "refused"
+          )
+            throw expiredError;
+          if (reply.clientReplyId === "other")
+            throw { code: "refused", id: "other" };
+          return host.transport.send(reply, id, context);
+        },
+      },
+    });
+    const reply = (clientReplyId: string) =>
+      client.reply({
+        kind: "action",
+        clientReplyId,
+        blockId: "card",
+        actionId: "yes",
+      });
+    try {
+      await client.ready;
+      host.expire("agreement-1");
+      const original = client.refresh();
+      await flush();
+      expect(replacements).toBe(1);
+      void original;
+      await reply("refused");
+      expect(client.getSnapshot().problem).toEqual({
+        code: "unavailable",
+        id: "agreement",
+      });
+      expect(await reply("accepted")).toBe(true);
+      expect(client.getSnapshot().problem).toEqual({
+        code: "unavailable",
+        id: "agreement",
+      });
+      if (unrelated) await reply("other");
+      const retry = client.refresh();
+      release();
+      expect((await retry).kind).toBe("loaded");
+      expect(client.getSnapshot().problem).toEqual(
+        unrelated ? { code: "refused", id: "other" } : null,
+      );
+      expect(host.log.negotiate).toHaveLength(2);
+      expect(host.log.reads).toHaveLength(unrelated ? 5 : 4);
+    } finally {
+      release();
+      client.dispose();
+    }
+  });
+
 describe("agreement offer and context", () => {
   it("negotiation intersects the offered capabilities and keeps a two-argument host legacy", () => {
     expect(

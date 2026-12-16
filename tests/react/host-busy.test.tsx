@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { WaypointChat } from "../../src/react";
+import { antdSkin } from "../../src/skin-antd";
 import { replyRowView } from "../../src/hooks";
 import { ANNOUNCEMENT_BATCH_MS } from "../../src/react/announcements";
 import { english, simplifiedChinese } from "../../src/react/i18n";
@@ -252,8 +253,10 @@ it("reply presentation changes preserve focus where the user is working", async 
       recovery: { kind: "none" },
     },
   });
-  expect(document.activeElement).toBe(group);
+  expect(group.isConnected).toBe(true);
+  expect(within(group).queryAllByRole("button")).toHaveLength(0);
   const composer = screen.getByRole("textbox");
+  expect(document.activeElement).toBe(composer);
   composer.focus();
   await h.set({ replyLabel: "Checking" });
   expect(document.activeElement).toBe(composer);
@@ -713,7 +716,7 @@ it.each(["failed", "unavailable"] as const)(
 );
 
 it.each(["stop", "regenerate"] as const)(
-  "completion retains the reply recovery anchor after %s disappears",
+  "completion moves focus to the composer after the last %s control disappears",
   async (action) => {
     const h = await host({
       messages: [
@@ -743,8 +746,12 @@ it.each(["stop", "regenerate"] as const)(
       replyFailure: null,
     });
     expect(group.isConnected).toBe(true);
-    expect(document.activeElement).toBe(group);
+    expect(document.activeElement).toBe(screen.getByRole("textbox"));
     expect(within(group).queryAllByRole("button")).toHaveLength(0);
+    const transcript = screen.getByRole("region", { name: "Messages" });
+    transcript.focus();
+    await h.set({ replyLabel: "Checking" });
+    expect(document.activeElement).toBe(transcript);
   },
 );
 it.each(["stop", "regenerate"] as const)(
@@ -779,6 +786,38 @@ it.each(["stop", "regenerate"] as const)(
       replyStatus: "complete",
       replyFailure: null,
     });
+    expect(group.isConnected).toBe(true);
+    expect(within(group).queryAllByRole("button")).toHaveLength(0);
     expect(document.activeElement).toBe(composer);
+  },
+);
+
+it.each([
+  ["neutral", {}],
+  ["antd", antdSkin],
+] as const)(
+  "completion with a failed reply retains focus in the recovery group (%s)",
+  async (_, skin) => {
+    const h = await host({ messages: [user, writer], replyStatus: undefined });
+    render(<WaypointChat client={h.client} {...skin} />);
+    const group = await screen.findByRole("group", { name: "Reply recovery" });
+    const stop = within(group).getByRole("button", { name: "Stop" });
+    stop.focus();
+    await h.set({
+      messages: [user, { ...writer, status: "failed" }],
+      replyStatus: "complete",
+      replyFailure: {
+        id: "failure",
+        forMessageId: "a",
+        recovery: { kind: "regenerate", messageId: "a" },
+      },
+    });
+    expect(stop.isConnected).toBe(false);
+    expect(group.isConnected).toBe(true);
+    const regenerate = within(group).getByRole("button", {
+      name: "Regenerate",
+    });
+    expect(regenerate.hasAttribute("disabled")).toBe(false);
+    expect(document.activeElement).toBe(group);
   },
 );

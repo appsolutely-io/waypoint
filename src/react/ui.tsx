@@ -2534,17 +2534,19 @@ function ChatBody({
   const anchorPrefix = `wp${instanceId.replace(/[^\w-]/g, "")}`;
   const anchor = (messageId: string) =>
     `${anchorPrefix}-${messageId.replace(/[^A-Za-z0-9-]/gu, (character) => `_${character.codePointAt(0)}_`)}`;
+  const navigationEmptyPause = useRef(false);
   const position = useTranscriptPosition(
     transcript,
     transcriptContent,
     shownId === undefined ? undefined : ownerKey(client, shownId),
     messages.length,
     state,
+    navigationEmptyPause,
   );
-  useMessageNavigation({ client, ref: handleRef, root, transcript, position });
   // Back to latest, pressed or by its key: the end, pinned, focus on the box.
   const toLatest = () => {
     const origin = chatFocus.value.originFor("latest");
+    navigation.supersede();
     position.toLatest();
     focusFor(chatFocus.value, transcript.current, {
       origin,
@@ -2724,6 +2726,15 @@ function ChatBody({
     position.anchorId(),
     period,
   );
+  const navigation = useMessageNavigation({
+    client,
+    ref: handleRef,
+    root,
+    transcript,
+    position,
+    keepEmptyPaused: navigationEmptyPause,
+    reveal: (id, callback) => transcriptWindow.reveal(id, callback),
+  });
   const [pageTarget, setPageTarget] = useOwnedState<{
     id: string;
     onReveal: () => void;

@@ -59,7 +59,11 @@ export interface TranscriptPosition {
   /** T8: to the end, pinned. */
   toLatest(): void;
   /** T9: the message's top to the top of the box; false when it is gone. */
-  toMessage(messageId: string): HTMLElement | undefined;
+  pause(): void;
+  toMessage(
+    messageId: string,
+    options?: { paused?: boolean; top?: number },
+  ): HTMLElement | undefined;
   /** The message the box keeps in place while not pinned, if any. */
   anchorId(): string | undefined;
 }
@@ -71,6 +75,7 @@ export function useTranscriptPosition(
   count: number,
   // Changes with each snapshot; geometry is reconciled after each.
   snapshot: unknown,
+  keepEmptyPaused?: RefObject<boolean>,
 ): TranscriptPosition {
   const [pinned, setPinnedState] = useState(true);
   const state = useRef({
@@ -156,9 +161,11 @@ export function useTranscriptPosition(
   // T1, T6 and the geometry reconciliation after each snapshot.
   useLayoutEffect(() => {
     const empty = count === 0;
-    // While empty there is nothing to scroll, so empty to non-empty starts
-    // pinned too.
-    if (conversationId !== state.shown || empty) {
+    // An active or completed destination retains its pause through emptiness.
+    if (
+      conversationId !== state.shown ||
+      (empty && !keepEmptyPaused?.current)
+    ) {
       state.shown = conversationId;
       state.anchor = undefined;
       endToken();
@@ -292,14 +299,19 @@ export function useTranscriptPosition(
       !!state.token &&
       (state.token.held || state.token.used || !!state.token.independent),
     anchorId: () => (state.pinned ? undefined : state.anchor?.id),
+    pause() {
+      setPinned(false);
+      if (box.current) recordAnchor(box.current);
+    },
     toLatest() {
+      if (keepEmptyPaused) keepEmptyPaused.current = false;
       const element = box.current;
       if (!element) return;
       endToken();
       setTop(element, maxTop(element));
       setPinned(true);
     },
-    toMessage(messageId) {
+    toMessage(messageId, options = {}) {
       const element = box.current;
       const message =
         element &&
@@ -308,12 +320,13 @@ export function useTranscriptPosition(
       endToken();
       const target = Math.min(
         maxTop(element),
-        element.scrollTop +
-          message.getBoundingClientRect().top -
-          element.getBoundingClientRect().top,
+        options.top ??
+          element.scrollTop +
+            message.getBoundingClientRect().top -
+            element.getBoundingClientRect().top,
       );
       setTop(element, target);
-      const pin = maxTop(element) - target <= PIN_DISTANCE;
+      const pin = !options.paused && maxTop(element) - target <= PIN_DISTANCE;
       setPinned(pin);
       if (!pin) recordAnchor(element);
       return message;

@@ -140,6 +140,26 @@ async function fixture(
     },
   };
 }
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+async function settle() {
+  await act(async () => {
+    await Promise.resolve();
+  });
+  tick();
+}
+function holdLoad(f: Awaited<ReturnType<typeof fixture>>) {
+  const held = deferred<boolean>();
+  const load = vi.spyOn(f.client, "loadMessage").mockReturnValue(held.promise);
+  return { ...held, load };
+}
 for (const skin of skins)
   describe(skin, () => {
     it("navigation-public-types", async () => {
@@ -164,7 +184,7 @@ for (const skin of skins)
       expect(f.box.scrollTop).toBe(top);
       expect(document.activeElement).toBe(f.host);
       expect(
-        screen.queryByRole("button", { name: "Back to latest" }),
+        screen.queryByRole("button", { name: /^Back to latest/ }),
       ).toBeNull();
     });
     it.each([
@@ -201,14 +221,14 @@ for (const skin of skins)
         await f.navigate(destination(), { signal: controller.signal }),
       ).toEqual({ ok: false, code: "cancelled" });
       expect(
-        screen.queryByRole("button", { name: "Back to latest" }),
+        screen.queryByRole("button", { name: /^Back to latest/ }),
       ).toBeNull();
     });
     it("missing-lifetime", async () => {
       const f = await fixture(skin, false, true);
       expect(await f.navigate()).toEqual({ ok: false, code: "unavailable" });
       expect(
-        screen.queryByRole("button", { name: "Back to latest" }),
+        screen.queryByRole("button", { name: /^Back to latest/ }),
       ).toBeNull();
     });
     it("custom-client-renders", async () => {
@@ -265,7 +285,7 @@ for (const skin of skins)
       root.setAttribute("inert", "");
       expect(await f.navigate()).toEqual({ ok: false, code: "unavailable" });
       expect(
-        screen.queryByRole("button", { name: "Back to latest" }),
+        screen.queryByRole("button", { name: /^Back to latest/ }),
       ).toBeNull();
     });
     it("composition-active-at-admission", async () => {
@@ -294,3 +314,208 @@ for (const skin of skins)
       ).toEqual({ ok: false, code: "detached" });
     });
   });
+
+for (const skin of skins)
+  for (const windowed of [false, true])
+    for (const focus of ["preserve", "message"] as const)
+      describe(`${skin}, windowed=${windowed}, focus=${focus}`, () => {
+        it(
+          focus === "preserve" ? "loaded-preserve" : "loaded-focus",
+          async () => {
+            const f = await fixture(skin, windowed, false, rows(40));
+            expect(await f.navigate(destination(), { focus })).toEqual({
+              ok: true,
+              focus: focus === "message" ? "message" : "preserved",
+            });
+            expect(f.article("m2")).toBeDefined();
+            expect(f.box.scrollTop).toBe(100);
+            expect(document.activeElement).toBe(
+              focus === "message" ? f.article("m2") : f.host,
+            );
+            expect(
+              screen.getByRole("button", { name: /^Back to latest/ }),
+            ).toBeDefined();
+          },
+        );
+        it("end-still-paused", async () => {
+          const f = await fixture(skin, windowed);
+          expect((await f.navigate(destination("m10"), { focus })).ok).toBe(
+            true,
+          );
+          expect(geometry.end()).toBe(0);
+          expect(
+            screen.getByRole("button", { name: /^Back to latest/ }),
+          ).toBeDefined();
+        });
+        it("load-body", async () => {
+          const f = await fixture(skin, windowed);
+          const held = holdLoad(f);
+          const top = f.box.scrollTop;
+          const done = vi.fn();
+          const result = f.navigate(destination("older"), { focus }).then(done);
+          await settle();
+          expect(held.load).toHaveBeenCalledOnce();
+          expect(done).not.toHaveBeenCalled();
+          expect(f.box.scrollTop).toBe(top);
+          expect(document.activeElement).toBe(f.host);
+          expect(
+            screen.getByRole("button", { name: /^Back to latest/ }),
+          ).toBeDefined();
+          act(() => held.resolve(false));
+          await settle();
+          await result;
+          expect(done).toHaveBeenCalledExactlyOnceWith({
+            ok: false,
+            code: "unavailable",
+          });
+        });
+        it("load-then-reveal", async () => {
+          const f = await fixture(skin, windowed);
+          const held = holdLoad(f);
+          const result = f.navigate(destination("older"), { focus });
+          await f.update([message("older"), ...rows()]);
+          act(() => held.resolve(true));
+          await settle();
+          expect(await result).toEqual({
+            ok: true,
+            focus: focus === "message" ? "message" : "preserved",
+          });
+          expect(f.box.scrollTop).toBe(0);
+        });
+        for (const kind of ["false", "throw"])
+          it(`load-unavailable: ${kind}`, async () => {
+            const f = await fixture(skin, windowed);
+            const held = holdLoad(f);
+            const top = f.box.scrollTop;
+            const result = f.navigate(destination("older"), { focus });
+            act(() => {
+              if (kind === "false") held.resolve(false);
+              else held.reject(new Error("Private transport detail"));
+            });
+            await settle();
+            expect(await result).toEqual({ ok: false, code: "unavailable" });
+            expect(f.box.scrollTop).toBe(top);
+            expect(document.activeElement).toBe(f.host);
+            expect(f.box.closest(".waypoint")?.textContent).not.toContain(
+              "Private transport detail",
+            );
+          });
+        it("abort-pending", async () => {
+          const f = await fixture(skin, windowed);
+          const held = holdLoad(f);
+          const controller = new AbortController();
+          const result = f.navigate(destination("older"), {
+            focus,
+            signal: controller.signal,
+          });
+          act(() => controller.abort());
+          expect(await result).toEqual({ ok: false, code: "cancelled" });
+          expect(held.load).toHaveBeenCalledOnce();
+        });
+        it("navigation-timeout", async () => {
+          const f = await fixture(skin, windowed);
+          holdLoad(f);
+          const result = f.navigate(destination("older"), { focus });
+          act(() => vi.advanceTimersByTime(29999));
+          const done = vi.fn();
+          void result.then(done);
+          await settle();
+          expect(done).not.toHaveBeenCalled();
+          act(() => vi.advanceTimersByTime(1));
+          expect(await result).toEqual({ ok: false, code: "timeout" });
+        });
+        it("invalid-keeps-current", async () => {
+          const f = await fixture(skin, windowed);
+          const held = holdLoad(f);
+          const result = f.navigate(destination("older"), { focus });
+          expect(await f.navigate(null)).toEqual({
+            ok: false,
+            code: "invalid-destination",
+          });
+          await f.update([message("older"), ...rows()]);
+          act(() => held.resolve(true));
+          await settle();
+          expect((await result).ok).toBe(true);
+        });
+        it("newest-wins", async () => {
+          const f = await fixture(skin, windowed);
+          const held = holdLoad(f);
+          const first = f.navigate(destination("older"), { focus });
+          const second = f.navigate(destination("m3"), { focus });
+          expect(await first).toEqual({ ok: false, code: "superseded" });
+          expect((await second).ok).toBe(true);
+          act(() => held.resolve(false));
+          await settle();
+          expect(f.box.scrollTop).toBe(200);
+        });
+        it("gesture-before-reveal", async () => {
+          const f = await fixture(skin, windowed);
+          const held = holdLoad(f);
+          const result = f.navigate(destination("older"), { focus });
+          fireEvent.wheel(f.box);
+          expect(await result).toEqual({ ok: false, code: "interrupted" });
+          act(() => held.resolve(false));
+          await settle();
+          expect(document.activeElement).toBe(f.host);
+        });
+        it("latest-wins", async () => {
+          const f = await fixture(skin, windowed);
+          const held = holdLoad(f);
+          const result = f.navigate(destination("older"), { focus });
+          fireEvent.click(
+            screen.getByRole("button", { name: /^Back to latest/ }),
+          );
+          expect(await result).toEqual({ ok: false, code: "superseded" });
+          act(() => held.resolve(false));
+          await settle();
+          expect(geometry.end()).toBe(0);
+          expect(
+            screen.queryByRole("button", { name: /^Back to latest/ }),
+          ).toBeNull();
+        });
+        it("load-lifecycle-race", async () => {
+          const f = await fixture(skin, windowed);
+          const held = holdLoad(f);
+          const result = f.navigate(destination("older"), { focus });
+          act(() => f.client.dispose());
+          expect(await result).toEqual({ ok: false, code: "disposed" });
+          act(() => held.resolve(true));
+          await settle();
+          expect(document.activeElement).toBe(f.host);
+        });
+        it("empty-while-loading", async () => {
+          const f = await fixture(skin, windowed);
+          const held = holdLoad(f);
+          const result = f.navigate(destination("older"), { focus });
+          const done = vi.fn();
+          void result.then(done);
+          await f.update([]);
+          expect(done).not.toHaveBeenCalled();
+          await f.update([message("older")]);
+          act(() => held.resolve(true));
+          await settle();
+          expect((await result).ok).toBe(true);
+          expect(
+            screen.getByRole("button", { name: /^Back to latest/ }),
+          ).toBeDefined();
+        });
+        it("empty-snapshot-paused", async () => {
+          const f = await fixture(skin, windowed);
+          expect((await f.navigate(destination(), { focus })).ok).toBe(true);
+          await f.update([]);
+          expect(f.box.scrollTop).toBe(0);
+          expect(
+            screen.getByRole("button", { name: /^Back to latest/ }),
+          ).toBeDefined();
+        });
+        it("append-preserves-target", async () => {
+          const f = await fixture(skin, windowed);
+          await f.navigate(destination(), { focus });
+          const top = f.box.scrollTop;
+          await f.update(rows(12));
+          expect(f.box.scrollTop).toBe(top);
+          expect(
+            screen.getByRole("button", { name: /^Back to latest/ }),
+          ).toBeDefined();
+        });
+      });

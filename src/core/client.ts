@@ -953,7 +953,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           order: ++replyRequestOrder,
           at: config.platform.clock.now(),
           users: new Set(
-            (state.history?.outline ?? state.conversation?.messages ?? [])
+            [
+              ...(state.history?.outline ?? []),
+              ...(state.conversation?.messages ?? []),
+            ]
               .filter((message) => message.role === "user")
               .map((message) => message.id),
           ),

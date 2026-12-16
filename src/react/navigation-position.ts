@@ -69,6 +69,6 @@ export function messagePosition(
   const preferred =
     focus && focus !== article && article.contains(focus)
       ? box.scrollTop
-      : box.scrollTop + target.top - bounds.top - box.clientTop;
+      : box.scrollTop + target.top - top;
   return Math.max(minimum, Math.min(preferred, maximum));
 }

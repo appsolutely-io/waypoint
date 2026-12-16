@@ -1355,3 +1355,136 @@ for (const skin of ["neutral", "antd"])
           }
         }
       });
+
+for (const skin of ["neutral", "antd"])
+  for (const focus of ["preserve", "message"] as const)
+    for (const scenario of [
+      "short",
+      "tall",
+      "end",
+      "clipped",
+      "clipped-unpadded",
+      "unpadded",
+    ] as const)
+      test(`focus-not-obscured: article start ${scenario}, ${focus}, ${skin}`, async ({
+        page,
+      }, info) => {
+        await openHostNavigation(page, skin, "light", 1280, "ltr");
+        await show(page, rows(40, "40"));
+        const id = scenario === "end" ? "m40" : "m9";
+        const article = page.locator(`article[data-message-id="${id}"]`);
+        if (scenario !== "end")
+          expect(
+            await article.evaluate(
+              (element) => element.getBoundingClientRect().bottom,
+            ),
+          ).toBeLessThan(
+            await box(page).evaluate(
+              (element) => element.getBoundingClientRect().top,
+            ),
+          );
+        await page.evaluate(
+          ({ id, scenario }) => {
+            const scroller =
+              document.querySelector<HTMLElement>(".wp-transcript")!;
+            const style = document.createElement("style");
+            const height =
+              scenario === "tall" ? scroller.clientHeight + 80 : 40;
+            const selector = `article[data-message-id="${id}"]`;
+            style.textContent = `${selector} { block-size:${height}px; min-block-size:0; overflow:hidden; box-sizing:border-box } ${selector} [data-sized] { height:8px!important }`;
+            document.head.append(style);
+            if (scenario !== "unpadded" && scenario !== "clipped-unpadded") {
+              const header = document.createElement("div");
+              header.dataset.declaredHeader = "";
+              Object.assign(header.style, {
+                position: "sticky",
+                top: "0px",
+                height: "64px",
+                minHeight: "64px",
+                background: "#888",
+                zIndex: "100",
+              });
+              scroller.prepend(header);
+              scroller.style.scrollPaddingTop = "64px";
+            }
+            if (scenario === "clipped" || scenario === "clipped-unpadded")
+              scroller.style.transform = `translateY(${-80 - scroller.getBoundingClientRect().top}px)`;
+          },
+          { id, scenario },
+        );
+        await page.evaluate(() => document.fonts.ready);
+        const field = page.getByRole("textbox", { name: "Host field" });
+        await field.evaluate((element) =>
+          element.focus({ preventScroll: true }),
+        );
+        const pageBefore = await page.evaluate(() => ({
+          x: scrollX,
+          y: scrollY,
+        }));
+        expect(await hostNavigate(page, id, focus)).toEqual({
+          ok: true,
+          focus: focus === "message" ? "message" : "preserved",
+        });
+        if (focus === "message") await expect(article).toBeFocused();
+        else await expect(field).toBeFocused();
+        const geometry = await article.evaluate((element) => {
+          const target = element.getBoundingClientRect();
+          const scroller = element.closest<HTMLElement>(".wp-transcript")!;
+          const bounds = scroller.getBoundingClientRect();
+          const header = scroller.querySelector("[data-declared-header]");
+          const areaTop =
+            Math.max(bounds.top + scroller.clientTop, 0) + (header ? 64 : 0);
+          const areaBottom = Math.min(
+            bounds.top + scroller.clientTop + scroller.clientHeight,
+            innerHeight,
+          );
+          return {
+            top: target.top,
+            height: target.height,
+            visible:
+              Math.min(target.bottom, areaBottom) -
+              Math.max(target.top, areaTop),
+            areaTop,
+            areaBottom,
+            boxTop: bounds.top,
+            headerBottom: header?.getBoundingClientRect().bottom,
+            scrollTop: scroller.scrollTop,
+            maximum: scroller.scrollHeight - scroller.clientHeight,
+          };
+        });
+        if (scenario === "clipped" || scenario === "clipped-unpadded")
+          expect(geometry.boxTop).toBeLessThan(0);
+        if (scenario === "end") {
+          expect(geometry.scrollTop).toBeCloseTo(geometry.maximum, 0);
+          expect(geometry.top).toBeGreaterThan(geometry.areaTop + 1);
+        } else if (scenario === "short") {
+          expect(
+            geometry.visible,
+            "the whole 40 px article is exposed",
+          ).toBeCloseTo(40, 0);
+        } else {
+          expect(
+            geometry.top,
+            "article start aligns with the permitted start",
+          ).toBeCloseTo(geometry.areaTop, 0);
+        }
+        if (scenario === "tall") {
+          expect(geometry.height).toBeGreaterThan(
+            geometry.areaBottom - geometry.areaTop,
+          );
+        } else {
+          expect(geometry.height).toBe(40);
+          expect(geometry.visible).toBeCloseTo(40, 0);
+          if (geometry.headerBottom !== undefined)
+            expect(geometry.top + 0.5).toBeGreaterThanOrEqual(
+              geometry.headerBottom,
+            );
+        }
+        expect(await page.evaluate(() => ({ x: scrollX, y: scrollY }))).toEqual(
+          pageBefore,
+        );
+        if (scenario === "short" && focus === "message")
+          await page.screenshot({
+            path: info.outputPath(`article-start-${skin}.png`),
+          });
+      });

@@ -289,10 +289,9 @@ describe("the wait for the read that overtook the walk", () => {
     await tick();
     const second = h.client.loadMessage("old");
     expect(await settledWithin(walking)).toBe(false);
-    held.release();
-    await tick();
     h.state.olderHold.release();
     expect(await second).toBe(true);
+    held.release();
     h.client.dispose();
   });
   it("a read that starts during the wait extends it", async () => {
@@ -331,23 +330,22 @@ describe("the wait for the read that overtook the walk", () => {
       armed = false;
       void h.client.refresh();
     });
-    // The listener's refresh starts inside the outer read's synchronous
-    // start, so its fetch is the first of the two gates.
+    // The listener's read starts inside the outer read's synchronous start,
+    // so its fetch is the first of the two gates. The outer read's own page
+    // fetch cancels it, and it settles on its own while both fetches are
+    // still held; the walk must not be left waiting for the outer one.
     const [innerGate, outerGate] = [deferred(), deferred()];
     h.state.latestGates = [innerGate, outerGate];
     const outer = h.client.refresh();
     await tick();
-    outerGate.release();
-    await tick();
-    await tick();
-    // The outer read settling must not let the walk ask for a page.
-    expect(h.calls(true)).toBe(1);
-    innerGate.release();
-    await tick();
-    await tick();
+    // Both fetches are still held, yet the newest read has settled, so the
+    // walk has already asked for its next page.
+    expect(h.calls(true)).toBe(2);
     unsubscribe();
     h.state.olderHold.release();
     expect(await walking).toBe(true);
+    innerGate.release();
+    outerGate.release();
     await outer;
     h.client.dispose();
   });

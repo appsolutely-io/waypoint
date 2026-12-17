@@ -2364,8 +2364,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     failed?: (cause: StartupFailure) => void,
     selectedMessageId?: string,
   ): Promise<ConversationReadResult> => {
+    // The order is taken before the read starts: a listener that starts
+    // another read from inside this one's synchronous start records the
+    // inner read first, and this call must not write itself back over it.
+    const order = ++readOrder;
     const done = runConversationRead(owner, failed, selectedMessageId);
-    readTrack = { token: readGeneration, done };
+    if (!readTrack || readTrack.order < order) readTrack = { order, done };
     return done;
   };
   let reading: { scope: ScopeSignal; done: Promise<unknown> } | undefined;
@@ -2377,12 +2381,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       }
     | undefined;
   // Every conversation read is recorded here, whichever path started it, so
-  // a walk that a newer read overtook can wait for that read to settle.
-  let readTrack: { token: number; done: Promise<unknown> } | undefined;
-  const readSettled = (): Promise<unknown> | undefined => {
-    const tracked = readTrack;
-    return tracked && Promise.resolve(tracked.done).catch(() => {});
-  };
+  // a walk that a newer read overtook can wait for the newest read to
+  // settle.
+  let readOrder = 0;
+  let readTrack: { order: number; done: Promise<unknown> } | undefined;
   const refresh = async (
     owner?: ScopeSignal,
     selectedMessageId?: string,
@@ -4120,11 +4122,28 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           const outcome = await readOlder(scope);
           if (outcome === "overtaken") {
             // A newer read of this visit owns the history for now; the walk
-            // goes on once it settles, from the history then current, with
-            // its checks run again. It continues at most once per newer
-            // read, never polls, and an overtaken page spends no budget.
-            const settled = readSettled();
-            if (settled) await settled;
+            // goes on once the newest read settles, from the history then
+            // current, with its checks run again. It continues at most once
+            // per newer read, never polls, and an overtaken page spends no
+            // budget. The wait is raced against the walk's own scope, so
+            // disposal, a conversation switch or a newer walk ends it at
+            // once, and the abort listener comes off when the wait ends.
+            for (;;) {
+              const read = readTrack;
+              if (!read) break;
+              let off: (() => void) | undefined;
+              try {
+                await Promise.race([
+                  Promise.resolve(read.done).catch(() => {}),
+                  new Promise<void>((resolve) => {
+                    off = onAbort(scope, resolve);
+                  }),
+                ]);
+              } finally {
+                off?.();
+              }
+              if (scope.aborted || readTrack === read) break;
+            }
             continue;
           }
           if (!outcome) return false;

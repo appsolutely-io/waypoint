@@ -111,6 +111,24 @@ function guard(value: Guards): MessageNavigationCode | undefined {
   if (blocked(value.root)) return value.pending ? "interrupted" : "unavailable";
   if (value.readerLost) return "interrupted";
 }
+// One layout epoch for every chat in the document. What decides a
+// remembered answer — the elements and the geometry they take in the
+// current layout — changes only through a DOM change, a resize, a scroll
+// or a late font load, so observers of those advance this counter.
+let layoutEpoch = 0;
+/** Records that something which can change the layout changed. */
+export function layoutChanged(): void {
+  layoutEpoch++;
+}
+const eligibility = new WeakMap<
+  HTMLElement,
+  {
+    source: Element | null;
+    target: HTMLElement;
+    epoch: number;
+    answer: boolean;
+  }
+>();
 function preservesFocus(
   value: NavigationInput,
   input: Input,
@@ -132,7 +150,18 @@ function preservesFocus(
     (row) =>
       row.getAttribute("data-message-id") === input.destination.messageId,
   );
-  return !!target && messagePosition(box, target, source) !== undefined;
+  if (!target) return false;
+  const remembered = eligibility.get(box);
+  if (
+    remembered &&
+    remembered.source === source &&
+    remembered.target === target &&
+    remembered.epoch === layoutEpoch
+  )
+    return remembered.answer;
+  const answer = messagePosition(box, target, source) !== undefined;
+  eligibility.set(box, { source, target, epoch: layoutEpoch, answer });
+  return answer;
 }
 export interface NavigationRequest extends Input {
   owner: Owner;

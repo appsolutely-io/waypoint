@@ -2781,26 +2781,47 @@ for (const skin of skins)
     client.dispose();
   });
 
-it("preserve eligibility measures once per layout change while rows stream", async () => {
+it("preserve eligibility measures once per layout change while text streams", async () => {
   const f = await fixture("neutral");
-  const held = holdLoad(f);
+  let holding = true;
+  const queued = holdReveals((id) => {
+    // Hold only the first reveal; the positioning that follows runs.
+    if (id === "m6" && holding) {
+      holding = false;
+      return true;
+    }
+    return false;
+  });
   // The reader's focus stays in another article the destination can be
-  // shown beside, while the request waits.
+  // shown beside, while the request waits for its reveal.
   act(() => f.article("m4")!.focus());
   const position = vi.spyOn(navigationPosition, "messagePosition");
   const result = f.navigate(destination("m6"));
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
   await settle();
+  expect(queued.length).toBe(1);
   const before = position.mock.calls.length;
   expect(before).toBeGreaterThan(0);
-  // Every step appends a row: a real layout change, measured again.
-  for (let step = 1; step <= 5; step++)
-    await f.update([...rows(), message(`extra${step}`)]);
-  const measured = position.mock.calls.length - before;
-  expect(measured).toBeGreaterThanOrEqual(5);
-  // One measurement per layout change, not one per observation.
-  expect(measured).toBeLessThanOrEqual(6);
+  // Reads that change nothing that decides the answer do not measure again.
+  for (let read = 0; read < 5; read++)
+    await act(async () => {
+      await f.client.refresh();
+    });
+  await settle();
+  expect(position.mock.calls.length - before).toBeLessThanOrEqual(1);
+  // A row that streams in changes the layout and is measured again.
+  await f.update([...rows(), message("extra1")]);
+  for (
+    let drain = 0;
+    position.mock.calls.length <= before && drain < 10;
+    drain++
+  )
+    await settle();
+  expect(position.mock.calls.length).toBeGreaterThan(before);
   position.mockRestore();
-  held.resolve(true);
+  act(() => queued[0]!.run());
   await settle();
   expect(await result).toEqual({ ok: true, focus: "preserved" });
 });

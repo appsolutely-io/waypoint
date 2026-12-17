@@ -1,9 +1,18 @@
 import { maxTop } from "./transcript";
 
 const VISIBLE_PIXEL = 1;
+// Resolved scroll padding per box, reused while a computed value and the
+// size it resolves against are unchanged, so measuring a percentage or a
+// math function does not write a temporary element into the document on
+// every check.
+const paddings = new WeakMap<HTMLElement, Map<string, number>>();
 function padding(box: HTMLElement, value: string, size: number): number {
   if (!value || value === "auto") return 0;
   if (value.endsWith("px")) return Math.max(0, Number(value.slice(0, -2)));
+  const key = `${size}:${value}`;
+  const remembered = paddings.get(box);
+  const cached = remembered?.get(key);
+  if (cached !== undefined) return cached;
   const document = box.ownerDocument;
   const container = document.createElement("div");
   const child = document.createElement("div");
@@ -17,7 +26,15 @@ function padding(box: HTMLElement, value: string, size: number): number {
   try {
     (document.body ?? document.documentElement).append(container);
     const width = document.defaultView!.getComputedStyle(child).width;
-    return width.endsWith("px") ? Math.max(0, Number(width.slice(0, -2))) : NaN;
+    const resolved = width.endsWith("px")
+      ? Math.max(0, Number(width.slice(0, -2)))
+      : NaN;
+    if (Number.isFinite(resolved)) {
+      const store = remembered ?? new Map<string, number>();
+      store.set(key, resolved);
+      paddings.set(box, store);
+    }
+    return resolved;
   } finally {
     container.remove();
   }

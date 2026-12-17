@@ -295,10 +295,10 @@ export function createOnDemand(context: OnDemandContext) {
         } catch (error) {
           if (!scope.aborted) report(asProblem(error, input.clientReplyId));
           return false;
-        } finally {
-          feedbackAttempts.delete(key);
         }
-      })();
+      })().finally(() => {
+        feedbackAttempts.delete(key);
+      });
       feedbackAttempts.set(key, attempt);
       return attempt;
     },
@@ -385,10 +385,10 @@ export function createOnDemand(context: OnDemandContext) {
             );
         } catch (error) {
           if (!scope.aborted) report(asProblem(error, input.clientReplyId));
-        } finally {
-          delete attempt.active;
         }
-      })();
+      })().finally(() => {
+        delete attempt.active;
+      });
       return attempt.active;
     },
     // Sends a confirmation pressed in the chat and, when it is accepted and

@@ -61,8 +61,11 @@ export class ReplySteps {
   private order = new Map<string, number>();
   private local: ReplyStep[] = [];
   generation = 0;
+  private turns = new Set([0]);
+  private preparation?: object;
 
   clear(): void {
+    this.preparation = undefined;
     this.user = undefined;
     this.awaitingUser = false;
     this.clientMessageId = undefined;
@@ -71,6 +74,7 @@ export class ReplySteps {
   }
   private reset(): void {
     this.generation++;
+    this.turns = new Set([this.generation]);
     this.local = [];
     this.order.clear();
   }
@@ -78,14 +82,46 @@ export class ReplySteps {
     messages: readonly Message[],
     outline: readonly OutlineMessage[] = [],
     clientMessageId?: string,
-  ): void {
+  ): (() => void) | undefined {
     if (clientMessageId && clientMessageId === this.clientMessageId) return;
-    this.excluded = new Set(
+    const previous = {
+      awaitingUser: this.awaitingUser,
+      clientMessageId: this.clientMessageId,
+      excluded: this.excluded,
+      order: new Map(this.order),
+      local: this.local,
+      turns: this.turns,
+    };
+    const preparation = (this.preparation = {});
+    const excluded = (this.excluded = new Set(
       [...outline, ...messages].map((message) => message.id),
-    );
+    ));
     this.awaitingUser = true;
     this.clientMessageId = clientMessageId;
     this.reset();
+    const generation = this.generation;
+    return () => {
+      if (this.preparation !== preparation) return;
+      this.preparation = undefined;
+      if (
+        this.awaitingUser &&
+        this.clientMessageId === clientMessageId &&
+        this.excluded === excluded
+      ) {
+        this.awaitingUser = previous.awaitingUser;
+        this.clientMessageId = previous.clientMessageId;
+        this.excluded = previous.excluded;
+      }
+      this.local = this.local.reduce(upsertStep, previous.local);
+      const order = new Map(previous.order);
+      for (const id of this.order.keys())
+        if (!order.has(id)) order.set(id, order.size);
+      this.order = order;
+      this.turns = new Set([...previous.turns, generation, ...this.turns]);
+    };
+  }
+  hasTurn(generation: number): boolean {
+    return this.turns.has(generation);
   }
   bind(clientMessageId: string): void {
     this.clientMessageId = clientMessageId;

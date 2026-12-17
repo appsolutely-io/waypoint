@@ -41,7 +41,8 @@ function deferred() {
 function host() {
   const state = {
     olderHold: undefined as ReturnType<typeof deferred> | undefined,
-    latestHold: undefined as ReturnType<typeof deferred> | undefined,
+    // Latest-page fetches consume these gates in call order.
+    latestGates: [] as ReturnType<typeof deferred>[],
     olderError: undefined as unknown,
     latestError: undefined as unknown,
     withOlderBody: false,
@@ -76,7 +77,8 @@ function host() {
           heldClientMessageIds: [],
         };
       }
-      await state.latestHold?.promise;
+      const gate = state.latestGates.shift();
+      if (gate) await gate.promise;
       if (state.latestError !== undefined) throw state.latestError;
       return {
         conversation: {
@@ -176,12 +178,14 @@ describe("an older-message walk overtaken by a newer read", () => {
     h.state.olderHold = deferred();
     const walking = h.client.loadMessage("old");
     await tick();
-    h.state.latestHold = deferred();
+    const [firstGate, secondGate] = [deferred(), deferred()];
+    h.state.latestGates = [firstGate, secondGate];
     const first = h.client.refresh();
     await tick();
     const second = h.client.refresh();
     await tick();
-    h.state.latestHold.release();
+    firstGate.release();
+    secondGate.release();
     h.state.olderHold.release();
     await Promise.all([first, second]);
     expect(await walking).toBe(true);
@@ -231,6 +235,120 @@ describe("an older-message walk overtaken by a newer read", () => {
       code: "retryable",
       id: "conversation-read",
     });
+    h.client.dispose();
+  });
+});
+
+describe("the wait for the read that overtook the walk", () => {
+  const settledWithin = <T>(value: Promise<T>) =>
+    Promise.race([
+      value,
+      new Promise((resolve) => setTimeout(() => resolve("pending"), 100)),
+    ]);
+  it("disposal ends the walk while the newer read is still held", async () => {
+    const h = host();
+    await h.client.ready;
+    h.state.olderHold = deferred();
+    const walking = h.client.loadMessage("old");
+    await tick();
+    const held = deferred();
+    h.state.latestGates = [held];
+    void h.client.refresh();
+    await tick();
+    h.client.dispose();
+    expect(await settledWithin(walking)).toBe(false);
+    held.release();
+    h.state.olderHold.release();
+  });
+  it("a conversation switch ends the walk while the newer read is still held", async () => {
+    const h = host();
+    await h.client.ready;
+    h.state.olderHold = deferred();
+    const walking = h.client.loadMessage("old");
+    await tick();
+    const held = deferred();
+    h.state.latestGates = [held];
+    void h.client.refresh();
+    await tick();
+    const switching = h.client.switchConversation("conversation-b");
+    expect(await settledWithin(walking)).toBe(false);
+    held.release();
+    h.state.olderHold.release();
+    await switching;
+    h.client.dispose();
+  });
+  it("a newer walk ends it while the newer read is still held", async () => {
+    const h = host();
+    await h.client.ready;
+    h.state.olderHold = deferred();
+    const walking = h.client.loadMessage("old");
+    await tick();
+    const held = deferred();
+    h.state.latestGates = [held];
+    void h.client.refresh();
+    await tick();
+    const second = h.client.loadMessage("old");
+    expect(await settledWithin(walking)).toBe(false);
+    held.release();
+    await tick();
+    h.state.olderHold.release();
+    expect(await second).toBe(true);
+    h.client.dispose();
+  });
+  it("a read that starts during the wait extends it", async () => {
+    const h = host();
+    await h.client.ready;
+    h.state.olderHold = deferred();
+    const walking = h.client.loadMessage("old");
+    await tick();
+    const [firstGate, secondGate] = [deferred(), deferred()];
+    h.state.latestGates = [firstGate, secondGate];
+    const first = h.client.refresh();
+    await tick();
+    const second = h.client.refresh();
+    await tick();
+    firstGate.release();
+    await tick();
+    await tick();
+    // The walk asks for no page until the newest read has settled.
+    expect(h.calls(true)).toBe(1);
+    secondGate.release();
+    await Promise.all([first, second]);
+    await tick();
+    h.state.olderHold.release();
+    expect(await walking).toBe(true);
+    h.client.dispose();
+  });
+  it("a read started from a listener during a read's start is the one awaited", async () => {
+    const h = host();
+    await h.client.ready;
+    h.state.olderHold = deferred();
+    const walking = h.client.loadMessage("old");
+    await tick();
+    let armed = true;
+    const unsubscribe = h.client.subscribe(() => {
+      if (!armed) return;
+      armed = false;
+      void h.client.refresh();
+    });
+    // The listener's refresh starts inside the outer read's synchronous
+    // start, so its fetch is the first of the two gates.
+    const [innerGate, outerGate] = [deferred(), deferred()];
+    h.state.latestGates = [innerGate, outerGate];
+    const outer = h.client.refresh();
+    await tick();
+    outerGate.release();
+    await tick();
+    await tick();
+    // The outer read settling must not let the walk ask for a page.
+    expect(h.calls(true)).toBe(1);
+    innerGate.release();
+    await tick();
+    await tick();
+    unsubscribe();
+    h.state.olderHold.release();
+    expect(await walking).toBe(true);
+    await outer;
     h.client.dispose();
   });
 });

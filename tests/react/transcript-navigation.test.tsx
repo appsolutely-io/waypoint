@@ -2959,16 +2959,17 @@ it("a removed held target does not hand its hold to the neighbour", async () => 
         f.box.getBoundingClientRect().top,
     ),
   ).toBe(10);
-  // Room arrives above the neighbour: it keeps its recorded position, not
-  // the hold the removed target requested.
+  // Room arrives above the neighbour: the recorded anchor keeps the
+  // reader-equivalent position, the way an ordinary anchor does; the hold
+  // the removed target requested does not pull the neighbour to it.
   geometry.heights.set("m1", 210);
   await f.update(kept);
   await settle();
-  expect(f.box.scrollTop).toBe(200);
+  expect(f.box.scrollTop).toBe(0);
   expect(
     Math.round(
       f.article("m3")!.getBoundingClientRect().top -
         f.box.getBoundingClientRect().top,
     ),
-  ).toBe(10);
+  ).toBe(210);
 });

@@ -2296,9 +2296,7 @@ const controlExposed = (page: Page) =>
     const box = element.closest(".wp-transcript")!;
     const clip = box.getBoundingClientRect();
     const rect = element.getBoundingClientRect();
-    return (
-      Math.min(rect.bottom, clip.bottom) - Math.max(rect.top, clip.top)
-    );
+    return Math.min(rect.bottom, clip.bottom) - Math.max(rect.top, clip.top);
   });
 for (const skin of ["neutral", "antd"])
   for (const focus of ["preserve", "message"] as const)

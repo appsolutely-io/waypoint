@@ -159,16 +159,21 @@ export function useTranscriptPosition(
     if (next < 0 || next > maxTop(element)) {
       // A held placement keeps its requested offset while the transcript's
       // top clamps the landing: the room may still arrive with an older
-      // page, and recording the clamped landing would lose it.
-      if (anchor.held && next < 0) return;
+      // page, and recording the clamped landing would lose it. The hold
+      // belongs to the anchored message itself — a fallback neighbour
+      // records the actual position, as it did before placements were
+      // held.
+      if (anchor.held && next < 0 && idOf(target) === anchor.id) return;
       return recordAnchor(element);
     }
     // Keep the desired offset so native scroll rounding cannot accumulate.
+    // A hold was requested for the anchored message itself, not for a
+    // fallback neighbour: the neighbour keeps today's ordinary anchor.
     state.anchor = {
       id: idOf(target),
       offset: anchor.offset,
       order: [...byId.keys()],
-      held: anchor.held,
+      held: idOf(target) === anchor.id ? anchor.held : undefined,
     };
   };
   const clampedAnchor = (top: number, maximum: number) =>

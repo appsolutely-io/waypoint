@@ -2,11 +2,7 @@ import type { NavigationContext, NavigationInput } from "./navigation";
 import type { NavigationRequest } from "./navigation-requests";
 import { visible } from "./navigation";
 import { deepActiveElement, moveFocus } from "./focus";
-import {
-  messageHeldOffset,
-  messagePosition,
-  messageVisible,
-} from "./navigation-position";
+import { messagePlacement, messageVisible } from "./navigation-position";
 
 export function createMessageNavigation(context: NavigationContext) {
   const { latest, generation, changed, publish } = context;
@@ -103,13 +99,13 @@ export function createMessageNavigation(context: NavigationContext) {
         // inside the permitted area — the transcript's visible box reduced
         // by its computed scroll-padding — is chosen once more before this
         // may fail.
-        const again = messagePosition(box, article, focused);
+        const again = messagePlacement(box, article, focused);
         if (again === undefined || !observe(request))
           return focusKeptArticle(request, env, article);
         env.position.toMessage(request.destination.messageId, {
           paused: true,
-          top: again,
-          hold: messageHeldOffset(box, article, focused),
+          top: again.top,
+          hold: again.hold,
         });
         if (!observe(request) || !messageVisible(box, article, focused))
           return focusKeptArticle(request, env, article);
@@ -123,14 +119,13 @@ export function createMessageNavigation(context: NavigationContext) {
     const current = target(request);
     if (!current) return;
     const { env, box, article, focused } = current;
-    const top = messagePosition(box, article, focused);
-    if (top === undefined)
-      return finish(request, { ok: false, code: "unavailable" });
+    const placement = messagePlacement(box, article, focused);
+    if (!placement) return finish(request, { ok: false, code: "unavailable" });
     if (!observe(request)) return;
     env.position.toMessage(request.destination.messageId, {
       paused: true,
-      top,
-      hold: messageHeldOffset(box, article, focused),
+      top: placement.top,
+      hold: placement.hold,
     });
     if (!observe(request)) return;
     // Placement can mount another window whose measurements change the spacers.

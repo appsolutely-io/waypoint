@@ -63,7 +63,7 @@ function messagePositions(
     return;
   const target = article.getBoundingClientRect();
   const focused = focus?.getBoundingClientRect() ?? target;
-  let minimum = 0;
+  let minimum = Number.NEGATIVE_INFINITY;
   let maximum = maxTop(box);
   for (const rect of focus === box ? [target] : [target, focused]) {
     if (
@@ -83,12 +83,42 @@ function messagePositions(
   // Native scroll rounding must not reduce a one-pixel intersection.
   minimum = Math.ceil(minimum);
   maximum = Math.floor(maximum);
-  if (minimum > maximum) return;
+  // The scroll floor decides whether any position exists at all.
+  if (Math.max(0, minimum) > maximum) return;
   const preferred =
     focus && focus !== article && article.contains(focus)
       ? box.scrollTop
       : box.scrollTop + target.top - top;
   return { minimum, maximum, preferred };
+}
+
+/** One placement decision for a host navigation: the position to scroll
+ * to, and the offset the article is held at while the transcript is
+ * paused. Both follow the same rule — the preferred position nearest the
+ * one that keeps the article and the focus target at least one pixel
+ * inside the permitted area — except that the position also stops at the
+ * transcript's top, while the hold keeps the rule's own coordinate, so a
+ * landing the top clamps can still reach its requested offset when room
+ * arrives. */
+export function messagePlacement(
+  box: HTMLElement,
+  article: HTMLElement,
+  focus?: Element | null,
+): { top: number; hold: number } | undefined {
+  const range = messagePositions(box, article, focus);
+  if (!range) return;
+  const chosen = Math.max(
+    range.minimum,
+    Math.min(range.preferred, range.maximum),
+  );
+  return {
+    top: Math.max(0, chosen),
+    hold:
+      article.getBoundingClientRect().top -
+      box.getBoundingClientRect().top +
+      box.scrollTop -
+      chosen,
+  };
 }
 
 /** One position rule for newly focused articles and retained reader controls. */
@@ -97,30 +127,7 @@ export function messagePosition(
   article: HTMLElement,
   focus?: Element | null,
 ): number | undefined {
-  const range = messagePositions(box, article, focus);
-  return (
-    range && Math.max(range.minimum, Math.min(range.preferred, range.maximum))
-  );
-}
-
-/** The offset a placement asks the article to hold, measured from the
- * transcript's top edge: aligned with the start of the permitted area, or
- * the transcript end when that is nearer. Unlike the position, the offset
- * keeps the alignment when the scroll itself would underflow the top. */
-export function messageHeldOffset(
-  box: HTMLElement,
-  article: HTMLElement,
-  focus?: Element | null,
-): number | undefined {
-  const rect = article.getBoundingClientRect();
-  const range = messagePositions(box, article, focus);
-  return (
-    range &&
-    rect.top -
-      box.getBoundingClientRect().top +
-      box.scrollTop -
-      Math.min(range.preferred, range.maximum)
-  );
+  return messagePlacement(box, article, focus)?.top;
 }
 
 export function messageVisible(

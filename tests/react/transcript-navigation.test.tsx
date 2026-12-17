@@ -32,7 +32,6 @@ import {
 } from "../support/transcript-geometry";
 import { TranscriptWindowThresholdContext } from "../../src/react/windowing";
 import * as transcriptWindow from "../../src/react/windowing";
-import * as navigationPosition from "../../src/react/navigation-position";
 
 const skins = ["neutral", "antd"] as const;
 const clients = new Set<WaypointClient>();
@@ -2781,7 +2780,7 @@ for (const skin of skins)
     client.dispose();
   });
 
-it("preserve eligibility measures once per layout change while text streams", async () => {
+it("an unchanged scroll padding and size add no measuring element while a request waits", async () => {
   const f = await fixture("neutral");
   let holding = true;
   const queued = holdReveals((id) => {
@@ -2795,32 +2794,70 @@ it("preserve eligibility measures once per layout change while text streams", as
   // The reader's focus stays in another article the destination can be
   // shown beside, while the request waits for its reveal.
   act(() => f.article("m4")!.focus());
-  const position = vi.spyOn(navigationPosition, "messagePosition");
+  // jsdom keeps no computed scroll padding and resolves no percentage
+  // widths, so both answers come through this spy.
+  const view = f.box.ownerDocument.defaultView!;
+  const original = view.getComputedStyle;
+  let declared = "10%";
+  const styles = vi
+    .spyOn(view, "getComputedStyle")
+    .mockImplementation((element: Element, pseudo?: string | null) => {
+      const style = original.call(view, element, pseudo);
+      if (element === f.box)
+        return new Proxy(style, {
+          get(target, property) {
+            return property === "scrollPaddingTop"
+              ? declared
+              : Reflect.get(target, property);
+          },
+        });
+      if (element.parentElement?.hasAttribute("inert"))
+        return new Proxy(style, {
+          get(target, property) {
+            return property === "width"
+              ? "30px"
+              : Reflect.get(target, property);
+          },
+        });
+      return style;
+    });
+  let measured = 0;
+  const seen = new MutationObserver((records) => {
+    for (const record of records)
+      for (const node of record.addedNodes)
+        if (node instanceof HTMLElement && node.hasAttribute("inert"))
+          measured++;
+  });
+  seen.observe(f.box.ownerDocument.body, { childList: true });
   const result = f.navigate(destination("m6"));
   await act(async () => {
     await vi.dynamicImportSettled();
   });
   await settle();
   expect(queued.length).toBe(1);
-  const before = position.mock.calls.length;
-  expect(before).toBeGreaterThan(0);
-  // Reads that change nothing that decides the answer do not measure again.
+  expect(measured).toBe(1);
+  // Reads that change neither the declared padding nor the size it
+  // resolves against write no measuring element; plain position reads
+  // are fine, the element is the expensive part.
   for (let read = 0; read < 5; read++)
     await act(async () => {
       await f.client.refresh();
     });
   await settle();
-  expect(position.mock.calls.length - before).toBeLessThanOrEqual(1);
-  // A row that streams in changes the layout and is measured again.
+  expect(measured).toBe(1);
+  // A changed value resolves again …
+  declared = "20%";
   await f.update([...rows(), message("extra1")]);
-  for (
-    let drain = 0;
-    position.mock.calls.length <= before && drain < 10;
-    drain++
-  )
-    await settle();
-  expect(position.mock.calls.length).toBeGreaterThan(before);
-  position.mockRestore();
+  await settle();
+  expect(measured).toBe(2);
+  // … and so does the size it resolves against.
+  geometry.clientHeight = 320;
+  await f.update([...rows(), message("extra1"), message("extra2")]);
+  await settle();
+  expect(measured).toBe(3);
+  geometry.clientHeight = 300;
+  styles.mockRestore();
+  seen.disconnect();
   act(() => queued[0]!.run());
   await settle();
   expect(await result).toEqual({ ok: true, focus: "preserved" });

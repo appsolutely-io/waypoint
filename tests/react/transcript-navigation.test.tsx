@@ -1941,9 +1941,9 @@ for (const skin of skins)
   for (const windowed of [false, true])
     for (const focus of ["preserve", "message"] as const)
       describe(`${skin}, windowed=${windowed}, state branches, focus=${focus}`, () => {
-        for (const action of ["reader", "shortcut"] as const)
+        for (const action of ["reader", "shortcut", "button"] as const)
           for (const phase of ["pending", "completed"] as const)
-            it(`${action === "reader" ? "reader-returns-latest" : "latest-wins: shortcut"}: ${phase}`, async () => {
+            it(`${action === "reader" ? "reader-returns-latest" : `latest-wins: ${action}`}: ${phase}`, async () => {
               const queued = holdReveals(
                 (id) => phase === "completed" && id === "m36",
               );
@@ -1988,6 +1988,12 @@ for (const skin of skins)
               const readerFocus = document.activeElement;
               const previousStatus = navigationStatus(f).textContent;
               if (action === "reader") act(() => geometry.user("wheel", 10000));
+              else if (action === "button")
+                fireEvent.click(
+                  latestRegion().getByRole("button", {
+                    name: /^Back to latest/,
+                  }),
+                );
               else
                 fireEvent.keyDown(f.box, { key: "ArrowDown", ctrlKey: true });
               await settle();
@@ -1999,6 +2005,9 @@ for (const skin of skins)
                 expect(navigationStatus(f).textContent).toBe("");
               } else {
                 expect(done).toHaveBeenCalledTimes(1);
+                // Following has resumed, so the sentence saying it is
+                // paused is no longer true: the shortcut and the button
+                // both clear the finished navigation's status.
                 expect(navigationStatus(f).textContent).toBe(
                   action === "reader" ? previousStatus : "",
                 );
@@ -2009,8 +2018,15 @@ for (const skin of skins)
                   name: /^Back to latest/,
                 }),
               ).toBeNull();
-              const expectedFocus = action === "reader" ? readerFocus : f.box;
-              expect(document.activeElement).toBe(expectedFocus);
+              // The button's own focus is native and not pinned here.
+              const expectedFocus =
+                action === "reader"
+                  ? readerFocus
+                  : action === "shortcut"
+                    ? f.box
+                    : undefined;
+              if (expectedFocus)
+                expect(document.activeElement).toBe(expectedFocus);
               const status = navigationStatus(f).textContent;
               const said = [...speech];
               if (held) {
@@ -2031,7 +2047,8 @@ for (const skin of skins)
               }
               expect(done).toHaveBeenCalledTimes(1);
               expect(geometry.end()).toBe(0);
-              expect(document.activeElement).toBe(expectedFocus);
+              if (expectedFocus)
+                expect(document.activeElement).toBe(expectedFocus);
               expect(navigationStatus(f).textContent).toBe(status);
               expect(speech).toEqual(said);
               expect(

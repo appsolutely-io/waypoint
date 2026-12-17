@@ -2360,3 +2360,156 @@ for (const skin of ["neutral", "antd"])
     const settled = await placementOffset(page, "m16");
     expect(Math.abs(settled - kept)).toBeLessThan(1);
   });
+
+// A pointer press on Back to latest during a held older-message walk: the
+// press itself changes nothing — the focus it gives the button is not the
+// reader's move — and the decision comes from the press's result: the
+// activation supersedes, a release without one interrupts, and focus that
+// arrives without a press interrupts at once.
+async function openHeldWalk(page: Page, skin: string) {
+  await page.goto(
+    `/tests/browser/transcript.html?navigation=1&paged=1&pageSize=10&rows=34&skin=${skin}&holdPages=1`,
+    { waitUntil: "domcontentloaded" },
+  );
+  await expect(page.locator("article[data-message-id]").first()).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await expect.poll(() => end(page)).toBeLessThanOrEqual(1);
+}
+const statusText = (page: Page) =>
+  page
+    .locator("[data-navigation-status]")
+    .evaluate((element) => element.textContent);
+const latestButton = (page: Page) =>
+  page.locator("[data-back-to-latest] button");
+test.describe("press-target: a touch tap", () => {
+  test.use({ hasTouch: true });
+  for (const skin of ["neutral", "antd"])
+    for (const width of [390, 1280] as const)
+      test(`decides by its activation: ${skin}, ${width}`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 700 });
+        await openHeldWalk(page, skin);
+        const result = hostNavigate(page, "m15", "preserve");
+        await page.waitForTimeout(150);
+        const button = latestButton(page);
+        await expect(button).toBeVisible();
+        expect(await statusText(page)).toBe("Loading message.");
+        const box = await button.boundingBox();
+        await page.touchscreen.tap(
+          box.x + box.width / 2,
+          box.y + box.height / 2,
+        );
+        await page.waitForTimeout(100);
+        // The button stayed under the finger, so the tap activated it and
+        // the still-loading navigation ended as superseded.
+        expect(await result).toEqual({ ok: false, code: "superseded" });
+        expect(await statusText(page)).toBe("");
+        await expect
+          .poll(() => page.locator("[data-back-to-latest]").count())
+          .toBe(0);
+        // The view is at the latest message and following resumed: a new
+        // message stays in view.
+        await expect.poll(() => end(page)).toBeLessThanOrEqual(1);
+        await sendFixture(page, "send", "After the press");
+        await expect.poll(() => end(page)).toBeLessThanOrEqual(1);
+      });
+});
+test.describe("press-target: a mouse press", () => {
+  for (const skin of ["neutral", "antd"])
+    for (const width of [390, 1280] as const) {
+      test(`held 300 ms still decides by its activation: ${skin}, ${width}`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 700 });
+        await openHeldWalk(page, skin);
+        const result = hostNavigate(page, "m15", "preserve");
+        await page.waitForTimeout(150);
+        const button = latestButton(page);
+        await expect(button).toBeVisible();
+        const before = await button.boundingBox();
+        await page.mouse.move(
+          before.x + before.width / 2,
+          before.y + before.height / 2,
+        );
+        await page.mouse.down();
+        await page.waitForTimeout(300);
+        // Nothing changed because of the press: same status, same box.
+        expect(await statusText(page)).toBe("Loading message.");
+        expect(await button.boundingBox()).toEqual(before);
+        await page.mouse.up();
+        await page.waitForTimeout(100);
+        expect(await result).toEqual({ ok: false, code: "superseded" });
+        expect(await statusText(page)).toBe("");
+        await expect
+          .poll(() => page.locator("[data-back-to-latest]").count())
+          .toBe(0);
+        await expect.poll(() => end(page)).toBeLessThanOrEqual(1);
+        await sendFixture(page, "send", "After the press");
+        await expect.poll(() => end(page)).toBeLessThanOrEqual(1);
+      });
+      test(`released outside interrupts without moving anything: ${skin}, ${width}`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 700 });
+        await openHeldWalk(page, skin);
+        const result = hostNavigate(page, "m15", "preserve");
+        await page.waitForTimeout(150);
+        const button = latestButton(page);
+        await expect(button).toBeVisible();
+        const scrollBefore = await box(page).evaluate(
+          (element) => element.scrollTop,
+        );
+        const before = await button.boundingBox();
+        await page.mouse.move(
+          before.x + before.width / 2,
+          before.y + before.height / 2,
+        );
+        await page.mouse.down();
+        await page.waitForTimeout(100);
+        // The press alone still changes nothing.
+        expect(await statusText(page)).toBe("Loading message.");
+        expect(await button.boundingBox()).toEqual(before);
+        // Released outside the button, without activating it.
+        await page.mouse.move(before.x + 220, before.y + 120);
+        await page.mouse.up();
+        await page.waitForTimeout(100);
+        expect(await result).toEqual({ ok: false, code: "interrupted" });
+        expect(await statusText(page)).toBe("");
+        // The position is kept and following is still paused.
+        expect(
+          await box(page).evaluate((element) => element.scrollTop),
+        ).toBe(scrollBefore);
+        await expect(button).toBeVisible();
+        await sendFixture(page, "send", "While paused");
+        await page.waitForTimeout(300);
+        expect(await end(page)).toBeGreaterThan(1);
+      });
+      test(`Tab focuses without a press and interrupts at once: ${skin}, ${width}`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 700 });
+        await openHeldWalk(page, skin);
+        const result = hostNavigate(page, "m15", "preserve");
+        await page.waitForTimeout(150);
+        const button = latestButton(page);
+        await expect(button).toBeVisible();
+        // Backwards from the composer: the button is the tab stop before
+        // it, ahead of the articles' own controls.
+        await page
+          .getByRole("textbox", { name: "Message" })
+          .evaluate((element) => element.focus({ preventScroll: true }));
+        for (
+          let at = 0;
+          at < 8 &&
+          !(await button.evaluate((el) => el === el.ownerDocument.activeElement));
+          at += 1
+        )
+          await page.keyboard.press("Shift+Tab");
+        await expect(button).toBeFocused();
+        expect(await statusText(page)).toBe("");
+        await page.keyboard.press("Enter");
+        await page.waitForTimeout(100);
+        expect(await result).toEqual({ ok: false, code: "interrupted" });
+        await expect.poll(() => end(page)).toBeLessThanOrEqual(1);
+      });
+    }
+});

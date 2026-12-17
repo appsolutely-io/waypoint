@@ -1941,9 +1941,17 @@ for (const skin of skins)
   for (const windowed of [false, true])
     for (const focus of ["preserve", "message"] as const)
       describe(`${skin}, windowed=${windowed}, state branches, focus=${focus}`, () => {
-        for (const action of ["reader", "shortcut", "button"] as const)
+        for (const action of ["reader", "shortcut", "button", "focus"] as const)
           for (const phase of ["pending", "completed"] as const)
-            it(`${action === "reader" ? "reader-returns-latest" : `latest-wins: ${action}`}: ${phase}`, async () => {
+            it(
+              `${
+                action === "reader"
+                  ? "reader-returns-latest"
+                  : action === "focus"
+                    ? "focus without a press"
+                    : `latest-wins: ${action}`
+              }: ${phase}`,
+              async () => {
               const queued = holdReveals(
                 (id) => phase === "completed" && id === "m36",
               );
@@ -1992,7 +2000,20 @@ for (const skin of skins)
                 const button = latestRegion().getByRole("button", {
                   name: /^Back to latest/,
                 });
-                // A real press focuses the button; a synthetic click does not.
+                // A pointer press: the mousedown gives the button its
+                // focus, the mouseup precedes the activation.
+                act(() => {
+                  fireEvent.mouseDown(button);
+                  button.focus();
+                  fireEvent.mouseUp(button);
+                });
+                fireEvent.click(button);
+              } else if (action === "focus") {
+                const button = latestRegion().getByRole("button", {
+                  name: /^Back to latest/,
+                });
+                // Focus reached the button without a press: the reader's
+                // own move, then its activation.
                 act(() => button.focus());
                 fireEvent.click(button);
               } else
@@ -2001,8 +2022,12 @@ for (const skin of skins)
               if (held) {
                 expect(done).toHaveBeenCalledExactlyOnceWith({
                   ok: false,
-                  // Focusing the button is already the reader's own move.
-                  code: action === "shortcut" ? "superseded" : "interrupted",
+                  // A press decides by its result; focus without a press is
+                  // the reader's own move already.
+                  code:
+                    action === "shortcut" || action === "button"
+                      ? "superseded"
+                      : "interrupted",
                 });
                 expect(navigationStatus(f).textContent).toBe("");
               } else {

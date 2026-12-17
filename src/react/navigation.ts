@@ -12,7 +12,7 @@ import { clientVisit } from "../core/client-visit";
 import type { ScopeSignal } from "../core/scope";
 import { deepActiveElement, deepTarget } from "./focus";
 import { MODAL_DIALOG_SELECTOR } from "./dialog-selectors";
-import { createNavigationRequests, layoutChanged } from "./navigation-requests";
+import { createNavigationRequests } from "./navigation-requests";
 import type { TranscriptPosition } from "./transcript";
 import type { FormatMessage, MessageKey } from "./i18n";
 
@@ -272,21 +272,12 @@ export function useMessageNavigation(value: NavigationInput) {
     for (const type of ["wheel", "pointerdown", "touchstart", "touchmove"])
       document.addEventListener(type, reader, true);
     document.defaultView?.addEventListener("blur", windowBlur);
-    // A scroll, a resize or a late font changes the layout without any
-    // element in the tree changing, so they advance the layout epoch too.
-    const relayout = () => layoutChanged();
-    document.addEventListener("scroll", relayout, true);
-    document.defaultView?.addEventListener("scroll", relayout);
-    document.defaultView?.addEventListener("resize", relayout);
-    document.fonts?.addEventListener?.("loadingdone", relayout);
     const mutations = new MutationObserver(() => {
-      layoutChanged();
       requests.observe();
     });
     mutations.observe(document.documentElement, {
       attributes: true,
       childList: true,
-      characterData: true,
       subtree: true,
       attributeFilter: [
         "hidden",
@@ -312,11 +303,7 @@ export function useMessageNavigation(value: NavigationInput) {
       document.removeEventListener("keydown", key);
       for (const type of ["wheel", "pointerdown", "touchstart", "touchmove"])
         document.removeEventListener(type, reader, true);
-      document.removeEventListener("scroll", relayout, true);
       document.defaultView?.removeEventListener("blur", windowBlur);
-      document.defaultView?.removeEventListener("scroll", relayout);
-      document.defaultView?.removeEventListener("resize", relayout);
-      document.fonts?.removeEventListener?.("loadingdone", relayout);
     };
   }, [value.root]);
   useLayoutEffect(() => {

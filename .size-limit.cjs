@@ -223,10 +223,10 @@ const budgets = [
     path: "dist/messages/en/index.js",
     // English reply recovery, host activity and named-sender/notice text is available to renderer-neutral hosts,
     // and its messages carry one text per outcome for a message's files: what the site asked to wait for, what never
-    // reached it, what is gone for good, and the step after a failed read, and the Sent mark on a sent message.
-    // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it: 5,754 B when the limit last
-    // changed; add 5% and round up to 100 B.
-    limit: "6.1 KB",
+    // reached it, what is gone for good, and the step after a failed read, and the Sent mark on a sent message. The
+    // navigation status texts (loading, shown, could not be shown, timed out) measured 6,125 B with Node 22's zlib
+    // as CI measures it; the limit is the owner-approved ceiling above that.
+    limit: "6.5 KB",
     gzip: true,
     brotli: false,
   },

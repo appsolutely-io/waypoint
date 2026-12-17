@@ -103,6 +103,26 @@ export function messagePosition(
   );
 }
 
+/** The offset a placement asks the article to hold, measured from the
+ * transcript's top edge: aligned with the start of the permitted area, or
+ * the transcript end when that is nearer. Unlike the position, the offset
+ * keeps the alignment when the scroll itself would underflow the top. */
+export function messageHeldOffset(
+  box: HTMLElement,
+  article: HTMLElement,
+  focus?: Element | null,
+): number | undefined {
+  const rect = article.getBoundingClientRect();
+  const range = messagePositions(box, article, focus);
+  return (
+    range &&
+    rect.top -
+      box.getBoundingClientRect().top +
+      box.scrollTop -
+      Math.min(range.preferred, range.maximum)
+  );
+}
+
 export function messageVisible(
   box: HTMLElement,
   article: HTMLElement,

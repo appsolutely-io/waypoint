@@ -36,6 +36,8 @@ interface Anchor {
   id: string;
   offset: number;
   order: string[];
+  /** A host navigation's placement: restores keep the requested offset. */
+  held?: boolean;
 }
 
 export const maxTop = (box: Element) =>
@@ -63,7 +65,12 @@ export interface TranscriptPosition {
   pause(): void;
   toMessage(
     messageId: string,
-    options?: { paused?: boolean; top?: number },
+    options?: {
+      paused?: boolean;
+      top?: number;
+      /** The offset a paused placement asks the article to hold. */
+      hold?: number;
+    },
   ): HTMLElement | undefined;
   /** The message the box keeps in place while not pinned, if any. */
   anchorId(): string | undefined;
@@ -149,12 +156,19 @@ export function useTranscriptPosition(
       anchor.offset;
     const next = element.scrollTop + delta;
     if (Math.abs(delta) > 0.5) setTop(element, next);
-    if (next < 0 || next > maxTop(element)) return recordAnchor(element);
+    if (next < 0 || next > maxTop(element)) {
+      // A held placement keeps its requested offset while the transcript's
+      // top clamps the landing: the room may still arrive with an older
+      // page, and recording the clamped landing would lose it.
+      if (anchor.held && next < 0) return;
+      return recordAnchor(element);
+    }
     // Keep the desired offset so native scroll rounding cannot accumulate.
     state.anchor = {
       id: idOf(target),
       offset: anchor.offset,
       order: [...byId.keys()],
+      held: anchor.held,
     };
   };
   const clampedAnchor = (top: number, maximum: number) =>
@@ -355,10 +369,27 @@ export function useTranscriptPosition(
       const pin = !options.paused && maxTop(element) - target <= PIN_DISTANCE;
       setPinned(pin);
       if (!pin) {
-        recordAnchor(element);
-        // Restore the requested coordinate rather than its rounded first landing.
-        if (state.anchor)
-          state.anchor.offset += element.scrollTop - Math.max(0, target);
+        if (options.paused) {
+          // A host navigation's placement holds the target article at the
+          // requested offset. The landing may clamp at either end — the
+          // pages above or below can still be loading — so the recorded
+          // offset is the requested one, not the clamped landing.
+          state.anchor = {
+            id: messageId,
+            offset:
+              options.hold ??
+              message.getBoundingClientRect().top -
+                element.getBoundingClientRect().top +
+                (element.scrollTop - target),
+            order: messagesIn(element).map(idOf),
+            held: true,
+          };
+        } else {
+          recordAnchor(element);
+          if (state.anchor)
+            // Restore the requested coordinate rather than its rounded first landing.
+            state.anchor.offset += element.scrollTop - Math.max(0, target);
+        }
       }
       return message;
     },

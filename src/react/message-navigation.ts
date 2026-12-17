@@ -2,7 +2,11 @@ import type { NavigationContext, NavigationInput } from "./navigation";
 import type { NavigationRequest } from "./navigation-requests";
 import { visible } from "./navigation";
 import { deepActiveElement, moveFocus } from "./focus";
-import { messagePosition, messageVisible } from "./navigation-position";
+import {
+  messageHeldOffset,
+  messagePosition,
+  messageVisible,
+} from "./navigation-position";
 
 export function createMessageNavigation(context: NavigationContext) {
   const { latest, generation, changed, publish } = context;
@@ -94,14 +98,18 @@ export function createMessageNavigation(context: NavigationContext) {
       if (!moved || deepActiveElement(article.ownerDocument) !== article)
         return finish(request, { ok: false, code: "unavailable" });
       if (!messageVisible(box, article, focused)) {
-        // The focus itself can change the layout; the Target rule picks the
-        // nearest permitted position once more before this may fail.
+        // The focus itself can change the layout; the nearest position
+        // that keeps the article and the focus target at least one pixel
+        // inside the permitted area — the transcript's visible box reduced
+        // by its computed scroll-padding — is chosen once more before this
+        // may fail.
         const again = messagePosition(box, article, focused);
         if (again === undefined || !observe(request))
           return focusKeptArticle(request, env, article);
         env.position.toMessage(request.destination.messageId, {
           paused: true,
           top: again,
+          hold: messageHeldOffset(box, article, focused),
         });
         if (!observe(request) || !messageVisible(box, article, focused))
           return focusKeptArticle(request, env, article);
@@ -122,6 +130,7 @@ export function createMessageNavigation(context: NavigationContext) {
     env.position.toMessage(request.destination.messageId, {
       paused: true,
       top,
+      hold: messageHeldOffset(box, article, focused),
     });
     if (!observe(request)) return;
     // Placement can mount another window whose measurements change the spacers.

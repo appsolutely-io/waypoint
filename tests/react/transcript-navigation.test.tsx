@@ -19,6 +19,7 @@ import {
   type MessageNavigationResult,
 } from "../../src/react/index";
 import { createWaypointClient, type WaypointClient } from "../../src/index";
+import type { TransportEvent } from "../../src/core/client";
 import type { Message, Conversation } from "../../src/protocol/generated";
 import { antdPrimitives } from "../../src/skin-antd/index";
 import { config } from "../support/client";
@@ -2683,4 +2684,97 @@ for (const skin of skins)
     expect(signal.reason).toBe(reason);
     expect(order).toEqual(["stop:false", "cleanup:true", "abort:false"]);
     expect(h.log.sends).toEqual([]);
+  });
+
+for (const skin of skins)
+  it(`reply-during-page-read: ${skin}`, async () => {
+    const base = config(),
+      gate = deferred<void>();
+    const reply = message("reply", "Fresh");
+    const all = [message("older"), ...rows()];
+    let withReply = false;
+    let listener: ((event: TransportEvent) => void) | undefined;
+    const client = createWaypointClient({
+      ...base,
+      conversationId: "a",
+      transport: {
+        ...base.transport,
+        subscribe: (_id, fn) => {
+          listener = fn;
+          return () => {};
+        },
+        readPage: async (id, input) => {
+          const old = !!input.cursor;
+          if (old) await gate.promise;
+          const outlineRows = [...all, ...(withReply ? [reply] : [])];
+          return {
+            conversation: {
+              protocol: "1.0",
+              id,
+              title: "Chat",
+              messages: old ? all : withReply ? [...rows(), reply] : rows(),
+            },
+            snapshotId: "snapshot",
+            heldClientMessageIds: [],
+            olderCursor: old ? null : "older",
+            outline: outlineRows.map((row) => ({
+              ...row,
+              text: row.content,
+              revision: "1",
+            })),
+          };
+        },
+      },
+    });
+    clients.add(client);
+    await client.ready;
+    const ref = createRef<WaypointChatHandle>();
+    render(
+      <>
+        <input aria-label="Host input" />
+        <WaypointChat
+          client={client}
+          ref={ref}
+          {...(skin === "antd" ? { primitives: antdPrimitives } : {})}
+        />
+      </>,
+    );
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    tick();
+    const field = screen.getByLabelText("Host input");
+    act(() => field.focus());
+    let result!: Promise<MessageNavigationResult>;
+    act(() => {
+      result = ref.current!.navigateToMessage(destination("older"));
+    });
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    await settle();
+    // A reply streams and ends while the older page is still in flight.
+    withReply = true;
+    const frame = (value: Record<string, unknown>) =>
+      listener!({
+        type: "frame",
+        frame: { protocol: "1.0", sequence: 1, ...value } as never,
+      });
+    act(() => {
+      frame({ type: "message.start", messageId: "reply", role: "assistant" });
+      frame({ type: "text.delta", messageId: "reply", text: "Fresh" });
+      frame({ type: "message.end", messageId: "reply", status: "completed" });
+    });
+    await settle();
+    act(() => gate.resolve());
+    await settle();
+    expect(await result).toEqual({ ok: true, focus: "preserved" });
+    const status = geometry
+      .box()
+      .closest(".waypoint")!
+      .querySelector<HTMLElement>("[data-navigation-status]")!;
+    expect(status.textContent).toBe(
+      "Message shown. Following new messages is paused.",
+    );
+    client.dispose();
   });

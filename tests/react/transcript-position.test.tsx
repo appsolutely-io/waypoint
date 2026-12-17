@@ -161,6 +161,36 @@ async function unpinnedAtTop(skin: object) {
 }
 
 describe.each(skins)("transcript position (%s)", (_, skin) => {
+  it.each(["append", "refresh", "row resize", "box resize"] as const)(
+    "inactive-navigation-writers: a script reading position survives %s",
+    async (change) => {
+      const view = await unpinnedAtTop(skin);
+      act(() => geometry.scrollTo(300));
+      deliverLayout();
+      const offset = article("m4").getBoundingClientRect().top;
+      if (change === "append" || change === "refresh")
+        await view.set(many(change === "append" ? 11 : 10));
+      else {
+        if (change === "row resize") geometry.heights.set("m1", 140);
+        else geometry.clientHeight = 250;
+        act(() => geometry.layout());
+        deliverLayout();
+      }
+      expect(article("m4").getBoundingClientRect().top).toBe(offset);
+      expect(
+        screen.queryByRole("button", { name: /^Back to latest/ }),
+      ).not.toBeNull();
+    },
+  );
+  it("inactive-navigation-writers: a script position wins before its scroll event", async () => {
+    const view = await unpinnedAtTop(skin);
+    act(() => geometry.scrollTo(300));
+    await view.set(many(11));
+    expect(geometry.top()).toBe(300);
+    expect(
+      screen.queryByRole("button", { name: /^Back to latest/ }),
+    ).not.toBeNull();
+  });
   it("at the end and pinned on the first render, after a switch, and from empty to non-empty", async () => {
     const { set, switchTo } = await chat(many(10), skin);
     expect(geometry.end()).toBe(0);

@@ -33,13 +33,15 @@ import { antdSkin } from "../../src/skin-antd/index";
 import "../../src/react/styles.css";
 
 const params = new URLSearchParams(location.search);
-const PAGE_SIZE: number = 5;
+const PAGE_SIZE: number = Number(params.get("pageSize") ?? 5);
 const pageSnapshots = new Map<string, Conversation>();
 let releasePage: (() => void) | undefined;
 const sending = params.has("send");
 let contents: string[] = sending
   ? ["Earlier reply"]
-  : Array.from({ length: 10 }, () => "100");
+  : Array.from({ length: Number(params.get("rows") ?? 10) }, (_, index) =>
+      params.has("unequal") ? String(70 + ((index * 73) % 180)) : "100",
+    );
 // What a send=1 host has stored of the messages it was sent.
 const sent: Message[] = params.has("stored")
   ? [
@@ -263,6 +265,7 @@ createRoot(document.getElementById("root")!).render(
 Object.assign(window, {
   fixture: {
     navigate,
+    loadOlder: () => client.loadOlder(),
     releasePages() {
       releasePage?.();
       releasePage = undefined;

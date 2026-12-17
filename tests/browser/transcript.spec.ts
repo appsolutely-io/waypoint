@@ -1952,3 +1952,115 @@ for (const skin of ["neutral", "antd"])
     expect(result.active).toBe("Host field");
     expect(errors).toEqual([]);
   });
+
+for (const skin of ["neutral", "antd"])
+  for (const windowed of [false, true])
+    for (const navigation of ["never", "settled"] as const)
+      for (const change of [
+        "append",
+        "refresh",
+        "older messages",
+        "row resize",
+        "box resize",
+      ] as const)
+        test(`inactive-navigation-writers: ${change}, windowed=${windowed}, ${navigation}, ${skin}`, async ({
+          page,
+        }) => {
+          const count = windowed ? 520 : 24;
+          await page.setViewportSize({ width: 1280, height: 900 });
+          await page.goto(
+            `/tests/browser/transcript.html?navigation=1&paged=1&pageSize=${count}&rows=${count + 10}&unequal=1&skin=${skin}`,
+            { waitUntil: "domcontentloaded" },
+          );
+          await expect(
+            page.locator("article[data-message-id]").first(),
+          ).toBeVisible();
+          await page.evaluate(() => document.fonts.ready);
+          const heights = Array.from({ length: count + 10 }, (_, index) =>
+            String(70 + ((index * 73) % 180)),
+          );
+          await expect.poll(() => end(page)).toBeLessThanOrEqual(1);
+          const host = page.getByRole("textbox", { name: "Host field" });
+          await host.evaluate((element) =>
+            element.focus({ preventScroll: true }),
+          );
+          if (navigation === "settled") {
+            expect(
+              await hostNavigate(page, `m${10 + Math.floor(count / 2)}`),
+            ).toEqual({ ok: true, focus: "preserved" });
+          } else {
+            await userScrollTo(page, (max) => Math.max(0, max - 800));
+            await page.waitForTimeout(200);
+          }
+          const chosen = await box(page).evaluate((element) => {
+            element.scrollTop = Math.max(0, element.scrollTop - 180);
+            const bounds = element.getBoundingClientRect();
+            const top = bounds.top + element.clientTop;
+            const articles = [
+              ...element.querySelectorAll<HTMLElement>(
+                "article[data-message-id]",
+              ),
+            ];
+            const index = articles.findIndex((article) => {
+              const rect = article.getBoundingClientRect();
+              return (
+                rect.bottom > top + 0.5 && rect.top < top + element.clientHeight
+              );
+            });
+            const target = articles[index]!;
+            return {
+              id: target.dataset.messageId!,
+              offset: target.getBoundingClientRect().top - top,
+              preceding: articles[index - 1]?.dataset.messageId,
+              height: element.clientHeight,
+            };
+          });
+          await page.evaluate(
+            () =>
+              new Promise<void>((resolve) =>
+                requestAnimationFrame(() =>
+                  requestAnimationFrame(() => resolve()),
+                ),
+              ),
+          );
+          if (change === "append") await show(page, [...heights, "140"]);
+          else if (change === "refresh") await show(page, heights);
+          else if (change === "older messages")
+            expect(await sendFixture(page, "loadOlder")).toBe(true);
+          else if (change === "row resize") {
+            expect(chosen.preceding).toBeDefined();
+            await page
+              .locator(
+                `article[data-message-id="${chosen.preceding}"] [data-sized]`,
+              )
+              .evaluate((element) => {
+                element.style.height = `${element.getBoundingClientRect().height + 60}px`;
+              });
+          } else {
+            await box(page).evaluate((element) => {
+              element.style.blockSize = `${element.clientHeight - 40}px`;
+            });
+            expect(
+              await box(page).evaluate((element) => element.clientHeight),
+            ).not.toBe(chosen.height);
+          }
+          await expect
+            .poll(async () =>
+              page
+                .locator(`article[data-message-id="${chosen.id}"]`)
+                .evaluate((element) => {
+                  const scroller =
+                    element.closest<HTMLElement>(".wp-transcript")!;
+                  return (
+                    element.getBoundingClientRect().top -
+                    scroller.getBoundingClientRect().top -
+                    scroller.clientTop
+                  );
+                }),
+            )
+            .toBeCloseTo(chosen.offset, 0);
+          await expect(
+            page.getByRole("button", { name: /^Back to latest/ }),
+          ).toBeVisible();
+          await expect(host).toBeFocused();
+        });

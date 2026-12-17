@@ -2755,10 +2755,11 @@ for (const skin of skins)
     await settle();
     // A reply streams and ends while the older page is still in flight.
     withReply = true;
+    let sequence = 0;
     const frame = (value: Record<string, unknown>) =>
       listener!({
         type: "frame",
-        frame: { protocol: "1.0", sequence: 1, ...value } as never,
+        frame: { protocol: "1.0", sequence: ++sequence, ...value } as never,
       });
     act(() => {
       frame({ type: "message.start", messageId: "reply", role: "assistant" });

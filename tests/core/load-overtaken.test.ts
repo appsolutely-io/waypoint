@@ -108,10 +108,11 @@ function host() {
       },
     },
   });
+  let sequence = 0;
   const frame = (value: Partial<Frame>) =>
     listener!({
       type: "frame",
-      frame: { protocol: "1.0", sequence: 1, ...value } as Frame,
+      frame: { protocol: "1.0", sequence: ++sequence, ...value } as Frame,
     });
   const calls = (older: boolean) =>
     readPage.mock.calls.filter(([, input]) => !!input.cursor === older).length;

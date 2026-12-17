@@ -2064,3 +2064,54 @@ for (const skin of ["neutral", "antd"])
           ).toBeVisible();
           await expect(host).toBeFocused();
         });
+
+for (const skin of ["neutral", "antd"])
+  test(`focus-changed-layout: host CSS reacting to the focused article repositions once: ${skin}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 768, height: 900 });
+    await page.goto(
+      `/tests/browser/transcript.html?navigation=1&skin=${skin}`,
+      { waitUntil: "domcontentloaded" },
+    );
+    await expect(page.locator("article[data-message-id]")).toHaveCount(10);
+    await page.evaluate(() => {
+      const style = document.createElement("style");
+      style.textContent = `
+        body:has(article[data-message-id]:focus) .wp-transcript { scroll-padding-top: 250px; }
+        body.tall:has(article[data-message-id]:focus) .wp-transcript { scroll-padding-top: 1200px; }
+      `;
+      document.head.append(style);
+    });
+    const field = page.getByRole("textbox", { name: "Host field" });
+    // The host's scroll padding grows with the article's focus: the layout
+    // the position was chosen for changes, and the nearest permitted
+    // position is chosen again instead of failing the navigation.
+    await field.focus();
+    expect(await hostNavigate(page, "m5", "message")).toEqual({
+      ok: true,
+      focus: "message",
+    });
+    const article = page.locator('article[data-message-id="m5"]');
+    await expect(article).toBeFocused();
+    const exposed = await article.evaluate((element) => {
+      const box = element.closest(".wp-transcript")!;
+      const rect = element.getBoundingClientRect();
+      const padding = parseFloat(getComputedStyle(box).scrollPaddingTop);
+      const clip = box.getBoundingClientRect();
+      return (
+        Math.min(rect.bottom, clip.bottom) -
+        Math.max(rect.top, clip.top + padding)
+      );
+    });
+    expect(exposed).toBeGreaterThanOrEqual(1);
+    // With no permitted position left at all, the result is unavailable and
+    // focus returns to the control that had it before.
+    await page.evaluate(() => document.body.classList.add("tall"));
+    await field.focus();
+    expect(await hostNavigate(page, "m6", "message")).toEqual({
+      ok: false,
+      code: "unavailable",
+    });
+    await expect(field).toBeFocused();
+  });

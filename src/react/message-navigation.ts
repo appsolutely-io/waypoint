@@ -1,4 +1,4 @@
-import type { NavigationContext } from "./navigation";
+import type { NavigationContext, NavigationInput } from "./navigation";
 import type { NavigationRequest } from "./navigation-requests";
 import { visible } from "./navigation";
 import { deepActiveElement, moveFocus } from "./focus";
@@ -40,6 +40,42 @@ export function createMessageNavigation(context: NavigationContext) {
         : article;
     return { env, box: box!, article, retained, focused };
   };
+  // No permitted position remains after the focus commitment reshaped the
+  // layout: the request fails, and focus returns to the element that had it
+  // before the navigation moved it, when the article still holds focus and
+  // that element is still in the document to take it back.
+  const focusKeptArticle = (
+    request: NavigationRequest,
+    env: NavigationInput,
+    article: HTMLElement,
+  ) => {
+    const prior = request.source;
+    finish(request, { ok: false, code: "unavailable" });
+    if (
+      prior instanceof HTMLElement &&
+      prior.isConnected &&
+      deepActiveElement(article.ownerDocument) === article
+    )
+      moveFocus(prior, {
+        root: env.root.current!,
+        preventScroll: true,
+        authorize: () => true,
+      });
+  };
+  const settle = (
+    request: NavigationRequest,
+    env: NavigationInput,
+    article: HTMLElement,
+    retained: boolean | null,
+  ) => {
+    if (!observe(request)) return;
+    request.committing = undefined;
+    if (retained) env.recordFocus(request.source!);
+    finish(request, {
+      ok: true,
+      focus: request.options.focus === "message" ? "message" : "preserved",
+    });
+  };
   const commit = (request: NavigationRequest) => {
     const current = target(request);
     if (!current) return;
@@ -57,16 +93,23 @@ export function createMessageNavigation(context: NavigationContext) {
       if (!observe(request)) return;
       if (!moved || deepActiveElement(article.ownerDocument) !== article)
         return finish(request, { ok: false, code: "unavailable" });
-    }
-    if (!messageVisible(box, article, focused))
+      if (!messageVisible(box, article, focused)) {
+        // The focus itself can change the layout; the Target rule picks the
+        // nearest permitted position once more before this may fail.
+        const again = messagePosition(box, article, focused);
+        if (again === undefined || !observe(request))
+          return focusKeptArticle(request, env, article);
+        env.position.toMessage(request.destination.messageId, {
+          paused: true,
+          top: again,
+        });
+        if (!observe(request) || !messageVisible(box, article, focused))
+          return focusKeptArticle(request, env, article);
+        return settle(request, env, article, retained);
+      }
+    } else if (!messageVisible(box, article, focused))
       return finish(request, { ok: false, code: "unavailable" });
-    if (!observe(request)) return;
-    request.committing = undefined;
-    if (retained) env.recordFocus(request.source!);
-    finish(request, {
-      ok: true,
-      focus: request.options.focus === "message" ? "message" : "preserved",
-    });
+    return settle(request, env, article, retained);
   };
   const place = (request: NavigationRequest) => {
     const current = target(request);

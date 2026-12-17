@@ -2862,3 +2862,35 @@ it("an unchanged scroll padding and size add no measuring element while a reques
   await settle();
   expect(await result).toEqual({ ok: true, focus: "preserved" });
 });
+
+it("an outline jump in the same layout records what it records today", async () => {
+  const f = await fixture("neutral");
+  const link = await outline(f);
+  fireEvent.click(link("m6"));
+  await settle();
+  // The jump lands the target at the top of the box and records it as the
+  // first message below that top.
+  expect(f.box.scrollTop).toBe(500);
+  // A row above grows: the recorded anchor keeps the target in place.
+  geometry.heights.set("m1", 220);
+  await f.update(rows());
+  await settle();
+  expect(f.box.scrollTop).toBe(620);
+  expect(
+    Math.round(
+      f.article("m6")!.getBoundingClientRect().top -
+        f.box.getBoundingClientRect().top,
+    ),
+  ).toBe(0);
+  // The anchor itself goes: the next message takes its offset.
+  const kept = rows().filter((row) => row.id !== "m6");
+  await f.update(kept);
+  await settle();
+  expect(f.box.scrollTop).toBe(620);
+  expect(
+    Math.round(
+      f.article("m7")!.getBoundingClientRect().top -
+        f.box.getBoundingClientRect().top,
+    ),
+  ).toBe(0);
+});

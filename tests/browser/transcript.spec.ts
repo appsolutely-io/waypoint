@@ -2115,3 +2115,159 @@ for (const skin of ["neutral", "antd"])
     });
     await expect(field).toBeFocused();
   });
+
+// The host navigation's placement under a declared scroll padding, with the
+// transcript paged: the placement holds the target article at the requested
+// offset while older pages are still landing above it.
+async function openPaddedPaged(
+  page: Page,
+  skin: string,
+  rows: number,
+  hold: boolean,
+) {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(
+    `/tests/browser/transcript.html?navigation=1&paged=1&pageSize=10&rows=${rows}&skin=${skin}${hold ? "&holdPages=1" : ""}`,
+    { waitUntil: "domcontentloaded" },
+  );
+  await expect(page.locator("article[data-message-id]").first()).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await expect.poll(() => end(page)).toBeLessThanOrEqual(1);
+  await page.evaluate(() => {
+    const style = document.createElement("style");
+    style.textContent = ".wp-transcript { scroll-padding-top: 64px; }";
+    document.head.append(style);
+  });
+  await page
+    .getByRole("textbox", { name: "Host field" })
+    .evaluate((element) => element.focus({ preventScroll: true }));
+}
+const placementOffset = (page: Page, id: string) =>
+  page.locator(`article[data-message-id="${id}"]`).evaluate((element) => {
+    const scroller = element.closest<HTMLElement>(".wp-transcript")!;
+    return (
+      element.getBoundingClientRect().top -
+      scroller.getBoundingClientRect().top -
+      scroller.clientTop
+    );
+  });
+const settledAt = (page: Page, id: string, within = 65_000) =>
+  expect
+    .poll(async () => Math.round(await placementOffset(page, id)), within)
+    .toBe(64);
+const anchorBelowTop = (page: Page) =>
+  box(page).evaluate((element) => {
+    const top = element.getBoundingClientRect().top + element.clientTop;
+    const first = [
+      ...element.querySelectorAll<HTMLElement>("article[data-message-id]"),
+    ].find((row) => row.getBoundingClientRect().bottom > top + 0.5)!;
+    return {
+      id: first.dataset.messageId,
+      offset: Math.round(first.getBoundingClientRect().top - top),
+    };
+  });
+for (const skin of ["neutral", "antd"])
+  for (const focus of ["preserve", "message"] as const)
+    test(`first-placement-padding: the older page after placement brings the article to the padding: ${skin}, ${focus}`, async ({
+      page,
+    }) => {
+      await openPaddedPaged(page, skin, 34, true);
+      const result = hostNavigate(page, "m15", focus);
+      // The walk's page for the target is the first held one.
+      await page.waitForTimeout(150);
+      await sendFixture(page, "releasePages");
+      expect(await result).toEqual({
+        ok: true,
+        focus: focus === "message" ? "message" : "preserved",
+      });
+      // The target is the first mounted row, so the requested offset does
+      // not fit yet and the top clamps the landing.
+      expect(await placementOffset(page, "m15")).toBeLessThan(63);
+      await page.waitForTimeout(150);
+      // The page above lands: the article stands at the requested offset.
+      await sendFixture(page, "releasePages");
+      await settledAt(page, "m15");
+    });
+for (const skin of ["neutral", "antd"])
+  for (const focus of ["preserve", "message"] as const)
+    test(`first-placement-padding: a size change of the mounted message before a fully placed target leaves the target: ${skin}, ${focus}`, async ({
+      page,
+    }) => {
+      await openPaddedPaged(page, skin, 34, false);
+      while (await sendFixture(page, "loadOlder"))
+        await page.waitForTimeout(100);
+      await page.waitForTimeout(200);
+      expect(await hostNavigate(page, "m15", focus)).toEqual({
+        ok: true,
+        focus: focus === "message" ? "message" : "preserved",
+      });
+      await settledAt(page, "m15");
+      // The message before the target grows: the target stays where the
+      // placement put it.
+      await setHeight(page, 13, 260);
+      await settledAt(page, "m15");
+    });
+for (const skin of ["neutral", "antd"])
+  for (const focus of ["preserve", "message"] as const)
+    test(`first-placement-padding: pages landing one after the other keep the requested offset: ${skin}, ${focus}`, async ({
+      page,
+    }) => {
+      await openPaddedPaged(page, skin, 34, true);
+      const result = hostNavigate(page, "m15", focus);
+      await page.waitForTimeout(150);
+      await sendFixture(page, "releasePages");
+      expect(await result).toEqual({
+        ok: true,
+        focus: focus === "message" ? "message" : "preserved",
+      });
+      expect(await placementOffset(page, "m15")).toBeLessThan(63);
+      await page.waitForTimeout(150);
+      await sendFixture(page, "releasePages");
+      await settledAt(page, "m15");
+      // A further page lands above while the offset is already held.
+      const loading = sendFixture(page, "loadOlder");
+      await page.waitForTimeout(150);
+      await sendFixture(page, "releasePages");
+      expect(await loading).toBe(true);
+      await settledAt(page, "m15");
+    });
+for (const skin of ["neutral", "antd"])
+  for (const focus of ["preserve", "message"] as const)
+    test(`first-placement-padding: a transcript that starts near the target keeps what the top allows: ${skin}, ${focus}`, async ({
+      page,
+    }) => {
+      await openPaddedPaged(page, skin, 8, false);
+      await page.evaluate(() => {
+        const style = document.createElement("style");
+        style.textContent = `article[data-message-id="m1"] { block-size: 20px; min-block-size: 0; overflow: hidden; box-sizing: border-box; }`;
+        document.head.append(style);
+      });
+      expect(await hostNavigate(page, "m2", focus)).toEqual({
+        ok: true,
+        focus: focus === "message" ? "message" : "preserved",
+      });
+      const offset = await placementOffset(page, "m2");
+      expect(offset).toBeLessThan(63);
+      // No older page is coming; the article stays at what the top allows.
+      await page.waitForTimeout(300);
+      expect(await placementOffset(page, "m2")).toBeCloseTo(offset, 0);
+    });
+for (const skin of ["neutral", "antd"])
+  test(`first-placement-padding: a reader scroll between placement and the older page keeps the reader's position: ${skin}`, async ({
+    page,
+  }) => {
+    await openPaddedPaged(page, skin, 34, true);
+    const result = hostNavigate(page, "m15", "preserve");
+    await page.waitForTimeout(150);
+    await sendFixture(page, "releasePages");
+    expect(await result).toEqual({ ok: true, focus: "preserved" });
+    await box(page).hover();
+    await page.mouse.wheel(0, 240);
+    await page.waitForTimeout(250);
+    const reader = await anchorBelowTop(page);
+    await page.waitForTimeout(100);
+    // The older page lands after the reader moved: the reader's own
+    // position is kept.
+    await sendFixture(page, "releasePages");
+    await expect.poll(() => anchorBelowTop(page)).toEqual(reader);
+  });

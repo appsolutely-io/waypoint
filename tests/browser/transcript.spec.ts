@@ -2151,9 +2151,11 @@ const placementOffset = (page: Page, id: string) =>
       scroller.clientTop
     );
   });
-const settledAt = (page: Page, id: string, within = 65_000) =>
+const settledAt = (page: Page, id: string, timeout = 5_000) =>
   expect
-    .poll(async () => Math.round(await placementOffset(page, id)), within)
+    .poll(async () => Math.round(await placementOffset(page, id)), {
+      timeout,
+    })
     .toBe(64);
 const anchorBelowTop = (page: Page) =>
   box(page).evaluate((element) => {

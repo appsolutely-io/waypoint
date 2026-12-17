@@ -886,13 +886,16 @@ for (const skin of skins)
             } else {
               expect(speech).toEqual([]);
               expect(navigationStatus(f)?.textContent ?? "").toBe("");
-              if (
-                retirement === "unmount" ||
-                (retirement === "visit" && producer === "feed")
-              )
+              if (retirement === "unmount")
                 expect(document.activeElement).toBe(document.body);
-              else if (retirement === "replace" && producer === "feed")
-                expect(document.activeElement).toBe(f.box);
+              else if (
+                producer === "feed" &&
+                (retirement === "visit" || retirement === "replace")
+              )
+                // The focused article left with its conversation.
+                expect(document.activeElement).toBe(
+                  f.view.getByRole("textbox", { name: "Message" }),
+                );
               else
                 expect(document.activeElement).toBe(
                   producer === "feed" ? first : f.host,

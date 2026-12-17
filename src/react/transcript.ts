@@ -84,6 +84,7 @@ export function useTranscriptPosition(
     token: undefined as Token | undefined,
     expected: [] as { top: number; at: number }[],
     lastTop: 0,
+    anchoredTop: 0,
     sizeFrame: false,
     anchor: undefined as Anchor | undefined,
     shown: undefined as string | undefined,
@@ -104,8 +105,10 @@ export function useTranscriptPosition(
       element.scrollTo({ top: target, behavior: "instant" });
     else element.scrollTop = target;
     state.lastTop = element.scrollTop;
+    state.anchoredTop = state.lastTop;
   };
   const recordAnchor = (element: HTMLElement) => {
+    state.anchoredTop = element.scrollTop;
     const top = element.getBoundingClientRect().top;
     const messages = messagesIn(element);
     const first = messages.find(
@@ -154,9 +157,18 @@ export function useTranscriptPosition(
       order: [...byId.keys()],
     };
   };
+  const clampedAnchor = (top: number, maximum: number) =>
+    state.anchoredTop > maximum && top === maximum;
   const reconcile = () => {
     const element = box.current;
     if (!element) return;
+    // A script's scroll event can arrive after this layout commit.
+    if (
+      !state.pinned &&
+      element.scrollTop !== state.anchoredTop &&
+      !clampedAnchor(element.scrollTop, maxTop(element))
+    )
+      recordAnchor(element);
     // An input that has scrolled nothing ends here, unless its pointer or
     // touch is still held: a drag may rest before it moves.
     if (state.token && !state.token.used && !state.token.held) endToken();
@@ -235,6 +247,7 @@ export function useTranscriptPosition(
       const own = state.expected.findIndex(
         (entry) => Math.abs(entry.top - top) <= 1,
       );
+      const ownPosition = own >= 0 && top === previous;
       const token = state.token;
       const max = maxTop(element);
       // A browser clamp: content shrank under the position, which is now the
@@ -258,7 +271,10 @@ export function useTranscriptPosition(
         )
           setPinned(true);
       }
-      if (!state.pinned && !geometry) recordAnchor(element);
+      if (!state.pinned) {
+        if (clampedAnchor(top, max)) reconcileRef.current();
+        else if (!ownPosition) recordAnchor(element);
+      }
     };
     element.addEventListener("wheel", onWheel, { passive: true });
     element.addEventListener("touchstart", onHeld, { passive: true });

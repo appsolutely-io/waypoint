@@ -2596,3 +2596,88 @@ for (const skin of skins)
           moves.mockRestore();
         }
       });
+
+for (const skin of skins)
+  it(`dispose-signal: pending Stop and navigation with a throwing subscriber, ${skin}`, async () => {
+    const order: string[] = [];
+    const closed = vi.fn();
+    const base = config();
+    const h = awaitedHost({
+      messages: [
+        ...rows(10),
+        { ...message("writing", "Partial"), status: "writing" },
+      ],
+      config: {
+        platform: { ...base.platform, subscribeOnline: () => closed },
+      },
+    });
+    clients.add(h.client);
+    await h.client.ready;
+    const ref = createRef<WaypointChatHandle>();
+    render(
+      <WaypointChat
+        ref={ref}
+        client={h.client}
+        {...(skin === "antd" ? { primitives: antdPrimitives } : {})}
+      />,
+    );
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    tick();
+    const loaded = deferred<boolean>();
+    vi.spyOn(h.client, "loadMessage").mockReturnValue(loaded.promise);
+    let navigation!: Promise<MessageNavigationResult>;
+    act(() => {
+      navigation = ref.current!.navigateToMessage(
+        destination("older", "conversation-a"),
+      );
+    });
+    await settle();
+    const done = vi.fn();
+    void navigation.then(done);
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    await settle();
+    expect(h.client.loadMessage).toHaveBeenCalledWith("older");
+    expect(done).not.toHaveBeenCalled();
+    let stopping!: Promise<void>;
+    act(() => {
+      stopping = h.client.stopReply();
+    });
+    expect(h.client.isStoppingReply()).toBe(true);
+    const callback = vi.fn(() => {
+      order.push(`stop:${h.client.isStoppingReply()}`);
+      throw new Error("Host subscriber failed");
+    });
+    h.client.subscribe(callback);
+    const signal = h.client.signal!;
+    closed.mockImplementation(() => order.push(`cleanup:${signal.aborted}`));
+    signal.addEventListener("abort", () => {
+      order.push(`abort:${h.client.isStoppingReply()}`);
+      h.client.dispose();
+    });
+    act(() => {
+      expect(() => h.client.dispose()).not.toThrow();
+    });
+    expect(signal.aborted).toBe(true);
+    expect(signal.reason).toBeInstanceOf(DOMException);
+    expect(signal.reason.name).toBe("AbortError");
+    expect(h.client.isStoppingReply()).toBe(false);
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(["stop:false", "cleanup:true", "abort:false"]);
+    expect(closed).toHaveBeenCalledTimes(1);
+    await settle();
+    expect(await navigation).toEqual({ ok: false, code: "disposed" });
+    expect(done).toHaveBeenCalledTimes(1);
+    act(() => loaded.resolve(true));
+    await act(async () => {
+      await stopping;
+    });
+    const reason = signal.reason;
+    act(() => h.client.dispose());
+    expect(signal.reason).toBe(reason);
+    expect(order).toEqual(["stop:false", "cleanup:true", "abort:false"]);
+    expect(h.log.sends).toEqual([]);
+  });

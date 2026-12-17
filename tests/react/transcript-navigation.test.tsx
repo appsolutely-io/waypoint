@@ -1988,19 +1988,21 @@ for (const skin of skins)
               const readerFocus = document.activeElement;
               const previousStatus = navigationStatus(f).textContent;
               if (action === "reader") act(() => geometry.user("wheel", 10000));
-              else if (action === "button")
-                fireEvent.click(
-                  latestRegion().getByRole("button", {
-                    name: /^Back to latest/,
-                  }),
-                );
-              else
+              else if (action === "button") {
+                const button = latestRegion().getByRole("button", {
+                  name: /^Back to latest/,
+                });
+                // A real press focuses the button; a synthetic click does not.
+                act(() => button.focus());
+                fireEvent.click(button);
+              } else
                 fireEvent.keyDown(f.box, { key: "ArrowDown", ctrlKey: true });
               await settle();
               if (held) {
                 expect(done).toHaveBeenCalledExactlyOnceWith({
                   ok: false,
-                  code: action === "reader" ? "interrupted" : "superseded",
+                  // Focusing the button is already the reader's own move.
+                  code: action === "shortcut" ? "superseded" : "interrupted",
                 });
                 expect(navigationStatus(f).textContent).toBe("");
               } else {
@@ -2018,15 +2020,9 @@ for (const skin of skins)
                   name: /^Back to latest/,
                 }),
               ).toBeNull();
-              // The button's own focus is native and not pinned here.
-              const expectedFocus =
-                action === "reader"
-                  ? readerFocus
-                  : action === "shortcut"
-                    ? f.box
-                    : undefined;
-              if (expectedFocus)
-                expect(document.activeElement).toBe(expectedFocus);
+              // The button and its key both move the focus to the transcript.
+              const expectedFocus = action === "reader" ? readerFocus : f.box;
+              expect(document.activeElement).toBe(expectedFocus);
               const status = navigationStatus(f).textContent;
               const said = [...speech];
               if (held) {
@@ -2047,8 +2043,7 @@ for (const skin of skins)
               }
               expect(done).toHaveBeenCalledTimes(1);
               expect(geometry.end()).toBe(0);
-              if (expectedFocus)
-                expect(document.activeElement).toBe(expectedFocus);
+              expect(document.activeElement).toBe(expectedFocus);
               expect(navigationStatus(f).textContent).toBe(status);
               expect(speech).toEqual(said);
               expect(

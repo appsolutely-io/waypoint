@@ -32,6 +32,7 @@ import {
 } from "../support/transcript-geometry";
 import { TranscriptWindowThresholdContext } from "../../src/react/windowing";
 import * as transcriptWindow from "../../src/react/windowing";
+import * as navigationPosition from "../../src/react/navigation-position";
 
 const skins = ["neutral", "antd"] as const;
 const clients = new Set<WaypointClient>();
@@ -2779,3 +2780,27 @@ for (const skin of skins)
     );
     client.dispose();
   });
+
+it("preserve eligibility measures once per layout change while rows stream", async () => {
+  const f = await fixture("neutral");
+  const held = holdLoad(f);
+  // The reader's focus stays in another article the destination can be
+  // shown beside, while the request waits.
+  act(() => f.article("m4")!.focus());
+  const position = vi.spyOn(navigationPosition, "messagePosition");
+  const result = f.navigate(destination("m6"));
+  await settle();
+  const before = position.mock.calls.length;
+  expect(before).toBeGreaterThan(0);
+  // Every step appends a row: a real layout change, measured again.
+  for (let step = 1; step <= 5; step++)
+    await f.update([...rows(), message(`extra${step}`)]);
+  const measured = position.mock.calls.length - before;
+  expect(measured).toBeGreaterThanOrEqual(5);
+  // One measurement per layout change, not one per observation.
+  expect(measured).toBeLessThanOrEqual(6);
+  position.mockRestore();
+  held.resolve(true);
+  await settle();
+  expect(await result).toEqual({ ok: true, focus: "preserved" });
+});

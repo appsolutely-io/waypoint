@@ -2911,3 +2911,64 @@ it("an outline jump in the same layout records what it records today", async () 
     ),
   ).toBe(0);
 });
+
+it("a removed held target does not hand its hold to the neighbour", async () => {
+  const f = await fixture("neutral");
+  // A declared scroll padding the placement cannot reach: the landing
+  // clamps at the top while the hold keeps the requested offset.
+  geometry.heights.set("m1", 10);
+  await f.update(rows());
+  await settle();
+  const view = f.box.ownerDocument.defaultView!;
+  const original = view.getComputedStyle;
+  const styles = vi
+    .spyOn(view, "getComputedStyle")
+    .mockImplementation((element: Element, pseudo?: string | null) => {
+      const style = original.call(view, element, pseudo);
+      if (element !== f.box) return style;
+      return new Proxy(style, {
+        get(target, property) {
+          return property === "scrollPaddingTop"
+            ? "64px"
+            : Reflect.get(target, property);
+        },
+      });
+    });
+  expect(await f.navigate(destination("m2"), { focus: "preserve" })).toEqual({
+    ok: true,
+    focus: "preserved",
+  });
+  styles.mockRestore();
+  expect(f.box.scrollTop).toBe(0);
+  expect(
+    Math.round(
+      f.article("m2")!.getBoundingClientRect().top -
+        f.box.getBoundingClientRect().top,
+    ),
+  ).toBe(10);
+  // The held target goes: the neighbour takes the offset, but nobody
+  // requested the offset for it, so the clamp records the actual position
+  // instead of holding the neighbour at the requested one.
+  const kept = rows().filter((row) => row.id !== "m2");
+  await f.update(kept);
+  await settle();
+  expect(f.box.scrollTop).toBe(0);
+  expect(
+    Math.round(
+      f.article("m3")!.getBoundingClientRect().top -
+        f.box.getBoundingClientRect().top,
+    ),
+  ).toBe(10);
+  // Room arrives above the neighbour: it keeps its recorded position, not
+  // the hold the removed target requested.
+  geometry.heights.set("m1", 210);
+  await f.update(kept);
+  await settle();
+  expect(f.box.scrollTop).toBe(200);
+  expect(
+    Math.round(
+      f.article("m3")!.getBoundingClientRect().top -
+        f.box.getBoundingClientRect().top,
+    ),
+  ).toBe(10);
+});

@@ -2273,3 +2273,92 @@ for (const skin of ["neutral", "antd"])
     await sendFixture(page, "releasePages");
     await expect.poll(() => anchorBelowTop(page)).toEqual(reader);
   });
+
+// A host navigation that keeps focus on a control inside a tall target
+// article: the placement's own range decides where the article lands, and
+// the offset it is held at follows the same rule, so a restore without
+// reader input keeps the control visible and the article where the
+// placement put it.
+async function openTallControl(page: Page, skin: string) {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`/tests/browser/transcript.html?navigation=1&skin=${skin}`, {
+    waitUntil: "domcontentloaded",
+  });
+  await expect(page.locator("article[data-message-id]").first()).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await show(page, ["200", "2000", "200", "200", "200", "200"]);
+  await expect.poll(() => end(page)).toBeLessThanOrEqual(1);
+}
+const tallControl = (page: Page) =>
+  page.locator('article[data-message-id="m2"] [data-message-control]');
+const controlExposed = (page: Page) =>
+  tallControl(page).evaluate((element) => {
+    const box = element.closest(".wp-transcript")!;
+    const clip = box.getBoundingClientRect();
+    const rect = element.getBoundingClientRect();
+    return (
+      Math.min(rect.bottom, clip.bottom) - Math.max(rect.top, clip.top)
+    );
+  });
+for (const skin of ["neutral", "antd"])
+  for (const focus of ["preserve", "message"] as const)
+    for (const side of ["below", "above"] as const)
+      test(`held-minimum: a kept control ${side} the box stays visible through a restore: ${skin}, ${focus}`, async ({
+        page,
+      }) => {
+        await openTallControl(page, skin);
+        await tallControl(page).focus();
+        // The helper stringifies its callback for the page, so the target
+        // is inlined rather than closed over.
+        await userScrollTo(
+          page,
+          side === "below"
+            ? (max: number) => Math.min(1200, max)
+            : (max: number) => Math.min(2400, max),
+        );
+        await page.waitForTimeout(250);
+        expect(await hostNavigate(page, "m2", focus)).toEqual({
+          ok: true,
+          focus: focus === "message" ? "message" : "preserved",
+        });
+        // The placement itself pulls the landing far enough for the kept
+        // control (a restore must not give that room back).
+        if (focus === "preserve")
+          expect(await controlExposed(page)).toBeGreaterThanOrEqual(1);
+        const placed = await placementOffset(page, "m2");
+        // A size change of an earlier row restores the anchor with no
+        // reader input at all.
+        await setHeight(page, 0, 340);
+        await page.waitForTimeout(200);
+        if (focus === "preserve")
+          expect(await controlExposed(page)).toBeGreaterThanOrEqual(1);
+        expect(await placementOffset(page, "m2")).toBeCloseTo(placed, 0);
+      });
+for (const skin of ["neutral", "antd"])
+  test(`held-minimum: a removed held target hands the neighbour the offset: ${skin}`, async ({
+    page,
+  }) => {
+    await openPaddedPaged(page, skin, 34, true);
+    const result = hostNavigate(page, "m15", "preserve");
+    await page.waitForTimeout(150);
+    await sendFixture(page, "releasePages");
+    expect(await result).toEqual({ ok: true, focus: "preserved" });
+    expect(await placementOffset(page, "m15")).toBeLessThan(63);
+    // The held target leaves the transcript: the neighbour takes the
+    // offset, the way any anchor's neighbour does.
+    const ids = Array.from({ length: 34 }, (_, at) => `m${at + 1}`).filter(
+      (id) => id !== "m15",
+    );
+    await show(page, rows(33), ids);
+    await page.waitForTimeout(200);
+    const kept = await placementOffset(page, "m16");
+    expect(Math.abs(kept - 64)).toBeLessThan(1);
+    // An older page lands above the neighbour: it keeps the offset.
+    const loading = sendFixture(page, "loadOlder");
+    await page.waitForTimeout(150);
+    await sendFixture(page, "releasePages");
+    expect(await loading).toBe(true);
+    await page.waitForTimeout(200);
+    const settled = await placementOffset(page, "m16");
+    expect(Math.abs(settled - kept)).toBeLessThan(1);
+  });

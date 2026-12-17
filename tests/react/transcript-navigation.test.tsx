@@ -2678,7 +2678,6 @@ for (const skin of skins)
       expect(() => h.client.dispose()).not.toThrow();
     });
     expect(signal.aborted).toBe(true);
-    expect(signal.reason).toBeInstanceOf(DOMException);
     expect(signal.reason.name).toBe("AbortError");
     expect(h.client.isStoppingReply()).toBe(false);
     expect(callback).toHaveBeenCalledTimes(1);

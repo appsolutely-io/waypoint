@@ -1861,7 +1861,11 @@ for (const skin of ["neutral", "antd"])
           elapsed < 5000
         ) {
           elapsed += 100;
-          this.style.marginBottom = ++reads % 2 ? "20px" : "40px";
+          reads += 1;
+          // Monotonic, not a toggle: settling measures this rect and placement
+          // reads it too, so a per-read toggle can repeat a height across two
+          // measuring passes and let settling finish before the deadline.
+          this.style.marginBottom = `${20 + reads * 2}px`;
         }
         return rect.call(this);
       };

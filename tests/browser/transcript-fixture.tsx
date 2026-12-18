@@ -13,6 +13,7 @@
 // stored=<text>&status=<replyStatus>: the host already holds a message
 // with that text, sent before this visit, and reads report that status.
 import { createRoot } from "react-dom/client";
+import { createRef } from "react";
 import {
   createWaypointClient,
   type Conversation,
@@ -22,19 +23,25 @@ import {
   type Message,
   type TransportEvent,
 } from "../../src/index";
-import { WaypointChat } from "../../src/react/index";
+import {
+  WaypointChat,
+  type WaypointChatHandle,
+  type MessageNavigationOptions,
+} from "../../src/react/index";
 import { createTestPlatform } from "../../src/testing/transport";
 import { antdSkin } from "../../src/skin-antd/index";
 import "../../src/react/styles.css";
 
 const params = new URLSearchParams(location.search);
-const PAGE_SIZE: number = 5;
+const PAGE_SIZE: number = Number(params.get("pageSize") ?? 5);
 const pageSnapshots = new Map<string, Conversation>();
 let releasePage: (() => void) | undefined;
 const sending = params.has("send");
 let contents: string[] = sending
   ? ["Earlier reply"]
-  : Array.from({ length: 10 }, () => "100");
+  : Array.from({ length: Number(params.get("rows") ?? 10) }, (_, index) =>
+      params.has("unequal") ? String(70 + ((index * 73) % 180)) : "100",
+    );
 // What a send=1 host has stored of the messages it was sent.
 const sent: Message[] = params.has("stored")
   ? [
@@ -191,34 +198,74 @@ function Sized({ text }: { text: string }) {
       <div style={{ height: Number(height) * 4 }}>nested</div>
     </div>
   ) : (
-    <div data-sized="" style={{ height: Number(height), margin: 0 }} />
+    <div data-sized="" style={{ height: Number(height), margin: 0 }}>
+      {params.has("navigation") ? (
+        <button
+          data-message-control=""
+          style={{ marginBlockStart: Math.max(0, Number(height) - 30) }}
+        >
+          Read details
+        </button>
+      ) : null}
+    </div>
   );
 }
 const skin = params.get("skin");
 const scheme = params.get("scheme") === "dark" ? "dark" : "light";
 const pageLayout = params.get("layout") === "page";
+const chat = createRef<WaypointChatHandle>();
+const navigate = async (
+  messageId: string,
+  options?: MessageNavigationOptions,
+) => {
+  const result = await chat.current!.navigateToMessage(
+    { version: 1, conversationId: "transcript", messageId },
+    options,
+  );
+  const output =
+    document.querySelector<HTMLOutputElement>("#navigation-result");
+  if (output) output.value = JSON.stringify(result);
+  return result;
+};
 createRoot(document.getElementById("root")!).render(
-  <WaypointChat
-    client={client}
-    renderers={params.has("prose") ? undefined : { markdown: Sized }}
-    layout={pageLayout ? "page" : "panel"}
-    dir={params.get("dir") === "rtl" ? "rtl" : "ltr"}
-    colorScheme={scheme}
-    // indicator=none: a host slot that removes the writing marker.
-    slots={
-      params.get("indicator") === "none"
-        ? { writingIndicator: () => null }
-        : undefined
-    }
-    // waypoint's own tokens on the antd skin (a theme prop wins over the
-    // host's antd theme), unless the page asks for the host's (host=1).
-    {...(skin === "antd"
-      ? { ...antdSkin, ...(params.get("host") ? {} : { theme: {} }) }
-      : {})}
-  />,
+  <>
+    {params.has("navigation") ? (
+      <div>
+        <input aria-label="Host field" />
+        <button
+          id="host-navigation"
+          onClick={() => void navigate("m2", { focus: "message" })}
+        >
+          Show message
+        </button>
+        <output id="navigation-result" />
+      </div>
+    ) : null}
+    <WaypointChat
+      ref={chat}
+      client={client}
+      renderers={params.has("prose") ? undefined : { markdown: Sized }}
+      layout={pageLayout ? "page" : "panel"}
+      dir={params.get("dir") === "rtl" ? "rtl" : "ltr"}
+      colorScheme={scheme}
+      // indicator=none: a host slot that removes the writing marker.
+      slots={
+        params.get("indicator") === "none"
+          ? { writingIndicator: () => null }
+          : undefined
+      }
+      // waypoint's own tokens on the antd skin (a theme prop wins over the
+      // host's antd theme), unless the page asks for the host's (host=1).
+      {...(skin === "antd"
+        ? { ...antdSkin, ...(params.get("host") ? {} : { theme: {} }) }
+        : {})}
+    />
+  </>,
 );
 Object.assign(window, {
   fixture: {
+    navigate,
+    loadOlder: () => client.loadOlder(),
     releasePages() {
       releasePage?.();
       releasePage = undefined;

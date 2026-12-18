@@ -27,6 +27,7 @@ const MESSAGE = "[data-message-id]";
 interface Token {
   used: boolean;
   held: boolean;
+  independent?: boolean;
   lastInput: number;
   lastScroll: number;
   timer?: ReturnType<typeof setTimeout>;
@@ -35,6 +36,8 @@ interface Anchor {
   id: string;
   offset: number;
   order: string[];
+  /** A host navigation's placement: restores keep the requested offset. */
+  held?: boolean;
 }
 
 export const maxTop = (box: Element) =>
@@ -53,11 +56,22 @@ const messagesIn = (box: Element) =>
 const idOf = (element: Element) => element.getAttribute("data-message-id")!;
 
 export interface TranscriptPosition {
+  gestureActive(): boolean;
+  reconcile(): void;
   pinned: boolean;
   /** T8: to the end, pinned. */
   toLatest(): void;
   /** T9: the message's top to the top of the box; false when it is gone. */
-  toMessage(messageId: string): HTMLElement | undefined;
+  pause(): void;
+  toMessage(
+    messageId: string,
+    options?: {
+      paused?: boolean;
+      top?: number;
+      /** The offset a paused placement asks the article to hold. */
+      hold?: number;
+    },
+  ): HTMLElement | undefined;
   /** The message the box keeps in place while not pinned, if any. */
   anchorId(): string | undefined;
 }
@@ -69,6 +83,7 @@ export function useTranscriptPosition(
   count: number,
   // Changes with each snapshot; geometry is reconciled after each.
   snapshot: unknown,
+  keepEmptyPaused?: RefObject<boolean>,
 ): TranscriptPosition {
   const [pinned, setPinnedState] = useState(true);
   const state = useRef({
@@ -76,6 +91,7 @@ export function useTranscriptPosition(
     token: undefined as Token | undefined,
     expected: [] as { top: number; at: number }[],
     lastTop: 0,
+    anchoredTop: 0,
     sizeFrame: false,
     anchor: undefined as Anchor | undefined,
     shown: undefined as string | undefined,
@@ -96,8 +112,10 @@ export function useTranscriptPosition(
       element.scrollTo({ top: target, behavior: "instant" });
     else element.scrollTop = target;
     state.lastTop = element.scrollTop;
+    state.anchoredTop = state.lastTop;
   };
   const recordAnchor = (element: HTMLElement) => {
+    state.anchoredTop = element.scrollTop;
     const top = element.getBoundingClientRect().top;
     const messages = messagesIn(element);
     const first = messages.find(
@@ -128,19 +146,48 @@ export function useTranscriptPosition(
         .reverse()
         .map((id) => byId.get(id))
         .find(Boolean);
-    if (!target) setTop(element, 0);
-    else {
-      const delta =
-        target.getBoundingClientRect().top -
-        element.getBoundingClientRect().top -
-        anchor.offset;
-      if (Math.abs(delta) > 0.5) setTop(element, element.scrollTop + delta);
+    if (!target) {
+      setTop(element, 0);
+      return recordAnchor(element);
     }
-    recordAnchor(element);
+    const delta =
+      target.getBoundingClientRect().top -
+      element.getBoundingClientRect().top -
+      anchor.offset;
+    const next = element.scrollTop + delta;
+    if (Math.abs(delta) > 0.5) setTop(element, next);
+    if (next < 0 || next > maxTop(element)) {
+      // A held placement keeps its requested offset while the transcript's
+      // top clamps the landing: the room may still arrive with an older
+      // page, and recording the clamped landing would lose it. The hold
+      // belongs to the anchored message itself — a fallback neighbour
+      // records the actual position, as it did before placements were
+      // held.
+      if (anchor.held && next < 0 && idOf(target) === anchor.id) return;
+      return recordAnchor(element);
+    }
+    // Keep the desired offset so native scroll rounding cannot accumulate.
+    // A hold was requested for the anchored message itself, not for a
+    // fallback neighbour: the neighbour keeps today's ordinary anchor.
+    state.anchor = {
+      id: idOf(target),
+      offset: anchor.offset,
+      order: [...byId.keys()],
+      held: idOf(target) === anchor.id ? anchor.held : undefined,
+    };
   };
+  const clampedAnchor = (top: number, maximum: number) =>
+    state.anchoredTop > maximum && top === maximum;
   const reconcile = () => {
     const element = box.current;
     if (!element) return;
+    // A script's scroll event can arrive after this layout commit.
+    if (
+      !state.pinned &&
+      element.scrollTop !== state.anchoredTop &&
+      !clampedAnchor(element.scrollTop, maxTop(element))
+    )
+      recordAnchor(element);
     // An input that has scrolled nothing ends here, unless its pointer or
     // touch is still held: a drag may rest before it moves.
     if (state.token && !state.token.used && !state.token.held) endToken();
@@ -154,9 +201,11 @@ export function useTranscriptPosition(
   // T1, T6 and the geometry reconciliation after each snapshot.
   useLayoutEffect(() => {
     const empty = count === 0;
-    // While empty there is nothing to scroll, so empty to non-empty starts
-    // pinned too.
-    if (conversationId !== state.shown || empty) {
+    // An active or completed destination retains its pause through emptiness.
+    if (
+      conversationId !== state.shown ||
+      (empty && !keepEmptyPaused?.current)
+    ) {
       state.shown = conversationId;
       state.anchor = undefined;
       endToken();
@@ -179,7 +228,7 @@ export function useTranscriptPosition(
       };
       token.timer = setTimeout(check, GESTURE_IDLE_MS);
     };
-    const input = (held?: boolean) => {
+    const input = (held?: boolean, independent = false) => {
       const token = (state.token ??= {
         used: false,
         held: false,
@@ -188,6 +237,7 @@ export function useTranscriptPosition(
       });
       token.lastInput = now();
       if (held) token.held = true;
+      token.independent ||= independent;
       scheduleEnd(token);
     };
     const release = () => {
@@ -196,7 +246,7 @@ export function useTranscriptPosition(
       token.held = false;
       scheduleEnd(token);
     };
-    const onWheel = () => input();
+    const onWheel = () => input(false, true);
     const onHeld = () => input(true);
     const onKey = (event: KeyboardEvent) => {
       if (
@@ -216,6 +266,7 @@ export function useTranscriptPosition(
       const own = state.expected.findIndex(
         (entry) => Math.abs(entry.top - top) <= 1,
       );
+      const ownPosition = own >= 0 && top === previous;
       const token = state.token;
       const max = maxTop(element);
       // A browser clamp: content shrank under the position, which is now the
@@ -239,7 +290,10 @@ export function useTranscriptPosition(
         )
           setPinned(true);
       }
-      if (!state.pinned) recordAnchor(element);
+      if (!state.pinned) {
+        if (clampedAnchor(top, max)) reconcileRef.current();
+        else if (!ownPosition) recordAnchor(element);
+      }
     };
     element.addEventListener("wheel", onWheel, { passive: true });
     element.addEventListener("touchstart", onHeld, { passive: true });
@@ -285,15 +339,24 @@ export function useTranscriptPosition(
 
   return {
     pinned,
+    reconcile,
+    gestureActive: () =>
+      !!state.token &&
+      (state.token.held || state.token.used || !!state.token.independent),
     anchorId: () => (state.pinned ? undefined : state.anchor?.id),
+    pause() {
+      setPinned(false);
+      if (box.current) recordAnchor(box.current);
+    },
     toLatest() {
+      if (keepEmptyPaused) keepEmptyPaused.current = false;
       const element = box.current;
       if (!element) return;
       endToken();
       setTop(element, maxTop(element));
       setPinned(true);
     },
-    toMessage(messageId) {
+    toMessage(messageId, options = {}) {
       const element = box.current;
       const message =
         element &&
@@ -302,14 +365,37 @@ export function useTranscriptPosition(
       endToken();
       const target = Math.min(
         maxTop(element),
-        element.scrollTop +
-          message.getBoundingClientRect().top -
-          element.getBoundingClientRect().top,
+        options.top ??
+          element.scrollTop +
+            message.getBoundingClientRect().top -
+            element.getBoundingClientRect().top,
       );
       setTop(element, target);
-      const pin = maxTop(element) - target <= PIN_DISTANCE;
+      const pin = !options.paused && maxTop(element) - target <= PIN_DISTANCE;
       setPinned(pin);
-      if (!pin) recordAnchor(element);
+      if (!pin) {
+        if (options.paused) {
+          // A host navigation's placement holds the target article at the
+          // requested offset. The landing may clamp at either end — the
+          // pages above or below can still be loading — so the recorded
+          // offset is the requested one, not the clamped landing.
+          state.anchor = {
+            id: messageId,
+            offset:
+              options.hold ??
+              message.getBoundingClientRect().top -
+                element.getBoundingClientRect().top +
+                (element.scrollTop - target),
+            order: messagesIn(element).map(idOf),
+            held: true,
+          };
+        } else {
+          recordAnchor(element);
+          if (state.anchor)
+            // Restore the requested coordinate rather than its rounded first landing.
+            state.anchor.offset += element.scrollTop - Math.max(0, target);
+        }
+      }
       return message;
     },
   };

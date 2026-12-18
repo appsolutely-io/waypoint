@@ -22,7 +22,7 @@ export interface Scope {
   end(): void;
 }
 interface Platform {
-  AbortController: new () => { signal: ScopeSignal; abort(): void };
+  AbortController: new () => { signal: AbortSignal; abort(): void };
   AbortSignal?: { any?(signals: ScopeSignal[]): ScopeSignal };
 }
 /**
@@ -54,6 +54,10 @@ export type ScopeKind = keyof typeof SCOPE_PARENTS;
 /** Parent kinds include `external`: a signal not made by `createScope`. */
 export type ScopeParentKind = ScopeKind | "external";
 const kinds = new WeakMap<ScopeSignal, ScopeKind>();
+export function createScope(
+  kind: "client",
+): Scope & { readonly signal: AbortSignal };
+export function createScope(kind: ScopeKind, parent?: ScopeSignal): Scope;
 export function createScope(kind: ScopeKind, parent?: ScopeSignal): Scope {
   if (parent) {
     const allowed: readonly string[] = SCOPE_PARENTS[kind];

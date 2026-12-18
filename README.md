@@ -59,6 +59,56 @@ From 500 messages the transcript mounts only the messages within about 1,200 px 
 
 The outline's polite status region lives inside its collapsible content only while the first download is pending. It is hidden with that content when closed. Opening commits the empty region before a local zero-delay timer supplies its only loading text; closing or unmounting clears that timer. Reopening during the download starts empty and supplies the text again in a later task. Success, failure and cached code leave no outline loading region. During Retry the shared failure part supplies its own separate status instead. A controlled outline kept open across client replacement still shows the pending loading text; the chat's own disclosure closes on replacement. Recovery, plan steps, confirmation and saved-request panels keep their ordinary visible loading text and the failure part's Retry status. See [WCAG 2.2 Status Messages](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html); screen-reader audio has not been verified.
 
+### Showing a message from the host
+
+Give `WaypointChat` a React 19 ref and call `navigateToMessage` after mounting the intended conversation. A saved destination is an [RFC 8259 JSON object](https://www.rfc-editor.org/rfc/rfc8259); its IDs are opaque, nonempty Unicode scalar strings. Store it within the authenticated account and server namespace, preserving whitespace, case and Unicode normalization exactly. It conveys no permission to read a message.
+
+```tsx
+import { createRef } from "react";
+import {
+  WaypointChat,
+  type MessageDestination,
+  type WaypointChatHandle,
+} from "@appsolutely-io/waypoint/react";
+
+const chat = createRef<WaypointChatHandle>();
+const destination: MessageDestination = {
+  version: 1,
+  conversationId: "conversation-example",
+  messageId: "message-example",
+};
+
+<>
+  <button
+    onClick={async () => {
+      const result = await chat.current?.navigateToMessage(destination, {
+        focus: "message",
+      });
+      if (result && !result.ok) showNavigationResult(result.code);
+    }}
+  >
+    Show saved message
+  </button>
+  <WaypointChat client={client} ref={chat} />
+</>;
+```
+
+Navigation execution code loads on the first `navigateToMessage` call. Validation, request ownership, cancellation and deadlines take effect synchronously, including while that chunk is downloading. A failed download resolves a still-pending request as `unavailable` without moving the transcript or focus; it cannot change a result that already settled. Subsequent calls reuse the loaded code. Deploy the generated `dist/message-navigation-*.js` chunk alongside the other build outputs.
+
+`showNavigationResult` is the host's own feedback. Use `focus: "message"` for a deliberate reader action: the complete message article takes focus, or a focused descendant keeps it. The default, `focus: "preserve"`, keeps the current control focused; use it for automatic restoration. If preserving a control in another transcript article cannot keep it visible, the request returns `interrupted`. Expose the chat in the page before calling; navigation scrolls only its transcript and does not move the surrounding page. Navigation uses the visible transcript client box reduced by its CSS `scroll-padding`, with at least one pixel of the article and focus target inside that area. Declare space covered by a sticky header with `scroll-padding-top` on the transcript. An undeclared overlay is not noticed and can still cover a message reported as shown. Success resolves `{ ok: true, focus: "message" | "preserved" }` after loading the body when needed, mounting the article and positioning it. An admitted request pauses following new messages, including near the end. Back to latest or a real reader scroll to latest restores follow. After successful navigation in the current visit, a body replacement that removes a focused descendant may hand focus back to its article. This also applies when that descendant was focused before navigation and stayed focused throughout it. Without that completed navigation, ordinary body replacement retains the chat's existing focus behavior.
+
+```css
+.wp-transcript {
+  scroll-padding-top: 64px;
+}
+```
+
+Expected failures resolve `{ ok: false, code }`: `invalid-destination`, `wrong-conversation`, `unavailable`, `cancelled`, `superseded`, `interrupted`, `timeout`, `detached`, `disposed` or `client-changed`. `unavailable` deliberately does not distinguish missing, unauthorized, hidden or unrenderable content and read failures. Loading, preserve-mode success and admitted failures use a separate polite navigation status; focus-mode success relies on article focus. Status is published when loading starts or the result settles, with a fresh child inside the same live region for repeated text. Input after settlement keeps the published outcome; newer navigation, conversation changes, client replacement and disposal clear it. Newer admitted navigation, reader input and lifecycle changes retire older effects. Invalid calls preserve current work. There is no automatic retry or fallback focus.
+
+Options also accept a standard `AbortSignal` and `timeoutMs` (default 30,000; a positive integer at most 2,147,483,647). Caller abort and timeout settle without waiting for shared loading; already fetched data remains available. Factory clients expose one stable, readonly, standard [`signal?: AbortSignal`](https://dom.spec.whatwg.org/#interface-abortsignal). `dispose()` aborts it synchronously with an `AbortError` reason; conversation changes do not reset it. A repeated `dispose()` does nothing after the first, so a host's `formSession.dispose()` runs once. Custom clients without this lifetime signal still render, but this operation returns `unavailable`.
+
+A handle belongs to one mount, client and conversation visit. After switching conversations, replacing a client or remounting, obtain the current ref again; a retained handle cannot navigate the replacement view, even after returning to the same conversation. To restore after reload, parse the saved JSON and call the current handle. Each mounted chat resolves the same destination independently with its own DOM anchors. The host owns routing, URL encoding and history; the package never changes `location.hash` or switches conversations. Existing DOM fragment anchors reach only bodies loaded in that page instance and are not persistent destinations. Navigation adds no message lookup, pagination or version-selection API.
+
 ## Preview locally
 
 In a checkout of this repository:

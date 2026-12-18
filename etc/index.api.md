@@ -2442,6 +2442,7 @@ export interface WaypointClient {
     setFavourite(id: string, favourite: boolean): Promise<void>;
     // (undocumented)
     setPlan(plan: PlanRecord): void;
+    readonly signal?: AbortSignal;
     // (undocumented)
     stopPlan(id?: string): void;
     stopReply(): Promise<void>;

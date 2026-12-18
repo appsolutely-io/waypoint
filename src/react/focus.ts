@@ -320,6 +320,8 @@ export interface MoveFocusOptions {
   removed?: Element | null;
   // The action (plan, record, drawer, switch) is still current.
   stillCurrent?: () => boolean;
+  /** Explicit host navigation may enter from its still-current outside control. */
+  authorize?: () => boolean;
   preventScroll?: boolean;
   // Only entry into the modal itself.
   enterModal?: boolean;
@@ -337,14 +339,16 @@ export function moveFocus(
   const document = root.ownerDocument;
   tracker(document);
   if (options.stillCurrent && !options.stillCurrent()) return false;
-  const authorized = origin
-    ? origin.valid &&
-      origin.owner === options.owner &&
-      (focusInside(root) || handoff(removed ?? origin.control, document))
-    : handoff(removed, document) ||
-      (options.enterModal === true &&
-        target === root &&
-        target.matches(MODAL_DIALOG_SELECTOR));
+  const authorized = options.authorize
+    ? options.authorize()
+    : origin
+      ? origin.valid &&
+        origin.owner === options.owner &&
+        (focusInside(root) || handoff(removed ?? origin.control, document))
+      : handoff(removed, document) ||
+        (options.enterModal === true &&
+          target === root &&
+          target.matches(MODAL_DIALOG_SELECTOR));
   if (!authorized) return false;
   target.focus({ preventScroll: options.preventScroll ?? false });
   // Only a focus that landed counts as moved.

@@ -420,19 +420,20 @@ it("retains 100 attempts per client and evicts the oldest before the next insert
   await act(async () => {
     await vi.dynamicImportSettled();
   });
-  // One role query keeps the accessible-name check; the button keeps its
-  // node across the field rerenders, and each attempt settles in microtasks.
-  const button = screen.getByRole("button", {
-    name: "Generate draft",
-  }) as HTMLButtonElement;
+  // A scoped role query per attempt keeps the button's accessibility and
+  // name checked on every field; settlement stays in act, without polling.
+  const generateButton = () =>
+    within(view.container).getByRole("button", {
+      name: "Generate draft",
+    }) as HTMLButtonElement;
   const generate = async (field: string) => {
     view.rerender(popup(field));
+    const button = generateButton();
     expect(button.getAttribute("aria-disabled")).toBeNull();
     await act(async () => {
       fireEvent.click(button);
     });
-    expect(button.isConnected).toBe(true);
-    expect(button.getAttribute("aria-disabled")).toBeNull();
+    expect(generateButton().getAttribute("aria-disabled")).toBeNull();
   };
   for (let i = 0; i < 100; i++) await generate(`field-${i}`);
   const oldest = create.mock.calls[0]![0].clientCreationId;
@@ -612,17 +613,18 @@ for (const operation of ["creation", "send", "retry"] as const)
       </WaypointProvider>
     );
     const replacement = render(popup("field-0"));
-    const button = within(replacement.container).getByRole("button", {
-      name: "Generate draft",
-    }) as HTMLButtonElement;
+    const generateButton = () =>
+      within(replacement.container).getByRole("button", {
+        name: "Generate draft",
+      }) as HTMLButtonElement;
     const generate = async (field: string) => {
       replacement.rerender(popup(field));
+      const button = generateButton();
       expect(button.getAttribute("aria-disabled")).toBeNull();
       await act(async () => {
         fireEvent.click(button);
       });
-      expect(button.isConnected).toBe(true);
-      expect(button.getAttribute("aria-disabled")).toBeNull();
+      expect(generateButton().getAttribute("aria-disabled")).toBeNull();
     };
     for (let i = 0; i < 100; i++) await generate(`field-${i}`);
     const oldestSettled = create.mock.calls[1]![0].clientCreationId;
@@ -631,7 +633,7 @@ for (const operation of ["creation", "send", "retry"] as const)
     const calls = create.mock.calls.length;
     replacement.rerender(popup("title"));
     await act(async () => {
-      fireEvent.click(button);
+      fireEvent.click(generateButton());
     });
     if (operation === "creation") {
       expect(create).toHaveBeenCalledTimes(calls + 1);

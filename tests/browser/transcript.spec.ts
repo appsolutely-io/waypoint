@@ -2393,7 +2393,7 @@ test.describe("press-target: a touch tap", () => {
         const button = latestButton(page);
         await expect(button).toBeVisible();
         expect(await statusText(page)).toBe("Loading message.");
-        const box = await button.boundingBox();
+        const box = (await button.boundingBox())!;
         await page.touchscreen.tap(
           box.x + box.width / 2,
           box.y + box.height / 2,
@@ -2425,7 +2425,7 @@ test.describe("press-target: a mouse press", () => {
         await page.waitForTimeout(150);
         const button = latestButton(page);
         await expect(button).toBeVisible();
-        const before = await button.boundingBox();
+        const before = (await button.boundingBox())!;
         await page.mouse.move(
           before.x + before.width / 2,
           before.y + before.height / 2,
@@ -2458,7 +2458,7 @@ test.describe("press-target: a mouse press", () => {
         const scrollBefore = await box(page).evaluate(
           (element) => element.scrollTop,
         );
-        const before = await button.boundingBox();
+        const before = (await button.boundingBox())!;
         await page.mouse.move(
           before.x + before.width / 2,
           before.y + before.height / 2,
@@ -2475,9 +2475,9 @@ test.describe("press-target: a mouse press", () => {
         expect(await result).toEqual({ ok: false, code: "interrupted" });
         expect(await statusText(page)).toBe("");
         // The position is kept and following is still paused.
-        expect(
-          await box(page).evaluate((element) => element.scrollTop),
-        ).toBe(scrollBefore);
+        expect(await box(page).evaluate((element) => element.scrollTop)).toBe(
+          scrollBefore,
+        );
         await expect(button).toBeVisible();
         await sendFixture(page, "send", "While paused");
         await page.waitForTimeout(300);
@@ -2500,7 +2500,9 @@ test.describe("press-target: a mouse press", () => {
         for (
           let at = 0;
           at < 8 &&
-          !(await button.evaluate((el) => el === el.ownerDocument.activeElement));
+          !(await button.evaluate(
+            (el) => el === el.ownerDocument.activeElement,
+          ));
           at += 1
         )
           await page.keyboard.press("Shift+Tab");

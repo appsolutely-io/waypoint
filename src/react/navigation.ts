@@ -222,7 +222,8 @@ export function useMessageNavigation(value: NavigationInput) {
   const context: NavigationContext = { ...environment, requests };
   useLayoutEffect(() => {
     mounted.current = true;
-    const document = value.root.current!.ownerDocument;
+    const root = value.root.current!;
+    const document = root.ownerDocument;
     const editing = (target: EventTarget | null) => requests.editing(target);
     const start = (event: Event) => {
       if (event.target instanceof Element) {
@@ -234,8 +235,44 @@ export function useMessageNavigation(value: NavigationInput) {
       if (event.target instanceof Element)
         composing.current.delete(event.target);
     };
+    // A pointer press on Back to latest: the mousedown precedes the focus
+    // it gives the button and the mouseup follows it, on touch as on
+    // mouse. The press itself decides nothing — its activation does, or
+    // its end without one. The region sits in this chat's root, beside
+    // its transcript, so another chat's button still interrupts.
+    let pressing: { region: Element; button: Element | null } | undefined;
+    const pressStart = (event: Event) => {
+      const target = deepTarget(event);
+      if (!(target instanceof Element)) return;
+      const region = target.closest("[data-back-to-latest]");
+      if (!region || !root.contains(region)) return;
+      pressing = { region, button: target.closest("button") };
+    };
+    const pressEnd = (event: Event) => {
+      const press = pressing;
+      if (!press) return;
+      pressing = undefined;
+      const target = deepTarget(event);
+      // A mouseup on the button the press began on is its activation,
+      // which supersedes by itself. Any other end leaves the press
+      // unresolved: the focus it left on the button is the reader's
+      // interruption.
+      const activating =
+        event.type === "mouseup" &&
+        press.button !== null &&
+        target instanceof Element &&
+        target.closest("button") === press.button;
+      if (activating) return;
+      const active = deepActiveElement(press.region.ownerDocument);
+      if (active && press.region.contains(active)) interrupt();
+    };
     const focus = (event: Event) => {
-      if (!requests.ownsFocus(event)) interrupt();
+      if (requests.ownsFocus(event)) return;
+      // A live press owns the focus it moves — out of the element that
+      // had it, into the pressed button — so neither half of that
+      // transfer is the reader's move.
+      if (pressing) return;
+      interrupt();
     };
     const edit = (event: Event) => {
       if (editing(deepTarget(event))) interrupt();
@@ -261,9 +298,15 @@ export function useMessageNavigation(value: NavigationInput) {
       )
         reader(event);
     };
-    const windowBlur = () => interrupt();
+    const windowBlur = () => {
+      pressing = undefined;
+      interrupt();
+    };
     document.addEventListener("compositionstart", start, true);
     document.addEventListener("compositionend", end, true);
+    document.addEventListener("mousedown", pressStart, true);
+    document.addEventListener("mouseup", pressEnd, true);
+    document.addEventListener("pointercancel", pressEnd, true);
     document.addEventListener("focusin", focus, true);
     document.addEventListener("focusout", focus, true);
     document.addEventListener("beforeinput", edit, true);
@@ -296,6 +339,9 @@ export function useMessageNavigation(value: NavigationInput) {
       mutations.disconnect();
       document.removeEventListener("compositionstart", start, true);
       document.removeEventListener("compositionend", end, true);
+      document.removeEventListener("mousedown", pressStart, true);
+      document.removeEventListener("mouseup", pressEnd, true);
+      document.removeEventListener("pointercancel", pressEnd, true);
       document.removeEventListener("focusin", focus, true);
       document.removeEventListener("focusout", focus, true);
       document.removeEventListener("beforeinput", edit, true);

@@ -1943,15 +1943,13 @@ for (const skin of skins)
       describe(`${skin}, windowed=${windowed}, state branches, focus=${focus}`, () => {
         for (const action of ["reader", "shortcut", "button", "focus"] as const)
           for (const phase of ["pending", "completed"] as const)
-            it(
-              `${
-                action === "reader"
-                  ? "reader-returns-latest"
-                  : action === "focus"
-                    ? "focus without a press"
-                    : `latest-wins: ${action}`
-              }: ${phase}`,
-              async () => {
+            it(`${
+              action === "reader"
+                ? "reader-returns-latest"
+                : action === "focus"
+                  ? "focus without a press"
+                  : `latest-wins: ${action}`
+            }: ${phase}`, async () => {
               const queued = holdReveals(
                 (id) => phase === "completed" && id === "m36",
               );

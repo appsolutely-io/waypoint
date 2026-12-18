@@ -8,7 +8,7 @@ import type {
   NavigationCall,
   Owner,
 } from "./navigation";
-import { blocked } from "./navigation";
+import { blocked, pressedFocus } from "./navigation";
 import { deepActiveElement, deepTarget } from "./focus";
 import { messagePosition } from "./navigation-position";
 
@@ -156,6 +156,7 @@ export function createNavigationRequests(context: NavigationEnvironment) {
     composing,
     generation,
     readerEpoch,
+    pressing,
     current,
     publish,
     clearStatus,
@@ -182,7 +183,12 @@ export function createNavigationRequests(context: NavigationEnvironment) {
       readerLost:
         request.readerLost ||
         (!!request.source && !request.source.isConnected) ||
-        (!request.committing && focus !== request.source) ||
+        // The focus a live press moved into the pressed Back to latest
+        // region is not the reader leaving the source; anything else
+        // the focus went to still is.
+        (!request.committing &&
+          focus !== request.source &&
+          !pressedFocus(pressing.current, focus)) ||
         !preservesFocus(latest.current, request, request.source),
     });
   };

@@ -77,6 +77,13 @@ export interface NavigationEffects {
   valid(): boolean;
   run(callback: () => void): void;
 }
+/** A pointer press on Back to latest, live from its mousedown to its
+ * mouseup: `region` is the pressed [data-back-to-latest] element and
+ * `button` the control the press began on, whose activation supersedes. */
+export interface NavigationPress {
+  region: Element;
+  button: Element | null;
+}
 export interface NavigationCall {
   owner: Owner;
   source: Element | null;
@@ -93,6 +100,9 @@ export interface NavigationEnvironment {
   composing: RefObject<Set<Element>>;
   generation: RefObject<number>;
   readerEpoch: RefObject<number>;
+  /** The live press on Back to latest, if one is between its mousedown
+   * and its mouseup: the focus it moves is not the reader's move. */
+  pressing: RefObject<NavigationPress | undefined>;
   current(): Owner;
   effects(trackReader?: boolean): NavigationEffects;
   supersede(): void;
@@ -128,11 +138,20 @@ export function blocked(root: HTMLElement | null): boolean {
     ].some((modal) => visible(modal) && !modal.contains(root))
   );
 }
+/** The focus a live press moved inside the pressed Back to latest region:
+ * not the reader leaving. */
+export function pressedFocus(
+  press: NavigationPress | undefined,
+  target: EventTarget | null,
+): target is Element {
+  return !!press && target instanceof Element && press.region.contains(target);
+}
 export function useMessageNavigation(value: NavigationInput) {
   const latest = useRef(value);
   latest.current = value;
   const mounted = useRef(false);
   const composing = useRef(new Set<Element>());
+  const pressing = useRef<NavigationPress | undefined>(undefined);
   const requestsRef = useRef<NavigationRequests | undefined>(undefined);
   const generation = useRef(0);
   const readerEpoch = useRef(0);
@@ -210,6 +229,7 @@ export function useMessageNavigation(value: NavigationInput) {
     composing,
     generation,
     readerEpoch,
+    pressing,
     current,
     effects,
     supersede,
@@ -240,38 +260,52 @@ export function useMessageNavigation(value: NavigationInput) {
     // mouse. The press itself decides nothing — its activation does, or
     // its end without one. The region sits in this chat's root, beside
     // its transcript, so another chat's button still interrupts.
-    let pressing: { region: Element; button: Element | null } | undefined;
     const pressStart = (event: Event) => {
       const target = deepTarget(event);
       if (!(target instanceof Element)) return;
       const region = target.closest("[data-back-to-latest]");
       if (!region || !root.contains(region)) return;
-      pressing = { region, button: target.closest("button") };
+      pressing.current = { region, button: target.closest("button") };
     };
     const pressEnd = (event: Event) => {
-      const press = pressing;
+      const press = pressing.current;
       if (!press) return;
-      pressing = undefined;
       const target = deepTarget(event);
-      // A mouseup on the button the press began on is its activation,
-      // which supersedes by itself. Any other end leaves the press
-      // unresolved: the focus it left on the button is the reader's
-      // interruption.
+      // A primary mouseup on the button the press began on expects its
+      // activation: the press stays armed through the click that follows,
+      // so a render between the two cannot read the button's focus as the
+      // reader leaving. Any other end — another button, another element,
+      // a cancel — leaves the press unresolved: the focus it left on the
+      // button is the reader's interruption.
       const activating =
         event.type === "mouseup" &&
+        (event as MouseEvent).button === 0 &&
         press.button !== null &&
         target instanceof Element &&
         target.closest("button") === press.button;
       if (activating) return;
+      pressing.current = undefined;
       const active = deepActiveElement(press.region.ownerDocument);
-      if (active && press.region.contains(active)) interrupt();
+      if (pressedFocus(press, active)) interrupt();
+    };
+    // The activation that ends an armed press; also the tidy end for a
+    // press left armed by a release outside the window.
+    const pressClick = () => {
+      pressing.current = undefined;
     };
     const focus = (event: Event) => {
       if (requests.ownsFocus(event)) return;
-      // A live press owns the focus it moves — out of the element that
-      // had it, into the pressed button — so neither half of that
-      // transfer is the reader's move.
-      if (pressing) return;
+      // A live press owns the one focus change it makes: into the pressed
+      // region, or out of the element that had it with the region as
+      // where the focus goes. A focus change that goes anywhere else
+      // still interrupts.
+      if (
+        (event.type === "focusin" &&
+          pressedFocus(pressing.current, deepTarget(event))) ||
+        (event.type === "focusout" &&
+          pressedFocus(pressing.current, (event as FocusEvent).relatedTarget))
+      )
+        return;
       interrupt();
     };
     const edit = (event: Event) => {
@@ -299,7 +333,7 @@ export function useMessageNavigation(value: NavigationInput) {
         reader(event);
     };
     const windowBlur = () => {
-      pressing = undefined;
+      pressing.current = undefined;
       interrupt();
     };
     document.addEventListener("compositionstart", start, true);
@@ -307,6 +341,7 @@ export function useMessageNavigation(value: NavigationInput) {
     document.addEventListener("mousedown", pressStart, true);
     document.addEventListener("mouseup", pressEnd, true);
     document.addEventListener("pointercancel", pressEnd, true);
+    document.addEventListener("click", pressClick, true);
     document.addEventListener("focusin", focus, true);
     document.addEventListener("focusout", focus, true);
     document.addEventListener("beforeinput", edit, true);
@@ -342,6 +377,7 @@ export function useMessageNavigation(value: NavigationInput) {
       document.removeEventListener("mousedown", pressStart, true);
       document.removeEventListener("mouseup", pressEnd, true);
       document.removeEventListener("pointercancel", pressEnd, true);
+      document.removeEventListener("click", pressClick, true);
       document.removeEventListener("focusin", focus, true);
       document.removeEventListener("focusout", focus, true);
       document.removeEventListener("beforeinput", edit, true);

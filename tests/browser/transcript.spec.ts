@@ -2589,3 +2589,98 @@ test.describe("press-target: a mouse press from the composer", () => {
         await expect.poll(() => end(page)).toBeLessThanOrEqual(1);
       });
 });
+
+// A press whose activation cannot land: the host disables the button in its
+// own mouseup handler, so no click follows. The press must retire then, and
+// a later press-less focus into the region must still interrupt — the
+// retired press may not exempt it.
+const heldNavigate = (page: Page, id: string, timeoutMs: number) =>
+  page.evaluate(
+    ({ id, timeoutMs }) =>
+      (
+        window as unknown as {
+          fixture: {
+            navigate(
+              id: string,
+              options: { focus: "preserve"; timeoutMs: number },
+            ): Promise<{ ok: boolean; code?: string }>;
+          };
+        }
+      ).fixture.navigate(id, { focus: "preserve", timeoutMs }),
+    { id, timeoutMs },
+  );
+const focusLatestButton = (page: Page) =>
+  page.evaluate(() => {
+    document
+      .querySelector<HTMLElement>("[data-back-to-latest] button")!
+      .focus();
+  });
+test.describe("press-target: a press whose click is suppressed", () => {
+  for (const skin of ["neutral", "antd"])
+    for (const width of [390, 1280] as const)
+      test(`a later press-less focus still interrupts: ${skin}, ${width}`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 700 });
+        await openHeldWalk(page, skin);
+        const first = hostNavigate(page, "m15", "preserve");
+        await page.waitForTimeout(150);
+        await page.evaluate(() => {
+          const button = document.querySelector<HTMLElement>(
+            "[data-back-to-latest] button",
+          )!;
+          button.addEventListener("mouseup", () => {
+            button.disabled = true;
+          });
+        });
+        const button = latestButton(page);
+        const box = (await button.boundingBox())!;
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.mouse.up();
+        await page.waitForTimeout(100);
+        // The disabled button lost its focus, so the press ended without
+        // activating and interrupted the walk.
+        expect(await first).toEqual({ ok: false, code: "interrupted" });
+        await page.evaluate(() => {
+          const button = document.querySelector<HTMLElement>(
+            "[data-back-to-latest] button",
+          );
+          if (button) button.disabled = false;
+        });
+        const second = heldNavigate(page, "m15", 1500);
+        await page.waitForTimeout(150);
+        // Focus reaches the button with no press (a script focus): the
+        // reader's own move, which the retired press may not exempt.
+        await focusLatestButton(page);
+        expect(await second).toEqual({ ok: false, code: "interrupted" });
+      });
+});
+test.describe("press-target: a press on the region padding", () => {
+  for (const skin of ["neutral", "antd"])
+    for (const width of [390, 1280] as const)
+      test(`exempts no focus into the region: ${skin}, ${width}`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 700 });
+        await openHeldWalk(page, skin);
+        const result = heldNavigate(page, "m15", 1500);
+        await page.waitForTimeout(150);
+        const region = (await page
+          .locator("[data-back-to-latest]")
+          .boundingBox())!;
+        const button = (await latestButton(page).boundingBox())!;
+        // A point inside the region but off the button (the gap beside it).
+        const px = (button.x + button.width + region.x + region.width) / 2;
+        const py = region.y + region.height / 2;
+        await page.mouse.move(px, py);
+        await page.mouse.down();
+        await page.waitForTimeout(80);
+        // A press-less focus into the region while the padding press is
+        // held: the padding press exempts nothing, so this interrupts.
+        await focusLatestButton(page);
+        await page.waitForTimeout(80);
+        expect(await result).toEqual({ ok: false, code: "interrupted" });
+        await page.mouse.up();
+      });
+});

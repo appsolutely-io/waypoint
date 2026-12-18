@@ -2158,6 +2158,116 @@ for (const skin of skins)
           act(() => held.resolve(false));
           await settle();
         });
+        it("a click-less press does not exempt a later press-less focus", async () => {
+          const f = await fixture(skin, windowed, false, rows(40));
+          const heldA = holdLoad(f);
+          const doneA = vi.fn();
+          void f
+            .navigate(destination("older"), { focus: "preserve" })
+            .then(doneA);
+          await act(async () => {
+            await vi.dynamicImportSettled();
+          });
+          await settle();
+          const button = latestRegion().getByRole("button", {
+            name: /^Back to latest/,
+          });
+          // A primary press whose click never arrives (the host disabled
+          // the button in its own mouseup handler, say).
+          act(() => {
+            fireEvent.pointerDown(button);
+            fireEvent.mouseDown(button);
+            button.focus();
+            fireEvent.pointerUp(button);
+            fireEvent.mouseUp(button);
+          });
+          await settle();
+          act(() => heldA.resolve(false));
+          await settle();
+          act(() => f.host.focus());
+          await settle();
+          const heldB = holdLoad(f);
+          const doneB = vi.fn();
+          void f
+            .navigate(destination("older"), { focus: "preserve" })
+            .then(doneB);
+          await act(async () => {
+            await vi.dynamicImportSettled();
+          });
+          await settle();
+          expect(doneB).not.toHaveBeenCalled();
+          // Focus reaches the button with no press: the reader's own move,
+          // which the retired press may not exempt.
+          act(() => button.focus());
+          await settle();
+          expect(doneB).toHaveBeenCalledExactlyOnceWith({
+            ok: false,
+            code: "interrupted",
+          });
+          act(() => heldB.resolve(false));
+          await settle();
+        });
+        it("a click-less press interrupts when the load resolves with focus on the button", async () => {
+          const f = await fixture(skin, windowed, false, rows(40));
+          const held = holdLoad(f);
+          const done = vi.fn();
+          const result = f.navigate(destination("older"), {
+            focus: "preserve",
+          });
+          void result.then(done);
+          await act(async () => {
+            await vi.dynamicImportSettled();
+          });
+          await settle();
+          const button = latestRegion().getByRole("button", {
+            name: /^Back to latest/,
+          });
+          // The primary press ends on the button; no click ever arrives,
+          // and the focus stays on the button.
+          act(() => {
+            fireEvent.pointerDown(button);
+            fireEvent.mouseDown(button);
+            button.focus();
+            fireEvent.pointerUp(button);
+            fireEvent.mouseUp(button);
+          });
+          await settle();
+          act(() => held.resolve(true));
+          await settle();
+          expect(await result).toEqual({ ok: false, code: "interrupted" });
+        });
+        it("a press on the region padding exempts nothing", async () => {
+          const f = await fixture(skin, windowed, false, rows(40));
+          const held = holdLoad(f);
+          const done = vi.fn();
+          void f.navigate(destination("older"), { focus: "preserve" }).then(done);
+          await act(async () => {
+            await vi.dynamicImportSettled();
+          });
+          await settle();
+          const region = f.box
+            .closest(".waypoint")!
+            .querySelector<HTMLElement>("[data-back-to-latest]")!;
+          const button = latestRegion().getByRole("button", {
+            name: /^Back to latest/,
+          });
+          // The press lands on the region, not on a button: it exempts no
+          // focus, so a focus into the region is still the reader's move.
+          act(() => {
+            fireEvent.mouseDown(region);
+            button.focus();
+          });
+          await settle();
+          expect(done).toHaveBeenCalledExactlyOnceWith({
+            ok: false,
+            code: "interrupted",
+          });
+          act(() => {
+            fireEvent.mouseUp(region);
+            held.resolve(false);
+          });
+          await settle();
+        });
         for (const terminal of ["timeout", "abort"] as const)
           it(`navigation-timeout: early callback then ${terminal}`, async () => {
             const f = await fixture(skin, windowed, false, rows(40));

@@ -532,11 +532,19 @@ for (const strict of [false, true]) {
     for (const action of ["Retry", "Generate draft"])
       it(`${action} recovers a failed form request across ${trigger} remounts, StrictMode=${strict}`, async () => {
         const h = await formPopup(strict, trigger);
-        fireEvent.change(h.view.getByRole("textbox", { name: "Message" }), {
+        // The popup is the only modal; scoping to it keeps the name queries
+        // off the chat tree without losing the role-and-name check.
+        const popup = () =>
+          within(
+            h.view.container.querySelector(
+              '[aria-modal="true"]',
+            )! as HTMLElement,
+          );
+        fireEvent.change(popup().getByRole("textbox", { name: "Message" }), {
           target: { value: "Use this material" },
         });
         fireEvent.change(
-          h.view.getByRole("textbox", { name: "Reference links" }),
+          popup().getByRole("textbox", { name: "Reference links" }),
           { target: { value: "https://example.test/reference" } },
         );
         h.send.mockRejectedValueOnce(new Error("Send failed"));
@@ -552,7 +560,7 @@ for (const strict of [false, true]) {
         expect(within(h.view.container).queryByRole("alert")).not.toBeNull();
         const first = structuredClone(h.send.mock.calls[0]);
         for (const step of [1, 2]) await h.show(step);
-        const button = h.view.queryByRole("button", { name: action });
+        const button = popup().queryByRole("button", { name: action });
         expect(
           button,
           "failed request retains its recovery action",

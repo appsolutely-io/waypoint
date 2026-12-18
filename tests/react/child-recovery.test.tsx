@@ -8,7 +8,9 @@ import {
   act,
   cleanup,
   within,
+  type RenderResult,
 } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { WaypointProvider } from "../../src/react/ui";
 import { FormFillPopup } from "../../src/react/form-fill";
 import {
@@ -78,6 +80,27 @@ const generationFinished = () =>
       ).getAttribute("aria-disabled"),
     ).toBeNull(),
   );
+// A scoped role query per attempt keeps the button's accessibility and
+// name checked on every field; settlement stays in act, without polling.
+const makeGenerate = (
+  view: RenderResult,
+  popup: (field: string) => ReactElement,
+) => {
+  const generateButton = () =>
+    within(view.container).getByRole("button", {
+      name: "Generate draft",
+    }) as HTMLButtonElement;
+  const generate = async (field: string) => {
+    view.rerender(popup(field));
+    const button = generateButton();
+    expect(button.getAttribute("aria-disabled")).toBeNull();
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(generateButton().getAttribute("aria-disabled")).toBeNull();
+  };
+  return { generate, generateButton };
+};
 const expectCleanReply = (
   reply: Parameters<ReturnType<typeof config>["transport"]["send"]>[0],
 ): void => {
@@ -420,21 +443,7 @@ it("retains 100 attempts per client and evicts the oldest before the next insert
   await act(async () => {
     await vi.dynamicImportSettled();
   });
-  // A scoped role query per attempt keeps the button's accessibility and
-  // name checked on every field; settlement stays in act, without polling.
-  const generateButton = () =>
-    within(view.container).getByRole("button", {
-      name: "Generate draft",
-    }) as HTMLButtonElement;
-  const generate = async (field: string) => {
-    view.rerender(popup(field));
-    const button = generateButton();
-    expect(button.getAttribute("aria-disabled")).toBeNull();
-    await act(async () => {
-      fireEvent.click(button);
-    });
-    expect(generateButton().getAttribute("aria-disabled")).toBeNull();
-  };
+  const { generate } = makeGenerate(view, popup);
   for (let i = 0; i < 100; i++) await generate(`field-${i}`);
   const oldest = create.mock.calls[0]![0].clientCreationId;
   const second = create.mock.calls[1]![0].clientCreationId;
@@ -613,19 +622,7 @@ for (const operation of ["creation", "send", "retry"] as const)
       </WaypointProvider>
     );
     const replacement = render(popup("field-0"));
-    const generateButton = () =>
-      within(replacement.container).getByRole("button", {
-        name: "Generate draft",
-      }) as HTMLButtonElement;
-    const generate = async (field: string) => {
-      replacement.rerender(popup(field));
-      const button = generateButton();
-      expect(button.getAttribute("aria-disabled")).toBeNull();
-      await act(async () => {
-        fireEvent.click(button);
-      });
-      expect(generateButton().getAttribute("aria-disabled")).toBeNull();
-    };
+    const { generate, generateButton } = makeGenerate(replacement, popup);
     for (let i = 0; i < 100; i++) await generate(`field-${i}`);
     const oldestSettled = create.mock.calls[1]![0].clientCreationId;
     await generate("field-0");

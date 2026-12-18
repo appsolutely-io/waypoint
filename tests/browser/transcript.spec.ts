@@ -2685,9 +2685,9 @@ test.describe("press-target: a press on the region padding", () => {
       });
 });
 
-// A click-less primary release that keeps the focus on the button: the host
-// suppresses the click, so the press must interrupt at the release, silently,
-// instead of deferring to the deadline where the timeout guard would speak.
+// A click-less primary release that keeps the focus on the button: the
+// release is script-dispatched, so no click is generated. The press must
+// interrupt at the release, silently, before the deadline guard speaks.
 test.describe("press-target: a click-less release with the focus kept", () => {
   for (const skin of ["neutral", "antd"])
     for (const width of [390, 1280] as const)
@@ -2699,7 +2699,8 @@ test.describe("press-target: a click-less release with the focus kept", () => {
         const result = heldNavigate(page, "m15", 1200);
         await page.waitForTimeout(150);
         // The press focuses the button and releases on it, but no click
-        // follows (the host suppresses it) and the button keeps the focus.
+        // follows (the release is script-dispatched) and the button keeps
+        // the focus.
         await page.evaluate(() => {
           const button = document.querySelector<HTMLElement>(
             "[data-back-to-latest] button",

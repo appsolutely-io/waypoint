@@ -2172,8 +2172,8 @@ for (const skin of skins)
           const button = latestRegion().getByRole("button", {
             name: /^Back to latest/,
           });
-          // A primary press whose click never arrives (the host disabled
-          // the button in its own mouseup handler, say).
+          // A primary press whose click never arrives: the release is
+          // script-dispatched (fireEvent), which generates no click.
           act(() => {
             fireEvent.pointerDown(button);
             fireEvent.mouseDown(button);
@@ -2289,7 +2289,7 @@ for (const skin of skins)
             await settle();
             warm.load.mockRestore();
             // The measured call: chunk cached, loader held, and a deadline
-            // only the retire microtask — not the timer — can beat.
+            // the retire task (setTimeout 0) beats when timers advance.
             const held = holdLoad(f);
             const speech = recordNavigationSpeech(f);
             const result = f.navigate(destination("older"), {
@@ -2313,9 +2313,10 @@ for (const skin of skins)
               fireEvent.pointerUp(button);
               fireEvent.mouseUp(button);
             });
-            // Let the retire microtask run, then fire the deadline if the
-            // navigation is somehow still pending: it must already have
-            // interrupted, not wait for the timer to speak timeout.
+            // Let the retire task (setTimeout 0, queued from the mouseup)
+            // run as timers advance, then fire the deadline if the
+            // navigation is still pending: it must already have
+            // interrupted, not wait for the deadline to speak timeout.
             await settle();
             await act(async () => {
               vi.advanceTimersByTime(300);

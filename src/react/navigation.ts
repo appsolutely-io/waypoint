@@ -81,8 +81,9 @@ export interface NavigationEffects {
  * the first of: its activation (the click that follows its primary
  * mouseup); a non-activating release or cancel; a mousedown, keydown or
  * focus change that is not part of it; window blur; supersede, interrupt,
- * admit, dispose, unmount or a conversation switch. A primary mouseup not
- * followed by its click in the same task ends it then without activation.
+ * admit, dispose, unmount or a conversation switch. A primary mouseup whose
+ * click never arrives ends it without activation, retired on a task queued
+ * from the mouseup.
  * `region` is the pressed [data-back-to-latest] element and `button` the
  * control the press began on; a press off any button (padding, the status
  * text) records no button and exempts nothing. */

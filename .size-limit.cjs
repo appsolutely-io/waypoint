@@ -192,6 +192,8 @@ const budgets = [
       "./reply-controls-*",
       "../message-actions-*",
       "./message-actions-*",
+      "../message-navigation-*",
+      "./message-navigation-*",
       "../transcript-outline-*",
       "./transcript-outline-*",
     ],
@@ -221,10 +223,10 @@ const budgets = [
     path: "dist/messages/en/index.js",
     // English reply recovery, host activity and named-sender/notice text is available to renderer-neutral hosts,
     // and its messages carry one text per outcome for a message's files: what the site asked to wait for, what never
-    // reached it, what is gone for good, and the step after a failed read, and the Sent mark on a sent message.
-    // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it: 5,754 B when the limit last
-    // changed; add 5% and round up to 100 B.
-    limit: "6.1 KB",
+    // reached it, what is gone for good, and the step after a failed read, and the Sent mark on a sent message. The
+    // navigation status texts (loading, shown, could not be shown, timed out) measured 6,125 B with Node 22's zlib
+    // as CI measures it; the limit is the owner-approved ceiling above that.
+    limit: "6.5 KB",
     gzip: true,
     brotli: false,
   },
@@ -321,6 +323,16 @@ const budgets = [
     ignore: ["react", "react-dom", "./chunk-*"],
   },
   {
+    name: "lazy message navigation",
+    path: "dist/message-navigation-*.js",
+    // Destination admission, loading and reveal run only after a host call.
+    // Node 22 measures 1,169 B; add 10% and round up to 100 B.
+    limit: "1.3 KB",
+    gzip: true,
+    brotli: false,
+    ignore: ["react", "react-dom", "./chunk-*"],
+  },
+  {
     name: "lazy message actions",
     path: "dist/message-actions-*.js",
     // Host-selected regeneration shares message actions and their scoped recovery guard.
@@ -384,11 +396,11 @@ const budgets = [
     name: "testing",
     path: "dist/testing/index.js",
     // The scripted host and React test fixtures include reply recovery, reconciliation and the expanded presentation contracts.
-    // Node 22 lockfile install when the limit last changed: 87,602 B; add
+    // Node 22 lockfile install when the limit last changed: 92,603 B; add
     // 5% and round up to 100 B. Lowest peers measure the same: the entry's
     // peer imports are react and @testing-library/react, which this budget
     // ignores, and it does not import antd.
-    limit: "92.0 KB",
+    limit: "97.3 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -421,6 +433,8 @@ const budgets = [
       "./reply-controls-*",
       "../message-actions-*",
       "./message-actions-*",
+      "../message-navigation-*",
+      "./message-navigation-*",
       "../transcript-outline-*",
       "./transcript-outline-*",
     ],

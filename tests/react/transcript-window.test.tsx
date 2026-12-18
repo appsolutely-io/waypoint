@@ -539,6 +539,9 @@ it("the outline reaches a message the window has not mounted, and focuses it", a
   });
   deliverScrollTask();
   readWindowFrame();
+  await act(async () => {
+    await Promise.resolve();
+  });
   const target = document.querySelector('[data-message-id="m3"]');
   expect(target).not.toBeNull();
   expect(document.activeElement).toBe(target);
@@ -983,6 +986,9 @@ it("Page Up moves to the previous message, mounting it first", async () => {
   key(article, { key: "PageUp" });
   deliverScrollTask();
   readWindowFrame();
+  await act(async () => {
+    await Promise.resolve();
+  });
   const previous = `m${at - 1}`;
   expect(document.activeElement?.getAttribute("data-message-id")).toBe(
     previous,
@@ -990,6 +996,9 @@ it("Page Up moves to the previous message, mounting it first", async () => {
   key(document.activeElement!, { key: "PageDown" });
   deliverScrollTask();
   readWindowFrame();
+  await act(async () => {
+    await Promise.resolve();
+  });
   expect(document.activeElement?.getAttribute("data-message-id")).toBe(first);
   client.dispose();
 });
@@ -1223,11 +1232,14 @@ function replacementWindow() {
     },
   };
 }
-it("a replacement scope discards old measured heights even when message ids match", () => {
+it("a replacement scope discards old measured heights even when message ids match", async () => {
   const h = replacementWindow();
   try {
     h.content.replaceChildren(h.row("m0", 10));
-    act(() => h.hook.rerender({ scope: "current" }));
+    await act(async () => {
+      h.hook.rerender({ scope: "current" });
+      await Promise.resolve();
+    });
     const gaps = h.hook.result.current.segments.filter(
       (segment) => segment.kind === "gap",
     );

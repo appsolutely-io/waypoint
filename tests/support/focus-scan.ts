@@ -3,6 +3,7 @@
 // extracted, or through call/apply), element access with the key "focus",
 // and destructuring of a `focus` binding. Comments and strings are not code.
 import ts from "typescript";
+import { resolve, sep } from "node:path";
 
 export interface SourceFile {
   path: string;
@@ -132,14 +133,50 @@ const inType = (node: ts.Node) => {
 
 export function findFocusUses(files: readonly SourceFile[]): FocusUse[] {
   const uses: FocusUse[] = [];
+  const sources = new Map(
+    files.map((file) => [
+      resolve(file.path),
+      ts.createSourceFile(
+        file.path,
+        file.text,
+        ts.ScriptTarget.Latest,
+        true,
+        kindOf(file.path),
+      ),
+    ]),
+  );
+  const host = ts.createCompilerHost({});
+  host.getSourceFile = (name) => sources.get(resolve(name));
+  host.fileExists = (name) => sources.has(resolve(name));
+  host.readFile = (name) => sources.get(resolve(name))?.text;
+  host.directoryExists = (name) =>
+    [...sources.keys()].some((file) => file.startsWith(resolve(name) + sep));
+  const checker = ts
+    .createProgram(
+      files.map((file) => file.path),
+      {
+        noLib: true,
+        strict: true,
+        module: ts.ModuleKind.ESNext,
+        moduleResolution: ts.ModuleResolutionKind.Bundler,
+      },
+      host,
+    )
+    .getTypeChecker();
   for (const file of files) {
-    const source = ts.createSourceFile(
-      file.path,
-      file.text,
-      ts.ScriptTarget.Latest,
-      true,
-      kindOf(file.path),
-    );
+    const source = sources.get(resolve(file.path))!;
+    const stringValue = (node: ts.Node): boolean => {
+      if (ts.isCallExpression(node.parent) && node.parent.expression === node)
+        return false;
+      const type = checker.getTypeAtLocation(node);
+      const members = type.isUnion() ? type.types : [type];
+      return members.every(
+        (member) =>
+          (member.flags &
+            (ts.TypeFlags.StringLike | ts.TypeFlags.Undefined)) !==
+          0,
+      );
+    };
     const visit = (node: ts.Node) => {
       const isUse =
         (ts.isPropertyAccessExpression(node) &&
@@ -154,7 +191,7 @@ export function findFocusUses(files: readonly SourceFile[]): FocusUse[] {
           ts.isShorthandPropertyAssignment(node)) &&
           keyName(node.name) === "focus" &&
           assignmentTarget(node.parent));
-      if (isUse)
+      if (isUse && !stringValue(node))
         uses.push({
           path: file.path,
           line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1,

@@ -584,6 +584,8 @@ export type ConversationReadResult =
   | { kind: "missing"; conversationId: string; status: 404 | 410 }
   | { kind: "unavailable" | "superseded"; conversationId: string };
 export interface WaypointClient {
+  /** Stable client lifetime; synchronously aborted before disposal cleanup. */
+  readonly signal?: AbortSignal;
   /** The injected clock shared by client behavior and renderer deadlines. */
   readonly clock: PlatformPorts["clock"];
   ready: Promise<void>;
@@ -2141,7 +2143,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (message.clientMessageId) held.add(message.clientMessageId);
     for (const id of held) if (viewRow(id)) remove(id);
   };
-  const readConversation = async (
+  const runConversationRead = async (
     owner?: ScopeSignal,
     failed?: (cause: StartupFailure) => void,
     selectedMessageId?: string,
@@ -2357,6 +2359,19 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       return { kind: "unavailable", conversationId: id };
     }
   };
+  const readConversation = (
+    owner?: ScopeSignal,
+    failed?: (cause: StartupFailure) => void,
+    selectedMessageId?: string,
+  ): Promise<ConversationReadResult> => {
+    // The order is taken before the read starts: a listener that starts
+    // another read from inside this one's synchronous start records the
+    // inner read first, and this call must not write itself back over it.
+    const order = ++readOrder;
+    const done = runConversationRead(owner, failed, selectedMessageId);
+    if (!readTrack || readTrack.order < order) readTrack = { order, done };
+    return done;
+  };
   let reading: { scope: ScopeSignal; done: Promise<unknown> } | undefined;
   let latestRead:
     | {
@@ -2365,6 +2380,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         result: Promise<ConversationReadResult>;
       }
     | undefined;
+  // Every conversation read is recorded here, whichever path started it, so
+  // a walk that a newer read overtook can wait for the newest read to
+  // settle.
+  let readOrder = 0;
+  let readTrack: { order: number; done: Promise<unknown> } | undefined;
   const refresh = async (
     owner?: ScopeSignal,
     selectedMessageId?: string,
@@ -2414,10 +2434,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         scope: ScopeSignal;
         token: number;
         owner?: ScopeSignal;
-        done: Promise<boolean>;
+        done: Promise<OlderOutcome>;
       }
     | undefined;
-  const loadOlder = (owner?: ScopeSignal): Promise<boolean> => {
+  // The page read's own endings. `true` adopted a page; `false` failed or
+  // was retired; `overtaken` says only the read token moved, with the
+  // conversation scope, the walk's owner, disposal, the agreement and the
+  // conversation's availability all unchanged: a newer read of this visit
+  // cancelled the page, which is not a failure of the page itself.
+  type OlderOutcome = true | false | "overtaken";
+  const readOlder = (owner?: ScopeSignal): Promise<OlderOutcome> => {
     const scope = conversationScope.signal;
     const token = readGeneration;
     if (
@@ -2432,6 +2458,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const id = state.conversationId,
       bound = agreement;
     const pager = pages;
+    const overtaken = (): boolean =>
+      !scope.aborted &&
+      !owner?.aborted &&
+      !isDisposed() &&
+      bound === agreement &&
+      !state.conversationUnavailable &&
+      token !== readGeneration;
     const done = (async () => {
       update({ history: { ...history, loading: true, failed: false } });
       try {
@@ -2442,11 +2475,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           requestContext(),
           owner,
         );
+        if (overtaken()) return "overtaken";
         if (
           scope.aborted ||
           owner?.aborted ||
           isDisposed() ||
-          token !== readGeneration ||
           bound !== agreement ||
           state.conversationUnavailable
         )
@@ -2468,6 +2501,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         await persist();
         return true;
       } catch (error) {
+        if (overtaken()) return "overtaken";
         if (
           !scope.aborted &&
           !owner?.aborted &&
@@ -2501,6 +2535,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     olderRead = { scope, token, owner, done };
     return done;
   };
+  const loadOlder = (owner?: ScopeSignal): Promise<boolean> =>
+    readOlder(owner).then((outcome) => outcome === true);
   // While the read handlers load for a read frame, it and every frame after
   // it wait, so they are handled in arrival order once the load settles.
   let readsLoaded = false;
@@ -3643,6 +3679,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     return entry.done;
   };
   const client: WaypointClient = {
+    signal: clientScope.signal,
     get clock() {
       return config.platform.clock;
     },
@@ -4066,7 +4103,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const scope = navigation.signal;
       try {
         const limit = (state.history?.outline.length ?? 0) + 1;
-        for (let count = 0; count < limit; count++) {
+        let count = 0;
+        for (;;) {
           if (scope.aborted || isDisposed() || state.conversationUnavailable)
             return false;
           if (state.conversation?.messages.some((message) => message.id === id))
@@ -4080,9 +4118,37 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             report({ code: "retryable", id: "conversation-read" });
             return false;
           }
-          if (!(await loadOlder(scope))) return false;
+          if (count >= limit) return false;
+          const outcome = await readOlder(scope);
+          if (outcome === "overtaken") {
+            // A newer read of this visit owns the history for now; the walk
+            // goes on once the newest read settles, from the history then
+            // current, with its checks run again. It continues at most once
+            // per newer read, never polls, and an overtaken page spends no
+            // budget. The wait is raced against the walk's own scope, so
+            // disposal, a conversation switch or a newer walk ends it at
+            // once, and the abort listener comes off when the wait ends.
+            for (;;) {
+              const read = readTrack;
+              if (!read) break;
+              let off: (() => void) | undefined;
+              try {
+                await Promise.race([
+                  Promise.resolve(read.done).catch(() => {}),
+                  new Promise<void>((resolve) => {
+                    off = onAbort(scope, resolve);
+                  }),
+                ]);
+              } finally {
+                off?.();
+              }
+              if (scope.aborted || readTrack === read) break;
+            }
+            continue;
+          }
+          if (!outcome) return false;
+          count++;
         }
-        return false;
       } finally {
         navigation.end();
         if (pageNavigation === navigation) pageNavigation = undefined;
@@ -4522,6 +4588,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       );
     },
     dispose() {
+      if (disposing) return;
       const withdrawingStop = client.isStoppingReply();
       disposing = true;
       for (const stop of stopping.values()) stop.abort();
@@ -4531,6 +4598,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         } catch {
           // Disposal has no caller for a withdrawn Stop's listener error.
         }
+      clientScope.abort();
       heldFrames = [];
       heldSequences.clear();
       streamStopped = false;
@@ -4541,7 +4609,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       runner?.dispose();
       if (replyTimer !== undefined)
         config.platform.clock.clearTimeout(replyTimer);
-      clientScope.abort();
       failureMemory.clear();
       replySteps.clear();
       actionCode?.dispose();
@@ -5088,7 +5155,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const within = <T>(
     work: Promise<T>,
     ms: number,
-    signal = clientScope.signal,
+    signal: ScopeSignal = clientScope.signal,
   ): Promise<T | typeof budgetExceeded> =>
     new Promise((resolve, reject) => {
       // The wait ends at its budget or when its scope (the client's by

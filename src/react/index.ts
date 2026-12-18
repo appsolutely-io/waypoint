@@ -41,6 +41,13 @@ export type {
   Slots,
   WaypointChatProps,
 } from "./ui";
+export type {
+  MessageDestination,
+  MessageNavigationOptions,
+  MessageNavigationCode,
+  MessageNavigationResult,
+  WaypointChatHandle,
+} from "./navigation";
 export { visibleProblem, pendingProblem, replyRowView } from "./problem-view";
 export type { ProblemDisplayOptions } from "./problem-view";
 export { planView, keepSheet, noticeMessages } from "./plan-view";

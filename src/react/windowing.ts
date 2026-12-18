@@ -121,9 +121,9 @@ export interface TranscriptWindow {
   segments: Segment[];
   /**
    * Mounts the row for `id` and calls `then` once it is in the document,
-   * at once when it already is.
+   * after measured spacers are drawn when windowed, immediately otherwise.
    */
-  reveal(id: string, then: () => void): void;
+  reveal(id: string, then: () => void, missing?: () => void): void;
 }
 
 const ROW = "article[data-message-id]";
@@ -137,13 +137,18 @@ export function useTranscriptWindow(
   // the position can keep it where it was.
   anchorId?: string,
   scope?: object | string,
+  reconcile?: () => void,
 ): TranscriptWindow {
   const threshold = useContext(TranscriptWindowThresholdContext);
   const windowed = ids.length >= threshold;
   // Rows are measured and the box read at every length, so the render
   // that first mounts only a window already knows where the reader is.
   const measured = useOwnedValue(scope, () => new Map<string, number>());
+  const measurementRevision = useRef(0);
+  const renderedMeasurement = measurementRevision.current;
   const view = useRef({ top: 0, height: 0 });
+  const measuring = useRef(false);
+  const drawn = useRef<Segment[]>([]);
   const windowedNow = useRef(windowed);
   windowedNow.current = windowed;
   const [, viewChanged] = useState(0);
@@ -154,6 +159,7 @@ export function useTranscriptWindow(
   const [revealing, setRevealing] = useOwnedState<{
     id: string;
     then: () => void;
+    missing?: () => void;
   }>(scope);
 
   // Heights of rows that left the conversation are not kept.
@@ -242,6 +248,24 @@ export function useTranscriptWindow(
   useLayoutEffect(() => {
     const element = content.current;
     if (!element) return;
+    const viewport = box.current;
+    const before = viewport?.scrollTop;
+    const redrawn =
+      drawn.current.length !== segments.length ||
+      segments.some((segment, index) => {
+        const previous = drawn.current[index];
+        return (
+          !previous ||
+          previous.kind !== segment.kind ||
+          previous.from !== segment.from ||
+          previous.to !== segment.to ||
+          (segment.kind === "gap" &&
+            previous.kind === "gap" &&
+            previous.height !== segment.height)
+        );
+      });
+    drawn.current = segments;
+    if (windowed && redrawn) reconcile?.();
     let changed = false;
     const children = [...element.children] as HTMLElement[];
     const rects = children.map((child) => child.getBoundingClientRect());
@@ -256,36 +280,57 @@ export function useTranscriptWindow(
         changed = true;
       }
     }
-    if (changed && windowed) remeasured((count) => count + 1);
+    const synchronize =
+      windowed &&
+      (changed || revealing !== undefined || before !== viewport?.scrollTop);
+    const moved =
+      synchronize &&
+      !!viewport &&
+      (Math.abs(view.current.top - viewport.scrollTop) >= 1 ||
+        view.current.height !== viewport.clientHeight);
+    if (viewport && synchronize)
+      view.current = { top: viewport.scrollTop, height: viewport.clientHeight };
+    if (changed) measurementRevision.current++;
+    measuring.current =
+      windowed &&
+      (renderedMeasurement !== measurementRevision.current || moved);
+    if (measuring.current) {
+      let current = true;
+      // Yield between commits when the measured layout keeps changing.
+      queueMicrotask(() => {
+        if (current) remeasured((count) => count + 1);
+      });
+      return () => {
+        current = false;
+      };
+    }
   });
 
   // A row being revealed is mounted now: hand over, then let it go.
   useLayoutEffect(() => {
-    if (!revealing) return;
+    if (!revealing || measuring.current) return;
     const mounted = [...(content.current?.querySelectorAll(ROW) ?? [])].some(
       (row) => row.getAttribute("data-message-id") === revealing.id,
     );
-    if (!mounted) return;
+    if (!mounted && !revealing.missing) return;
     setRevealing(undefined);
-    revealing.then();
+    if (mounted) revealing.then();
+    else revealing.missing?.();
     // Where the hand-over put the box, so the row stays in the window.
     const element = box.current;
     if (element) {
       view.current = { top: element.scrollTop, height: element.clientHeight };
       viewChanged((count) => count + 1);
     }
-  }, [revealing, content, box]);
+  });
 
   return {
     windowed,
     busy: revealing !== undefined,
     segments,
-    reveal(id, then) {
-      const mounted = [...(content.current?.querySelectorAll(ROW) ?? [])].some(
-        (row) => row.getAttribute("data-message-id") === id,
-      );
-      if (!windowed || mounted || !ids.includes(id)) then();
-      else setRevealing({ id, then });
+    reveal(id, then, missing) {
+      if (!windowed || !ids.includes(id)) then();
+      else setRevealing({ id, then, missing });
     },
   };
 }

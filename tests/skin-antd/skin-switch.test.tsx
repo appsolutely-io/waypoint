@@ -7,8 +7,10 @@ import {
   fireEvent,
   render,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { FormFillPopup } from "../../src/react/form-fill";
+import { MODAL_SELECTOR } from "../../src/react/dialog-selectors";
 import { createFormSession } from "../../src/core/form-session";
 import {
   createWaypointClient,
@@ -43,6 +45,32 @@ const PRIMARY = "#722ed1";
 // antd 5.0.0 reads element.ref even with a fixed skin under React 19.
 const REF_WARNING =
   "Accessing element.ref was removed in React 19. ref is now a regular prop. It will be removed from the JSX Element type in a future release.";
+
+// The reveal runs on the product's own animation frames and hold timeout;
+// fake time reaches the same condition without real waiting.
+const REVEAL_TIMERS: (
+  | "setTimeout"
+  | "clearTimeout"
+  | "requestAnimationFrame"
+  | "cancelAnimationFrame"
+)[] = [
+  "setTimeout",
+  "clearTimeout",
+  "requestAnimationFrame",
+  "cancelAnimationFrame",
+];
+const FRAME_STEP_MS = 100;
+// Each skin switch restarts the reveal from the first word; the real-time
+// wait had a one-second grace per switch, so ten seconds leaves ample margin.
+const SWITCH_TURNS = 100;
+// Each act commits one frame's state update, which schedules the next
+// frame; a single act around the whole loop would starve the reveal.
+async function revealUntil(shown: () => boolean, turns: number): Promise<void> {
+  for (let turn = 0; turn < turns && !shown(); turn++)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(FRAME_STEP_MS);
+    });
+}
 
 for (const strict of [false, true])
   for (const direct of [false, true])
@@ -83,6 +111,9 @@ for (const strict of [false, true])
         };
         const view = render(tree(startsAntd));
         await waitFor(() => expect(view.queryByRole("textbox")).not.toBeNull());
+        // Fake time drives only the reveal loop below; the mount wait above
+        // needs real timers to settle.
+        vi.useFakeTimers({ toFake: REVEAL_TIMERS });
         const before = {
           reads: host.log.reads,
           sends: host.log.sends.length,
@@ -103,19 +134,20 @@ for (const strict of [false, true])
             await flush();
           });
           text += "more ";
-          await waitFor(() => {
-            const field = view.getByRole("textbox") as HTMLTextAreaElement;
-            expect(field.value).toBe("Unsent draft");
-            expect(field.classList.contains("ant-input")).toBe(antd);
-            expect(
-              view.container.querySelector('[data-message-id="a"]')
-                ?.textContent,
-            ).toContain("Received text");
-            expect(
-              view.container.querySelector('[data-message-id="live"]')
-                ?.textContent,
-            ).toContain(text.trim());
-          });
+          const liveText = () =>
+            view.container.querySelector('[data-message-id="live"]')
+              ?.textContent;
+          await revealUntil(
+            () => liveText()?.includes(text.trim()) ?? false,
+            SWITCH_TURNS,
+          );
+          const field = view.getByRole("textbox") as HTMLTextAreaElement;
+          expect(field.value).toBe("Unsent draft");
+          expect(field.classList.contains("ant-input")).toBe(antd);
+          expect(
+            view.container.querySelector('[data-message-id="a"]')?.textContent,
+          ).toContain("Received text");
+          expect(liveText()).toContain(text.trim());
           const state = host.client.getSnapshot();
           expect(state.conversationId).toBe("conversation-a");
           expect(state.draft).toBe("Unsent draft");
@@ -531,19 +563,33 @@ for (const strict of [false, true]) {
     for (const action of ["Retry", "Generate draft"])
       it(`${action} recovers a failed form request across ${trigger} remounts, StrictMode=${strict}`, async () => {
         const h = await formPopup(strict, trigger);
-        fireEvent.change(h.view.getByRole("textbox", { name: "Message" }), {
+        // The popup is the only modal; scoping to it keeps the name queries
+        // off the chat tree without losing the role-and-name check.
+        const popup = () =>
+          within(
+            h.view.container.querySelector(MODAL_SELECTOR)! as HTMLElement,
+          );
+        fireEvent.change(popup().getByRole("textbox", { name: "Message" }), {
           target: { value: "Use this material" },
         });
         fireEvent.change(
-          h.view.getByRole("textbox", { name: "Reference links" }),
+          popup().getByRole("textbox", { name: "Reference links" }),
           { target: { value: "https://example.test/reference" } },
         );
         h.send.mockRejectedValueOnce(new Error("Send failed"));
         await h.generate();
-        await waitFor(() => expect(h.view.queryByRole("alert")).not.toBeNull());
+        // Wait for the inline alert cheaply, then let one scoped role query
+        // judge it: that rejects an alert hidden from the accessibility
+        // tree, which the attribute selector alone would accept.
+        await waitFor(() =>
+          expect(
+            h.view.container.querySelector('[role="alert"]'),
+          ).not.toBeNull(),
+        );
+        expect(within(h.view.container).queryByRole("alert")).not.toBeNull();
         const first = structuredClone(h.send.mock.calls[0]);
         for (const step of [1, 2]) await h.show(step);
-        const button = h.view.queryByRole("button", { name: action });
+        const button = popup().queryByRole("button", { name: action });
         expect(
           button,
           "failed request retains its recovery action",
@@ -552,13 +598,13 @@ for (const strict of [false, true]) {
           button!.getAttribute("aria-disabled"),
           "recovery action is enabled",
         ).not.toBe("true");
-        fireEvent.click(button!);
-        await waitFor(() =>
-          expect(
-            h.send,
-            "one recovery press sends exactly one request",
-          ).toHaveBeenCalledTimes(2),
-        );
+        await act(async () => {
+          fireEvent.click(button!);
+        });
+        expect(
+          h.send,
+          "one recovery press sends exactly one request",
+        ).toHaveBeenCalledTimes(2);
         expect(
           h.send.mock.calls[1],
           "recovery retains request identity and material",

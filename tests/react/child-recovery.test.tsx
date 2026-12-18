@@ -8,7 +8,9 @@ import {
   act,
   cleanup,
   within,
+  type RenderResult,
 } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { WaypointProvider } from "../../src/react/ui";
 import { FormFillPopup } from "../../src/react/form-fill";
 import {
@@ -78,6 +80,27 @@ const generationFinished = () =>
       ).getAttribute("aria-disabled"),
     ).toBeNull(),
   );
+// A scoped role query per attempt keeps the button's accessibility and
+// name checked on every field; settlement stays in act, without polling.
+const makeGenerate = (
+  view: RenderResult,
+  popup: (field: string) => ReactElement,
+) => {
+  const generateButton = () =>
+    within(view.container).getByRole("button", {
+      name: "Generate draft",
+    }) as HTMLButtonElement;
+  const generate = async (field: string) => {
+    view.rerender(popup(field));
+    const button = generateButton();
+    expect(button.getAttribute("aria-disabled")).toBeNull();
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(generateButton().getAttribute("aria-disabled")).toBeNull();
+  };
+  return { generate, generateButton };
+};
 const expectCleanReply = (
   reply: Parameters<ReturnType<typeof config>["transport"]["send"]>[0],
 ): void => {
@@ -417,20 +440,10 @@ it("retains 100 attempts per client and evicts the oldest before the next insert
     </WaypointProvider>
   );
   const view = render(popup("field-0"));
-  const generate = async (field: string) => {
-    view.rerender(popup(field));
-    await toolsReady();
-    fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
-    await waitFor(() =>
-      expect(
-        (
-          screen.getByRole("button", {
-            name: "Generate draft",
-          }) as HTMLButtonElement
-        ).getAttribute("aria-disabled"),
-      ).toBeNull(),
-    );
-  };
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
+  const { generate } = makeGenerate(view, popup);
   for (let i = 0; i < 100; i++) await generate(`field-${i}`);
   const oldest = create.mock.calls[0]![0].clientCreationId;
   const second = create.mock.calls[1]![0].clientCreationId;
@@ -573,24 +586,27 @@ for (const operation of ["creation", "send", "retry"] as const)
         />
       </WaypointProvider>,
     );
-    fireEvent.click(
-      within(original.container).getByRole("button", {
-        name: "Generate draft",
-      }),
-    );
-    await waitFor(() =>
-      expect(operation === "creation" ? create : send).toHaveBeenCalledOnce(),
-    );
-    if (operation === "retry") {
-      await waitFor(() =>
-        expect(
-          within(original.container).getByRole("button", { name: "Retry" }),
-        ).toBeDefined(),
-      );
+    // Alone, this case is the first to load the draft tools; wait for the
+    // import itself, not for a polled timeout.
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    await act(async () => {
       fireEvent.click(
-        within(original.container).getByRole("button", { name: "Retry" }),
+        within(original.container).getByRole("button", {
+          name: "Generate draft",
+        }),
       );
-      await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    });
+    expect(operation === "creation" ? create : send).toHaveBeenCalledOnce();
+    if (operation === "retry") {
+      const retryButton = within(original.container).getByRole("button", {
+        name: "Retry",
+      });
+      await act(async () => {
+        fireEvent.click(retryButton);
+      });
+      expect(send).toHaveBeenCalledTimes(2);
     }
     const identity = create.mock.calls[0]![0].clientCreationId;
     const session = formSession();
@@ -606,31 +622,21 @@ for (const operation of ["creation", "send", "retry"] as const)
       </WaypointProvider>
     );
     const replacement = render(popup("field-0"));
-    const button = () =>
-      within(replacement.container).getByRole("button", {
-        name: "Generate draft",
-      }) as HTMLButtonElement;
-    const generate = async (field: string) => {
-      replacement.rerender(popup(field));
-      fireEvent.click(button());
-      await waitFor(() =>
-        expect(button().getAttribute("aria-disabled")).toBeNull(),
-      );
-    };
+    const { generate, generateButton } = makeGenerate(replacement, popup);
     for (let i = 0; i < 100; i++) await generate(`field-${i}`);
     const oldestSettled = create.mock.calls[1]![0].clientCreationId;
     await generate("field-0");
     expect(create.mock.lastCall![0].clientCreationId).not.toBe(oldestSettled);
     const calls = create.mock.calls.length;
     replacement.rerender(popup("title"));
-    fireEvent.click(button());
+    await act(async () => {
+      fireEvent.click(generateButton());
+    });
     if (operation === "creation") {
-      await waitFor(() => expect(create).toHaveBeenCalledTimes(calls + 1));
+      expect(create).toHaveBeenCalledTimes(calls + 1);
       expect(create.mock.lastCall![0].clientCreationId).toBe(identity);
     } else {
-      await waitFor(() =>
-        expect(send).toHaveBeenCalledTimes(operation === "retry" ? 3 : 2),
-      );
+      expect(send).toHaveBeenCalledTimes(operation === "retry" ? 3 : 2);
       expect(create).toHaveBeenCalledTimes(calls);
     }
     replacement.unmount();
@@ -638,7 +644,7 @@ for (const operation of ["creation", "send", "retry"] as const)
       release();
       await gate;
     });
-    await waitFor(() => expect(send).toHaveBeenCalled());
+    expect(send).toHaveBeenCalled();
     client.dispose();
   });
 it("allows all-active overflow and prunes only after the last operation settles", async () => {
@@ -673,38 +679,53 @@ it("allows all-active overflow and prunes only after the last operation settles"
       ))}
     </WaypointProvider>,
   );
+  // Alone, this case is the first to load the draft tools; the placeholder
+  // button is replaced once they arrive, so query the live one after that.
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
   const original = within(
     view.container.querySelector('[data-field="field-0"]')! as HTMLElement,
   ).getByRole("button", { name: "Generate draft" }) as HTMLButtonElement;
+  expect(original.getAttribute("aria-disabled")).toBeNull();
   for (const button of within(view.container).getAllByRole("button", {
     name: "Generate draft",
   }))
     fireEvent.click(button);
-  await waitFor(() => expect(create).toHaveBeenCalledTimes(101));
+  // Every creation is called within microtasks of its press; settle them
+  // instead of polling the count in real time.
+  await act(async () => {});
+  expect(create).toHaveBeenCalledTimes(101);
   const identity = create.mock.calls[0]![0].clientCreationId;
   const duplicate = render(
     <WaypointProvider client={client}>{popup("field-0")}</WaypointProvider>,
   );
-  fireEvent.click(
-    within(duplicate.container).getByRole("button", { name: "Generate draft" }),
-  );
-  await waitFor(() => expect(create).toHaveBeenCalledTimes(102));
+  await act(async () => {
+    fireEvent.click(
+      within(duplicate.container).getByRole("button", {
+        name: "Generate draft",
+      }),
+    );
+  });
+  expect(create).toHaveBeenCalledTimes(102);
   expect(create.mock.lastCall![0].clientCreationId).toBe(identity);
   await act(async () => failures.get("field-0")![0]!());
-  await waitFor(() =>
-    expect(original.getAttribute("aria-disabled")).toBeNull(),
-  );
+  expect(original.getAttribute("aria-disabled")).toBeNull();
   const third = render(
     <WaypointProvider client={client}>{popup("field-0")}</WaypointProvider>,
   );
-  fireEvent.click(
-    within(third.container).getByRole("button", { name: "Generate draft" }),
-  );
-  await waitFor(() => expect(create).toHaveBeenCalledTimes(103));
+  await act(async () => {
+    fireEvent.click(
+      within(third.container).getByRole("button", { name: "Generate draft" }),
+    );
+  });
+  expect(create).toHaveBeenCalledTimes(103);
   expect(create.mock.lastCall![0].clientCreationId).toBe(identity);
   await act(async () => failures.get("field-0")!.forEach((fail) => fail()));
-  fireEvent.click(original);
-  await waitFor(() => expect(create).toHaveBeenCalledTimes(104));
+  await act(async () => {
+    fireEvent.click(original);
+  });
+  expect(create).toHaveBeenCalledTimes(104);
   expect(create.mock.lastCall![0].clientCreationId).not.toBe(identity);
   await act(async () => {
     for (const releases of failures.values())

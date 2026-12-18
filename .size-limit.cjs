@@ -326,8 +326,8 @@ const budgets = [
     name: "lazy message navigation",
     path: "dist/message-navigation-*.js",
     // Destination admission, loading and reveal run only after a host call.
-    // Node 22 measures 3,056 B; keep headroom below 10%.
-    limit: "3.3 KB",
+    // Node 22 measures 1,169 B; add 10% and round up to 100 B.
+    limit: "1.3 KB",
     gzip: true,
     brotli: false,
     ignore: ["react", "react-dom", "./chunk-*"],

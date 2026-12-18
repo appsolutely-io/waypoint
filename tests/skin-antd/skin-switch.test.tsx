@@ -7,6 +7,7 @@ import {
   fireEvent,
   render,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { FormFillPopup } from "../../src/react/form-fill";
 import { createFormSession } from "../../src/core/form-session";
@@ -540,13 +541,10 @@ for (const strict of [false, true]) {
         );
         h.send.mockRejectedValueOnce(new Error("Send failed"));
         await h.generate();
-        // The failure alert carries an explicit role; an attribute selector
-        // checks it without a full accessible-name walk of the chat on
-        // every poll.
+        // Scoped to the container: the alert is inline, and the role query
+        // still rejects one hidden from the accessibility tree.
         await waitFor(() =>
-          expect(
-            h.view.container.querySelector('[role="alert"]'),
-          ).not.toBeNull(),
+          expect(within(h.view.container).queryByRole("alert")).not.toBeNull(),
         );
         const first = structuredClone(h.send.mock.calls[0]);
         for (const step of [1, 2]) await h.show(step);

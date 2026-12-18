@@ -2515,3 +2515,77 @@ test.describe("press-target: a mouse press", () => {
       });
     }
 });
+
+// A press that begins while the reader's focus is in the composer — the
+// common state after sending a message: the browser sends the composer's
+// focusout (with the button as where the focus goes) before the button's
+// focusin, and the press still changes nothing until its result decides.
+const focusComposer = (page: Page) =>
+  page
+    .getByRole("textbox", { name: "Message" })
+    .evaluate((element) => element.focus({ preventScroll: true }));
+test.describe("press-target: a touch tap from the composer", () => {
+  test.use({ hasTouch: true });
+  for (const skin of ["neutral", "antd"])
+    for (const width of [390, 1280] as const)
+      test(`decides by its activation: ${skin}, ${width}`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 700 });
+        await openHeldWalk(page, skin);
+        await focusComposer(page);
+        const result = hostNavigate(page, "m15", "preserve");
+        await page.waitForTimeout(150);
+        const button = latestButton(page);
+        await expect(button).toBeVisible();
+        expect(await statusText(page)).toBe("Loading message.");
+        const box = (await button.boundingBox())!;
+        await page.touchscreen.tap(
+          box.x + box.width / 2,
+          box.y + box.height / 2,
+        );
+        await page.waitForTimeout(100);
+        expect(await result).toEqual({ ok: false, code: "superseded" });
+        expect(await statusText(page)).toBe("");
+        await expect
+          .poll(() => page.locator("[data-back-to-latest]").count())
+          .toBe(0);
+        await expect.poll(() => end(page)).toBeLessThanOrEqual(1);
+        await sendFixture(page, "send", "After the press");
+        await expect.poll(() => end(page)).toBeLessThanOrEqual(1);
+      });
+});
+test.describe("press-target: a mouse press from the composer", () => {
+  for (const skin of ["neutral", "antd"])
+    for (const width of [390, 1280] as const)
+      test(`held 300 ms still decides by its activation: ${skin}, ${width}`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 700 });
+        await openHeldWalk(page, skin);
+        await focusComposer(page);
+        const result = hostNavigate(page, "m15", "preserve");
+        await page.waitForTimeout(150);
+        const button = latestButton(page);
+        await expect(button).toBeVisible();
+        const before = (await button.boundingBox())!;
+        await page.mouse.move(
+          before.x + before.width / 2,
+          before.y + before.height / 2,
+        );
+        await page.mouse.down();
+        await page.waitForTimeout(300);
+        // Nothing changed because of the press, not even its focus
+        // transfer out of the composer: same status, same box.
+        expect(await statusText(page)).toBe("Loading message.");
+        expect(await button.boundingBox()).toEqual(before);
+        await page.mouse.up();
+        await page.waitForTimeout(100);
+        expect(await result).toEqual({ ok: false, code: "superseded" });
+        expect(await statusText(page)).toBe("");
+        await expect
+          .poll(() => page.locator("[data-back-to-latest]").count())
+          .toBe(0);
+        await expect.poll(() => end(page)).toBeLessThanOrEqual(1);
+        await sendFixture(page, "send", "After the press");
+        await expect.poll(() => end(page)).toBeLessThanOrEqual(1);
+      });
+});

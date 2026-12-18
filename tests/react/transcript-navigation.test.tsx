@@ -1941,14 +1941,22 @@ for (const skin of skins)
   for (const windowed of [false, true])
     for (const focus of ["preserve", "message"] as const)
       describe(`${skin}, windowed=${windowed}, state branches, focus=${focus}`, () => {
-        for (const action of ["reader", "shortcut", "button", "focus"] as const)
+        for (const [action, start] of [
+          ["reader", "host"],
+          ["shortcut", "host"],
+          ["button", "host"],
+          ["button", "composer"],
+          ["focus", "host"],
+        ] as const)
           for (const phase of ["pending", "completed"] as const)
             it(`${
               action === "reader"
                 ? "reader-returns-latest"
                 : action === "focus"
                   ? "focus without a press"
-                  : `latest-wins: ${action}`
+                  : `latest-wins: ${action}${
+                      start === "composer" ? " from the composer" : ""
+                    }`
             }: ${phase}`, async () => {
               const queued = holdReveals(
                 (id) => phase === "completed" && id === "m36",
@@ -1958,6 +1966,11 @@ for (const skin of skins)
                 geometry.user("wheel", -200);
                 vi.advanceTimersByTime(151);
                 if (action === "shortcut") f.box.focus();
+                if (start === "composer")
+                  f.box
+                    .closest(".waypoint")!
+                    .querySelector("textarea")!
+                    .focus();
               });
               expect(geometry.end()).toBeGreaterThan(0);
               const held = phase === "pending" ? holdLoad(f) : undefined;
@@ -1998,11 +2011,15 @@ for (const skin of skins)
                 const button = latestRegion().getByRole("button", {
                   name: /^Back to latest/,
                 });
-                // A pointer press: the mousedown gives the button its
-                // focus, the mouseup precedes the activation.
+                // A pointer press in the browser's order: pointerdown,
+                // mousedown, the one focus change it makes (out of the
+                // control that had it, into the button), pointerup,
+                // mouseup, then the activation.
                 act(() => {
+                  fireEvent.pointerDown(button);
                   fireEvent.mouseDown(button);
                   button.focus();
+                  fireEvent.pointerUp(button);
                   fireEvent.mouseUp(button);
                 });
                 fireEvent.click(button);
@@ -2075,6 +2092,72 @@ for (const skin of skins)
                 }),
               ).toBeNull();
             });
+        for (const goes of ["elsewhere", "nowhere"] as const)
+          it(`a press whose focus goes ${goes} interrupts at that moment`, async () => {
+            const f = await fixture(skin, windowed, false, rows(40));
+            const held = holdLoad(f);
+            const done = vi.fn();
+            const result = f.navigate(destination("older"), { focus });
+            void result.then(done);
+            await act(async () => {
+              await vi.dynamicImportSettled();
+            });
+            await settle();
+            const button = latestRegion().getByRole("button", {
+              name: /^Back to latest/,
+            });
+            // The press begins and gives the button its focus.
+            act(() => {
+              fireEvent.pointerDown(button);
+              fireEvent.mouseDown(button);
+              button.focus();
+            });
+            expect(done).not.toHaveBeenCalled();
+            // Then the focus leaves the button: for another control, or
+            // for nowhere at all.
+            act(() => {
+              if (goes === "elsewhere") f.host.focus();
+              else button.blur();
+            });
+            await settle();
+            expect(done).toHaveBeenCalledExactlyOnceWith({
+              ok: false,
+              code: "interrupted",
+            });
+            act(() => held.resolve(false));
+            await settle();
+          });
+        it("a press released with a non-primary button ends unresolved", async () => {
+          const f = await fixture(skin, windowed, false, rows(40));
+          const held = holdLoad(f);
+          const done = vi.fn();
+          const result = f.navigate(destination("older"), { focus });
+          void result.then(done);
+          await act(async () => {
+            await vi.dynamicImportSettled();
+          });
+          await settle();
+          const button = latestRegion().getByRole("button", {
+            name: /^Back to latest/,
+          });
+          // The press gives the button its focus; the release comes from a
+          // non-primary button, which cannot activate it.
+          act(() => {
+            fireEvent.pointerDown(button);
+            fireEvent.mouseDown(button);
+            button.focus();
+            fireEvent.pointerUp(button);
+            fireEvent.mouseUp(button, { button: 2 });
+          });
+          await settle();
+          expect(done).toHaveBeenCalledExactlyOnceWith({
+            ok: false,
+            code: "interrupted",
+          });
+          expect(document.activeElement).toBe(button);
+          act(() => held.resolve(false));
+          await settle();
+        });
         for (const terminal of ["timeout", "abort"] as const)
           it(`navigation-timeout: early callback then ${terminal}`, async () => {
             const f = await fixture(skin, windowed, false, rows(40));

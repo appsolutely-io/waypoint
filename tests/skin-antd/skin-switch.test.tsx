@@ -46,6 +46,32 @@ const PRIMARY = "#722ed1";
 const REF_WARNING =
   "Accessing element.ref was removed in React 19. ref is now a regular prop. It will be removed from the JSX Element type in a future release.";
 
+// The reveal runs on the product's own animation frames and hold timeout;
+// fake time reaches the same condition without real waiting.
+const REVEAL_TIMERS: (
+  | "setTimeout"
+  | "clearTimeout"
+  | "requestAnimationFrame"
+  | "cancelAnimationFrame"
+)[] = [
+  "setTimeout",
+  "clearTimeout",
+  "requestAnimationFrame",
+  "cancelAnimationFrame",
+];
+const FRAME_STEP_MS = 100;
+// Each skin switch restarts the reveal from the first word; the real-time
+// wait had a one-second grace per switch, so ten seconds leaves ample margin.
+const SWITCH_TURNS = 100;
+// Each act commits one frame's state update, which schedules the next
+// frame; a single act around the whole loop would starve the reveal.
+async function revealUntil(shown: () => boolean, turns: number): Promise<void> {
+  for (let turn = 0; turn < turns && !shown(); turn++)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(FRAME_STEP_MS);
+    });
+}
+
 for (const strict of [false, true])
   for (const direct of [false, true])
     for (const startsAntd of [false, true])
@@ -85,6 +111,9 @@ for (const strict of [false, true])
         };
         const view = render(tree(startsAntd));
         await waitFor(() => expect(view.queryByRole("textbox")).not.toBeNull());
+        // Fake time drives only the reveal loop below; the mount wait above
+        // needs real timers to settle.
+        vi.useFakeTimers({ toFake: REVEAL_TIMERS });
         const before = {
           reads: host.log.reads,
           sends: host.log.sends.length,
@@ -105,19 +134,20 @@ for (const strict of [false, true])
             await flush();
           });
           text += "more ";
-          await waitFor(() => {
-            const field = view.getByRole("textbox") as HTMLTextAreaElement;
-            expect(field.value).toBe("Unsent draft");
-            expect(field.classList.contains("ant-input")).toBe(antd);
-            expect(
-              view.container.querySelector('[data-message-id="a"]')
-                ?.textContent,
-            ).toContain("Received text");
-            expect(
-              view.container.querySelector('[data-message-id="live"]')
-                ?.textContent,
-            ).toContain(text.trim());
-          });
+          const liveText = () =>
+            view.container.querySelector('[data-message-id="live"]')
+              ?.textContent;
+          await revealUntil(
+            () => liveText()?.includes(text.trim()) ?? false,
+            SWITCH_TURNS,
+          );
+          const field = view.getByRole("textbox") as HTMLTextAreaElement;
+          expect(field.value).toBe("Unsent draft");
+          expect(field.classList.contains("ant-input")).toBe(antd);
+          expect(
+            view.container.querySelector('[data-message-id="a"]')?.textContent,
+          ).toContain("Received text");
+          expect(liveText()).toContain(text.trim());
           const state = host.client.getSnapshot();
           expect(state.conversationId).toBe("conversation-a");
           expect(state.draft).toBe("Unsent draft");

@@ -284,15 +284,15 @@ export function useMessageNavigation(value: NavigationInput) {
       const button = target.closest("button");
       if (button) pressing.current = { region, button };
     };
+    let retireTimer: ReturnType<typeof setTimeout> | undefined;
     const pressEnd = (event: Event) => {
       const press = pressing.current;
       if (!press) return;
       const target = deepTarget(event);
       // A primary mouseup on the button the press began on expects its
-      // activation, the click that follows in the same task. Any other end
-      // — another button, another element, a cancel — leaves the press
-      // unresolved: the focus it left on the button is the reader's
-      // interruption.
+      // activation, the click that follows it. Any other end — another
+      // button, another element, a cancel — leaves the press unresolved:
+      // the focus it left on the button is the reader's interruption.
       const activating =
         event.type === "mouseup" &&
         (event as MouseEvent).button === 0 &&
@@ -300,18 +300,19 @@ export function useMessageNavigation(value: NavigationInput) {
         target instanceof Element &&
         target.closest("button") === press.button;
       if (activating) {
-        // The click that activates follows in the same task for a real
-        // press, clearing the record before this runs. If it never arrives
-        // (the host suppressed it), the press retires at the task's close
-        // without activation and, if the button still has the focus,
-        // interrupts then — the same as a non-activating release — so the
-        // deadline guard cannot win the race and speak timeout.
-        queueMicrotask(() => {
+        // A microtask checkpoint runs after this mouseup listener, before
+        // the click a real release generates, so the retirement must be a
+        // task to land after that click. A real click clears the record
+        // first and the activation supersedes; a click-less release leaves
+        // it live, and the task interrupts then if the button kept the
+        // focus, before the deadline guard can speak timeout.
+        clearTimeout(retireTimer);
+        retireTimer = setTimeout(() => {
           if (pressing.current !== press) return;
           pressing.current = undefined;
           const active = deepActiveElement(press.region.ownerDocument);
           if (pressedFocus(press, active)) interrupt();
-        });
+        }, 0);
         return;
       }
       pressing.current = undefined;
@@ -321,6 +322,7 @@ export function useMessageNavigation(value: NavigationInput) {
     // The activation that ends an armed press; also the tidy end for a
     // press left armed by a release outside the window.
     const pressClick = () => {
+      clearTimeout(retireTimer);
       pressing.current = undefined;
     };
     const focus = (event: Event) => {
@@ -401,6 +403,7 @@ export function useMessageNavigation(value: NavigationInput) {
     return () => {
       mounted.current = false;
       pressing.current = undefined;
+      clearTimeout(retireTimer);
       clearStatus();
       requests.observe();
       generation.current++;

@@ -10,6 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import { FormFillPopup } from "../../src/react/form-fill";
+import { MODAL_SELECTOR } from "../../src/react/dialog-selectors";
 import { createFormSession } from "../../src/core/form-session";
 import {
   createWaypointClient,
@@ -536,9 +537,7 @@ for (const strict of [false, true]) {
         // off the chat tree without losing the role-and-name check.
         const popup = () =>
           within(
-            h.view.container.querySelector(
-              '[aria-modal="true"]',
-            )! as HTMLElement,
+            h.view.container.querySelector(MODAL_SELECTOR)! as HTMLElement,
           );
         fireEvent.change(popup().getByRole("textbox", { name: "Message" }), {
           target: { value: "Use this material" },

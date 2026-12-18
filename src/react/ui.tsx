@@ -2002,6 +2002,12 @@ interface FailurePresentation {
   record: ReplyFailureRecord;
   view: { text: string; action?: ReactNode };
 }
+const messageSeenAtUnpin = (
+  message: Message,
+  seenIds: ReadonlySet<string>,
+): boolean =>
+  seenIds.has(message.id) ||
+  (message.clientMessageId != null && seenIds.has(message.clientMessageId));
 function ReplyFailureText({
   failure,
   announce,
@@ -3188,25 +3194,35 @@ function ChatBody({
   // transcript was unpinned, for this client and conversation. The live
   // region already says each batch, so the count adds no announcement.
   const seenWhenUnpinned = useRef<
-    { owner: string; tailId: string } | undefined
+    { owner: string; ids: ReadonlySet<string> } | undefined
   >(undefined);
   const shownOwner = ownerKey(client, state.conversationId);
   if (position.pinned || !messages.length) seenWhenUnpinned.current = undefined;
   else if (seenWhenUnpinned.current?.owner !== shownOwner)
     seenWhenUnpinned.current = {
       owner: shownOwner,
-      tailId: messages[messages.length - 1]!.id,
+      ids: new Set(messages.map((message) => message.id)),
     };
   const seen = seenWhenUnpinned.current;
   const newReplies = seen
     ? (() => {
-        const tailIndex = messages.findIndex(
-          (message) => message.id === seen.tailId,
-        );
-        if (tailIndex === -1) return 0;
+        const seenIds = seen.ids;
+        let anchorIndex = -1;
+        for (let index = messages.length - 1; index >= 0; index--) {
+          if (messageSeenAtUnpin(messages[index]!, seenIds)) {
+            anchorIndex = index;
+            break;
+          }
+        }
+        // No seen row left: cannot tell prepended history from new replies.
+        if (anchorIndex === -1) return 0;
         return messages
-          .slice(tailIndex + 1)
-          .filter((message) => message.role === "assistant").length;
+          .slice(anchorIndex + 1)
+          .filter(
+            (message) =>
+              message.role === "assistant" &&
+              !messageSeenAtUnpin(message, seenIds),
+          ).length;
       })()
     : 0;
   /**

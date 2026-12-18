@@ -301,12 +301,16 @@ export function useMessageNavigation(value: NavigationInput) {
         target.closest("button") === press.button;
       if (activating) {
         // The click that activates follows in the same task for a real
-        // press. If it never arrives (the host disabled or removed the
-        // button), the press retires at the task's close without
-        // activation; the focus it left on the button is then the reader's
-        // own, which the request check reads as leaving the source.
+        // press, clearing the record before this runs. If it never arrives
+        // (the host suppressed it), the press retires at the task's close
+        // without activation and, if the button still has the focus,
+        // interrupts then — the same as a non-activating release — so the
+        // deadline guard cannot win the race and speak timeout.
         queueMicrotask(() => {
-          if (pressing.current === press) pressing.current = undefined;
+          if (pressing.current !== press) return;
+          pressing.current = undefined;
+          const active = deepActiveElement(press.region.ownerDocument);
+          if (pressedFocus(press, active)) interrupt();
         });
         return;
       }

@@ -2326,6 +2326,7 @@ for (const skin of skins)
             );
             held.resolve(false);
             await settle();
+            f.view.unmount();
           }
         });
         for (const terminal of ["timeout", "abort"] as const)

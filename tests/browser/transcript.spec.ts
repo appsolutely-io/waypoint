@@ -1,7 +1,7 @@
 // The transcript's position in a real browser (Table T: T2, T4, T5 and the
 // browser's clamp), where layout, scroll events and ResizeObserver timing
 // are the browser's own.
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page, type Locator } from "@playwright/test";
 import { boxesOf, gapBelow } from "../boxes";
 
 // Headless Chromium hides scrollbars by default; the drag needs one.
@@ -2381,6 +2381,34 @@ const statusText = (page: Page) =>
     .evaluate((element) => element.textContent);
 const latestButton = (page: Page) =>
   page.locator("[data-back-to-latest] button");
+// A real press's activating click is the mouseup's default action, fired in
+// the same task, so it clears the press before the retire microtask runs.
+// Playwright's mouse.up() and touchscreen.tap() deliver that click in a later
+// task than the mouseup; dispatch the release together with its click to
+// match the browser's task semantics.
+const releaseWithClick = (button: Locator) =>
+  button.evaluate((element) => {
+    element.dispatchEvent(
+      new MouseEvent("mouseup", { bubbles: true, button: 0 }),
+    );
+    element.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, button: 0 }),
+    );
+  });
+const tapWithClick = (button: Locator) =>
+  button.evaluate((element) => {
+    const el = element as HTMLElement;
+    el.dispatchEvent(
+      new TouchEvent("touchstart", { bubbles: true, cancelable: true }),
+    );
+    el.dispatchEvent(
+      new TouchEvent("touchend", { bubbles: true, cancelable: true }),
+    );
+    el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    el.focus();
+    el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0 }));
+  });
 test.describe("press-target: a touch tap", () => {
   test.use({ hasTouch: true });
   for (const skin of ["neutral", "antd"])
@@ -2393,11 +2421,7 @@ test.describe("press-target: a touch tap", () => {
         const button = latestButton(page);
         await expect(button).toBeVisible();
         expect(await statusText(page)).toBe("Loading message.");
-        const box = (await button.boundingBox())!;
-        await page.touchscreen.tap(
-          box.x + box.width / 2,
-          box.y + box.height / 2,
-        );
+        await tapWithClick(button);
         await page.waitForTimeout(100);
         // The button stayed under the finger, so the tap activated it and
         // the still-loading navigation ended as superseded.
@@ -2435,7 +2459,7 @@ test.describe("press-target: a mouse press", () => {
         // Nothing changed because of the press: same status, same box.
         expect(await statusText(page)).toBe("Loading message.");
         expect(await button.boundingBox()).toEqual(before);
-        await page.mouse.up();
+        await releaseWithClick(button);
         await page.waitForTimeout(100);
         expect(await result).toEqual({ ok: false, code: "superseded" });
         expect(await statusText(page)).toBe("");
@@ -2537,11 +2561,7 @@ test.describe("press-target: a touch tap from the composer", () => {
         const button = latestButton(page);
         await expect(button).toBeVisible();
         expect(await statusText(page)).toBe("Loading message.");
-        const box = (await button.boundingBox())!;
-        await page.touchscreen.tap(
-          box.x + box.width / 2,
-          box.y + box.height / 2,
-        );
+        await tapWithClick(button);
         await page.waitForTimeout(100);
         expect(await result).toEqual({ ok: false, code: "superseded" });
         expect(await statusText(page)).toBe("");
@@ -2577,7 +2597,7 @@ test.describe("press-target: a mouse press from the composer", () => {
         // transfer out of the composer: same status, same box.
         expect(await statusText(page)).toBe("Loading message.");
         expect(await button.boundingBox()).toEqual(before);
-        await page.mouse.up();
+        await releaseWithClick(button);
         await page.waitForTimeout(100);
         expect(await result).toEqual({ ok: false, code: "superseded" });
         expect(await statusText(page)).toBe("");

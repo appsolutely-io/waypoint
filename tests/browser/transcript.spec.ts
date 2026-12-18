@@ -2626,7 +2626,7 @@ test.describe("press-target: a press whose click is suppressed", () => {
         const first = hostNavigate(page, "m15", "preserve");
         await page.waitForTimeout(150);
         await page.evaluate(() => {
-          const button = document.querySelector<HTMLElement>(
+          const button = document.querySelector<HTMLButtonElement>(
             "[data-back-to-latest] button",
           )!;
           button.addEventListener("mouseup", () => {
@@ -2643,7 +2643,7 @@ test.describe("press-target: a press whose click is suppressed", () => {
         // activating and interrupted the walk.
         expect(await first).toEqual({ ok: false, code: "interrupted" });
         await page.evaluate(() => {
-          const button = document.querySelector<HTMLElement>(
+          const button = document.querySelector<HTMLButtonElement>(
             "[data-back-to-latest] button",
           );
           if (button) button.disabled = false;

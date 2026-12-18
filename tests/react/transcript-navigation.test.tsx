@@ -2240,7 +2240,9 @@ for (const skin of skins)
           const f = await fixture(skin, windowed, false, rows(40));
           const held = holdLoad(f);
           const done = vi.fn();
-          void f.navigate(destination("older"), { focus: "preserve" }).then(done);
+          void f
+            .navigate(destination("older"), { focus: "preserve" })
+            .then(done);
           await act(async () => {
             await vi.dynamicImportSettled();
           });

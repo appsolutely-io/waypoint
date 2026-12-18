@@ -199,6 +199,7 @@ export function createNavigationRequests(context: NavigationEnvironment) {
   ) => {
     if (request.settled) return;
     request.settled = true;
+    pressing.current = undefined;
     request.cleanup();
     if (active.current === request) active.current = undefined;
     latest.current.keepEmptyPaused.current = result.ok;

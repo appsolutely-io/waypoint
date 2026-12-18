@@ -77,9 +77,15 @@ export interface NavigationEffects {
   valid(): boolean;
   run(callback: () => void): void;
 }
-/** A pointer press on Back to latest, live from its mousedown to its
- * mouseup: `region` is the pressed [data-back-to-latest] element and
- * `button` the control the press began on, whose activation supersedes. */
+/** A pointer press on Back to latest. It lives from its mousedown until
+ * the first of: its activation (the click that follows its primary
+ * mouseup); a non-activating release or cancel; a mousedown, keydown or
+ * focus change that is not part of it; window blur; supersede, interrupt,
+ * admit, dispose, unmount or a conversation switch. A primary mouseup not
+ * followed by its click in the same task ends it then without activation.
+ * `region` is the pressed [data-back-to-latest] element and `button` the
+ * control the press began on; a press off any button (padding, the status
+ * text) records no button and exempts nothing. */
 export interface NavigationPress {
   region: Element;
   button: Element | null;
@@ -100,8 +106,9 @@ export interface NavigationEnvironment {
   composing: RefObject<Set<Element>>;
   generation: RefObject<number>;
   readerEpoch: RefObject<number>;
-  /** The live press on Back to latest, if one is between its mousedown
-   * and its mouseup: the focus it moves is not the reader's move. */
+  /** The live press on Back to latest, from its mousedown until its
+   * activation or another end (see NavigationPress): only the one focus
+   * change it makes onto its button is not the reader's move. */
   pressing: RefObject<NavigationPress | undefined>;
   current(): Owner;
   effects(trackReader?: boolean): NavigationEffects;
@@ -138,13 +145,14 @@ export function blocked(root: HTMLElement | null): boolean {
     ].some((modal) => visible(modal) && !modal.contains(root))
   );
 }
-/** The focus a live press moved inside the pressed Back to latest region:
- * not the reader leaving. */
+/** The one focus a live press owns: onto the button it pressed (or, for a
+ * focusout, that button as where the focus goes). A press off any button
+ * owns no focus. */
 export function pressedFocus(
   press: NavigationPress | undefined,
   target: EventTarget | null,
 ): target is Element {
-  return !!press && target instanceof Element && press.region.contains(target);
+  return !!press && press.button !== null && target === press.button;
 }
 export function useMessageNavigation(value: NavigationInput) {
   const latest = useRef(value);
@@ -185,6 +193,7 @@ export function useMessageNavigation(value: NavigationInput) {
     ) {
       identity.current = { client, conversationId, visit };
       generation.current++;
+      pressing.current = undefined;
       latest.current.keepEmptyPaused.current = false;
     }
     return identity.current;
@@ -211,6 +220,7 @@ export function useMessageNavigation(value: NavigationInput) {
     };
   };
   const supersede = () => {
+    pressing.current = undefined;
     requestsRef.current?.supersede();
     generation.current++;
     const root = latest.current.root.current;
@@ -220,6 +230,7 @@ export function useMessageNavigation(value: NavigationInput) {
     latest.current.keepEmptyPaused.current = false;
   };
   const interrupt = () => {
+    pressing.current = undefined;
     requestsRef.current?.interrupt();
     readerEpoch.current++;
   };
@@ -261,29 +272,44 @@ export function useMessageNavigation(value: NavigationInput) {
     // its end without one. The region sits in this chat's root, beside
     // its transcript, so another chat's button still interrupts.
     const pressStart = (event: Event) => {
+      // Any mousedown ends a press still recorded; this one replaces it
+      // only if it lands on a button of this chat's region. A press on the
+      // region's padding or status text records no button and exempts
+      // nothing.
+      pressing.current = undefined;
       const target = deepTarget(event);
       if (!(target instanceof Element)) return;
       const region = target.closest("[data-back-to-latest]");
       if (!region || !root.contains(region)) return;
-      pressing.current = { region, button: target.closest("button") };
+      const button = target.closest("button");
+      if (button) pressing.current = { region, button };
     };
     const pressEnd = (event: Event) => {
       const press = pressing.current;
       if (!press) return;
       const target = deepTarget(event);
       // A primary mouseup on the button the press began on expects its
-      // activation: the press stays armed through the click that follows,
-      // so a render between the two cannot read the button's focus as the
-      // reader leaving. Any other end — another button, another element,
-      // a cancel — leaves the press unresolved: the focus it left on the
-      // button is the reader's interruption.
+      // activation, the click that follows in the same task. Any other end
+      // — another button, another element, a cancel — leaves the press
+      // unresolved: the focus it left on the button is the reader's
+      // interruption.
       const activating =
         event.type === "mouseup" &&
         (event as MouseEvent).button === 0 &&
         press.button !== null &&
         target instanceof Element &&
         target.closest("button") === press.button;
-      if (activating) return;
+      if (activating) {
+        // The click that activates follows in the same task for a real
+        // press. If it never arrives (the host disabled or removed the
+        // button), the press retires at the task's close without
+        // activation; the focus it left on the button is then the reader's
+        // own, which the request check reads as leaving the source.
+        queueMicrotask(() => {
+          if (pressing.current === press) pressing.current = undefined;
+        });
+        return;
+      }
       pressing.current = undefined;
       const active = deepActiveElement(press.region.ownerDocument);
       if (pressedFocus(press, active)) interrupt();
@@ -295,10 +321,10 @@ export function useMessageNavigation(value: NavigationInput) {
     };
     const focus = (event: Event) => {
       if (requests.ownsFocus(event)) return;
-      // A live press owns the one focus change it makes: into the pressed
-      // region, or out of the element that had it with the region as
-      // where the focus goes. A focus change that goes anywhere else
-      // still interrupts.
+      // A live press owns the one focus change it makes: onto its button,
+      // or out of the element that had it with that button as where the
+      // focus goes. A focus change that goes anywhere else ends the press
+      // and is the reader's interruption.
       if (
         (event.type === "focusin" &&
           pressedFocus(pressing.current, deepTarget(event))) ||
@@ -318,6 +344,8 @@ export function useMessageNavigation(value: NavigationInput) {
       if (latest.current.transcript.current?.contains(target)) interrupt();
     };
     const key = (event: KeyboardEvent) => {
+      // A keydown is never part of a pointer press: it ends any recorded one.
+      pressing.current = undefined;
       if (event.defaultPrevented || activations.current.has(event)) return;
       if (
         [
@@ -368,6 +396,7 @@ export function useMessageNavigation(value: NavigationInput) {
     });
     return () => {
       mounted.current = false;
+      pressing.current = undefined;
       clearStatus();
       requests.observe();
       generation.current++;

@@ -2684,3 +2684,37 @@ test.describe("press-target: a press on the region padding", () => {
         await page.mouse.up();
       });
 });
+
+// A click-less primary release that keeps the focus on the button: the host
+// suppresses the click, so the press must interrupt at the release, silently,
+// instead of deferring to the deadline where the timeout guard would speak.
+test.describe("press-target: a click-less release with the focus kept", () => {
+  for (const skin of ["neutral", "antd"])
+    for (const width of [390, 1280] as const)
+      test(`interrupts silently at the release, not at the deadline: ${skin}, ${width}`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 700 });
+        await openHeldWalk(page, skin);
+        const result = heldNavigate(page, "m15", 1200);
+        await page.waitForTimeout(150);
+        // The press focuses the button and releases on it, but no click
+        // follows (the host suppresses it) and the button keeps the focus.
+        await page.evaluate(() => {
+          const button = document.querySelector<HTMLElement>(
+            "[data-back-to-latest] button",
+          )!;
+          button.dispatchEvent(
+            new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+          );
+          button.focus();
+          button.dispatchEvent(
+            new MouseEvent("mouseup", { bubbles: true, button: 0 }),
+          );
+        });
+        await page.waitForTimeout(120);
+        expect(await result).toEqual({ ok: false, code: "interrupted" });
+        // Silent: no timeout announcement was spoken.
+        expect(await statusText(page)).toBe("");
+      });
+});

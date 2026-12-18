@@ -2270,6 +2270,64 @@ for (const skin of skins)
           });
           await settle();
         });
+        it("a click-less release interrupts at that moment, before the deadline", async () => {
+          // Repeated so a race between the retire and the deadline shows.
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            const f = await fixture("neutral", false, false, rows(40));
+            // Warm the lazy navigation chunk so the measured call admits
+            // with no chunk-load observation afterwards.
+            const warm = holdLoad(f);
+            const warmResult = f.navigate(destination("older"), {
+              focus: "preserve",
+            });
+            await act(async () => {
+              await vi.dynamicImportSettled();
+            });
+            await settle();
+            warm.resolve(false);
+            await warmResult;
+            await settle();
+            warm.load.mockRestore();
+            // The measured call: chunk cached, loader held, and a deadline
+            // only the retire microtask — not the timer — can beat.
+            const held = holdLoad(f);
+            const speech = recordNavigationSpeech(f);
+            const result = f.navigate(destination("older"), {
+              focus: "preserve",
+              timeoutMs: 300,
+            });
+            await act(async () => {
+              await vi.dynamicImportSettled();
+            });
+            await settle();
+            const button = latestRegion().getByRole("button", {
+              name: /^Back to latest/,
+            });
+            // A primary release on the button, no click, and no mutation
+            // afterwards: the press must interrupt now, silently, instead
+            // of leaving the deadline guard to speak timeout.
+            act(() => {
+              fireEvent.pointerDown(button);
+              fireEvent.mouseDown(button);
+              button.focus();
+              fireEvent.pointerUp(button);
+              fireEvent.mouseUp(button);
+            });
+            // Let the retire microtask run, then fire the deadline if the
+            // navigation is somehow still pending: it must already have
+            // interrupted, not wait for the timer to speak timeout.
+            await settle();
+            await act(async () => {
+              vi.advanceTimersByTime(300);
+            });
+            expect(await result).toEqual({ ok: false, code: "interrupted" });
+            expect(speech.some((text) => text.includes("timed out"))).toBe(
+              false,
+            );
+            held.resolve(false);
+            await settle();
+          }
+        });
         for (const terminal of ["timeout", "abort"] as const)
           it(`navigation-timeout: early callback then ${terminal}`, async () => {
             const f = await fixture(skin, windowed, false, rows(40));

@@ -33,6 +33,7 @@ vi.mock("react-markdown", async (original) => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 beforeEach(() => {
   parses.length = 0;
@@ -46,11 +47,28 @@ const paragraphs = (count: number) =>
 
 it("while a reply is written, a finished block is parsed with no other", async () => {
   const text = paragraphs(30);
+  // The reveal advances on the product's own animation frames and hold
+  // timeout; fake time reaches the same condition without real waiting.
+  vi.useFakeTimers({
+    toFake: [
+      "setTimeout",
+      "clearTimeout",
+      "requestAnimationFrame",
+      "cancelAnimationFrame",
+    ],
+  });
   const { container } = render(<Markdown text={text} writing />);
-  await waitFor(
-    () => expect(container.textContent).toContain("Paragraph 30 has"),
-    { timeout: 10_000 },
-  );
+  // Each act commits the frame's state update, which schedules the next
+  // frame; one act around the whole loop would starve the reveal.
+  for (
+    let turn = 0;
+    turn < 100 && !container.textContent?.includes("Paragraph 30 has");
+    turn++
+  )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+  expect(container.textContent).toContain("Paragraph 30 has");
   // Every parse holds at most the block still open and the one it closed.
   const widest = Math.max(
     ...parses.map((parsed) => parsed.split("Paragraph ").length - 1),
@@ -117,10 +135,25 @@ for (const definitionsFirst of [false, true])
 
 it("a fence still open keeps its blank lines in the open block", async () => {
   const text = "Before.\n\n```\nline one\n\nline two";
+  vi.useFakeTimers({
+    toFake: [
+      "setTimeout",
+      "clearTimeout",
+      "requestAnimationFrame",
+      "cancelAnimationFrame",
+    ],
+  });
   const { container } = render(<Markdown text={text} writing />);
-  await waitFor(() =>
-    expect(container.querySelector("pre")?.textContent).toContain("line two"),
-  );
+  for (
+    let turn = 0;
+    turn < 30 &&
+    !container.querySelector("pre")?.textContent?.includes("line two");
+    turn++
+  )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+  expect(container.querySelector("pre")?.textContent).toContain("line two");
   expect(container.querySelectorAll("pre")).toHaveLength(1);
   expect(container.querySelector("pre")!.textContent).toContain("line one");
 });

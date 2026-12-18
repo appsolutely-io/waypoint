@@ -540,7 +540,14 @@ for (const strict of [false, true]) {
         );
         h.send.mockRejectedValueOnce(new Error("Send failed"));
         await h.generate();
-        await waitFor(() => expect(h.view.queryByRole("alert")).not.toBeNull());
+        // The failure alert carries an explicit role; an attribute selector
+        // checks it without a full accessible-name walk of the chat on
+        // every poll.
+        await waitFor(() =>
+          expect(
+            h.view.container.querySelector('[role="alert"]'),
+          ).not.toBeNull(),
+        );
         const first = structuredClone(h.send.mock.calls[0]);
         for (const step of [1, 2]) await h.show(step);
         const button = h.view.queryByRole("button", { name: action });
@@ -552,13 +559,13 @@ for (const strict of [false, true]) {
           button!.getAttribute("aria-disabled"),
           "recovery action is enabled",
         ).not.toBe("true");
-        fireEvent.click(button!);
-        await waitFor(() =>
-          expect(
-            h.send,
-            "one recovery press sends exactly one request",
-          ).toHaveBeenCalledTimes(2),
-        );
+        await act(async () => {
+          fireEvent.click(button!);
+        });
+        expect(
+          h.send,
+          "one recovery press sends exactly one request",
+        ).toHaveBeenCalledTimes(2);
         expect(
           h.send.mock.calls[1],
           "recovery retains request identity and material",

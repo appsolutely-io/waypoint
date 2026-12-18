@@ -633,6 +633,19 @@ describe.each(skins)(
       await user("wheel", -300);
       expect(latestName()).toBe(english["chat.latest"]);
     });
+    it("prepending an older page adds nothing to the count while unpinned", async () => {
+      const { set } = await chat(many(10), skin);
+      await user("wheel", -300);
+      expect(latestName()).toBe(english["chat.latest"]);
+      await set([...many(5, "old"), ...many(10)]);
+      expect(latestName()).toBe(english["chat.latest"]);
+    });
+    it("prepending an older page plus one new reply at the end counts only the reply", async () => {
+      const { set } = await chat(many(10), skin);
+      await user("wheel", -300);
+      await set([...many(5, "old"), ...many(10), message("n1")]);
+      expect(latestName()).toBe("Back to latest, 1 new reply");
+    });
   },
 );
 

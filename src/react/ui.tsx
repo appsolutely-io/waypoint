@@ -3188,20 +3188,26 @@ function ChatBody({
   // transcript was unpinned, for this client and conversation. The live
   // region already says each batch, so the count adds no announcement.
   const seenWhenUnpinned = useRef<
-    { owner: string; ids: ReadonlySet<string> } | undefined
+    { owner: string; tailId: string } | undefined
   >(undefined);
   const shownOwner = ownerKey(client, state.conversationId);
   if (position.pinned || !messages.length) seenWhenUnpinned.current = undefined;
   else if (seenWhenUnpinned.current?.owner !== shownOwner)
     seenWhenUnpinned.current = {
       owner: shownOwner,
-      ids: new Set(messages.map((message) => message.id)),
+      tailId: messages[messages.length - 1]!.id,
     };
   const seen = seenWhenUnpinned.current;
   const newReplies = seen
-    ? messages.filter(
-        (message) => message.role === "assistant" && !seen.ids.has(message.id),
-      ).length
+    ? (() => {
+        const tailIndex = messages.findIndex(
+          (message) => message.id === seen.tailId,
+        );
+        if (tailIndex === -1) return 0;
+        return messages
+          .slice(tailIndex + 1)
+          .filter((message) => message.role === "assistant").length;
+      })()
     : 0;
   /**
    * The stock renderer's module once its chunk has loaded, and whether message

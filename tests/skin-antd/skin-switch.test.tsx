@@ -541,11 +541,15 @@ for (const strict of [false, true]) {
         );
         h.send.mockRejectedValueOnce(new Error("Send failed"));
         await h.generate();
-        // Scoped to the container: the alert is inline, and the role query
-        // still rejects one hidden from the accessibility tree.
+        // Wait for the inline alert cheaply, then let one scoped role query
+        // judge it: that rejects an alert hidden from the accessibility
+        // tree, which the attribute selector alone would accept.
         await waitFor(() =>
-          expect(within(h.view.container).queryByRole("alert")).not.toBeNull(),
+          expect(
+            h.view.container.querySelector('[role="alert"]'),
+          ).not.toBeNull(),
         );
+        expect(within(h.view.container).queryByRole("alert")).not.toBeNull();
         const first = structuredClone(h.send.mock.calls[0]);
         for (const step of [1, 2]) await h.show(step);
         const button = h.view.queryByRole("button", { name: action });

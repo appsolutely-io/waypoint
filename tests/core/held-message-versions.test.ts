@@ -111,6 +111,26 @@ for (const liveFirst of [false, true]) {
           expect(h.client.canStopReply()).toBe(false);
           await h.client.stopReply();
           expect(h.sends).toHaveLength(1);
+        } else {
+          // The read releases the live reply only when Stop was pressed on
+          // it; pressed on the history display, the live reply stays stopped
+          // and Stop is not offered for it.
+          expect(h.client.isStoppingReply()).toBe(false);
+          expect(h.client.canStopReply()).toBe(liveFirst);
+          if (liveFirst) {
+            const again = h.holdSend();
+            const second = h.client.stopReply();
+            await vi.waitFor(() => expect(h.sends).toHaveLength(2));
+            expect(h.sends[1]).toMatchObject({ kind: "stop", messageId: "a" });
+            expect(h.sends[1]!.clientReplyId).not.toBe(
+              h.sends[0]!.clientReplyId,
+            );
+            again.resolve({ id: "stop-again" });
+            await second;
+          } else {
+            await h.client.stopReply();
+            expect(h.sends).toHaveLength(1);
+          }
         }
       }
       releaseStop?.();

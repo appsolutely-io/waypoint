@@ -740,7 +740,10 @@ describe("host endings around the ending adoption", () => {
 
 describe("timing of other writers against the refusal", () => {
   it("stop refusal ordered with hidden deltas preserves whole body once", async () => {
-    for (const order of ["before D", "after D"] as const) {
+    // The failed read of a refusal changes nothing; the gated replay of the
+    // same deltas is pinned by "stop refusal gated frames count when
+    // replayed".
+    for (const order of ["before D", "after D", "failed read"] as const) {
       const h = await stopHost({ streamed: true });
       try {
         const pressed = await h.press();
@@ -760,6 +763,13 @@ describe("timing of other writers against the refusal", () => {
           await release();
           // B and C came after the follow-up read was issued.
           frozen(h);
+          if (order === "failed read") {
+            h.failReads({ code: "unavailable" });
+            await h.client.refresh();
+            frozen(h);
+            expect(h.view().problem).toMatchObject({ code: "unavailable" });
+            h.failReads(undefined);
+          }
           await h.client.refresh();
         }
         expect(h.view()).toMatchObject({ status: "writing", content: "ABC" });

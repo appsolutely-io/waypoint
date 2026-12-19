@@ -742,7 +742,7 @@ describe("history around a refused Stop", () => {
         status: "writing",
         content: "History 1",
         version: 1,
-        problem: { code: "refused" },
+        problem: { id: "reply-stop-refused", code: "refused" },
       });
     } finally {
       h.dispose();
@@ -786,7 +786,10 @@ describe("history around a refused Stop", () => {
       expect(chosen).toMatchObject({ content: "History 1", versionIndex: 1 });
       await refuseNow(h, pressed.done);
       expect(h.message()).toEqual(chosen);
-      expect(h.view().problem).toMatchObject({ code: "refused" });
+      expect(h.view().problem).toMatchObject({
+        id: "reply-stop-refused",
+        code: "refused",
+      });
     } finally {
       h.dispose();
     }

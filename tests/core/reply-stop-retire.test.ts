@@ -1550,7 +1550,8 @@ describe("the visit and the client around a refused Stop", () => {
     // and waits on a storage write. While it waits nothing changes; the
     // visit change then ends the freeze and the Problem. A write that fails
     // replaces the Problem with its own and sends nothing.
-    // A refusal arriving after the switch began: "stop navigation epoch guards outcomes while storage delays switch".
+    // A refusal arriving after the switch began: "stop navigation epoch
+    // guards outcomes while storage delays switch".
     for (const write of ["succeeds", "fails"] as const) {
       const gate = deferred<void>();
       let holding = false;

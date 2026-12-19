@@ -1507,28 +1507,41 @@ describe("the visit and the client around a refused Stop", () => {
   });
 
   it("stop navigation epoch guards outcomes while storage delays switch", async () => {
-    const gate = deferred<void>();
-    let holding = false;
-    const h = await stopHost({
-      streamed: true,
-      storage: memoryStorage(async () => {
-        if (holding) await gate.promise;
-      }).storage,
-    });
-    try {
-      const pressed = await h.press();
-      holding = true;
-      const switching = h.client.switchConversation("other");
-      await flush();
-      h.rejectCode(0, "refused");
-      await pressed.done;
-      await flush();
-      expect(h.problems).toEqual([]);
-      holding = false;
-      gate.resolve();
-      await switching;
-    } finally {
-      h.dispose();
+    // The refusal arrives after the navigation began and while it waits on
+    // a storage write: it neither reports, publishes nor reads.
+    for (const code of ["refused", "agreement-expired"]) {
+      const gate = deferred<void>();
+      let holding = false;
+      const h = await stopHost({
+        streamed: true,
+        storage: memoryStorage(async () => {
+          if (holding) await gate.promise;
+        }).storage,
+      });
+      try {
+        const pressed = await h.press();
+        const before = h.client.getSnapshot().conversationId;
+        holding = true;
+        const drafted = h.client.setDraft("pending");
+        const switching = h.client.switchConversation("other");
+        await flush();
+        expect(h.client.getSnapshot().conversationId, code).toBe(before);
+        let published = 0;
+        h.client.subscribe(() => published++);
+        const reads = h.counts().reads;
+        h.rejectCode(0, code);
+        await pressed.done;
+        await flush();
+        expect(h.problems, code).toEqual([]);
+        expect(published, code).toBe(0);
+        expect(h.counts().reads, code).toBe(reads);
+        holding = false;
+        gate.resolve();
+        await Promise.all([drafted, switching]);
+        expect(h.client.getSnapshot().conversationId, code).toBe("other");
+      } finally {
+        h.dispose();
+      }
     }
   });
 

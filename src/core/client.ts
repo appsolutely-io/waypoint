@@ -2108,7 +2108,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   // Whether the host's word is about the Stop's own target. Unlike a freeze
   // (`stopOf`, `withStops`), which holds lower versions too, an older
-  // version's stopped status says nothing about a Stop of a newer one.
+  // version's stopped status says nothing about a Stop of a newer one. An
+  // unknown version on either side matches any version: an attempt the
+  // client cannot number, and an end, which carries no version, have no
+  // identity a read could be checked against, so a stopped read of an
+  // earlier attempt cannot be told from the host stopping this one.
   const sameTarget = (
     target: { version: number | undefined },
     version: number | undefined,

@@ -719,6 +719,44 @@ describe("settling a definite refusal against the press's record", () => {
         }
       }
   });
+
+  it("stop unnumbered attempt takes a stopped read of any attempt as the hosts", async () => {
+    // Without a versions port, a start that carries no number begins an
+    // attempt the client cannot number, so the Stop's target has no
+    // version. A read gives no attempt identity either: a lagging read
+    // of the earlier, stopped attempt reads exactly like the host having
+    // stopped this one, so the refusal is not told. The control has no
+    // such read and is told.
+    for (const lagging of [false, true]) {
+      const label = lagging ? "lagging stopped read" : "control";
+      const h = await stopHost({ streamed: true });
+      try {
+        Object.assign(h.reply(), { status: "stopped", content: "A" });
+        h.end("stopped");
+        await h.client.refresh();
+        Object.assign(h.reply(), { status: "writing", content: "Second" });
+        h.start();
+        h.delta("Second");
+        await flush();
+        const pressed = await h.press();
+        expect(h.sends[0]!.reply, label).not.toHaveProperty("versionIndex");
+        if (lagging) {
+          Object.assign(h.reply(), { status: "stopped", content: "A" });
+          await h.client.refresh();
+          Object.assign(h.reply(), {
+            status: "writing",
+            content: "Second more",
+          });
+        }
+        await refuseHeld(h, pressed.done);
+        expect(h.problems, label).toEqual(
+          lagging ? [] : ["reply-stop-refused"],
+        );
+      } finally {
+        h.dispose();
+      }
+    }
+  });
 });
 
 describe("timing of a definite refusal", () => {

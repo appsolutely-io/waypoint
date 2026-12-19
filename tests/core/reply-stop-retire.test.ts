@@ -757,9 +757,12 @@ describe("history around a refused Stop", () => {
         content: "History 1",
         version: 1,
       });
-      await pair.both((x) => Object.assign(x.reply(), { content: "Live" }));
       await pair.both((x) => x.client.selectVersion("a", 3));
-      expect(h.view()).toMatchObject({ status: "writing", version: 3 });
+      expect(h.view()).toMatchObject({
+        status: "writing",
+        content: "History 3",
+        version: 3,
+      });
       expect(h.message()?.content).toBe(t.message()?.content);
       expect(pair.seen(h)).toEqual(pair.seen(t));
     } finally {

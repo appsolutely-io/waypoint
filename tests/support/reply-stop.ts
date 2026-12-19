@@ -1,0 +1,308 @@
+// A host with one reply being written, driven through the public client:
+// reads, frames, sends and their outcomes are released by the test, never
+// set inside the client.
+import {
+  createWaypointClient,
+  type ClientConfig,
+  type ReplyDelivery,
+  type TransportEvent,
+} from "../../src/core/client";
+import { createHttpTransport } from "../../src/core/transports";
+import type { HttpResult } from "../../src/conformance/index";
+import type {
+  Conversation,
+  Frame,
+  Message,
+  Reply,
+} from "../../src/protocol/generated";
+import { config, createManualClock, flush } from "./client";
+// Stop runs through the optional client actions; loaded here, a press reaches
+// the transport within a few turns, as it does once a client has used them.
+import "../../src/core/on-demand";
+
+export { flush };
+
+export interface Deferred<T> {
+  promise: Promise<T>;
+  resolve(value: T): void;
+  reject(error: unknown): void;
+}
+export function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
+export interface StopHostOptions {
+  /** The reply was started by a numbered `message.start` frame and its text streamed. */
+  streamed?: boolean;
+  capabilities?: string[];
+  storage?: ClientConfig["storage"];
+  /** The host reads through paged reads (`readPage`). */
+  pages?: boolean;
+  reads?: ClientConfig["reads"];
+  /** Version selection and regeneration. */
+  versioned?: boolean;
+  /** The platform's online flag. */
+  online?: () => boolean;
+}
+
+export type StopHost = Awaited<ReturnType<typeof stopHost>>;
+
+/**
+ * The reply `a`, written by the host as version 1 of 3, with one user
+ * message before it. Every send waits until the test settles or rejects
+ * it, unless `onSend` answers it.
+ */
+export async function stopHost(options: StopHostOptions = {}) {
+  const base = config();
+  const manual = createManualClock(1000);
+  let ids = 0;
+  const host: Conversation = {
+    protocol: "1.2",
+    id: "conversation-a",
+    title: "Chat",
+    messages: [
+      { id: "u", role: "user", content: "Question", blocks: [], createdAt: 0 },
+      {
+        id: "a",
+        role: "assistant",
+        content: "A",
+        blocks: [],
+        createdAt: 1,
+        status: "writing",
+        versionIndex: 1,
+        versionCount: 3,
+      },
+    ],
+  };
+  let listener: (event: TransportEvent) => void = () => {};
+  let sequence = 0;
+  const counts = {
+    reads: 0,
+    negotiations: 0,
+    selections: 0,
+    regenerations: 0,
+  };
+  let readFailure: unknown;
+  let negotiationFailure = false;
+  let selectFailure = false;
+  let regenerateFailure: string | undefined;
+  let selectedStatus: Message["status"] = "completed";
+  const readGates: Deferred<Conversation>[] = [];
+  const sends: { reply: Reply; gate: Deferred<ReplyDelivery> }[] = [];
+  const problems: (string | undefined)[] = [];
+  let sendAction: ((reply: Reply) => Promise<ReplyDelivery>) | undefined;
+  let regenerateGate: Deferred<void> | undefined;
+  let negotiationGate: Deferred<void> | undefined;
+  const reply = (): Message => host.messages[1]!;
+  const readOne = async (id: string): Promise<Conversation> => {
+    counts.reads++;
+    const held = readGates.shift();
+    if (held) return held.promise;
+    if (readFailure !== undefined) throw readFailure;
+    return structuredClone({ ...host, id });
+  };
+  const client = createWaypointClient(
+    config({
+      platform: {
+        ...base.platform,
+        ids: () => `stop-${++ids}`,
+        clock: manual.clock,
+        ...(options.online ? { online: options.online } : {}),
+      },
+      ...(options.storage ? { storage: options.storage } : {}),
+      ...(options.reads ? { reads: options.reads } : {}),
+      ...(options.versioned
+        ? {
+            versions: {
+              edit: async () => {},
+              select: async (input) => {
+                counts.selections++;
+                if (selectFailure) throw { code: "unavailable" };
+                host.messages[1] = {
+                  ...reply(),
+                  content: `History ${input.index}`,
+                  status: selectedStatus,
+                  versionIndex: input.index,
+                };
+              },
+              regenerate: async () => {
+                counts.regenerations++;
+                if (regenerateGate) await regenerateGate.promise;
+                if (regenerateFailure) throw { code: regenerateFailure };
+              },
+            },
+          }
+        : {}),
+      transport: {
+        negotiate: async () => {
+          counts.negotiations++;
+          if (negotiationGate) await negotiationGate.promise;
+          if (negotiationFailure) throw { code: "unavailable" };
+          return {
+            protocol: "1.2",
+            capabilities: options.capabilities ?? ["reply-stop"],
+            agreementId: `binding-${counts.negotiations}`,
+          };
+        },
+        read: readOne,
+        ...(options.pages
+          ? {
+              readPage: async (id: string) => {
+                const conversation = await readOne(id);
+                return {
+                  conversation,
+                  snapshotId: `snapshot-${counts.reads}`,
+                  olderCursor: null,
+                  heldClientMessageIds: [],
+                  outline: conversation.messages.map((message) => ({
+                    id: message.id,
+                    role: message.role,
+                    text: message.content,
+                    revision: JSON.stringify(message),
+                  })),
+                };
+              },
+            }
+          : {}),
+        send: (sent) => {
+          const gate = deferred<ReplyDelivery>();
+          sends.push({ reply: sent, gate });
+          return sendAction ? sendAction(sent) : gate.promise;
+        },
+        subscribe: (_id, next) => {
+          listener = next;
+          return () => {};
+        },
+      },
+    }),
+  );
+  client.on((event) => {
+    if (event.type === "problem") problems.push(event.problemId);
+  });
+  const frame = (fields: Record<string, unknown>) =>
+    listener({
+      type: "frame",
+      frame: {
+        protocol: "1.2",
+        sequence: ++sequence,
+        messageId: "a",
+        ...fields,
+      } as Frame,
+    });
+  const start = (versionIndex?: number) =>
+    frame({
+      type: "message.start",
+      role: "assistant",
+      ...(versionIndex === undefined ? {} : { versionIndex }),
+    });
+  const message = () =>
+    client.getSnapshot().conversation?.messages.find((one) => one.id === "a");
+  /** What the reader sees of the reply and around it. */
+  const view = () => {
+    const snapshot = client.getSnapshot();
+    const shown = message();
+    return {
+      status: shown?.status ?? null,
+      content: shown?.content ?? null,
+      version: shown?.versionIndex ?? null,
+      stopping: client.isStoppingReply(),
+      canStop: client.canStopReply(),
+      problem: snapshot.problem
+        ? { id: snapshot.problem.id, code: snapshot.problem.code }
+        : null,
+    };
+  };
+  await client.ready;
+  if (options.streamed) {
+    start(1);
+    frame({ type: "text.delta", text: reply().content });
+  }
+  return {
+    client,
+    host,
+    reply,
+    manual,
+    frame,
+    start,
+    delta: (text: string) => frame({ type: "text.delta", text }),
+    end: (status: string) => frame({ type: "message.end", status }),
+    message,
+    view,
+    sends,
+    problems,
+    counts: () => ({ ...counts, sends: sends.length }),
+    event: (event: TransportEvent) => listener(event),
+    /** The stream listener as it is now; it stays the old one after a switch. */
+    listener: () => listener,
+    holdRead: () => {
+      const gate = deferred<Conversation>();
+      readGates.push(gate);
+      return gate;
+    },
+    /** Reads fail with `error` until called with `undefined`. */
+    failReads: (error: unknown) => {
+      readFailure = error;
+    },
+    failNegotiation: (value: boolean) => {
+      negotiationFailure = value;
+    },
+    holdNegotiation: () => {
+      negotiationGate = deferred<void>();
+      return negotiationGate;
+    },
+    selectedStatus: (value: Message["status"]) => {
+      selectedStatus = value;
+    },
+    failSelect: (value: boolean) => {
+      selectFailure = value;
+    },
+    failRegenerate: (value?: string) => {
+      regenerateFailure = value;
+    },
+    holdRegenerate: () => {
+      regenerateGate = deferred<void>();
+      return regenerateGate;
+    },
+    onSend: (fn: (sent: Reply) => Promise<ReplyDelivery>) => {
+      sendAction = fn;
+    },
+    /** Answers the send through the HTTP transport's reply path. */
+    answerOverHttp: (result: HttpResult) => {
+      const http = createHttpTransport(async () => result, {
+        subscribe: () => () => {},
+      });
+      sendAction = (sent) => http.send(sent, "conversation-a");
+    },
+    settle: (index: number, value: unknown = undefined) =>
+      sends[index]!.gate.resolve(value as ReplyDelivery),
+    /** Rejects the send with exactly `error`, whatever it is. */
+    reject: (index: number, error: unknown) => sends[index]!.gate.reject(error),
+    /** Rejects the send as a host problem with `code`. */
+    rejectCode: (index: number, code: string) =>
+      sends[index]!.gate.reject({ code }),
+    /**
+     * Presses Stop and lets it reach the transport. `done` is the press's
+     * promise, wrapped so awaiting the press does not wait for its outcome.
+     */
+    press: async () => {
+      const before = sends.length;
+      let settled = false;
+      const done = client.stopReply().finally(() => {
+        settled = true;
+      });
+      for (let turn = 0; turn < 20 && !settled; turn++) {
+        await flush();
+        if (sends.length > before) break;
+      }
+      await flush();
+      return { done };
+    },
+    dispose: () => client.dispose(),
+  };
+}

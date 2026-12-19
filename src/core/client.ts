@@ -2106,8 +2106,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       ? { ...message, status: "stopped", content: stop.content }
       : message;
   };
-  // Whether the host's word is about the Stop's own target. Unlike a freeze
-  // (`stopOf`, `withStops`), which holds lower versions too, an older
+  // Whether the host's word is about the Stop's own target. A stopped reply
+  // stays frozen when a read shows a lower version of it, but an older
   // version's stopped status says nothing about a Stop of a newer one. An
   // unknown version on either side matches any version: an attempt the
   // client cannot number, and an end, which carries no version, have no

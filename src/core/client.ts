@@ -2713,7 +2713,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         framePatch(tail.id, (message) => ({
           steps: upsertStep(message.steps ?? [], step),
         }));
-      else if (step && stopOf(frame.messageId)) skip(frame.messageId);
+      // Only a step the freeze itself drops: its reply is the tail and shows
+      // the stopped status the hand-off gave it.
+      else if (
+        step &&
+        tail?.id === frame.messageId &&
+        tail.role === "assistant" &&
+        tail.status === "stopped" &&
+        stopOf(frame.messageId)
+      )
+        skip(frame.messageId);
       return;
     }
     if (frame.type === "tool.call" || frame.type === "planning-read") {

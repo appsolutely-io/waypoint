@@ -11,6 +11,7 @@ import {
   refuseNow,
   stopHost,
   stopTwins,
+  writeOn,
   type StopHost,
 } from "../support/reply-stop";
 
@@ -342,6 +343,39 @@ describe("what qualifies as the ending read", () => {
       await refuseNow(h, pressed.done);
       expect(h.message()?.steps).toEqual(h.reply().steps);
       expect(h.view().status).toBe("writing");
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it("stop refusal step dropped for another tail keeps no freeze", async () => {
+    const h = await stopHost({ streamed: true });
+    try {
+      const pressed = await h.press();
+      // A later turn is now the conversation's tail.
+      h.host.messages.push(
+        { id: "u2", role: "user", content: "Next", blocks: [], createdAt: 2 },
+        {
+          id: "b",
+          role: "assistant",
+          content: "B",
+          blocks: [],
+          createdAt: 3,
+          status: "writing",
+        },
+      );
+      await h.client.refresh();
+      expect(h.view()).toMatchObject({ status: "stopped", content: "A" });
+      const { release } = await refuseHeld(h, pressed.done);
+      // The step is dropped because the reply is no longer the tail, not by
+      // the freeze, so the follow-up read issued before it still ends it.
+      step(h, "s3");
+      writeOn(h);
+      await release();
+      expect(h.view()).toMatchObject({
+        status: "writing",
+        content: "A and more",
+      });
     } finally {
       h.dispose();
     }

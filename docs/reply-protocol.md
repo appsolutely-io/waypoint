@@ -244,7 +244,7 @@ A request refusal keeps the client's local request id, independently of any host
 
 Host problem ids MUST NOT use the client's fixed reserved ids `agreement`, `attachments`, `before-send`, `conversation-read`, `conversation-unavailable`, `flow-changed`, `flow-identity`, `flow-prepare`, `form-session`, `form-session-load`, `form-tools`, `frame-dispatch`, `intent`, `intent-load`, `intentPending`, `message-feedback`, `message-version`, `negotiation`, `on-demand-load`, `plan-decline`, `plan-keep`, `plan-leave`, `plan-read`, `read-failed`, `read-unavailable`, `reply-stop-refused`, `sending`, `storage-read`, `storage-write`, `stream`, `stream-reads-load`, `stream-version`, or the card reply id namespaces `card:` and `card~`.
 
-A Problem with the id `reply-stop-refused` and code `refused` or `agreement-expired` is treated as a refused Stop whoever reports it, even when no Stop was pressed: without a `problemText` it is shown with the Stop sentence and Refresh. The client cannot tell where a Problem came from, so a host or integration that breaks this reservation shows users that misleading text.
+Hosts, `report` callers, direct `reply` and `replyOutcome` callers and platform id sources MUST NOT use `reply-stop-refused` as a Problem id or a `clientReplyId`: a direct request's refusal is reported under its `clientReplyId`. A Problem with the id `reply-stop-refused` and code `refused` or `agreement-expired` is treated as a refused Stop whoever reports it, even when no Stop was pressed: without a `problemText` it is shown with the Stop sentence and Refresh. The client cannot tell where a Problem came from, so a host or integration that breaks this reservation shows users that misleading text.
 
 ## Message senders and notices
 

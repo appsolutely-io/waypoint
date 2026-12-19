@@ -8,6 +8,7 @@ import {
   flush,
   refuseHeld,
   stopHost,
+  stopTwins,
   type StopHost,
 } from "../support/reply-stop";
 
@@ -17,6 +18,28 @@ async function readNewer(h: StopHost) {
     versionIndex: 2,
     status: "writing",
     content: "Second",
+  });
+  await h.client.refresh();
+}
+
+// The host starts version 2 of the reply and the client streams it.
+async function writeSecond(h: StopHost) {
+  Object.assign(h.reply(), {
+    versionIndex: 2,
+    status: "writing",
+    content: "Second",
+  });
+  h.start(2);
+  h.delta("Second");
+  await flush();
+}
+
+// A lower read: the host's version 1, which it stopped earlier.
+async function showFirstStopped(h: StopHost) {
+  Object.assign(h.reply(), {
+    versionIndex: 1,
+    status: "stopped",
+    content: "A",
   });
   await h.client.refresh();
 }
@@ -569,6 +592,60 @@ describe("settling a definite refusal against the press's record", () => {
       } finally {
         h.dispose();
       }
+    }
+  });
+
+  it("stop refusal told although an older version showed stopped before it", async () => {
+    // The host stopped version 1 long ago; a lower read shows that while the
+    // Stop of version 2 is in flight. It says nothing about this Stop. The
+    // read that ends the freeze then shows the host's version 2 as a client
+    // that never pressed shows it.
+    const pair = await stopTwins({ streamed: true });
+    const { h, t } = pair;
+    try {
+      await pair.both(writeSecond);
+      const pressed = await h.press();
+      expect(h.sends[0]!.reply).toMatchObject({ versionIndex: 2 });
+      await pair.both(showFirstStopped);
+      await pair.both((x) =>
+        Object.assign(x.reply(), {
+          versionIndex: 2,
+          status: "writing",
+          content: "Second more",
+        }),
+      );
+      const { release } = await refuseHeld(h, pressed.done);
+      expect(h.problems).toEqual(["reply-stop-refused"]);
+      expect(h.view().problem).toEqual({
+        id: "reply-stop-refused",
+        code: "refused",
+      });
+      await release();
+      await t.client.refresh();
+      expect(pair.seen(h)).toEqual(pair.seen(t));
+    } finally {
+      pair.dispose();
+    }
+  });
+
+  it("stop refusal stays although an older version shows stopped after it", async () => {
+    const h = await stopHost({ streamed: true });
+    try {
+      await writeSecond(h);
+      const pressed = await h.press();
+      const { release } = await refuseHeld(h, pressed.done);
+      await release();
+      expect(h.view().problem).toEqual({
+        id: "reply-stop-refused",
+        code: "refused",
+      });
+      await showFirstStopped(h);
+      expect(h.view().problem).toEqual({
+        id: "reply-stop-refused",
+        code: "refused",
+      });
+    } finally {
+      h.dispose();
     }
   });
 });

@@ -2096,18 +2096,21 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       ? { ...message, status: "stopped", content: stop.content }
       : message;
   };
-  const covers = (
+  // Whether the host's word is about the Stop's own target. Unlike a freeze
+  // (`stopOf`, `withStops`), which holds lower versions too, an older
+  // version's stopped status says nothing about a Stop of a newer one.
+  const sameTarget = (
     target: { version: number | undefined },
     version: number | undefined,
   ) =>
     target.version === undefined ||
     version === undefined ||
-    version <= target.version;
+    version === target.version;
   // The host's own word that a stopped reply is stopped. The client's own
   // marking, at hand-off or over a writing read, never counts.
   const noteHostStopped = (id: string, version: number | undefined) => {
     const stop = stopped.get(id);
-    if (stop && covers(stop, version)) stop.hostStopped = true;
+    if (stop && sameTarget(stop, version)) stop.hostStopped = true;
   };
   // What showing a read or an end changes about stops. It is applied in the
   // change that shows it, so a read that fails before then changes nothing:
@@ -2129,7 +2132,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       told.problem === state.problem &&
       attempts.get(told.id) === told.attempt &&
       hostStopped.some(
-        ([id, version]) => id === told.id && covers(told, version),
+        ([id, version]) => id === told.id && sameTarget(told, version),
       )
     );
   };

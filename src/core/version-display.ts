@@ -107,6 +107,13 @@ export function createVersionDisplay(
     handoff(owner: HeldMessage | undefined, stop: DisplayStop): void {
       if (owner && messages.get(owner.message.id) === owner) owner.stop = stop;
     },
+    // Ends one press's freeze of the display; the live reply may stay frozen.
+    release(id: string, stop: DisplayStop): void {
+      const held = messages.get(id);
+      if (held?.stop !== stop) return;
+      held.stop = undefined;
+      cache = undefined;
+    },
     wait(until: number): boolean {
       const tail = conversationTail(readState().conversation?.messages ?? []);
       const held = tail && messages.get(tail.id);

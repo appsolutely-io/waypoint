@@ -156,9 +156,7 @@ for (const index of [1, 2]) {
         content: `History ${index}`,
         status: "writing",
       });
-      // A refusal's read releases the live reply underneath, still being
-      // written, so Stop is offered again; it is never sent again by itself.
-      expect(h.client.canStopReply()).toBe(outcome === "refused");
+      expect(h.client.canStopReply()).toBe(false);
       expect(h.sends).toHaveLength(1);
       expect(h.sends[0]).toMatchObject({ kind: "stop", versionIndex: 3 });
     });

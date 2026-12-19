@@ -775,13 +775,16 @@ describe("history around a refused Stop", () => {
   });
 
   it("stop refusal after selection leaves chosen version intact", async () => {
-    const h = await stopHost({ streamed: true, versioned: true });
+    const pair = await stopTwins({ streamed: true, versioned: true });
+    const { h, t } = pair;
     try {
-      h.reply().versionIndex = 3;
-      h.start(3);
-      h.delta("Live");
+      await pair.both((x) => {
+        x.reply().versionIndex = 3;
+        x.start(3);
+        x.delta("Live");
+      });
       const pressed = await h.press();
-      await h.client.selectVersion("a", 1);
+      await pair.both((x) => x.client.selectVersion("a", 1));
       const chosen = h.message();
       expect(chosen).toMatchObject({ content: "History 1", versionIndex: 1 });
       await refuseNow(h, pressed.done);
@@ -790,81 +793,170 @@ describe("history around a refused Stop", () => {
         id: "reply-stop-refused",
         code: "refused",
       });
+      expect(pair.seen(h)).toEqual(pair.seen(t));
+      // The hidden live reply resumed underneath: back on the live version,
+      // with a delta arriving while that read is in flight, it is the twin's.
+      const reads = [h.holdRead(), t.holdRead()];
+      const back = [h, t].map((x) => {
+        x.selectedStatus("writing");
+        return x.client.selectVersion("a", 3);
+      });
+      await flush();
+      await pair.both((x) => x.delta(" more"));
+      reads[0]!.resolve(structuredClone(h.host));
+      reads[1]!.resolve(structuredClone(t.host));
+      await Promise.all(back);
+      await flush();
+      expect(pair.seen(h)).toEqual(pair.seen(t));
+      expect(h.client.canStopReply()).toBe(true);
     } finally {
-      h.dispose();
+      pair.dispose();
     }
   });
 
   it("stop refusal ordered with historical selection", async () => {
     // The twin made every input but the press. Before D the selection read
-    // is issued during the freeze and the follow-up read ends it; after D a
-    // delta the freeze skipped keeps the follow-up read from ending it, and
-    // the selection read does. Either ending is shown on the held history
-    // display, so the live reply underneath is released there.
-    for (const order of ["before D", "after D"] as const) {
-      const pair = await stopTwins({ streamed: true, versioned: true });
-      const { h, t } = pair;
-      try {
-        await pair.both((x) => {
-          x.reply().versionIndex = 3;
-          x.start(3);
-          x.selectedStatus("writing");
-        });
-        const pressed = await h.press();
-        const select = (index: number) => (x: typeof h) =>
-          x.client.selectVersion("a", index);
-        if (order === "before D") {
-          await pair.both(select(1));
-          await refuseNow(h, pressed.done);
-        } else {
-          const { release } = await refuseHeld(h, pressed.done);
+    // is issued during the freeze and the follow-up read ends it; the
+    // client holds the twin's whole live text, so the live reply resumes
+    // underneath at once. After D a delta the freeze skipped is missing
+    // from it: no read of the selected history can bring it, so the live
+    // reply stays frozen until a read of the live version fetched after it.
+    for (const order of ["before D", "after D"] as const)
+      for (const timing of ["before the return", "in flight"] as const) {
+        const pair = await stopTwins({ streamed: true, versioned: true });
+        const { h, t } = pair;
+        const label = `${order}, ${timing}`;
+        try {
           await pair.both((x) => {
-            x.delta("B");
-            x.reply().content = "AB";
+            x.reply().versionIndex = 3;
+            x.start(3);
+            x.selectedStatus("writing");
           });
-          await release();
-          frozen(h, "");
-          await pair.both(select(1));
+          const pressed = await h.press();
+          const select = (index: number) => (x: typeof h) =>
+            x.client.selectVersion("a", index);
+          if (order === "before D") {
+            await pair.both(select(1));
+            await refuseNow(h, pressed.done);
+          } else {
+            const { release } = await refuseHeld(h, pressed.done);
+            await pair.both((x) => {
+              x.delta("B");
+              x.reply().content = "AB";
+            });
+            await release();
+            frozen(h, "");
+            await pair.both(select(1));
+          }
+          const complete = order === "before D";
+          expect(h.view(), label).toMatchObject({
+            content: "History 1",
+            version: 1,
+            status: "writing",
+            canStop: complete,
+            problem: { id: "reply-stop-refused", code: "refused" },
+          });
+          if (complete) expect(pair.seen(h), label).toEqual(pair.seen(t));
+          if (timing === "before the return") {
+            await pair.both((x) => x.delta("C"));
+            await pair.both(select(3));
+          } else {
+            const reads = [h.holdRead(), t.holdRead()];
+            const back = [h, t].map((x) => select(3)(x));
+            await flush();
+            await pair.both((x) => x.delta("C"));
+            if (complete) expect(pair.seen(h), label).toEqual(pair.seen(t));
+            else expect(h.client.canStopReply(), label).toBe(false);
+            reads[0]!.resolve(structuredClone(h.host));
+            reads[1]!.resolve(structuredClone(t.host));
+            await Promise.all(back);
+            await flush();
+          }
+          if (!complete && timing === "in flight") {
+            // C came after the return read was issued: that read does not
+            // end the freeze, the next one does.
+            frozen(h, "");
+            await pair.both((x) => x.client.refresh());
+          }
+          expect(pair.seen(h), label).toEqual(pair.seen(t));
+          expect(h.client.canStopReply(), label).toBe(true);
+          // Stop is offered for the live reply exactly as on the twin.
+          await pair.both((x) => x.press());
+          expect(h.counts().sends, label).toBe(2);
+          expect(t.counts().sends, label).toBe(1);
+          const pressedStop = h.sends[1]!.reply;
+          expect({ ...pressedStop, clientReplyId: "" }, label).toEqual({
+            ...t.sends[0]!.reply,
+            clientReplyId: "",
+          });
+          expect(pressedStop, label).toMatchObject({
+            messageId: "a",
+            versionIndex: 3,
+          });
+        } finally {
+          pair.dispose();
         }
-        expect(h.view()).toMatchObject({
-          content: "History 1",
-          version: 1,
-          status: "writing",
-          canStop: true,
-          problem: { id: "reply-stop-refused", code: "refused" },
-        });
-        expect(pair.seen(h)).toEqual(pair.seen(t));
-        // A delta for the live reply is not joined to the frozen text: the
-        // read that shows the live version again replaces it whole.
-        const reads = [h.holdRead(), t.holdRead()];
-        const back = [h, t].map((x) => select(3)(x));
-        await flush();
-        await pair.both((x) => x.delta("C"));
-        expect(pair.seen(h)).toEqual(pair.seen(t));
-        reads[0]!.resolve(structuredClone(h.host));
-        reads[1]!.resolve(structuredClone(t.host));
-        await Promise.all(back);
-        await flush();
-        expect(h.message()).toMatchObject({
-          content: "History 3",
-          status: "writing",
-          versionIndex: 3,
-        });
-        expect(h.client.canStopReply()).toBe(true);
-        // Stop is offered for the live reply exactly as on the twin.
-        await pair.both((x) => x.press());
-        expect(h.counts().sends).toBe(2);
-        expect(t.counts().sends).toBe(1);
-        const pressedStop = h.sends[1]!.reply;
-        const twinStop = t.sends[0]!.reply;
-        expect({ ...pressedStop, clientReplyId: "" }).toEqual({
-          ...twinStop,
-          clientReplyId: "",
-        });
-        expect(pressedStop).toMatchObject({ messageId: "a", versionIndex: 3 });
-      } finally {
-        pair.dispose();
       }
+  });
+
+  it("stop refusal released under history takes another reply's end and later deltas as the twin", async () => {
+    const pair = await stopTwins({ streamed: true, versioned: true });
+    const { h, t } = pair;
+    try {
+      await pair.both((x) => {
+        x.reply().versionIndex = 3;
+        x.start(3);
+        x.selectedStatus("writing");
+      });
+      const pressed = await h.press();
+      await pair.both((x) => x.client.selectVersion("a", 1));
+      await refuseNow(h, pressed.done);
+      // Back to the live version; before its read arrives, another reply
+      // starts and ends, and the live reply goes on.
+      const reads = [h.holdRead(), t.holdRead()];
+      const back = [h, t].map((x) => x.client.selectVersion("a", 3));
+      await flush();
+      await pair.both((x) => {
+        x.frame({ type: "message.start", messageId: "b", role: "assistant" });
+        x.frame({ type: "message.end", messageId: "b", status: "completed" });
+        x.delta("C");
+      });
+      reads[0]!.resolve(structuredClone(h.host));
+      reads[1]!.resolve(structuredClone(t.host));
+      await Promise.all(back);
+      await flush();
+      expect(pair.seen(h)).toEqual(pair.seen(t));
+    } finally {
+      pair.dispose();
+    }
+  });
+
+  it("stop refusal pressed on a history display waits for a live read", async () => {
+    const pair = await stopTwins({ streamed: true, versioned: true });
+    const { h, t } = pair;
+    try {
+      await pair.both(showHistory);
+      const done = h.client.stopReply();
+      await untilSends(h, 1);
+      frozen(h, "History 1");
+      await refuseNow(h, done);
+      // The history display the press froze is released; the live reply
+      // underneath holds the history text the hand-off wrote, not its own,
+      // so it stays frozen, with no Stop, until a live read.
+      expect(h.view()).toMatchObject({
+        status: "writing",
+        content: "History 1",
+        version: 1,
+        canStop: false,
+        problem: { id: "reply-stop-refused", code: "refused" },
+      });
+      expect(t.client.canStopReply()).toBe(true);
+      await pair.both((x) => x.delta("C"));
+      await pair.both((x) => x.client.selectVersion("a", 3));
+      expect(pair.seen(h)).toEqual(pair.seen(t));
+      expect(h.client.canStopReply()).toBe(true);
+    } finally {
+      pair.dispose();
     }
   });
 

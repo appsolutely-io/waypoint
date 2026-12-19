@@ -2032,16 +2032,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // The host itself showed this stopped: a read or an admitted end said
     // so. A definite refusal then has nothing left to explain.
     hostStopped?: boolean;
-    // The freeze dropped the host's end of the reply.
-    endSkipped?: boolean;
+    // Pressed on a history display: the hand-off wrote that display's text
+    // over the live reply, so only a read of the live version restores it.
+    onHistory?: boolean;
     // The attempt of the reply the press stopped: host-stopped evidence
     // explains its refusal only while that attempt is still the reply's.
     attempt: object | undefined;
   }
   const stopped = new Map<string, StopRecord>();
-  // Live replies whose freeze ended under a history display: their text is
-  // the frozen one, never shown or extended, until a read shows them again.
-  const staleLive = new Set<string>();
   // Stops pressed and not yet handed to the transport. Until then the reply
   // stays as the host writes it; only the Stop control says it is stopping.
   interface StopPress {
@@ -2111,7 +2109,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   interface StopMarks {
     ended: Map<string, StopRecord>;
     hostStopped: [id: string, version: number | undefined][];
-    stale: string[];
+    // Records whose history display the read releases while the live reply
+    // under it stays frozen.
+    released: Map<string, StopRecord>;
   }
   // A told refusal the host's own stopped ending explains goes, in the same
   // change that shows the ending; any other Problem stays.
@@ -2132,8 +2132,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     for (const [id, version] of marked.hostStopped)
       noteHostStopped(id, version);
     if (explained) refusal = undefined;
-    for (const id of staleLive) if (!held?.holding(id)) staleLive.delete(id);
-    for (const id of marked.stale) staleLive.add(id);
+    for (const [id, stop] of marked.released) held?.release(id, stop);
   };
   const skip = (id: string) => {
     const stop = stopped.get(id);
@@ -2146,7 +2145,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     selectedMessageId?: string,
   ) => {
     const read = conversation;
-    const marked: StopMarks = { ended: new Map(), hostStopped: [], stale: [] };
+    const marked: StopMarks = {
+      ended: new Map(),
+      hostStopped: [],
+      released: new Map(),
+    };
     // A refused stop holds its freeze until a read of the message carries
     // everything the freeze skipped: one whose body was fetched after the
     // refusal and after the last skipped frame. That read is then shown as
@@ -2164,6 +2167,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     conversation =
       held?.adopt(conversation, token, tokens, selectedMessageId) ??
       conversation;
+    // A read the history display holds carries no live text. It ends the
+    // freeze of the live reply underneath only when that reply already has
+    // its whole text: no frame was skipped and the press was not on history.
+    for (const [id, stop] of marked.ended)
+      if (held?.holding(id) && (stop.skipped !== undefined || stop.onHistory)) {
+        marked.ended.delete(id);
+        marked.released.set(id, stop);
+      }
     for (const message of conversation.messages) {
       if (held?.holding(message.id)) continue;
       const known = startedAt.get(message.id)?.version;
@@ -2203,19 +2214,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     return {
       conversation: {
         ...next,
-        messages: next.messages.map((message) => {
-          const stop = marked.ended.get(message.id);
-          if (!stop) return withStops(message);
-          if (!held?.holding(message.id)) return message;
-          // Ended under a history display: the live reply underneath gets
-          // back the status the hand-off took, its text stale.
-          marked.stale.push(message.id);
-          return message.status === "stopped" &&
-            !stop.hostStopped &&
-            !stop.endSkipped
-            ? { ...message, status: "writing" as const }
-            : message;
-        }),
+        messages: next.messages.map((message) =>
+          !marked.ended.has(message.id)
+            ? withStops(message)
+            : // Under a history display: the status the hand-off took.
+              held?.holding(message.id) &&
+                message.status === "stopped" &&
+                !marked.ended.get(message.id)!.hostStopped
+              ? { ...message, status: "writing" as const }
+              : message,
+        ),
       },
       marked,
     };
@@ -2866,7 +2874,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     }
     if (frame.type === "text.delta" && stopOf(frame.messageId))
       return skip(frame.messageId);
-    if (frame.type === "text.delta" && staleLive.has(frame.messageId)) return;
     if (frame.type === "text.delta" && shown && newerThanMark(shown, mark))
       return;
     if (frame.type === "text.delta") {
@@ -2915,7 +2922,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       )
         stopped.delete(frame.messageId);
       markAs(frame.messageId, "writing", mark?.read);
-      staleLive.delete(frame.messageId);
       framePatch(frame.messageId, () => ({
         status: "writing",
         content: "",
@@ -2926,13 +2932,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         }),
       }));
     }
-    const ends =
-      frame.type === "message.end" &&
-      ["completed", "failed", "unavailable", "stopped"].includes(frame.status);
     if (
       frame.type === "message.end" &&
       shown &&
-      ends &&
+      ["completed", "failed", "unavailable", "stopped"].includes(
+        frame.status,
+      ) &&
       // A reply stopped here stays stopped whatever end the host sent
       // before it handled the stop; the read after the end decides.
       !(stopOf(frame.messageId) && frame.status !== "stopped") &&
@@ -2947,16 +2952,17 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const hostStopped: StopMarks["hostStopped"] =
         frame.status === "stopped" ? [[frame.messageId, versionOf(shown)]] : [];
       const explained = explainsRefusal(hostStopped);
-      applyMarks({ ended: new Map(), hostStopped, stale: [] }, explained);
+      applyMarks(
+        { ended: new Map(), hostStopped, released: new Map() },
+        explained,
+      );
       setStatus(
         frame.messageId,
         frame.status,
         explained ? { problem: null } : {},
       );
-    } else if (frame.type === "message.end" && stopOf(frame.messageId)) {
+    } else if (frame.type === "message.end" && stopOf(frame.messageId))
       skip(frame.messageId);
-      if (ends) stopOf(frame.messageId)!.endSkipped = true;
-    }
     if (frame.type === "message.start" && shown && frame.sender)
       framePatch(frame.messageId, () => ({ sender: frame.sender }));
     if (frame.type === "message.start" && state.conversation && !shown) {
@@ -4680,7 +4686,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           // Another Stop for this reply, sent directly, is not this press.
           if (sending !== replyId) return;
           stopping.delete(message.id);
-          const stop: StopRecord = { replyId, content, version, attempt };
+          const stop: StopRecord = {
+            replyId,
+            content,
+            version,
+            attempt,
+            ...(displayOwner && { onHistory: true }),
+          };
           stopped.set(message.id, stop);
           entry.handed = stop;
           held?.handoff(displayOwner, stop);
@@ -5120,7 +5132,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     started.clear();
     startedAt.clear();
     stopped.clear();
-    staleLive.clear();
     held?.clear();
     overlays.clear();
     waitUntil = undefined;

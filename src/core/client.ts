@@ -4930,18 +4930,31 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         // a reply from a retired conversation cannot disturb the current one.
         const problem = asProblem(error, reply.clientReplyId);
         if (reply.kind === "message") dropEntry(reply.clientMessageId);
+        let holds = false;
         if (
           reply.kind === "stop" &&
           pressed &&
           ["refused", "agreement-expired"].includes(errorCode(error) ?? "")
         )
-          settleRefused(reply.messageId, pressed, problem);
+          holds = settleRefused(reply.messageId, pressed, problem);
         else if (current()) report(problem);
         // Whatever the failure, the host may hold this reply or another one
         // for the same card: the read that follows shows what it holds. On
         // an agreement refusal the binding owner renegotiates and reads.
-        if (current() && isAgreementRefusal(error)) void bindingRefused(bound);
-        else if (current()) await readAfter(refresh(owner), owner ?? scope);
+        if (current() && isAgreementRefusal(error)) {
+          const renewal = bindingRefused(bound);
+          // A refused Stop's freeze waits for a read issued after the
+          // refusal. When no renewal is negotiating to issue one (the binding
+          // was already replaced, or its renewal has read already), this
+          // reads once; a stalled binding reads only on an explicit refresh.
+          if (
+            holds &&
+            current() &&
+            !bindingStalled &&
+            (renewal === undefined || !negotiating)
+          )
+            await readAfter(refresh(owner), owner ?? scope);
+        } else if (current()) await readAfter(refresh(owner), owner ?? scope);
         return current() ? { accepted: false, problem } : notSent;
       } finally {
         if (!dispatched)
@@ -4972,19 +4985,20 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // froze, and says nothing; nor does a record another press or a new start
   // replaced.
   const settleRefused = (id: string, stop: StopRecord, problem: Problem) => {
-    if (stopped.get(id) !== stop) return;
+    if (stopped.get(id) !== stop) return false;
     if (
       state.conversation?.messages.some((message) => message.id === id) &&
       stopOf(id) === stop
     ) {
       stop.refused = readGeneration;
-      if (stop.hostStopped) return;
+      if (stop.hostStopped) return true;
       refusal = { problem, id, version: stop.version };
       report(problem);
-      return;
+      return true;
     }
     stopped.delete(id);
     if (held?.froze(id, stop)) update({});
+    return false;
   };
   // A read after a reply, within the startup step's budget: one that never
   // answers ends as the failed read, whose Retry reads again.

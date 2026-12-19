@@ -357,11 +357,11 @@ describe("settling a definite refusal against the press's record", () => {
 
   it("stop host end before dispatch withdraws silently", async () => {
     // Written, or pressed and not yet sent: the host's ending is shown.
-    for (const phase of ["W", "P"] as const)
+    for (const state of ["writing", "pressed"] as const)
       for (const status of ["completed", "failed", "unavailable", "stopped"]) {
         const h = await stopHost({ streamed: true });
         try {
-          const done = phase === "P" ? h.client.stopReply() : undefined;
+          const done = state === "pressed" ? h.client.stopReply() : undefined;
           h.reply().status = status as never;
           h.end(status);
           await done;
@@ -460,7 +460,7 @@ describe("settling a definite refusal against the press's record", () => {
   });
 
   it("stop throwing subscriber cannot suppress definitive rollback", async () => {
-    for (const outcome of ["D", "A", "U"] as const) {
+    for (const outcome of ["refused", "accepted", "unknown"] as const) {
       const h = await stopHost({ streamed: true });
       try {
         let throwing = false;
@@ -481,14 +481,14 @@ describe("settling a definite refusal against the press's record", () => {
         expect(h.counts().sends).toBe(1);
         expect(h.view()).toMatchObject({ status: "stopped", content: "A" });
         const followUp = h.holdRead();
-        if (outcome === "D") h.rejectCode(0, "refused");
-        if (outcome === "A") h.settle(0, { id: "stop-1" });
-        if (outcome === "U") h.rejectCode(0, "in-doubt");
+        if (outcome === "refused") h.rejectCode(0, "refused");
+        if (outcome === "accepted") h.settle(0, { id: "stop-1" });
+        if (outcome === "unknown") h.rejectCode(0, "in-doubt");
         await flush();
         expect(h.view().problem?.code ?? null).toBe(
-          { D: "refused", A: null, U: "in-doubt" }[outcome],
+          { refused: "refused", accepted: null, unknown: "in-doubt" }[outcome],
         );
-        expect(h.problems.length).toBe(outcome === "A" ? 0 : 1);
+        expect(h.problems.length).toBe(outcome === "accepted" ? 0 : 1);
         followUp.resolve(structuredClone(h.host));
         await done;
       } finally {

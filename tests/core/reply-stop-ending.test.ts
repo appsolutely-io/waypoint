@@ -743,11 +743,15 @@ describe("timing of other writers against the refusal", () => {
     // The failed read of a refusal changes nothing; the gated replay of the
     // same deltas is pinned by "stop refusal gated frames count when
     // replayed".
-    for (const order of ["before D", "after D", "failed read"] as const) {
+    for (const order of [
+      "before the refusal",
+      "after the refusal",
+      "failed read",
+    ] as const) {
       const h = await stopHost({ streamed: true });
       try {
         const pressed = await h.press();
-        if (order === "before D") {
+        if (order === "before the refusal") {
           h.delta("B");
           h.delta("C");
           h.reply().content = "ABC";
@@ -783,7 +787,7 @@ describe("timing of other writers against the refusal", () => {
   });
 
   it("stop refusal ordered with completed ending", async () => {
-    for (const order of ["before D", "after D"] as const) {
+    for (const order of ["before the refusal", "after the refusal"] as const) {
       const h = await stopHost({ streamed: true });
       try {
         const pressed = await h.press();
@@ -792,7 +796,7 @@ describe("timing of other writers against the refusal", () => {
           h.end("completed");
           await flush();
         };
-        if (order === "before D") {
+        if (order === "before the refusal") {
           await complete();
           await refuseNow(h, pressed.done);
         } else {
@@ -814,7 +818,10 @@ describe("timing of other writers against the refusal", () => {
 
   it("stop refusal ordered with every host terminal ending", async () => {
     for (const status of ["failed", "unavailable", "stopped"] as const)
-      for (const order of ["before D", "after D"] as const) {
+      for (const order of [
+        "before the refusal",
+        "after the refusal",
+      ] as const) {
         const h = await stopHost({ streamed: true });
         try {
           const pressed = await h.press();
@@ -823,7 +830,7 @@ describe("timing of other writers against the refusal", () => {
             h.end(status);
             await flush();
           };
-          if (order === "before D") {
+          if (order === "before the refusal") {
             await ending();
             await refuseNow(h, pressed.done);
           } else {
@@ -845,7 +852,10 @@ describe("timing of other writers against the refusal", () => {
   it("stop refusal ordered with terminal or omitted read", async () => {
     for (const pages of [false, true])
       for (const status of ["completed", "stopped", undefined] as const)
-        for (const order of ["before D", "after D"] as const) {
+        for (const order of [
+          "before the refusal",
+          "after the refusal",
+        ] as const) {
           const h = await stopHost({ streamed: true, pages });
           try {
             const pressed = await h.press();
@@ -855,7 +865,7 @@ describe("timing of other writers against the refusal", () => {
               else delete h.reply().status;
               return h.client.refresh();
             };
-            if (order === "before D") {
+            if (order === "before the refusal") {
               await read();
               await refuseNow(h, pressed.done);
             } else {
@@ -876,7 +886,7 @@ describe("timing of other writers against the refusal", () => {
 
   it("stop refusal ordered with a successor start", async () => {
     for (const numbered of [true, false])
-      for (const order of ["start first", "D first"] as const) {
+      for (const order of ["start first", "refusal first"] as const) {
         const h = await stopHost({ streamed: true });
         try {
           const pressed = await h.press();
@@ -910,11 +920,11 @@ describe("timing of other writers against the refusal", () => {
   });
 
   it("stop refusal ordered with valid step updates", async () => {
-    for (const order of ["before D", "after D"] as const) {
+    for (const order of ["before the refusal", "after the refusal"] as const) {
       const h = await stopHost({ streamed: true });
       try {
         const pressed = await h.press();
-        if (order === "before D") {
+        if (order === "before the refusal") {
           step(h, "s1");
           step(h, "s2");
           h.reply().steps = [

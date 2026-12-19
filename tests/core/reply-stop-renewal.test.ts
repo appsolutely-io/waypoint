@@ -112,9 +112,9 @@ describe("a Stop refused with agreement-expired", () => {
   });
 
   it("stop binding renewal never fabricates a new stop result", async () => {
-    // A renewal that begins and ends at any Stop phase leaves the press's
+    // A renewal that begins and ends at any Stop state leaves the press's
     // outcome to its own answer: no second Stop, no repeated Problem.
-    for (const phase of [
+    for (const state of [
       "writing",
       "in flight",
       "accepted",
@@ -123,37 +123,37 @@ describe("a Stop refused with agreement-expired", () => {
     ] as const) {
       const h = await stopHost({ streamed: true });
       try {
-        const pressed = phase === "writing" ? undefined : await h.press();
-        if (phase === "accepted") h.settle(0);
-        if (phase === "unknown") h.reject(0, new Error("lost"));
-        if (phase === "refused") h.rejectCode(0, "refused");
-        if (phase !== "in flight") await pressed?.done;
+        const pressed = state === "writing" ? undefined : await h.press();
+        if (state === "accepted") h.settle(0);
+        if (state === "unknown") h.reject(0, new Error("lost"));
+        if (state === "refused") h.rejectCode(0, "refused");
+        if (state !== "in flight") await pressed?.done;
         await flush();
         const shown = h.view();
         const problems = [...h.problems];
         await renew(h);
         await vi.waitFor(() => expect(h.counts().negotiations).toBe(2));
         await flush();
-        if (phase === "in flight") {
+        if (state === "in flight") {
           // The dispatched mark stays through the renewal.
-          expect(h.view(), phase).toMatchObject({ status: "stopped" });
+          expect(h.view(), state).toMatchObject({ status: "stopped" });
           h.settle(0);
           await pressed?.done;
           await flush();
-          expect(h.view(), phase).toMatchObject({ status: "stopped" });
-        } else if (phase === "refused") {
+          expect(h.view(), state).toMatchObject({ status: "stopped" });
+        } else if (state === "refused") {
           // The renewal's read is a read after the refusal: the freeze ends.
-          expect(h.view(), phase).toMatchObject({
+          expect(h.view(), state).toMatchObject({
             status: "writing",
             content: "A",
           });
         } else
-          expect(h.view(), phase).toMatchObject({
+          expect(h.view(), state).toMatchObject({
             status: shown.status,
             content: shown.content,
           });
-        expect(h.problems, phase).toEqual(problems);
-        expect(h.counts().sends, phase).toBe(phase === "writing" ? 0 : 1);
+        expect(h.problems, state).toEqual(problems);
+        expect(h.counts().sends, state).toBe(state === "writing" ? 0 : 1);
       } finally {
         h.dispose();
       }
@@ -161,8 +161,8 @@ describe("a Stop refused with agreement-expired", () => {
   });
 
   it("stop agreement refusal uses existing replaceable problem slot", async () => {
-    // The renewal reads: REF is told once and the renewal's read ends the
-    // freeze. Stop is hidden only while the negotiation runs.
+    // The renewal reads: the refusal is told once and the renewal's read
+    // ends the freeze. Stop is hidden only while the negotiation runs.
     {
       const h = await stopHost({ streamed: true });
       try {
@@ -192,7 +192,7 @@ describe("a Stop refused with agreement-expired", () => {
         h.dispose();
       }
     }
-    // A later read Problem takes the slot; REF is not told again.
+    // A later read Problem takes the slot; the refusal is not told again.
     {
       const h = await stopHost();
       try {
@@ -461,8 +461,9 @@ describe("a Stop refused with agreement-expired", () => {
         h.dispose();
       }
     }
-    // The negotiation fails: the stall Problem replaces REF, nothing is read,
-    // and the freeze stays until the refresh that ends the stall.
+    // The negotiation fails: the stall Problem replaces the refusal's,
+    // nothing is read, and the freeze stays until the refresh that ends the
+    // stall.
     {
       const h = await stopHost();
       try {

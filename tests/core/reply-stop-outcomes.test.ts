@@ -577,13 +577,13 @@ describe("pressing and handing off a Stop", () => {
   });
 
   it("stop frozen target cannot be pressed twice", async () => {
-    for (const phase of ["F", "A", "U"] as const) {
+    for (const state of ["unsettled", "accepted", "unknown"] as const) {
       const h = await stopHost({ streamed: true });
       try {
         const pressed = await h.press();
-        if (phase === "A") h.settle(0, { id: "stop-1" });
-        if (phase === "U") h.rejectCode(0, "in-doubt");
-        if (phase !== "F") await pressed.done;
+        if (state === "accepted") h.settle(0, { id: "stop-1" });
+        if (state === "unknown") h.rejectCode(0, "in-doubt");
+        if (state !== "unsettled") await pressed.done;
         await flush();
         const before = h.view();
         expect(before).toMatchObject({ status: "stopped", canStop: false });
@@ -868,18 +868,21 @@ describe("pressing and handing off a Stop", () => {
   });
 });
 
-// A Stop handed off and unsettled (F), accepted (A) or unknown (U), or a
-// reply the host already ended (T).
-async function enter(h: StopHost, phase: "F" | "A" | "U" | "T") {
-  if (phase === "T") {
+// A Stop handed off and still unsettled, accepted or with an unknown
+// outcome, or a reply the host already ended.
+async function enter(
+  h: StopHost,
+  state: "unsettled" | "accepted" | "unknown" | "ended by host",
+) {
+  if (state === "ended by host") {
     h.reply().status = "completed";
     await h.client.refresh();
     return;
   }
   const pressed = await h.press();
-  if (phase === "A") h.settle(0, { id: "stop-1" });
-  if (phase === "U") h.rejectCode(0, "in-doubt");
-  if (phase !== "F") await pressed.done;
+  if (state === "accepted") h.settle(0, { id: "stop-1" });
+  if (state === "unknown") h.rejectCode(0, "in-doubt");
+  if (state !== "unsettled") await pressed.done;
   await flush();
 }
 
@@ -894,7 +897,7 @@ describe("frames and reads around an unrefused Stop", () => {
   it("stop unresolved freeze skips text as today", async () => {
     const h = await stopHost({ streamed: true });
     try {
-      await enter(h, "F");
+      await enter(h, "unsettled");
       h.delta("B");
       h.delta("C");
       expect(h.view()).toMatchObject({ status: "stopped", content: "A" });
@@ -910,10 +913,10 @@ describe("frames and reads around an unrefused Stop", () => {
   });
 
   it("stop accepted and unknown still hide later text", async () => {
-    for (const phase of ["A", "U"] as const) {
+    for (const state of ["accepted", "unknown"] as const) {
       const h = await stopHost({ streamed: true });
       try {
-        await enter(h, phase);
+        await enter(h, state);
         h.delta("B");
         expect(h.view()).toMatchObject({ status: "stopped", content: "A" });
       } finally {
@@ -925,7 +928,7 @@ describe("frames and reads around an unrefused Stop", () => {
   it("stop recovery cannot bypass frame scope and version guards", async () => {
     const h = await stopHost();
     try {
-      await enter(h, "T");
+      await enter(h, "ended by host");
       // An admitted delta appends without changing the terminal status.
       h.delta("B");
       expect(h.view()).toMatchObject({ status: "completed", content: "AB" });
@@ -950,11 +953,11 @@ describe("frames and reads around an unrefused Stop", () => {
   });
 
   it("stop unknown end precedence remains compatible", async () => {
-    for (const phase of ["A", "U"] as const)
+    for (const state of ["accepted", "unknown"] as const)
       for (const status of ["completed", "failed", "stopped"]) {
         const h = await stopHost({ streamed: true });
         try {
-          await enter(h, phase);
+          await enter(h, state);
           const reads = h.counts().reads;
           h.reply().status = status as never;
           h.end(status);
@@ -990,10 +993,10 @@ describe("frames and reads around an unrefused Stop", () => {
 
   it("stop unnumbered restart keeps existing version inference", async () => {
     for (const versioned of [false, true])
-      for (const phase of ["F", "A", "U"] as const) {
+      for (const state of ["unsettled", "accepted", "unknown"] as const) {
         const h = await stopHost({ streamed: true, versioned });
         try {
-          await enter(h, phase);
+          await enter(h, state);
           // Inferred from the stored `stopped`, the start is a new version (or
           // an unknown one without versions): it ends the Stop record.
           h.start();
@@ -1016,7 +1019,7 @@ describe("frames and reads around an unrefused Stop", () => {
   it("stop terminal host start follows ordinary admission", async () => {
     const h = await stopHost();
     try {
-      await enter(h, "T");
+      await enter(h, "ended by host");
       h.start(1);
       expect(h.view()).toMatchObject({
         status: "writing",
@@ -1030,10 +1033,10 @@ describe("frames and reads around an unrefused Stop", () => {
   });
 
   it("stop recovery does not admit finished reply steps", async () => {
-    for (const phase of ["A", "U", "T"] as const) {
+    for (const state of ["accepted", "unknown", "ended by host"] as const) {
       const h = await stopHost({ streamed: true });
       try {
-        await enter(h, phase);
+        await enter(h, state);
         const before = h.message()?.steps ?? [];
         h.frame({
           type: "step",
@@ -1048,10 +1051,10 @@ describe("frames and reads around an unrefused Stop", () => {
 
   it("stop writing read applies stop only after stream mark reconciliation", async () => {
     for (const streamed of [false, true])
-      for (const phase of ["F", "A", "U"] as const) {
+      for (const state of ["unsettled", "accepted", "unknown"] as const) {
         const h = await stopHost({ streamed });
         try {
-          await enter(h, phase);
+          await enter(h, state);
           h.reply().content = "A and more";
           await h.client.refresh();
           // Still writing at the host: the stopped text stays.
@@ -1067,7 +1070,7 @@ describe("frames and reads around an unrefused Stop", () => {
       for (const status of ["completed", "failed"] as const) {
         const h = await stopHost({ streamed });
         try {
-          await enter(h, "F");
+          await enter(h, "unsettled");
           h.reply().content = "AB";
           h.reply().status = status;
           await h.client.refresh();
@@ -1107,11 +1110,11 @@ describe("frames and reads around an unrefused Stop", () => {
   });
 
   it("stop new selection never inherits frozen press projection", async () => {
-    for (const phase of ["F", "A", "U"] as const) {
+    for (const state of ["unsettled", "accepted", "unknown"] as const) {
       const h = await stopHost({ streamed: true, versioned: true });
       try {
         await liveThird(h);
-        await enter(h, phase);
+        await enter(h, state);
         await h.client.selectVersion("a", 1);
         expect(h.view()).toMatchObject({
           status: "completed",
@@ -1187,7 +1190,7 @@ describe("frames and reads around an unrefused Stop", () => {
 
 describe("history, versions, agreement and lifecycle around an unrefused Stop", () => {
   it("stop unknown history projection remains compatible", async () => {
-    for (const outcome of ["A", "U"] as const) {
+    for (const outcome of ["accepted", "unknown"] as const) {
       const h = await stopHost({ streamed: true, versioned: true });
       try {
         await showHistory(h);
@@ -1197,7 +1200,7 @@ describe("history, versions, agreement and lifecycle around an unrefused Stop", 
           content: "History 1",
         });
         const reads = h.counts().reads;
-        if (outcome === "A") h.settle(0, { id: "stop-1" });
+        if (outcome === "accepted") h.settle(0, { id: "stop-1" });
         else h.rejectCode(0, "in-doubt");
         await pressed.done;
         await flush();
@@ -1205,7 +1208,7 @@ describe("history, versions, agreement and lifecycle around an unrefused Stop", 
         expect(h.view()).toMatchObject({
           status: "stopped",
           content: "History 1",
-          problem: outcome === "U" ? { code: "in-doubt" } : null,
+          problem: outcome === "unknown" ? { code: "in-doubt" } : null,
         });
       } finally {
         h.dispose();
@@ -1214,11 +1217,11 @@ describe("history, versions, agreement and lifecycle around an unrefused Stop", 
   });
 
   it("stop returning live retains unresolved freeze", async () => {
-    for (const phase of ["F", "A", "U"] as const) {
+    for (const state of ["unsettled", "accepted", "unknown"] as const) {
       const h = await stopHost({ streamed: true, versioned: true });
       try {
         await liveThird(h);
-        await enter(h, phase);
+        await enter(h, state);
         expect(h.view()).toMatchObject({ status: "stopped", content: "Live" });
         await h.client.selectVersion("a", 1);
         expect(h.view()).toMatchObject({
@@ -1247,10 +1250,10 @@ describe("history, versions, agreement and lifecycle around an unrefused Stop", 
   });
 
   it("stop regeneration dispatch alone does not prove supersession", async () => {
-    for (const phase of ["F", "A", "U"] as const) {
+    for (const state of ["unsettled", "accepted", "unknown"] as const) {
       const h = await stopHost({ streamed: true, versioned: true });
       try {
-        await enter(h, phase);
+        await enter(h, state);
         const gate = h.holdRegenerate();
         const regenerating = h.client.regenerate("a");
         await flush();
@@ -1323,7 +1326,7 @@ describe("history, versions, agreement and lifecycle around an unrefused Stop", 
       for (const next of ["writing", "omitted"] as const) {
         const h = await stopHost({ streamed: origin === "streamed" });
         try {
-          await enter(h, "F");
+          await enter(h, "unsettled");
           Object.assign(h.reply(), { status: "completed", content: "AB" });
           await h.client.refresh();
           expect(h.view()).toMatchObject({
@@ -1347,7 +1350,7 @@ describe("history, versions, agreement and lifecycle around an unrefused Stop", 
       for (const status of ["writing", "omitted"] as const) {
         const h = await stopHost({ streamed });
         try {
-          await enter(h, "F");
+          await enter(h, "unsettled");
           h.reply().status = "completed";
           await h.client.refresh();
           const gate = h.holdRead();
@@ -1374,7 +1377,7 @@ describe("history, versions, agreement and lifecycle around an unrefused Stop", 
     // While the Stop is owned, a delta after a terminal read stays hidden.
     const h = await stopHost({ streamed: true });
     try {
-      await enter(h, "F");
+      await enter(h, "unsettled");
       Object.assign(h.reply(), { status: "completed", content: "AB" });
       await h.client.refresh();
       h.delta("+");
@@ -1385,10 +1388,10 @@ describe("history, versions, agreement and lifecycle around an unrefused Stop", 
   });
 
   it("stop terminal correlated record applies all start admission branches", async () => {
-    for (const phase of ["A", "U"] as const) {
+    for (const state of ["accepted", "unknown"] as const) {
       const h = await stopHost({ streamed: true });
       try {
-        await enter(h, phase);
+        await enter(h, state);
         h.start(1);
         expect(h.view()).toMatchObject({ status: "stopped", content: "A" });
         h.start(2);
@@ -1422,11 +1425,11 @@ describe("history, versions, agreement and lifecycle around an unrefused Stop", 
   });
 
   it("stop terminal correlated record preserves selection provenance", async () => {
-    for (const phase of ["A", "U"] as const) {
+    for (const state of ["accepted", "unknown"] as const) {
       const h = await stopHost({ streamed: true, versioned: true });
       try {
         await liveThird(h);
-        await enter(h, phase);
+        await enter(h, state);
         await h.client.selectVersion("a", 1);
         expect(h.view()).toMatchObject({
           status: "completed",
@@ -1444,14 +1447,14 @@ describe("history, versions, agreement and lifecycle around an unrefused Stop", 
   });
 
   it("stop terminal correlated delivery keeps resolved and unknown behavior", async () => {
-    for (const outcome of ["A", "U"] as const) {
+    for (const outcome of ["accepted", "unknown"] as const) {
       const h = await stopHost({ streamed: true });
       try {
         const pressed = await h.press();
         Object.assign(h.reply(), { status: "completed", content: "AB" });
         await h.client.refresh();
         const reads = h.counts().reads;
-        if (outcome === "A") h.settle(0, { id: "stop-1" });
+        if (outcome === "accepted") h.settle(0, { id: "stop-1" });
         else h.rejectCode(0, "in-doubt");
         await pressed.done;
         await flush();
@@ -1459,7 +1462,7 @@ describe("history, versions, agreement and lifecycle around an unrefused Stop", 
         expect(h.view()).toMatchObject({
           status: "completed",
           content: "AB",
-          problem: outcome === "U" ? { code: "in-doubt" } : null,
+          problem: outcome === "unknown" ? { code: "in-doubt" } : null,
         });
       } finally {
         h.dispose();
@@ -1501,7 +1504,7 @@ describe("history, versions, agreement and lifecycle around an unrefused Stop", 
     for (const read of ["completed", "writing"] as const) {
       const h = await stopHost({ streamed: true });
       try {
-        await enter(h, "F");
+        await enter(h, "unsettled");
         Object.assign(h.reply(), { status: read, content: "AB" });
         await h.client.refresh();
         h.frame({

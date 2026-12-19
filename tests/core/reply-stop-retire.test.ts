@@ -269,7 +269,7 @@ describe("frames after or during a refused freeze", () => {
   });
 
   it("stop newer start never inherits old refusal", async () => {
-    for (const outcome of ["D", "A", "U"] as const) {
+    for (const outcome of ["refused", "accepted", "unknown"] as const) {
       const h = await stopHost({ streamed: true });
       try {
         const pressed = await h.press();
@@ -278,13 +278,13 @@ describe("frames after or during a refused freeze", () => {
         h.delta("New");
         Object.assign(h.reply(), { content: "New" });
         const reads = h.counts().reads;
-        if (outcome === "D") h.rejectCode(0, "refused");
-        if (outcome === "A") h.settle(0, { id: "stop-1" });
-        if (outcome === "U") h.rejectCode(0, "in-doubt");
+        if (outcome === "refused") h.rejectCode(0, "refused");
+        if (outcome === "accepted") h.settle(0, { id: "stop-1" });
+        if (outcome === "unknown") h.rejectCode(0, "in-doubt");
         await pressed.done;
         await flush();
         expect(h.counts().reads).toBe(reads + 1);
-        expect(h.problems).toEqual(outcome === "U" ? ["stop-1"] : []);
+        expect(h.problems).toEqual(outcome === "unknown" ? ["stop-1"] : []);
         expect(h.view()).toMatchObject({
           status: "writing",
           content: "New",
@@ -314,7 +314,7 @@ describe("frames after or during a refused freeze", () => {
   });
 
   it("stop refusal ordered with suppressed numbered restart", async () => {
-    for (const order of ["before D", "after D"] as const) {
+    for (const order of ["before the refusal", "after the refusal"] as const) {
       const h = await stopHost({ streamed: true });
       try {
         h.reply().versionIndex = 2;
@@ -322,7 +322,7 @@ describe("frames after or during a refused freeze", () => {
         h.delta("Two");
         h.reply().content = "Two";
         const pressed = await h.press();
-        if (order === "before D") {
+        if (order === "before the refusal") {
           h.start(2);
           h.delta("Again");
           h.start(1);
@@ -405,7 +405,7 @@ describe("frames after or during a refused freeze", () => {
   });
 
   it("stop refusal ordered with tool side effects executes once", async () => {
-    for (const order of ["before D", "after D"] as const) {
+    for (const order of ["before the refusal", "after the refusal"] as const) {
       let requests = 0;
       const h = await stopHost({
         streamed: true,
@@ -424,9 +424,9 @@ describe("frames after or during a refused freeze", () => {
             type: "tool.call",
             call: { ...(samples.ToolCall as ToolCall), id: "c1" },
           });
-        if (order === "before D") call();
+        if (order === "before the refusal") call();
         await refuseNow(h, pressed.done);
-        if (order === "after D") call();
+        if (order === "after the refusal") call();
         await vi.waitFor(() => expect(requests).toBe(1));
         await h.client.refresh();
         await flush();
@@ -604,11 +604,11 @@ describe("reads after or during a refused freeze", () => {
   });
 
   it("stop refusal ordered with authoritative body replacement", async () => {
-    for (const order of ["before D", "after D"] as const) {
+    for (const order of ["before the refusal", "after the refusal"] as const) {
       const h = await stopHost({ streamed: true });
       try {
         const pressed = await h.press();
-        if (order === "before D") {
+        if (order === "before the refusal") {
           h.reply().content = "AB";
           await h.client.refresh();
           h.delta("C");
@@ -622,7 +622,7 @@ describe("reads after or during a refused freeze", () => {
         }
         expect(h.view()).toMatchObject({
           status: "writing",
-          content: order === "before D" ? "ABC" : "AB",
+          content: order === "before the refusal" ? "ABC" : "AB",
         });
       } finally {
         h.dispose();
@@ -808,13 +808,14 @@ describe("history around a refused Stop", () => {
   });
 
   it("stop refusal ordered with historical selection", async () => {
-    // The twin made every input but the press. Before D the selection read
-    // is issued during the freeze and the follow-up read ends it; the
-    // client holds the twin's whole live text, so the live reply resumes
-    // underneath at once. After D a delta the freeze skipped is missing
-    // from it: no read of the selected history can bring it, so the live
-    // reply stays frozen until a read of the live version fetched after it.
-    for (const order of ["before D", "after D"] as const)
+    // The twin made every input but the press. Before the refusal the
+    // selection read is issued during the freeze and the follow-up read
+    // ends it; the client holds the twin's whole live text, so the live
+    // reply resumes underneath at once. After the refusal a delta the
+    // freeze skipped is missing from it: no read of the selected history
+    // can bring it, so the live reply stays frozen until a read of the live
+    // version fetched after it.
+    for (const order of ["before the refusal", "after the refusal"] as const)
       for (const timing of ["before the return", "in flight"] as const) {
         const pair = await stopTwins({ streamed: true, versioned: true });
         const { h, t } = pair;
@@ -828,7 +829,7 @@ describe("history around a refused Stop", () => {
           const pressed = await h.press();
           const select = (index: number) => (x: typeof h) =>
             x.client.selectVersion("a", index);
-          if (order === "before D") {
+          if (order === "before the refusal") {
             await pair.both(select(1));
             await refuseNow(h, pressed.done);
           } else {
@@ -841,7 +842,7 @@ describe("history around a refused Stop", () => {
             frozen(h, "");
             await pair.both(select(1));
           }
-          const complete = order === "before D";
+          const complete = order === "before the refusal";
           expect(h.view(), label).toMatchObject({
             content: "History 1",
             version: 1,
@@ -1021,17 +1022,17 @@ describe("history around a refused Stop", () => {
   });
 
   it("stop refusal ordered with failed historical selection", async () => {
-    for (const order of ["before D", "after D"] as const) {
+    for (const order of ["before the refusal", "after the refusal"] as const) {
       const h = await stopHost({ streamed: true, versioned: true });
       try {
         await showHistory(h);
         const done = h.client.stopReply();
         await untilSends(h, 1);
         h.failSelect(true);
-        if (order === "after D") await refuseNow(h, done);
+        if (order === "after the refusal") await refuseNow(h, done);
         await h.client.selectVersion("a", 2).catch(() => {});
         await flush();
-        if (order === "before D") await refuseNow(h, done);
+        if (order === "before the refusal") await refuseNow(h, done);
         expect(h.view()).toMatchObject({ content: "History 1", version: 1 });
         expect(h.view().status).not.toBe("stopped");
       } finally {
@@ -1070,7 +1071,7 @@ describe("history around a refused Stop", () => {
   });
 
   it("stop refusal ordered with return to live", async () => {
-    for (const order of ["before D", "after D"] as const) {
+    for (const order of ["before the refusal", "after the refusal"] as const) {
       const h = await stopHost({ streamed: true, versioned: true });
       try {
         h.reply().versionIndex = 3;
@@ -1079,10 +1080,10 @@ describe("history around a refused Stop", () => {
         h.reply().content = "Live";
         const pressed = await h.press();
         await h.client.selectVersion("a", 1);
-        if (order === "after D") await refuseNow(h, pressed.done);
+        if (order === "after the refusal") await refuseNow(h, pressed.done);
         h.selectedStatus("writing");
         await h.client.selectVersion("a", 3);
-        if (order === "before D") {
+        if (order === "before the refusal") {
           // Today's freeze applies to the live body until the refusal.
           frozen(h, "Live");
           await refuseNow(h, pressed.done);
@@ -1113,16 +1114,16 @@ describe("version requests around a refused Stop", () => {
   });
 
   it("stop refusal ordered with accepted regeneration", async () => {
-    for (const order of ["before D", "after D"] as const) {
+    for (const order of ["before the refusal", "after the refusal"] as const) {
       const h = await stopHost({ streamed: true, versioned: true });
       try {
         const pressed = await h.press();
-        if (order === "after D") await refuseNow(h, pressed.done);
+        if (order === "after the refusal") await refuseNow(h, pressed.done);
         await h.client.regenerate("a");
         await flush();
-        if (order === "before D") await refuseNow(h, pressed.done);
+        if (order === "before the refusal") await refuseNow(h, pressed.done);
         expect(h.problems).toEqual(
-          order === "after D" ? ["reply-stop-refused"] : [],
+          order === "after the refusal" ? ["reply-stop-refused"] : [],
         );
         expect(h.counts().sends).toBe(1);
       } finally {
@@ -1151,15 +1152,15 @@ describe("version requests around a refused Stop", () => {
   });
 
   it("stop refusal ordered with failed regeneration", async () => {
-    for (const order of ["before D", "after D"] as const) {
+    for (const order of ["before the refusal", "after the refusal"] as const) {
       const h = await stopHost({ streamed: true, versioned: true });
       try {
         const pressed = await h.press();
         h.failRegenerate("refused");
-        if (order === "after D") await refuseNow(h, pressed.done);
+        if (order === "after the refusal") await refuseNow(h, pressed.done);
         await h.client.regenerate("a").catch(() => {});
         await flush();
-        if (order === "before D") await refuseNow(h, pressed.done);
+        if (order === "before the refusal") await refuseNow(h, pressed.done);
         expect(h.view().status).toBe("writing");
         expect(h.counts().sends).toBe(1);
       } finally {
@@ -1172,7 +1173,10 @@ describe("version requests around a refused Stop", () => {
 describe("other clients and the stream around a refused Stop", () => {
   it("stop another clients accepted stop remains authoritative", async () => {
     for (const status of ["stopped", "completed", "failed"] as const)
-      for (const order of ["before D", "after D"] as const) {
+      for (const order of [
+        "before the refusal",
+        "after the refusal",
+      ] as const) {
         const h = await stopHost({ streamed: true });
         try {
           const pressed = await h.press();
@@ -1180,9 +1184,9 @@ describe("other clients and the stream around a refused Stop", () => {
             Object.assign(h.reply(), { status, content: "Host" });
             h.end(status);
           };
-          if (order === "before D") ending();
+          if (order === "before the refusal") ending();
           await refuseNow(h, pressed.done);
-          if (order === "after D") ending();
+          if (order === "after the refusal") ending();
           await flush();
           expect(h.view()).toMatchObject({
             status,
@@ -1240,7 +1244,10 @@ describe("other clients and the stream around a refused Stop", () => {
   it("stop authoritative ending repairs a broken adapter refusal in either order", async () => {
     for (const via of ["end", "read"] as const)
       for (const status of ["stopped", "completed", "unavailable"] as const)
-        for (const order of ["before D", "after D"] as const) {
+        for (const order of [
+          "before the refusal",
+          "after the refusal",
+        ] as const) {
           const h = await stopHost({ streamed: true });
           try {
             const pressed = await h.press();
@@ -1250,9 +1257,9 @@ describe("other clients and the stream around a refused Stop", () => {
               else await h.client.refresh();
               await flush();
             };
-            if (order === "before D") await ending();
+            if (order === "before the refusal") await ending();
             await refuseNow(h, pressed.done);
-            if (order === "after D") await ending();
+            if (order === "after the refusal") await ending();
             expect(h.view()).toMatchObject({
               status,
               canStop: false,
@@ -1323,18 +1330,18 @@ describe("other clients and the stream around a refused Stop", () => {
   });
 
   it("stop refusal ordered with another clients new version", async () => {
-    for (const outcome of ["D", "U"] as const) {
+    for (const outcome of ["refused", "unknown"] as const) {
       const h = await stopHost({ streamed: true });
       try {
         const pressed = await h.press();
         Object.assign(h.reply(), { versionIndex: 2, content: "Theirs" });
         await h.client.refresh();
         const reads = h.counts().reads;
-        h.rejectCode(0, outcome === "D" ? "refused" : "in-doubt");
+        h.rejectCode(0, outcome === "refused" ? "refused" : "in-doubt");
         await pressed.done;
         await flush();
         expect(h.counts().reads).toBe(reads + 1);
-        expect(h.problems).toEqual(outcome === "D" ? [] : ["stop-1"]);
+        expect(h.problems).toEqual(outcome === "refused" ? [] : ["stop-1"]);
         expect(h.counts().sends).toBe(1);
       } finally {
         h.dispose();
@@ -1387,7 +1394,7 @@ describe("other clients and the stream around a refused Stop", () => {
   });
 
   it("stop refusal ordered with record retirement against press and ending", async () => {
-    // An admitted stopped end before D: suppressed, and it stays.
+    // An admitted stopped end before the refusal: suppressed, and it stays.
     {
       const h = await stopHost({ streamed: true });
       try {
@@ -1401,7 +1408,8 @@ describe("other clients and the stream around a refused Stop", () => {
         h.dispose();
       }
     }
-    // D first: a later end follows ordinary admission; a press is fresh.
+    // The refusal first: a later end follows ordinary admission; a press
+    // is fresh.
     {
       const h = await stopHost({ streamed: true });
       try {
@@ -1596,15 +1604,15 @@ describe("the visit and the client around a refused Stop", () => {
   });
 
   it("stop refusal ordered with reload", async () => {
-    for (const order of ["before D", "after D"] as const) {
+    for (const order of ["before the refusal", "after the refusal"] as const) {
       const { storage } = memoryStorage();
       const h = await stopHost({ streamed: true, storage });
       const pressed = await h.press();
-      if (order === "before D") await refuseNow(h, pressed.done);
+      if (order === "before the refusal") await refuseNow(h, pressed.done);
       h.dispose();
       const g = await stopHost({ streamed: true, storage });
       try {
-        if (order === "after D") {
+        if (order === "after the refusal") {
           h.rejectCode(0, "refused");
           await pressed.done;
           await flush();

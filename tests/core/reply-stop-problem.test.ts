@@ -237,10 +237,10 @@ describe("the Problem of an owned Stop refusal", () => {
   });
 
   it("stop refusal ordered with unrelated global problem", async () => {
-    // Before the ending adoption another Problem replaces REF, or a sent
-    // message clears it: the frozen display stands unexplained until that
-    // adoption, which shows the read's message and does not report REF
-    // again.
+    // Before the ending adoption another Problem replaces the refusal's, or
+    // a sent message clears it: the frozen display stands unexplained until
+    // that adoption, which shows the read's message and does not report
+    // the refusal again.
     for (const next of ["read", "stream", "storage", "message"] as const) {
       const h = await stopHost();
       try {

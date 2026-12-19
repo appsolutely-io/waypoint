@@ -4,6 +4,7 @@
 // state when the refusal settles decides.
 import { describe, it, expect } from "vitest";
 import {
+  deferred,
   flush,
   refuseHeld,
   stopHost,
@@ -32,18 +33,13 @@ describe("settling a definite refusal against the press's record", () => {
     ] as const) {
       const h = await stopHost();
       try {
-        let answer!: () => void;
-        h.answerOverHttp(
-          { status: 303, body },
-          new Promise<void>((resolve) => {
-            answer = resolve;
-          }),
-        );
+        const answered = deferred<void>();
+        h.answerOverHttp({ status: 303, body }, answered.promise);
         const pressed = await h.press();
         expect(h.view()).toMatchObject({ status: "stopped" });
         h.reply().status = "stopped";
         await h.client.refresh();
-        answer();
+        answered.resolve();
         await pressed.done;
         await flush();
         expect(h.counts().sends).toBe(1);

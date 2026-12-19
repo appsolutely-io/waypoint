@@ -29,11 +29,9 @@ const reads = {
 describe("frames behind the read-handler gate", () => {
   it("stop refusal gated frames count when replayed", async () => {
     for (const replay of ["before", "after"] as const) {
-      let open!: () => void;
-      wait = new Promise<void>((resolve) => {
-        open = resolve;
-      });
-      const { flush, refuseHeld, stopTwins } = await load();
+      const { deferred, flush, refuseHeld, stopTwins } = await load();
+      const gate = deferred<void>();
+      wait = gate.promise;
       const p = await stopTwins({ streamed: true, reads });
       const { h, t, both, seen } = p;
       try {
@@ -48,7 +46,7 @@ describe("frames behind the read-handler gate", () => {
           x.reply().content = "AE";
         });
         if (replay === "before") {
-          open();
+          gate.resolve();
           await vi.waitFor(() => expect(t.message()?.content).toBe("AE"));
           await release();
           // E, skipped on replay after the follow-up read was issued,
@@ -59,7 +57,7 @@ describe("frames behind the read-handler gate", () => {
           await release();
           await t.client.refresh();
           expect(h.view()).toMatchObject({ status: "writing", content: "AE" });
-          open();
+          gate.resolve();
           await vi.waitFor(() => expect(t.message()?.content).toBe("AEE"));
           await flush();
         }

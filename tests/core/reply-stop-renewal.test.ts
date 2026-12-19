@@ -6,6 +6,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { ConversationReadError } from "../../src/core/client";
 import {
+  deferred,
   flush,
   refuseHeld,
   stopHost,
@@ -32,10 +33,7 @@ describe("a Stop refused with agreement-expired", () => {
   it("stop current agreement refusal renews without resend", async () => {
     for (const run of [false, true]) {
       let controls = 0;
-      let release!: () => void;
-      const held = new Promise<void>((resolve) => {
-        release = resolve;
-      });
+      const held = deferred<void>();
       const h = await stopHost({
         streamed: true,
         ...(run
@@ -45,7 +43,7 @@ describe("a Stop refused with agreement-expired", () => {
                   throw new Error("not read here");
                 },
                 request: async () => {
-                  await held;
+                  await held.promise;
                 },
                 heartbeat: async () => {},
                 stop: async () => {
@@ -76,7 +74,7 @@ describe("a Stop refused with agreement-expired", () => {
           sends: 1,
         });
         expect(h.view()).toMatchObject({ content: "A and more" });
-        release();
+        held.resolve();
         await running;
         expect(controls).toBe(0);
       } finally {

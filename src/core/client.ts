@@ -2038,7 +2038,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // message: a read issued before it lacks what that frame brought.
     skipped?: number;
     // The host itself showed this stopped: a read or an admitted end said
-    // so. A definite refusal then has nothing left to explain.
+    // so. A definite refusal is then not told.
     hostStopped?: boolean;
     // Stop was pressed on a history display.
     onHistory?: boolean;
@@ -5079,14 +5079,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   // A Stop the host definitely refused, settled once against the record its
   // press handed off, as the conversation stands now. While the record still
-  // holds the reply it explains the stopped text shown, so it is told unless
-  // the host itself has shown the reply stopped, and the record is marked
-  // so a read that catches up ends its freeze. A record a newer
-  // version or a removed reply left behind goes, with whatever display it
-  // froze, and says nothing; nor does a record another press or a new start
-  // replaced. It is told under the reserved id, with the host's code and
-  // detail; only this association, not the id, lets host-stopped evidence
-  // clear it.
+  // holds the reply, the stopped text shown is the refusal's to tell, so it
+  // is told unless the host itself has shown the reply stopped, and the
+  // record is marked so a read that catches up ends its freeze. A record a
+  // newer version or a removed reply left behind goes, with whatever
+  // display it froze, and says nothing; nor does a record another press or
+  // a new start replaced. It is told under the reserved id, with the host's
+  // code and detail; only this association, not the id, lets host-stopped
+  // evidence clear it.
   const settleRefused = (id: string, stop: StopRecord, problem: Problem) => {
     if (stopped.get(id) !== stop) return false;
     if (

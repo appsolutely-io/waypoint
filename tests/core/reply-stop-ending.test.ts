@@ -2,7 +2,7 @@
 // first read of the reply whose body was fetched after the refusal and after
 // the last frame the freeze skipped. From then on the reply is what a client
 // that never pressed this Stop shows for the same input.
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { REPLY_STALL_MS } from "../../src/core/reply-state";
 import {
   flush,
@@ -438,6 +438,76 @@ describe("what qualifies as the ending read", () => {
           h.dispose();
         }
       }
+    // A read that fails the ending test starts nothing: a frame skipped
+    // after the follow-up read was issued keeps the freeze through that
+    // read, and an older page started after D is neither cancelled nor
+    // adopted by it, and no other read starts.
+    {
+      const h = await stopHost({
+        streamed: true,
+        pages: true,
+        olderCursor: "older-1",
+      });
+      try {
+        const pressed = await h.press();
+        const reads = h.counts().reads;
+        const { release } = await refuseHeld(h, pressed.done);
+        h.holdRead();
+        const done = h.client.loadOlder();
+        await flush();
+        h.delta("B");
+        await flush();
+        h.reply().content = "AB";
+        await release();
+        frozen(h);
+        expect(h.olderPages.map((signal) => signal.aborted)).toEqual([false]);
+        expect(h.counts().reads).toBe(reads + 2);
+        let answered = false;
+        void done.then(() => (answered = true));
+        await flush();
+        expect(answered).toBe(false);
+      } finally {
+        h.dispose();
+      }
+    }
+    // An agreement-expired refusal into a binding already replaced, whose
+    // renewal therefore cannot read: the one read it adds cancels an older
+    // page pending at D, as the follow-up read does for any other refusal.
+    {
+      const h = await stopHost({
+        streamed: true,
+        pages: true,
+        olderCursor: "older-1",
+      });
+      try {
+        const pressed = await h.press();
+        const expired = h.holdRead();
+        const renewing = h.client.refresh();
+        expired.reject({ code: "agreement-expired" });
+        await renewing;
+        await vi.waitFor(() => expect(h.counts().negotiations).toBe(2));
+        await flush();
+        const before = h.counts();
+        const page = h.holdRead();
+        const done = h.client.loadOlder();
+        await flush();
+        expect(h.client.getSnapshot().history?.loading).toBe(true);
+        h.rejectCode(0, "agreement-expired");
+        await pressed.done;
+        await flush();
+        expect(h.view().problem?.id).toBe("reply-stop-refused");
+        expect(h.olderPages.map((signal) => signal.aborted)).toEqual([true]);
+        expect(h.counts()).toMatchObject({
+          negotiations: before.negotiations,
+          reads: before.reads + 2,
+        });
+        page.resolve(structuredClone(h.host));
+        expect(await done).toBe(false);
+        expect(h.counts().reads).toBe(before.reads + 2);
+      } finally {
+        h.dispose();
+      }
+    }
   });
 
   it("stop refusal keeps todays freeze while follow up read is pending or failed", async () => {

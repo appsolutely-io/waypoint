@@ -4983,7 +4983,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // so the next read that catches up ends its freeze. A record a newer
   // version or a removed reply left behind goes, with whatever display it
   // froze, and says nothing; nor does a record another press or a new start
-  // replaced.
+  // replaced. It is told under the reserved id, with the host's code and
+  // detail; only this association, not the id, lets host-stopped evidence
+  // clear it.
   const settleRefused = (id: string, stop: StopRecord, problem: Problem) => {
     if (stopped.get(id) !== stop) return false;
     if (
@@ -4992,8 +4994,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     ) {
       stop.refused = readGeneration;
       if (stop.hostStopped) return true;
-      refusal = { problem, id, version: stop.version };
-      report(problem);
+      const told: Problem = { ...problem, id: "reply-stop-refused" };
+      refusal = { problem: told, id, version: stop.version };
+      report(told);
       return true;
     }
     stopped.delete(id);

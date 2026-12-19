@@ -65,7 +65,10 @@ describe("presses and direct Stops around a refused Stop", () => {
       expect(h.sends[1]!.reply).toMatchObject({ clientReplyId: "stop-2" });
       frozen(h);
       // Pressing again does not clear the refusal shown.
-      expect(h.view().problem).toEqual({ id: "stop-1", code: "refused" });
+      expect(h.view().problem).toEqual({
+        id: "reply-stop-refused",
+        code: "refused",
+      });
       h.settle(1, { id: "stop-2" });
       await second.done;
     } finally {
@@ -116,7 +119,7 @@ describe("presses and direct Stops around a refused Stop", () => {
       await refuseNow(h, pressed.done);
       expect(h.view()).toMatchObject({
         status: "writing",
-        problem: { id: "stop-1", code: "refused" },
+        problem: { id: "reply-stop-refused", code: "refused" },
       });
     } finally {
       h.dispose();
@@ -164,7 +167,7 @@ describe("presses and direct Stops around a refused Stop", () => {
       await refuseNow(h, pressed.done, "refused", 1);
       expect(h.view()).toMatchObject({
         status: "writing",
-        problem: { id: "stop-1" },
+        problem: { id: "reply-stop-refused" },
       });
     } finally {
       h.dispose();
@@ -390,7 +393,7 @@ describe("frames after or during a refused freeze", () => {
       h.delta("Old");
       frozen(h, "Two");
       const { release } = await refuseHeld(h, pressed.done);
-      expect(h.problems).toEqual(["stop-1"]);
+      expect(h.problems).toEqual(["reply-stop-refused"]);
       await release();
       expect(h.view()).toMatchObject({
         status: "writing",
@@ -966,7 +969,9 @@ describe("version requests around a refused Stop", () => {
         await h.client.regenerate("a");
         await flush();
         if (order === "before D") await refuseNow(h, pressed.done);
-        expect(h.problems).toEqual(order === "after D" ? ["stop-1"] : []);
+        expect(h.problems).toEqual(
+          order === "after D" ? ["reply-stop-refused"] : [],
+        );
         expect(h.counts().sends).toBe(1);
       } finally {
         h.dispose();
@@ -986,7 +991,7 @@ describe("version requests around a refused Stop", () => {
       await refuseNow(h, pressed.done);
       expect(h.view()).toMatchObject({
         status: "writing",
-        problem: { id: "stop-1", code: "refused" },
+        problem: { id: "reply-stop-refused", code: "refused" },
       });
     } finally {
       h.dispose();
@@ -1032,7 +1037,9 @@ describe("other clients and the stream around a refused Stop", () => {
             content: "Host",
             canStop: false,
             problem:
-              status === "stopped" ? null : { id: "stop-1", code: "refused" },
+              status === "stopped"
+                ? null
+                : { id: "reply-stop-refused", code: "refused" },
           });
         } finally {
           h.dispose();
@@ -1290,7 +1297,7 @@ describe("other clients and the stream around a refused Stop", () => {
             status: "writing",
             version: 2,
             canStop: true,
-            problem: { id: "stop-2", code: "refused" },
+            problem: { id: "reply-stop-refused", code: "refused" },
           });
           expect(h.view().content).toBe(h.reply().content);
           expect(["X", "XY"]).toContain(shown);
@@ -1380,7 +1387,7 @@ describe("the visit and the client around a refused Stop", () => {
       gate.resolve();
       await switching;
       expect(h.view().problem).toBeNull();
-      expect(h.problems).toEqual(["stop-1"]);
+      expect(h.problems).toEqual(["reply-stop-refused"]);
     } finally {
       h.dispose();
     }
@@ -1534,8 +1541,8 @@ describe("the visit and the client around a refused Stop", () => {
         expect(h.counts().sends).toBeLessThanOrEqual(2);
         // The refusal is told once; a throwing observer of the read that
         // ends the freeze is that read's own failure, as for any read.
-        expect(h.problems.filter((id) => id?.startsWith("stop"))).toEqual([
-          "stop-1",
+        expect(h.problems.filter((id) => id === "reply-stop-refused")).toEqual([
+          "reply-stop-refused",
         ]);
         // A press from the observer is a new Stop with its own freeze.
         if (reentry === "press") expect(h.counts().sends).toBe(2);

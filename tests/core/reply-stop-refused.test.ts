@@ -101,9 +101,9 @@ describe("settling a definite refusal against the press's record", () => {
         expect(h.view()).toMatchObject({
           status: "stopped",
           content: "A",
-          problem: { code: "refused", id: "stop-1" },
+          problem: { code: "refused", id: "reply-stop-refused" },
         });
-        expect(h.problems).toEqual(["stop-1"]);
+        expect(h.problems).toEqual(["reply-stop-refused"]);
         await release();
         expect(h.counts().reads).toBe(reads + 1);
       } finally {
@@ -509,7 +509,7 @@ describe("settling a definite refusal against the press's record", () => {
         await flush();
         await flush();
         expect(reentered).toBe(true);
-        expect(h.problems).toEqual(["stop-1"]);
+        expect(h.problems).toEqual(["reply-stop-refused"]);
         // At most one send for the one explicit press.
         expect(h.counts().sends).toBe(1);
         if (reentry === "start")

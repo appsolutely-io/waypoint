@@ -38,7 +38,7 @@ describe("the ending adoption of a refused Stop", () => {
         version: 1,
         stopping: false,
         canStop: true,
-        problem: { id: "stop-1", code: "refused" },
+        problem: { id: "reply-stop-refused", code: "refused" },
       });
       expect(h.counts().sends).toBe(1);
     } finally {
@@ -858,7 +858,7 @@ describe("timing of other writers against the refusal", () => {
             expect(h.counts().reads).toBe(reads + 1);
           } else {
             await refuseNow(h, pressed.done);
-            expect(h.problems).toEqual(["stop-1"]);
+            expect(h.problems).toEqual(["reply-stop-refused"]);
             succeed();
           }
           expect(h.view()).toMatchObject({
@@ -896,7 +896,7 @@ describe("timing of other writers against the refusal", () => {
         ]);
         step(h, "s1", "done");
         expect(h.message()?.steps?.[0]).toEqual({ id: "s1", status: "done" });
-        expect(h.problems).toEqual(["stop-1"]);
+        expect(h.problems).toEqual(["reply-stop-refused"]);
       } finally {
         h.dispose();
       }

@@ -51,6 +51,8 @@ export interface StopHostOptions {
   online?: () => boolean;
   /** Plan ports, for a legacy plan run alongside the reply. */
   plans?: ClientConfig["plans"];
+  /** The platform's id source; `stop-1`, `stop-2`… when not given. */
+  ids?: () => string;
 }
 
 export type StopHost = Awaited<ReturnType<typeof stopHost>>;
@@ -113,7 +115,7 @@ export async function stopHost(options: StopHostOptions = {}) {
     config({
       platform: {
         ...base.platform,
-        ids: () => `stop-${++ids}`,
+        ids: options.ids ?? (() => `stop-${++ids}`),
         clock: manual.clock,
         ...(options.online ? { online: options.online } : {}),
       },

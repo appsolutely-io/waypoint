@@ -303,7 +303,7 @@ export async function stopHost(options: StopHostOptions = {}) {
       const done = client.stopReply().finally(() => {
         settled = true;
       });
-      for (let turn = 0; turn < 20 && !settled; turn++) {
+      for (let turn = 0; turn < 200 && !settled; turn++) {
         await flush();
         if (sends.length > before) break;
       }
@@ -311,5 +311,79 @@ export async function stopHost(options: StopHostOptions = {}) {
       return { done };
     },
     dispose: () => client.dispose(),
+  };
+}
+
+/**
+ * Rejects the send at `index` with a definite refusal while the read that
+ * follows it is held, so the state at the refusal itself can be seen.
+ */
+export async function refuseHeld(
+  h: StopHost,
+  done: Promise<void>,
+  code = "refused",
+  index = 0,
+) {
+  const followUp = h.holdRead();
+  const reads = h.counts().reads;
+  h.rejectCode(index, code);
+  await flush();
+  return {
+    reads,
+    release: async () => {
+      followUp.resolve(structuredClone(h.host));
+      await done;
+      await flush();
+    },
+  };
+}
+
+/** Lets the client's sends reach `count`, as a press's send takes a few turns. */
+export async function untilSends(h: StopHost, count: number) {
+  for (let turn = 0; turn < 200 && h.counts().sends < count; turn++)
+    await flush();
+  if (h.counts().sends < count)
+    throw new Error(`expected ${count} sends, saw ${h.counts().sends}`);
+}
+
+/** Rejects the send at `index` with a definite refusal; its read answers. */
+export async function refuseNow(
+  h: StopHost,
+  done: Promise<void>,
+  code = "refused",
+  index = 0,
+) {
+  h.rejectCode(index, code);
+  await done;
+  await flush();
+}
+
+/**
+ * A pressed client and its never-pressed twin over equal hosts. Every input
+ * goes to both; where the pressed client reads because its Stop settled, the
+ * twin reads through the public `refresh()`.
+ */
+export async function stopTwins(options: StopHostOptions = {}) {
+  const h = await stopHost(options);
+  const t = await stopHost(options);
+  return {
+    h,
+    t,
+    /** Applies the same input to both, the pressed client first. */
+    both: async (input: (x: StopHost) => unknown) => {
+      await input(h);
+      await input(t);
+      await flush();
+    },
+    /** The message and the Stop control, as each client shows them. */
+    seen: (x: StopHost) => ({
+      message: x.message(),
+      canStop: x.client.canStopReply(),
+      stopping: x.client.isStoppingReply(),
+    }),
+    dispose: () => {
+      h.dispose();
+      t.dispose();
+    },
   };
 }

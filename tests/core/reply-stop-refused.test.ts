@@ -3,29 +3,12 @@
 // press that still owns its stop record explains the refusal; the record's
 // state when the refusal settles decides.
 import { describe, it, expect } from "vitest";
-import { flush, stopHost, type StopHost } from "../support/reply-stop";
-
-// Releases the send with a definite refusal while the read that follows it
-// is held, so the state at the refusal itself can be seen.
-async function refuseHeld(
-  h: StopHost,
-  done: Promise<void>,
-  code = "refused",
-  index = 0,
-) {
-  const followUp = h.holdRead();
-  const reads = h.counts().reads;
-  h.rejectCode(index, code);
-  await flush();
-  return {
-    reads,
-    release: async () => {
-      followUp.resolve(structuredClone(h.host));
-      await done;
-      await flush();
-    },
-  };
-}
+import {
+  flush,
+  refuseHeld,
+  stopHost,
+  type StopHost,
+} from "../support/reply-stop";
 
 // The host's reply moved on to version 2, as a read shows it.
 async function readNewer(h: StopHost) {

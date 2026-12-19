@@ -102,10 +102,16 @@ for (const liveFirst of [false, true]) {
           send.reject(new Error("Delivery unavailable"));
         if (outcome !== "handoff") await stopping;
         expect(h.shown().content).toBe("History 1");
-        expect(h.shown().status).toBe(liveFirst ? "writing" : "stopped");
-        expect(h.client.canStopReply()).toBe(false);
-        await h.client.stopReply();
-        expect(h.sends).toHaveLength(1);
+        // A refused Stop's freeze ends at the read that follows the refusal,
+        // which shows the pressed display's own host fields again.
+        expect(h.shown().status).toBe(
+          liveFirst || outcome === "refused" ? "writing" : "stopped",
+        );
+        if (outcome !== "refused") {
+          expect(h.client.canStopReply()).toBe(false);
+          await h.client.stopReply();
+          expect(h.sends).toHaveLength(1);
+        }
       }
       releaseStop?.();
       send.resolve({ id: "stop" });

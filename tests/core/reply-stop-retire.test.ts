@@ -2,7 +2,6 @@
 // history, other clients and the visit's lifecycle around its freeze and its
 // ending adoption.
 import { describe, it, expect, vi } from "vitest";
-import type { ClientConfig } from "../../src/core/client";
 import type { ManifestEntry, ToolCall } from "../../src/protocol/generated";
 import samples from "../protocol/samples.json";
 import {
@@ -17,28 +16,13 @@ import {
   untilSends,
   type StopHost,
 } from "../support/reply-stop";
+import { memoryStorage } from "../support/storage";
 
 // A refused Stop whose freeze has ended: the reply is written again.
 async function refusedAndEnded(h: StopHost) {
   const pressed = await h.press();
   await refuseNow(h, pressed.done);
   expect(h.view()).toMatchObject({ status: "writing", canStop: true });
-}
-
-function memoryStorage(
-  write: (key: string, value: string) => Promise<void> = async () => {},
-): NonNullable<ClientConfig["storage"]> {
-  const data = new Map<string, string>();
-  return {
-    get: async (key) => data.get(key) ?? null,
-    set: async (key, value) => {
-      await write(key, value);
-      data.set(key, value);
-    },
-    remove: async (key) => {
-      data.delete(key);
-    },
-  };
 }
 
 describe("presses and direct Stops around a refused Stop", () => {
@@ -1518,7 +1502,7 @@ describe("the visit and the client around a refused Stop", () => {
       streamed: true,
       storage: memoryStorage(async () => {
         if (holding) await gate.promise;
-      }),
+      }).storage,
     });
     try {
       const pressed = await h.press();
@@ -1544,7 +1528,7 @@ describe("the visit and the client around a refused Stop", () => {
       streamed: true,
       storage: memoryStorage(async () => {
         if (holding) await gate.promise;
-      }),
+      }).storage,
     });
     try {
       await refusedAndEnded(h);
@@ -1589,7 +1573,7 @@ describe("the visit and the client around a refused Stop", () => {
   });
 
   it("stop reload uses host state without resending local intent", async () => {
-    const storage = memoryStorage();
+    const { storage } = memoryStorage();
     const h = await stopHost({ streamed: true, storage });
     const pressed = await h.press();
     h.dispose();
@@ -1613,7 +1597,7 @@ describe("the visit and the client around a refused Stop", () => {
 
   it("stop refusal ordered with reload", async () => {
     for (const order of ["before D", "after D"] as const) {
-      const storage = memoryStorage();
+      const { storage } = memoryStorage();
       const h = await stopHost({ streamed: true, storage });
       const pressed = await h.press();
       if (order === "before D") await refuseNow(h, pressed.done);
@@ -1638,7 +1622,7 @@ describe("the visit and the client around a refused Stop", () => {
   });
 
   it("stop shared storage cannot import another clients freeze", async () => {
-    const storage = memoryStorage();
+    const { storage } = memoryStorage();
     const p = await stopTwins({ streamed: true, storage });
     const { h, t } = p;
     try {
@@ -1658,7 +1642,7 @@ describe("the visit and the client around a refused Stop", () => {
       streamed: true,
       storage: memoryStorage(async () => {
         throw new Error("disk full");
-      }),
+      }).storage,
     });
     try {
       const pressed = await h.press();
@@ -1673,7 +1657,7 @@ describe("the visit and the client around a refused Stop", () => {
   it("stop local rollback does not depend on durable storage", async () => {
     const h = await stopHost({
       streamed: true,
-      storage: memoryStorage(() => new Promise<void>(() => {})),
+      storage: memoryStorage(() => new Promise<void>(() => {})).storage,
     });
     try {
       const pressed = await h.press();

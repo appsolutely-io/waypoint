@@ -15,6 +15,7 @@ import {
   MAX_ATTACHMENTS,
 } from "../../src/core/attachment-shape";
 import { config, flush } from "../support/client";
+import { memoryStorage } from "../support/storage";
 
 // Pauses in the upload chunk: a test that sets one holds the send at the
 // moment the files are checked or staged, and counts that it got there.
@@ -1281,19 +1282,6 @@ it("a navigate inside the same conversation shows the settled failure", async ()
 // Messages that carry files and no text: sent only to a host that
 // negotiated attachment-only-messages, and only when every file is one
 // the host takes.
-const memoryStorage = () => {
-  const values = new Map<string, string>();
-  const storage: StoragePort = {
-    get: (key) => values.get(key) ?? null,
-    set: (key, value) => {
-      values.set(key, value);
-    },
-    remove: (key) => {
-      values.delete(key);
-    },
-  };
-  return { values, storage };
-};
 const png = (name: string): AttachmentUpload => ({
   name,
   mediaType: "image/png",

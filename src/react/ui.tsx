@@ -3198,11 +3198,18 @@ function ChatBody({
       ids: new Set(messages.map((message) => message.id)),
     };
   const seen = seenWhenUnpinned.current;
-  const newReplies = seen
-    ? messages.filter(
-        (message) => message.role === "assistant" && !seen.ids.has(message.id),
-      ).length
-    : 0;
+  let newReplies = 0;
+  if (seen) {
+    // No seen row left: cannot tell prepended history from new replies.
+    for (let at = messages.length, count = 0; at--;) {
+      const { id, clientMessageId, role } = messages[at]!;
+      if (seen.ids.has(id) || seen.ids.has(clientMessageId ?? "")) {
+        newReplies = count;
+        break;
+      }
+      if (role === "assistant") count++;
+    }
+  }
   /**
    * The stock renderer's module once its chunk has loaded, and whether message
    * bodies still wait for it: its first load has neither finished nor failed.

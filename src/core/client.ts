@@ -5199,17 +5199,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       throw error;
     }
   };
-  const errorCode = (error: unknown) => {
-    const code =
-      error instanceof ConversationReadError
-        ? error.problem?.code
-        : typeof error === "object" && error !== null
-          ? (error as { code?: unknown }).code
-          : undefined;
-    return typeof code === "string" ? code : undefined;
-  };
   const isAgreementRefusal = (error: unknown) =>
-    errorCode(error) === "agreement-expired";
+    (error instanceof ConversationReadError
+      ? error.problem?.code
+      : typeof error === "object" && error !== null
+        ? (error as { code?: unknown }).code
+        : undefined) === "agreement-expired";
   const boundResponse = (bound: string | undefined) => {
     // A successful authenticated response lets a sign-in-blocked intent
     // be delivered once more.

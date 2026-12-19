@@ -12,7 +12,7 @@ import {
   type GateDecision,
 } from "./plan-gate";
 import { semanticKey, type CoreIntentKind } from "./same-intent";
-import { definiteStopRefusal } from "./stop-refusal";
+import { definiteStopRefusal, stopRefusedId } from "./stop-refusal";
 import { createScope, onAbort, type Scope, type ScopeSignal } from "./scope";
 import type { OnDemand } from "./on-demand";
 import type { VersionDisplay } from "./version-display";
@@ -5051,7 +5051,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     ) {
       stop.refused = readGeneration;
       if (stop.hostStopped) return true;
-      const told: Problem = { ...problem, id: "reply-stop-refused" };
+      const told: Problem = { ...problem, id: stopRefusedId };
       refusal = {
         problem: told,
         id,

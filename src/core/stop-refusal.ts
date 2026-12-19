@@ -6,3 +6,5 @@ import type { Problem } from "../protocol/generated";
 // leaves the Stop's outcome in doubt.
 export const definiteStopRefusal = (code: Problem["code"]): boolean =>
   code === "refused" || code === "agreement-expired";
+// The reserved id such a refusal is reported under, and recognized by.
+export const stopRefusedId = "reply-stop-refused";

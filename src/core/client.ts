@@ -4853,7 +4853,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       let undoMessage: (() => void) | undefined;
       let requested: ReturnType<typeof requestReply>;
       let bound = agreement;
-      // The stop record this request's press handed off, if any.
+      // Kept here because the hand-off removes the press from `stopping`
+      // and a newer press or start can replace the record in `stopped`: the
+      // outcome settles against this very record.
       let pressed: StopRecord | undefined;
       try {
         if (reply.kind === "message") {

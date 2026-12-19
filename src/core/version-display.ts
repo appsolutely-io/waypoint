@@ -102,7 +102,6 @@ export function createVersionDisplay(
       return shown.status === "writing" ? shown : undefined;
     },
     press: (id: string): HeldMessage | undefined => messages.get(id),
-    // Whether a held display shows this stop's frozen text.
     froze: (id: string, stop: DisplayStop): boolean =>
       messages.get(id)?.stop === stop,
     handoff(owner: HeldMessage | undefined, stop: DisplayStop): void {

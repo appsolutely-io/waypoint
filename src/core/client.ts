@@ -1122,6 +1122,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     unread = [];
     streamedCopies.clear();
   };
+  // The refusal told for a pressed Stop, kept only while it is the Problem
+  // shown: the host's own stopped ending of that reply explains it away.
+  let refusal:
+    | {
+        problem: Problem;
+        id: string;
+        version: number | undefined;
+        attempt: object | undefined;
+      }
+    | undefined;
   const update = (patch: Partial<ClientSnapshot>) => {
     if (isDisposed()) return;
     if (patch.conversation) {
@@ -1145,6 +1155,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       };
     }
     state = { ...state, ...patch };
+    if (refusal && refusal.problem !== state.problem) refusal = undefined;
     state = {
       ...state,
       toolSteps: replySteps.display(
@@ -2074,16 +2085,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       ? { ...message, status: "stopped", content: stop.content }
       : message;
   };
-  // The refusal told for a pressed Stop, while it is the Problem shown: the
-  // host's own stopped ending of that reply explains it away.
-  let refusal:
-    | {
-        problem: Problem;
-        id: string;
-        version: number | undefined;
-        attempt: object | undefined;
-      }
-    | undefined;
   const covers = (
     target: { version: number | undefined },
     version: number | undefined,

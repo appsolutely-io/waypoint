@@ -770,10 +770,11 @@ export interface WaypointClient {
    * only when no stream frame was hidden and Stop was pressed on the live
    * reply; otherwise the live reply stays stopped, with Stop not offered
    * for it, until the next read of the live version fetched after the last
-   * hidden frame. Nothing is reported when the host has already shown that reply stopped, or when
-   * the press no longer holds its display: a newer version was read or the
-   * reply is gone (the stopped display goes at once), or another press or a
-   * new start replaced it. The Stop is never sent again.
+   * hidden frame. Nothing is reported when the host has already shown that
+   * reply stopped, or when the press no longer holds its display: a newer
+   * version was read or the reply is gone (the stopped display goes at
+   * once), or another press or a new start replaced it. The Stop is never
+   * sent again.
    */
   stopReply(): Promise<void>;
   /**

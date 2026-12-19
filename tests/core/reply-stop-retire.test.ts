@@ -737,10 +737,15 @@ describe("history around a refused Stop", () => {
       const done = h.client.stopReply();
       await untilSends(h, 1);
       frozen(h, "History 1");
+      // The host changes version 1 before the read that ends the freeze:
+      // the released display shows the host's latest fields, not the
+      // text the Stop froze.
+      h.reply().content = "History 1, revised";
+      frozen(h, "History 1");
       await refuseNow(h, done);
       expect(h.view()).toMatchObject({
         status: "writing",
-        content: "History 1",
+        content: "History 1, revised",
         version: 1,
         problem: { id: "reply-stop-refused", code: "refused" },
       });
@@ -751,26 +756,30 @@ describe("history around a refused Stop", () => {
 
   it("stop refusal ordered with exact historical projection", async () => {
     // The ending adoption releases the pressed history display, which shows
-    // its own host fields; the live version shows its own, unfrozen.
-    const h = await stopHost({ streamed: true, versioned: true });
+    // its own host fields; the live version shows its own, unfrozen, as a
+    // twin that never pressed shows it.
+    const pair = await stopTwins({ streamed: true, versioned: true });
+    const { h, t } = pair;
     try {
-      await showHistory(h);
+      await pair.both(showHistory);
       const done = h.client.stopReply();
       await untilSends(h, 1);
       frozen(h, "History 1");
       expect(h.sends[0]!.reply).toMatchObject({ versionIndex: 3 });
       await refuseNow(h, done);
+      await t.client.refresh();
       expect(h.view()).toMatchObject({
         status: "writing",
         content: "History 1",
         version: 1,
       });
-      Object.assign(h.reply(), { content: "Live" });
-      await h.client.selectVersion("a", 3);
-      expect(h.view().status).not.toBe("stopped");
-      expect(h.view().version).toBe(3);
+      await pair.both((x) => Object.assign(x.reply(), { content: "Live" }));
+      await pair.both((x) => x.client.selectVersion("a", 3));
+      expect(h.view()).toMatchObject({ status: "writing", version: 3 });
+      expect(h.message()?.content).toBe(t.message()?.content);
+      expect(pair.seen(h)).toEqual(pair.seen(t));
     } finally {
-      h.dispose();
+      pair.dispose();
     }
   });
 

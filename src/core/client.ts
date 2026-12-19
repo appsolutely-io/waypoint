@@ -2035,8 +2035,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // The host itself showed this stopped: a read or an admitted end said
     // so. A definite refusal then has nothing left to explain.
     hostStopped?: boolean;
-    // Pressed on a history display: the hand-off wrote that display's text
-    // over the live reply, so only a read of the live version restores it.
+    // Stop was pressed on a history display.
     onHistory?: boolean;
     // The attempt of the reply the press stopped: host-stopped evidence
     // explains its refusal only while that attempt is still the reply's.

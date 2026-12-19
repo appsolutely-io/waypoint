@@ -2434,16 +2434,17 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       // no subscriber sees their work before it, and also when a subscriber
       // throws on that snapshot.
       try {
-        const failedRead = [
+        const clearsReadProblem = [
           "conversation-read",
           "conversation-unavailable",
         ].includes(state.problem?.id ?? "");
-        const explained = !failedRead && explainsRefusal(marked.hostStopped);
+        const explained =
+          !clearsReadProblem && explainsRefusal(marked.hostStopped);
         const patch: Partial<ClientSnapshot> = {
           conversation: adoptedConversation,
           ...(candidate ? { history: historyOf(candidate) } : {}),
           conversationUnavailable: false,
-          ...(failedRead || explained ? { problem: null } : {}),
+          ...(clearsReadProblem || explained ? { problem: null } : {}),
         };
         if (candidate) {
           pages!.adopt(candidate);
@@ -2646,13 +2647,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         );
         settlePage(candidate);
         pager.adopt(candidate);
-        const failedRead = state.problem?.id === "conversation-read";
-        const explained = !failedRead && explainsRefusal(marked.hostStopped);
+        // A page read clears a failed read's Problem, not an unavailable
+        // conversation's.
+        const clearsReadFailure = state.problem?.id === "conversation-read";
+        const explained =
+          !clearsReadFailure && explainsRefusal(marked.hostStopped);
         applyMarks(marked, explained);
         derive({
           conversation,
           history: historyOf(candidate),
-          ...(failedRead || explained ? { problem: null } : {}),
+          ...(clearsReadFailure || explained ? { problem: null } : {}),
         });
         await persist();
         return true;

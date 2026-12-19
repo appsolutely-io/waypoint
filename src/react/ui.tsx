@@ -592,6 +592,15 @@ export interface WaypointProviderProps {
    * A host's words for a problem. `context.answeredElsewhere`: a card
    * answer was refused because the read after it shows the card answered
    * elsewhere (another tab, an earlier page).
+   *
+   * A Stop the user pressed that the host definitely refuses reaches
+   * `problemText` with code `refused` or `agreement-expired` and id
+   * `reply-stop-refused`. Every `problemText` must test
+   * `problem.id === "reply-stop-refused"` before any branch on
+   * `problem.code` or `problem.host`, and return its own Stop sentence for
+   * it; the default Refresh action is not drawn when a `problemText` is
+   * provided, whatever it returns, so a host that wants one returns it as
+   * `action`.
    */
   problemText?: (
     problem: Problem,

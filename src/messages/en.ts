@@ -431,6 +431,8 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.problem.needsAttention":
     "This plan needs your attention. Review its status.",
   "chat.problem.answered": "This question was already answered.",
+  "chat.reply.stopRefused":
+    "The reply you just asked to stop could not be stopped.",
   "chat.problem.details": "Details",
   "chat.problem.code": "Error code: {code}",
   "chat.problem.reference": "Reference: {id}",

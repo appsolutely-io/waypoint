@@ -17,6 +17,7 @@ export type ProblemMessageKey =
   | "chat.problem.replaced"
   | "chat.problem.needsAttention"
   | "chat.problem.answered"
+  | "chat.reply.stopRefused"
   | "chat.problem.details"
   | "chat.problem.code"
   | "chat.problem.reference"
@@ -51,6 +52,8 @@ export const problemEnglish: ProblemSentences = {
   "chat.problem.needsAttention":
     "This plan needs your attention. Review its status.",
   "chat.problem.answered": "This question was already answered.",
+  "chat.reply.stopRefused":
+    "The reply you just asked to stop could not be stopped.",
   "chat.problem.details": "Details",
   "chat.problem.code": "Error code: {code}",
   "chat.problem.reference": "Reference: {id}",
@@ -75,6 +78,7 @@ export const problemSimplifiedChinese: ProblemSentences = {
   "chat.problem.replaced": "已有更新的版本。请刷新查看。",
   "chat.problem.needsAttention": "此计划需要您处理。请查看它的状态。",
   "chat.problem.answered": "此问题已被回答。",
+  "chat.reply.stopRefused": "未能停止您刚才请求停止的回复。",
   "chat.problem.details": "详情",
   "chat.problem.code": "错误代码：{code}",
   "chat.problem.reference": "参考编号：{id}",

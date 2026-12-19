@@ -8,35 +8,21 @@ import samples from "../protocol/samples.json";
 import {
   deferred,
   flush,
+  frozen,
   refuseHeld,
   refuseNow,
+  showHistory,
   stopHost,
   stopTwins,
   untilSends,
   type StopHost,
 } from "../support/reply-stop";
 
-const frozen = (h: StopHost, content = "A") =>
-  expect(h.view()).toMatchObject({
-    status: "stopped",
-    content,
-    stopping: false,
-    canStop: false,
-  });
-
 // A refused Stop whose freeze has ended: the reply is written again.
 async function refusedAndEnded(h: StopHost) {
   const pressed = await h.press();
   await refuseNow(h, pressed.done);
   expect(h.view()).toMatchObject({ status: "writing", canStop: true });
-}
-
-// History 1 shown while the host writes version 3, as a press sees it.
-async function showHistory(h: StopHost) {
-  h.reply().versionIndex = 3;
-  h.start(3);
-  h.selectedStatus("writing");
-  await h.client.selectVersion("a", 1);
 }
 
 function memoryStorage(

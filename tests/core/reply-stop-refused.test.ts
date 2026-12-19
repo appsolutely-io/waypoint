@@ -111,11 +111,14 @@ describe("settling a definite refusal against the press's record", () => {
       }
     }
     // There but not holding: a newer version is stored, or the reply is
-    // gone from the conversation. Nothing is told; the read still follows.
+    // gone from the conversation. Nothing is told; the read still follows,
+    // and the record is gone: a later read of the stopped version shows the
+    // host's own fields, not the frozen text.
     for (const cause of ["newer", "absent"] as const) {
       const h = await stopHost({ streamed: true });
       try {
         const pressed = await h.press();
+        const stoppedReply = { ...h.reply() };
         if (cause === "newer") await readNewer(h);
         else {
           h.host.messages.splice(1);
@@ -128,6 +131,17 @@ describe("settling a definite refusal against the press's record", () => {
         await release();
         expect(h.counts().reads).toBe(reads + 1);
         expect(h.problems).toEqual([]);
+        h.host.messages[1] = {
+          ...stoppedReply,
+          status: "writing",
+          content: "A again",
+        };
+        await h.client.refresh();
+        expect(h.view(), cause).toMatchObject({
+          status: "writing",
+          content: "A again",
+          version: 1,
+        });
       } finally {
         h.dispose();
       }

@@ -5,7 +5,12 @@
 import { describe, it, expect } from "vitest";
 import { ConversationReadError } from "../../src/core/client";
 import type { Problem } from "../../src/protocol/generated";
-import { flush, stopHost, type StopHost } from "../support/reply-stop";
+import {
+  flush,
+  showHistory,
+  stopHost,
+  type StopHost,
+} from "../support/reply-stop";
 
 // The reply as the press froze it, and the read that followed the outcome.
 async function expectFrozen(h: StopHost, readsBefore: number) {
@@ -1166,14 +1171,6 @@ describe("frames and reads around an unrefused Stop", () => {
     }
   });
 });
-
-// History 1 shown while the host writes version 3, as a press sees it.
-async function showHistory(h: StopHost) {
-  h.reply().versionIndex = 3;
-  h.start(3);
-  h.selectedStatus("writing");
-  await h.client.selectVersion("a", 1);
-}
 
 describe("history, versions, agreement and lifecycle around an unrefused Stop", () => {
   it("stop unknown history projection remains compatible", async () => {

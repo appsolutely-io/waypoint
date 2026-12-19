@@ -10,14 +10,13 @@ import {
   flush,
   refuseNow,
   stopHost,
+  writeOn,
   type StopHost,
 } from "../support/reply-stop";
 
 const REFUSED = "reply-stop-refused";
-
-function writeOn(h: StopHost) {
-  Object.assign(h.reply(), { status: "writing", content: "A and more" });
-}
+// Safe host detail, as a host words its own problems.
+const DETAIL = { code: "availability", qualifier: "temporary" };
 
 async function sendMessage(h: StopHost, index: number) {
   await h.client.setDraft("More");
@@ -35,14 +34,16 @@ describe("the Problem of an owned Stop refusal", () => {
         const h = await stopHost();
         try {
           const pressed = await h.press();
-          await refuseNow(h, pressed.done, code);
+          await refuseNow(h, pressed.done, code, 0, DETAIL);
           await vi.waitFor(() =>
             expect(h.view()).toMatchObject({ status: "writing" }),
           );
           const host = { code, next };
-          expect(h.view().problem, `${code} ${next}`).toEqual({
+          // Only the id is the client's; the code and detail are the host's.
+          expect(h.client.getSnapshot().problem, `${code} ${next}`).toEqual({
             id: REFUSED,
             code,
+            host: DETAIL,
           });
           expect(h.problems, `${code} ${next}`).toEqual([REFUSED]);
           if (next === "replaced") {

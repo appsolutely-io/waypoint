@@ -6,20 +6,13 @@ import { describe, it, expect } from "vitest";
 import { REPLY_STALL_MS } from "../../src/core/reply-state";
 import {
   flush,
+  frozen,
   refuseHeld,
   refuseNow,
   stopHost,
   stopTwins,
   type StopHost,
 } from "../support/reply-stop";
-
-const frozen = (h: StopHost, content = "A") =>
-  expect(h.view()).toMatchObject({
-    status: "stopped",
-    content,
-    stopping: false,
-    canStop: false,
-  });
 
 const step = (h: StopHost, id: string, status = "running") =>
   h.frame({ type: "step", step: { id, status } });

@@ -9,6 +9,7 @@ import {
   flush,
   refuseHeld,
   stopHost,
+  writeOn,
   type StopHost,
 } from "../support/reply-stop";
 
@@ -17,11 +18,6 @@ const expired = () =>
     code: "agreement-expired",
     id: "agreement",
   });
-
-// The host's reply went on writing past what the freeze shows.
-function writeOn(h: StopHost) {
-  Object.assign(h.reply(), { status: "writing", content: "A and more" });
-}
 
 // A refused read under the current agreement starts its renewal.
 async function renew(h: StopHost) {

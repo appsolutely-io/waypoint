@@ -13,29 +13,22 @@ import type {
   Conversation,
   Frame,
   Message,
+  Problem,
   Reply,
 } from "../../src/protocol/generated";
-import { config, createManualClock, flush } from "./client";
+import { expect } from "vitest";
+import {
+  config,
+  createManualClock,
+  deferred,
+  flush,
+  type Deferred,
+} from "./client";
 // Stop runs through the optional client actions; loaded here, a press reaches
 // the transport within a few turns, as it does once a client has used them.
 import "../../src/core/on-demand";
 
-export { flush };
-
-export interface Deferred<T> {
-  promise: Promise<T>;
-  resolve(value: T): void;
-  reject(error: unknown): void;
-}
-export function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-  return { promise, resolve, reject };
-}
+export { deferred, flush, type Deferred };
 
 export interface StopHostOptions {
   /** The reply was started by a numbered `message.start` frame and its text streamed. */
@@ -295,9 +288,9 @@ export async function stopHost(options: StopHostOptions = {}) {
       sends[index]!.gate.resolve(value as ReplyDelivery),
     /** Rejects the send with exactly `error`, whatever it is. */
     reject: (index: number, error: unknown) => sends[index]!.gate.reject(error),
-    /** Rejects the send as a host problem with `code`. */
-    rejectCode: (index: number, code: string) =>
-      sends[index]!.gate.reject({ code }),
+    /** Rejects the send as a host problem with `code` and, given, `host`. */
+    rejectCode: (index: number, code: string, host?: Problem["host"]) =>
+      sends[index]!.gate.reject(host === undefined ? { code } : { code, host }),
     /**
      * Presses Stop and lets it reach the transport. `done` is the press's
      * promise, wrapped so awaiting the press does not wait for its outcome.
@@ -317,6 +310,28 @@ export async function stopHost(options: StopHostOptions = {}) {
     },
     dispose: () => client.dispose(),
   };
+}
+
+/** The reply as a handed-off Stop froze it, with no Stop offered. */
+export const frozen = (h: StopHost, content = "A") =>
+  expect(h.view()).toMatchObject({
+    status: "stopped",
+    content,
+    stopping: false,
+    canStop: false,
+  });
+
+/** History 1 shown while the host writes version 3, as a press sees it. */
+export async function showHistory(h: StopHost) {
+  h.reply().versionIndex = 3;
+  h.start(3);
+  h.selectedStatus("writing");
+  await h.client.selectVersion("a", 1);
+}
+
+/** The host goes on writing the reply. */
+export function writeOn(h: StopHost) {
+  Object.assign(h.reply(), { status: "writing", content: "A and more" });
 }
 
 /**
@@ -357,8 +372,9 @@ export async function refuseNow(
   done: Promise<void>,
   code = "refused",
   index = 0,
+  host?: Problem["host"],
 ) {
-  h.rejectCode(index, code);
+  h.rejectCode(index, code, host);
   await done;
   await flush();
 }

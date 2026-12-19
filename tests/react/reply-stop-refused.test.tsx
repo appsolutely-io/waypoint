@@ -2,7 +2,7 @@
 // How the chat words a Stop the host definitely refused: the Problem under
 // the reserved id gets its own sentence and a Refresh action, in the
 // ordinary global Problem place and lifecycle.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { WaypointChat, defaultProblemText } from "../../src/react/index";
 import { problemAction, problemView } from "../../src/hooks/index";
@@ -15,6 +15,8 @@ afterEach(cleanup);
 const REFUSED = "reply-stop-refused";
 const SENTENCE = "The reply you just asked to stop could not be stopped.";
 const CODES = ["refused", "agreement-expired"] as const;
+// Safe host detail, as a host words its own problems.
+const DETAIL = { code: "availability", qualifier: "temporary" };
 
 const alert = () => document.querySelector('main [role="alert"]');
 const buttons = (within: Element | null) =>
@@ -44,12 +46,20 @@ describe("the refused Stop Problem in the chat", () => {
         await act(() => refuseNow(h, pressed.done, code));
         await waitFor(() => expect(alert()?.textContent).toContain(SENTENCE));
         expect(buttons(alert()), code).toEqual(["Refresh"]);
+        // The read that ended the freeze is in; none is left out to answer
+        // for the click.
+        await waitFor(() => expect(h.view().status, code).toBe("writing"));
+        await act(flush);
         const reads = h.counts().reads;
+        const refresh = vi.spyOn(h.client, "refresh");
         await act(async () => {
           alert()!.querySelector("button")!.click();
           await flush();
         });
-        await waitFor(() => expect(h.counts().reads).toBeGreaterThan(reads));
+        expect(refresh, code).toHaveBeenCalledTimes(1);
+        await waitFor(() => expect(h.counts().reads, code).toBe(reads + 1));
+        await act(flush);
+        expect(h.counts().reads, code).toBe(reads + 1);
         expect(h.counts().sends, code).toBe(1);
       } finally {
         view.unmount();
@@ -77,7 +87,7 @@ describe("the refused Stop Problem in the chat", () => {
     };
     const shown = {
       code: "Code words",
-      host: "Plain words",
+      host: "Host words",
       id: "Our Stop words",
       fallThrough: SENTENCE,
     };
@@ -96,13 +106,14 @@ describe("the refused Stop Problem in the chat", () => {
         );
         try {
           const pressed = await h.press();
-          await act(() => refuseNow(h, pressed.done, code));
+          await act(() => refuseNow(h, pressed.done, code, 0, DETAIL));
           await waitFor(() =>
             expect(alert()?.textContent, `${code} ${kind}`).toBe(shown[kind]),
           );
           expect(received.at(-1), `${code} ${kind}`).toEqual({
             code,
             id: REFUSED,
+            host: DETAIL,
           });
           // A host that words problems draws its own action.
           expect(buttons(alert()), `${code} ${kind}`).toEqual([]);

@@ -4,6 +4,7 @@
 import {
   createWaypointClient,
   type ClientConfig,
+  type ConversationPageInput,
   type ReplyDelivery,
   type TransportEvent,
 } from "../../src/core/client";
@@ -37,6 +38,11 @@ export interface StopHostOptions {
   storage?: ClientConfig["storage"];
   /** The host reads through paged reads (`readPage`). */
   pages?: boolean;
+  /**
+   * With `pages`, the latest page offers this cursor to an older page; the
+   * older page is the reply's user message, from the same snapshot.
+   */
+  olderCursor?: string;
   reads?: ClientConfig["reads"];
   /** Version selection and regeneration. */
   versioned?: boolean;
@@ -91,6 +97,8 @@ export async function stopHost(options: StopHostOptions = {}) {
   let regenerateFailure: string | undefined;
   let selectedStatus: Message["status"] = "completed";
   const readGates: Deferred<Conversation>[] = [];
+  // The signal of each older page read, in order.
+  const olderPages: ConversationPageInput["signal"][] = [];
   const sends: { reply: Reply; gate: Deferred<ReplyDelivery> }[] = [];
   const problems: (string | undefined)[] = [];
   let sendAction: ((reply: Reply) => Promise<ReplyDelivery>) | undefined;
@@ -151,12 +159,20 @@ export async function stopHost(options: StopHostOptions = {}) {
         read: readOne,
         ...(options.pages
           ? {
-              readPage: async (id: string) => {
-                const conversation = await readOne(id);
+              readPage: async (id: string, input: ConversationPageInput) => {
+                const older = input.cursor !== undefined;
+                if (older) olderPages.push(input.signal);
+                const read = await readOne(id);
+                const conversation = older
+                  ? { ...read, messages: read.messages.slice(0, 1) }
+                  : read;
                 return {
                   conversation,
-                  snapshotId: `snapshot-${counts.reads}`,
-                  olderCursor: null,
+                  snapshotId:
+                    input.cursor !== undefined
+                      ? input.snapshotId
+                      : `snapshot-${counts.reads}`,
+                  olderCursor: older ? null : (options.olderCursor ?? null),
                   heldClientMessageIds: [],
                   outline: conversation.messages.map((message) => ({
                     id: message.id,
@@ -235,6 +251,8 @@ export async function stopHost(options: StopHostOptions = {}) {
     sends,
     problems,
     counts: () => ({ ...counts, sends: sends.length }),
+    /** The signal of each older page read, in order. */
+    olderPages,
     event: (event: TransportEvent) => listener(event),
     /** The stream listener as it is now; it stays the old one after a switch. */
     listener: () => listener,

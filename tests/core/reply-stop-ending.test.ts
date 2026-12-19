@@ -382,19 +382,62 @@ describe("what qualifies as the ending read", () => {
   });
 
   it("stop refusal adds no read that cancels a pending history page", async () => {
-    const h = await stopHost({ streamed: true, pages: true });
-    try {
-      const pressed = await h.press();
-      const reads = h.counts().reads;
-      await refuseNow(h, pressed.done);
-      // Exactly today's follow-up read, and no other.
-      expect(h.counts().reads).toBe(reads + 1);
-      h.delta("B");
-      await flush();
-      expect(h.counts().reads).toBe(reads + 1);
-    } finally {
-      h.dispose();
-    }
+    // D adds only today's follow-up read. Like any conversation read over
+    // paged reads, it cancels an older page already pending, which is then
+    // not adopted. An older page started after D while that read is pending
+    // stays pending and is adopted under the freeze: its body carries the
+    // token of the page it extends, from before D, so the freeze holds until
+    // the follow-up read. Without paged reads there is no older page.
+    for (const paged of [true, false])
+      for (const order of ["page before D", "page after D"] as const) {
+        const label = `${paged ? "readPage" : "read only"}, ${order}`;
+        const h = await stopHost({
+          streamed: true,
+          ...(paged && { pages: true, olderCursor: "older-1" }),
+        });
+        const loadingOlder = () =>
+          h.client.getSnapshot().history?.loading ?? false;
+        try {
+          const pressed = await h.press();
+          const reads = h.counts().reads;
+          // Only an older page read is held: without paged reads there is
+          // none, and a held read would be taken by the follow-up read.
+          const startPage = async () => {
+            const held = paged ? h.holdRead() : undefined;
+            const done = h.client.loadOlder();
+            await flush();
+            return { held, done };
+          };
+          let older = order === "page before D" ? await startPage() : undefined;
+          expect(loadingOlder(), label).toBe(paged && older !== undefined);
+          const { release } = await refuseHeld(h, pressed.done);
+          frozen(h);
+          older ??= await startPage();
+          // Today's follow-up read, plus the older page when there is one.
+          expect(h.counts().reads, label).toBe(reads + 1 + (paged ? 1 : 0));
+          expect(loadingOlder(), label).toBe(paged && order === "page after D");
+          expect(
+            h.olderPages.map((signal) => signal.aborted),
+            label,
+          ).toEqual(paged ? [order === "page before D"] : []);
+          older.held?.resolve(structuredClone(h.host));
+          expect(await older.done, label).toBe(
+            paged && order === "page after D",
+          );
+          await flush();
+          expect(loadingOlder(), label).toBe(false);
+          frozen(h);
+          if (paged)
+            expect(h.client.getSnapshot().history?.hasOlder, label).toBe(
+              order === "page before D",
+            );
+          await release();
+          expect(h.view(), label).toMatchObject({ status: "writing" });
+          expect(h.counts().reads, label).toBe(reads + 1 + (paged ? 1 : 0));
+        } finally {
+          h.dispose();
+        }
+      }
   });
 
   it("stop refusal keeps todays freeze while follow up read is pending or failed", async () => {

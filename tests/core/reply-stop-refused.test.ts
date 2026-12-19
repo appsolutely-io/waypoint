@@ -854,6 +854,11 @@ describe("timing of a definite refusal", () => {
           canStop: true,
           problem: { code: "refused" },
         });
+        // The freeze is over: the reply's next live text is shown.
+        h.delta("D");
+        h.reply().content = "ABCD";
+        await flush();
+        expect(h.view()).toMatchObject({ status: "writing", content: "ABCD" });
       } finally {
         h.dispose();
       }

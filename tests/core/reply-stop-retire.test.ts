@@ -1546,26 +1546,59 @@ describe("the visit and the client around a refused Stop", () => {
   });
 
   it("stop refusal ordered with navigation storage waiting", async () => {
-    const gate = deferred<void>();
-    let holding = false;
-    const h = await stopHost({
-      streamed: true,
-      storage: memoryStorage(async () => {
-        if (holding) await gate.promise;
-      }).storage,
-    });
-    try {
-      await refusedAndEnded(h);
-      holding = true;
-      const switching = h.client.switchConversation("other");
-      await flush();
-      holding = false;
-      gate.resolve();
-      await switching;
-      expect(h.view().problem).toBeNull();
-      expect(h.problems).toEqual(["reply-stop-refused"]);
-    } finally {
-      h.dispose();
+    // The refusal is told and the reply still frozen when a switch starts
+    // and waits on a storage write. While it waits nothing changes; the
+    // visit change then ends the freeze and the Problem. A write that fails
+    // replaces the Problem with its own and sends nothing.
+    for (const write of ["succeeds", "fails"] as const) {
+      const gate = deferred<void>();
+      let holding = false;
+      let held = 0;
+      const h = await stopHost({
+        streamed: true,
+        storage: memoryStorage(async () => {
+          if (!holding) return;
+          held++;
+          await gate.promise;
+          if (write === "fails") throw new Error("storage refused the write");
+        }).storage,
+      });
+      try {
+        const pressed = await h.press();
+        const before = h.client.getSnapshot().conversationId;
+        const { release } = await refuseHeld(h, pressed.done);
+        expect(h.view(), write).toMatchObject({
+          status: "stopped",
+          problem: { id: "reply-stop-refused" },
+        });
+        holding = true;
+        const drafted = h.client.setDraft("pending");
+        const switching = h.client.switchConversation("other");
+        await flush();
+        expect(held, write).toBeGreaterThan(0);
+        let published = 0;
+        h.client.subscribe(() => published++);
+        const reads = h.counts().reads;
+        await flush();
+        expect(h.client.getSnapshot().conversationId, write).toBe(before);
+        expect(h.view().problem?.id, write).toBe("reply-stop-refused");
+        expect(published, write).toBe(0);
+        expect(h.counts().reads, write).toBe(reads);
+        holding = false;
+        gate.resolve();
+        await Promise.allSettled([drafted, switching]);
+        await release();
+        expect(h.client.getSnapshot().conversationId, write).toBe("other");
+        expect(h.counts().sends, write).toBe(1);
+        expect(h.view().problem, write).toBeNull();
+        expect(h.problems, write).toEqual(
+          write === "succeeds"
+            ? ["reply-stop-refused"]
+            : ["reply-stop-refused", "storage-write"],
+        );
+      } finally {
+        h.dispose();
+      }
     }
   });
 

@@ -765,8 +765,12 @@ export interface WaypointClient {
    * for the agreement it was sent under) is reported under the id
    * `reply-stop-refused`; the reply stays as shown until a read whose body
    * for it was fetched after the refusal and after the last stream frame
-   * the stopped display hid shows it as the host has it. Nothing is
-   * reported when the host has already shown that reply stopped, or when
+   * the stopped display hid shows it as the host has it. A read that
+   * catches up while a history display is shown releases the live reply
+   * only when no stream frame was hidden and Stop was pressed on the live
+   * reply; otherwise the live reply stays stopped, with Stop not offered
+   * for it, until the next read of the live version fetched after the last
+   * hidden frame. Nothing is reported when the host has already shown that reply stopped, or when
    * the press no longer holds its display: a newer version was read or the
    * reply is gone (the stopped display goes at once), or another press or a
    * new start replaced it. The Stop is never sent again.
@@ -2027,7 +2031,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     version: number | undefined;
     // The read generation when the host definitely refused this stop. The
     // freeze then ends at the first read whose body for the message was
-    // fetched after it and after the last frame the freeze skipped for it.
+    // fetched after it and after the last frame the freeze skipped for it;
+    // a read a history display holds ends it only as `withMarks` allows.
     refused?: number;
     // The read generation when the freeze last skipped a frame for the
     // message: a read issued before it lacks what that frame brought.
@@ -5076,7 +5081,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // press handed off, as the conversation stands now. While the record still
   // holds the reply it explains the stopped text shown, so it is told unless
   // the host itself has shown the reply stopped, and the record is marked
-  // so the next read that catches up ends its freeze. A record a newer
+  // so a read that catches up ends its freeze. A record a newer
   // version or a removed reply left behind goes, with whatever display it
   // froze, and says nothing; nor does a record another press or a new start
   // replaced. It is told under the reserved id, with the host's code and

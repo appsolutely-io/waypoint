@@ -272,11 +272,18 @@ export async function stopHost(options: StopHostOptions = {}) {
     onSend: (fn: (sent: Reply) => Promise<ReplyDelivery>) => {
       sendAction = fn;
     },
-    /** Answers the send through the HTTP transport's reply path. */
-    answerOverHttp: (result: HttpResult) => {
-      const http = createHttpTransport(async () => result, {
-        subscribe: () => () => {},
-      });
+    /**
+     * Answers the send through the HTTP transport's reply path, once `wait`
+     * (when given) has settled.
+     */
+    answerOverHttp: (result: HttpResult, wait?: Promise<unknown>) => {
+      const http = createHttpTransport(
+        async () => {
+          await wait;
+          return result;
+        },
+        { subscribe: () => () => {} },
+      );
       sendAction = (sent) => http.send(sent, "conversation-a");
     },
     settle: (index: number, value: unknown = undefined) =>

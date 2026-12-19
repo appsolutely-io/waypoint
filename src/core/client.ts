@@ -2073,7 +2073,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // host's own stopped ending of that reply explains it away.
   let refusal:
     { problem: Problem; id: string; version: number | undefined } | undefined;
-  let explained = false;
   const covers = (
     target: { version: number | undefined },
     version: number | undefined,
@@ -2083,27 +2082,40 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     version <= target.version;
   // The host's own word that a stopped reply is stopped. The client's own
   // marking, at hand-off or over a writing read, never counts.
-  const hostStopped = (id: string, version: number | undefined) => {
+  const noteHostStopped = (id: string, version: number | undefined) => {
     const stop = stopped.get(id);
     if (stop && covers(stop, version)) stop.hostStopped = true;
-    if (
-      refusal?.id === id &&
-      refusal.problem === state.problem &&
-      covers(refusal, version)
-    )
-      explained = true;
+  };
+  // What showing a read or an end changes about stops. It is applied in the
+  // change that shows it, so a read that fails before then changes nothing:
+  // `ended` holds the records whose freeze the read ends, `hostStopped` the
+  // replies it shows the host itself stopped.
+  interface StopMarks {
+    ended: Map<string, StopRecord>;
+    hostStopped: [id: string, version: number | undefined][];
+  }
+  // A told refusal the host's own stopped ending explains goes, in the same
+  // change that shows the ending; any other Problem stays.
+  const explainsRefusal = (hostStopped: StopMarks["hostStopped"]) => {
+    const told = refusal;
+    return (
+      told !== undefined &&
+      told.problem === state.problem &&
+      hostStopped.some(
+        ([id, version]) => id === told.id && covers(told, version),
+      )
+    );
+  };
+  const applyMarks = (marked: StopMarks, explained: boolean) => {
+    for (const [id, stop] of marked.ended)
+      if (stopped.get(id) === stop) stopped.delete(id);
+    for (const [id, version] of marked.hostStopped)
+      noteHostStopped(id, version);
+    if (explained) refusal = undefined;
   };
   const skip = (id: string) => {
     const stop = stopped.get(id);
     if (stop) stop.skipped = readGeneration;
-  };
-  // A told refusal the host's own stopped ending has since explained goes,
-  // in the same change that shows the ending; any other Problem stays.
-  const refusalExplained = (): Partial<ClientSnapshot> => {
-    const clear = explained && refusal?.problem === state.problem;
-    explained = false;
-    if (clear) refusal = undefined;
-    return clear ? { problem: null } : {};
   };
   const withMarks = (
     conversation: Conversation,
@@ -2112,7 +2124,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     selectedMessageId?: string,
   ) => {
     const read = conversation;
-    explained = false;
+    const marked: StopMarks = { ended: new Map(), hostStopped: [] };
     // A refused stop holds its freeze until a read of the message carries
     // everything the freeze skipped: one whose body was fetched after the
     // refusal and after the last skipped frame. That read is then shown as
@@ -2125,7 +2137,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         fetched > stop.refused &&
         fetched > (stop.skipped ?? -1)
       )
-        stopped.delete(message.id);
+        marked.ended.set(message.id, stop);
     }
     conversation =
       held?.adopt(conversation, token, tokens, selectedMessageId) ??
@@ -2165,8 +2177,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           "stopped" ||
           marks.get(message.id)?.status === "stopped")
       )
-        hostStopped(message.id, message.versionIndex ?? 1);
-    return { ...next, messages: next.messages.map(withStops) };
+        marked.hostStopped.push([message.id, message.versionIndex ?? 1]);
+    return {
+      conversation: {
+        ...next,
+        messages: next.messages.map((message) =>
+          marked.ended.has(message.id) ? message : withStops(message),
+        ),
+      },
+      marked,
+    };
   };
   const shownWithMarks = (
     conversation: Conversation,
@@ -2301,7 +2321,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             )
             .map((message) => message.id),
         );
-      const adoptedConversation = withMarks(
+      const { conversation: adoptedConversation, marked } = withMarks(
         conversation,
         token,
         candidate?.tokens,
@@ -2367,20 +2387,23 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       // no subscriber sees their work before it, and also when a subscriber
       // throws on that snapshot.
       try {
+        const failedRead = [
+          "conversation-read",
+          "conversation-unavailable",
+        ].includes(state.problem?.id ?? "");
+        const explained = !failedRead && explainsRefusal(marked.hostStopped);
         const patch: Partial<ClientSnapshot> = {
           conversation: adoptedConversation,
           ...(candidate ? { history: historyOf(candidate) } : {}),
           conversationUnavailable: false,
-          ...(["conversation-read", "conversation-unavailable"].includes(
-            state.problem?.id ?? "",
-          )
-            ? { problem: null }
-            : refusalExplained()),
+          ...(failedRead || explained ? { problem: null } : {}),
         };
         if (candidate) {
           pages!.adopt(candidate);
+          applyMarks(marked, explained);
           derive(patch);
         } else {
+          applyMarks(marked, explained);
           update(patch);
           derive();
         }
@@ -2569,19 +2592,20 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           state.conversationUnavailable
         )
           return false;
-        const conversation = withMarks(
+        const { conversation, marked } = withMarks(
           candidate.conversation,
           candidate.token,
           candidate.tokens,
         );
         settlePage(candidate);
         pager.adopt(candidate);
+        const failedRead = state.problem?.id === "conversation-read";
+        const explained = !failedRead && explainsRefusal(marked.hostStopped);
+        applyMarks(marked, explained);
         derive({
           conversation,
           history: historyOf(candidate),
-          ...(state.problem?.id === "conversation-read"
-            ? { problem: null }
-            : refusalExplained()),
+          ...(failedRead || explained ? { problem: null } : {}),
         });
         await persist();
         return true;
@@ -2876,9 +2900,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         : !shown.status || shown.status === "writing")
     ) {
       markAs(frame.messageId, frame.status, mark?.read ?? shown.status);
-      if (frame.status === "stopped")
-        hostStopped(frame.messageId, versionOf(shown));
-      setStatus(frame.messageId, frame.status, refusalExplained());
+      const hostStopped: StopMarks["hostStopped"] =
+        frame.status === "stopped" ? [[frame.messageId, versionOf(shown)]] : [];
+      const explained = explainsRefusal(hostStopped);
+      applyMarks({ ended: new Map(), hostStopped }, explained);
+      setStatus(
+        frame.messageId,
+        frame.status,
+        explained ? { problem: null } : {},
+      );
     } else if (frame.type === "message.end" && stopOf(frame.messageId))
       skip(frame.messageId);
     if (frame.type === "message.start" && shown && frame.sender)

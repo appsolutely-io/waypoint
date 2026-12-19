@@ -10,6 +10,7 @@ import type {
 } from "../core/client";
 import type { Problem } from "../protocol/generated";
 import type { MessageKey } from "./i18n";
+import { definiteStopRefusal } from "../core/stop-refusal";
 
 // The client's default words for each problem code (a host's
 // `problemText` replaces them).
@@ -39,8 +40,7 @@ const PROBLEM_TEXT: Partial<Record<Problem["code"], MessageKey>> = {
 // client's reserved id: the reply may still be writing, so the next step is
 // to see what it is doing, never to try the Stop again.
 const stopRefused = (problem: Problem) =>
-  problem.id === "reply-stop-refused" &&
-  (problem.code === "refused" || problem.code === "agreement-expired");
+  problem.id === "reply-stop-refused" && definiteStopRefusal(problem.code);
 /** The one action a default problem text offers. */
 export const problemAction = (
   problem: Problem,

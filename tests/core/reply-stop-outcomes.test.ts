@@ -351,6 +351,19 @@ describe("Problem codes and other endings of a Stop", () => {
       await expectUnknown(error, { code: "in-doubt" });
   });
 
+  it("stop read error carrying a definite code stays unknown", async () => {
+    // A read error has no code of its own: rethrown from a Stop send, it
+    // says nothing certain about the Stop, whatever its problem says.
+    for (const code of ["refused", "agreement-expired"])
+      await expectUnknown(
+        new ConversationReadError("conversation-a", 409, {
+          code,
+          id: "host-refusal",
+        }),
+        { code: "in-doubt" },
+      );
+  });
+
   it("stop abort timeout offline retain freeze", async () => {
     for (const error of [
       new DOMException("The operation was aborted.", "AbortError"),

@@ -12,6 +12,7 @@ import {
   type GateDecision,
 } from "./plan-gate";
 import { semanticKey, type CoreIntentKind } from "./same-intent";
+import { definiteStopRefusal } from "./stop-refusal";
 import { createScope, onAbort, type Scope, type ScopeSignal } from "./scope";
 import type { OnDemand } from "./on-demand";
 import type { VersionDisplay } from "./version-display";
@@ -4977,7 +4978,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (
           reply.kind === "stop" &&
           pressed &&
-          ["refused", "agreement-expired"].includes(errorCode(error) ?? "")
+          definiteStopRefusal(problem.code)
         )
           holds = settleRefused(reply.messageId, pressed, problem);
         else if (current()) report(problem);

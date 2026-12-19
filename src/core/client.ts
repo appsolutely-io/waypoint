@@ -763,8 +763,9 @@ export interface WaypointClient {
    * start of such a negotiation withdraws a Stop not yet handed over.
    * A Stop the host definitely refuses (`refused`, or `agreement-expired`
    * for the agreement it was sent under) is reported under the id
-   * `reply-stop-refused`; the reply stays as shown until a read issued after
-   * the refusal shows it as the host has it. The Stop is never sent again.
+   * `reply-stop-refused`; the reply stays as shown until a read of it,
+   * issued after the refusal and after the last stream frame the stopped
+   * display hid, shows it as the host has it. The Stop is never sent again.
    */
   stopReply(): Promise<void>;
   /**

@@ -763,9 +763,10 @@ export interface WaypointClient {
    * start of such a negotiation withdraws a Stop not yet handed over.
    * A Stop the host definitely refuses (`refused`, or `agreement-expired`
    * for the agreement it was sent under) is reported under the id
-   * `reply-stop-refused`; the reply stays as shown until a read of it,
-   * issued after the refusal and after the last stream frame the stopped
-   * display hid, shows it as the host has it. The Stop is never sent again.
+   * `reply-stop-refused`; the reply stays as shown until a read whose body
+   * for it was fetched after the refusal and after the last stream frame
+   * the stopped display hid shows it as the host has it. The Stop is never
+   * sent again.
    */
   stopReply(): Promise<void>;
   /**
@@ -2022,8 +2023,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     content: string;
     version: number | undefined;
     // The read generation when the host definitely refused this stop. The
-    // freeze then ends at the first read of the message issued after it and
-    // after the last frame the freeze skipped for the message.
+    // freeze then ends at the first read whose body for the message was
+    // fetched after it and after the last frame the freeze skipped for it.
     refused?: number;
     // The read generation when the freeze last skipped a frame for the
     // message: a read issued before it lacks what that frame brought.
@@ -5001,7 +5002,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         // an agreement refusal the binding owner renegotiates and reads.
         if (current() && isAgreementRefusal(error)) {
           const renewal = bindingRefused(bound);
-          // A refused Stop's freeze waits for a read issued after the
+          // A refused Stop's freeze waits for a read fetched after the
           // refusal. When no renewal is negotiating to issue one (the binding
           // was already replaced, or its renewal has read already), this
           // reads once; a stalled binding reads only on an explicit refresh.

@@ -504,6 +504,9 @@ describe("what qualifies as the ending read", () => {
         page.resolve(structuredClone(h.host));
         expect(await done).toBe(false);
         expect(h.counts().reads).toBe(before.reads + 2);
+        // The cancelled page's late answer leaves the Problem and history.
+        expect(h.view().problem?.id).toBe("reply-stop-refused");
+        expect(h.client.getSnapshot().history?.failed).toBe(false);
       } finally {
         h.dispose();
       }

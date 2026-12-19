@@ -1949,6 +1949,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     read?: Status;
     reopen?: number;
     version?: number;
+    // The version the read or end that set a final `status` spoke for:
+    // only a `stopped` of the stopped version is the host's word on it.
+    statusVersion?: number;
   }
   const marks = new Map<string, Mark>();
   let held: VersionDisplay | undefined;
@@ -1988,12 +1991,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     status: Status,
     also: Partial<ClientSnapshot> = {},
   ) => patch(id, () => ({ status }), also);
-  const markAs = (id: string, status: Status, read?: Status) =>
+  const markAs = (
+    id: string,
+    status: Status,
+    read?: Status,
+    statusVersion?: number,
+  ) =>
     marks.set(id, {
       binding: stream,
       status,
       at: readGeneration,
       read,
+      statusVersion,
       version: started.has(id)
         ? started.get(id)
         : marks.has(id)
@@ -2213,15 +2222,17 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         !held?.holding(message.id) &&
         !newerThanMark(message, marks.get(message.id)),
     );
-    for (const message of next.messages)
-      if (
-        message.status === "stopped" &&
-        !held?.holding(message.id) &&
-        (read.messages.find((own) => own.id === message.id)?.status ===
-          "stopped" ||
-          marks.get(message.id)?.status === "stopped")
-      )
-        marked.hostStopped.push([message.id, message.versionIndex ?? 1]);
+    // Each `stopped` counts for the version that said it: this read's own,
+    // or the one recorded when an earlier read or end set the mark.
+    for (const message of next.messages) {
+      if (message.status !== "stopped" || held?.holding(message.id)) continue;
+      const own = read.messages.find((one) => one.id === message.id);
+      const mark = marks.get(message.id);
+      if (own?.status === "stopped")
+        marked.hostStopped.push([message.id, own.versionIndex ?? 1]);
+      else if (mark?.status === "stopped")
+        marked.hostStopped.push([message.id, mark.statusVersion]);
+    }
     return {
       conversation: {
         ...next,
@@ -2263,6 +2274,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         mark.read = message.status;
         if (message.status && message.status !== "writing") {
           mark.status = message.status;
+          mark.statusVersion = message.versionIndex ?? 1;
           mark.at = token;
         }
         status = mark.status;
@@ -2963,9 +2975,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         ? mark.binding === stream
         : !shown.status || shown.status === "writing")
     ) {
-      markAs(frame.messageId, frame.status, mark?.read ?? shown.status);
+      // An end carries no version: it ends the attempt being written.
+      const ended = versionOf(shown);
+      markAs(frame.messageId, frame.status, mark?.read ?? shown.status, ended);
       const hostStopped: StopMarks["hostStopped"] =
-        frame.status === "stopped" ? [[frame.messageId, versionOf(shown)]] : [];
+        frame.status === "stopped" ? [[frame.messageId, ended]] : [];
       const explained = explainsRefusal(hostStopped);
       applyMarks(
         { ended: new Map(), hostStopped, released: new Map() },

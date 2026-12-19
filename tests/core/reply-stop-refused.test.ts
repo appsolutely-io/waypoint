@@ -657,6 +657,68 @@ describe("settling a definite refusal against the press's record", () => {
       h.dispose();
     }
   });
+
+  it("stop refusal not explained by an older versions stopped from any source", async () => {
+    // Version 2 is written and pressed; the host goes on writing it. An
+    // older version's stopped, from each place host evidence comes from,
+    // says nothing about this Stop: the refusal is told and stays shown
+    // after the read that follows. A stream end carries no version and a
+    // new start resets what it set, so it cannot speak for version 1 here.
+    const sources = [
+      { name: "a read", streamed: false, code: "refused" },
+      { name: "a read over a stream", streamed: true, code: "refused" },
+      {
+        name: "a paged read over a stream",
+        streamed: true,
+        pages: true,
+        code: "refused",
+      },
+      {
+        name: "the agreement renewal's read",
+        streamed: true,
+        code: "agreement-expired",
+      },
+    ];
+    for (const source of sources)
+      for (const order of ["before the refusal", "after the refusal"]) {
+        const label = `${source.name}, ${order}`;
+        const told = { id: "reply-stop-refused", code: source.code };
+        const h = await stopHost({
+          streamed: source.streamed,
+          ...(source.pages && { pages: true }),
+        });
+        try {
+          if (source.streamed) await writeSecond(h);
+          else await readNewer(h);
+          const pressed = await h.press();
+          expect(h.sends[0]!.reply, label).toMatchObject({ versionIndex: 2 });
+          if (order === "before the refusal") await showFirstStopped(h);
+          Object.assign(h.reply(), {
+            versionIndex: 2,
+            status: "writing",
+            content: "Second more",
+          });
+          const { release } = await refuseHeld(h, pressed.done, source.code);
+          expect(h.problems, label).toEqual(["reply-stop-refused"]);
+          expect(h.view().problem, label).toEqual(told);
+          await release();
+          expect(h.view().problem, label).toEqual(told);
+          if (order === "after the refusal") {
+            await showFirstStopped(h);
+            Object.assign(h.reply(), {
+              versionIndex: 2,
+              status: "writing",
+              content: "Second, still",
+            });
+            await h.client.refresh();
+          }
+          expect(h.view().problem, label).toEqual(told);
+          expect(h.view().version, label).toBe(2);
+        } finally {
+          h.dispose();
+        }
+      }
+  });
 });
 
 describe("timing of a definite refusal", () => {

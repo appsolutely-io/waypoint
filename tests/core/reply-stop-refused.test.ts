@@ -9,6 +9,7 @@ import {
   refuseHeld,
   stopHost,
   stopTwins,
+  untilSends,
   type StopHost,
 } from "../support/reply-stop";
 
@@ -483,41 +484,67 @@ describe("settling a definite refusal against the press's record", () => {
   });
 
   it("stop throwing subscriber cannot suppress definitive rollback", async () => {
-    for (const outcome of ["refused", "accepted", "unknown"] as const) {
-      const h = await stopHost({ streamed: true });
-      try {
-        let throwing = false;
-        h.client.subscribe(() => {
-          if (throwing) throw new Error("listener");
-        });
-        h.onSend((sent) => {
-          throwing = true;
-          return h.sends.at(-1)!.gate.promise.finally(() => {
-            throwing = false;
-          }) as never;
-          void sent;
-        });
-        const done = h.client.stopReply().catch(() => {});
-        await flush();
-        await flush();
-        throwing = false;
-        expect(h.counts().sends).toBe(1);
-        expect(h.view()).toMatchObject({ status: "stopped", content: "A" });
-        const followUp = h.holdRead();
-        if (outcome === "refused") h.rejectCode(0, "refused");
-        if (outcome === "accepted") h.settle(0, { id: "stop-1" });
-        if (outcome === "unknown") h.rejectCode(0, "in-doubt");
-        await flush();
-        expect(h.view().problem?.code ?? null).toBe(
-          { refused: "refused", accepted: null, unknown: "in-doubt" }[outcome],
-        );
-        expect(h.problems.length).toBe(outcome === "accepted" ? 0 : 1);
-        followUp.resolve(structuredClone(h.host));
-        await done;
-      } finally {
-        h.dispose();
+    // The subscriber throws at the hand-off's publication. It is registered
+    // before or after the press's own; what the reader ends with, and what
+    // a later subscriber last sees, do not depend on that.
+    for (const order of ["before the press", "after the press"] as const)
+      for (const outcome of ["refused", "accepted", "unknown"] as const) {
+        const label = `${order}, ${outcome}`;
+        const h = await stopHost({ streamed: true });
+        try {
+          let throwing = false;
+          let seen: unknown;
+          let throws = 0;
+          const thrower = () => {
+            if (!throwing) return;
+            throws++;
+            throw new Error("listener");
+          };
+          if (order === "before the press") h.client.subscribe(thrower);
+          h.onSend((sent) => {
+            throwing = true;
+            return h.sends.at(-1)!.gate.promise.finally(() => {
+              throwing = false;
+            }) as never;
+            void sent;
+          });
+          const done = h.client.stopReply().catch(() => {});
+          if (order === "after the press") h.client.subscribe(thrower);
+          h.client.subscribe(() => {
+            seen = h.client.getSnapshot();
+          });
+          await untilSends(h, 1);
+          await flush();
+          throwing = false;
+          expect(throws, label).toBeGreaterThan(0);
+          expect(h.counts().sends, label).toBe(1);
+          expect(h.view()).toMatchObject({ status: "stopped", content: "A" });
+          const followUp = h.holdRead();
+          if (outcome === "refused") h.rejectCode(0, "refused");
+          if (outcome === "accepted") h.settle(0, { id: "stop-1" });
+          if (outcome === "unknown") h.rejectCode(0, "in-doubt");
+          await flush();
+          expect(h.view().problem?.code ?? null).toBe(
+            { refused: "refused", accepted: null, unknown: "in-doubt" }[
+              outcome
+            ],
+          );
+          expect(h.problems.length).toBe(outcome === "accepted" ? 0 : 1);
+          followUp.resolve(structuredClone(h.host));
+          await done;
+          await flush();
+          // A refusal's read ends the freeze: the host's reply, writing, with
+          // Stop offered. Otherwise the freeze stands.
+          expect(h.view(), label).toMatchObject(
+            outcome === "refused"
+              ? { status: "writing", content: "A", canStop: true }
+              : { status: "stopped", content: "A", canStop: false },
+          );
+          expect(seen, label).toBe(h.client.getSnapshot());
+        } finally {
+          h.dispose();
+        }
       }
-    }
   });
 
   it("stop refusal publication supports reentrant ownership change", async () => {

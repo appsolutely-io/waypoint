@@ -3201,7 +3201,7 @@ function ChatBody({
   let newReplies = 0;
   if (seen) {
     // No seen row left: cannot tell prepended history from new replies.
-    for (let at = messages.length, count = 0; at--; ) {
+    for (let at = messages.length, count = 0; at--;) {
       const { id, clientMessageId, role } = messages[at]!;
       if (seen.ids.has(id) || seen.ids.has(clientMessageId ?? "")) {
         newReplies = count;

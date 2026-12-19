@@ -765,8 +765,11 @@ export interface WaypointClient {
    * for the agreement it was sent under) is reported under the id
    * `reply-stop-refused`; the reply stays as shown until a read whose body
    * for it was fetched after the refusal and after the last stream frame
-   * the stopped display hid shows it as the host has it. The Stop is never
-   * sent again.
+   * the stopped display hid shows it as the host has it. Nothing is
+   * reported when the host has already shown that reply stopped, or when
+   * the press no longer holds its display: a newer version was read or the
+   * reply is gone (the stopped display goes at once), or another press or a
+   * new start replaced it. The Stop is never sent again.
    */
   stopReply(): Promise<void>;
   /**

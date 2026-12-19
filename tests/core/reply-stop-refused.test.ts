@@ -446,9 +446,6 @@ describe("settling a definite refusal against the press's record", () => {
           await flush();
           await release();
         }
-        expect(h.client.getSnapshot().problem).toBe(
-          h.client.getSnapshot().problem,
-        );
         expect(h.view().problem).toEqual(told);
       } finally {
         h.dispose();

@@ -563,10 +563,19 @@ describe("settling a definite refusal against the press's record", () => {
         await readNewer(h);
         Object.assign(h.reply(), { versionIndex: 1, content: "A lower" });
         await h.client.refresh();
-        await refuseHeld(h, pressed.done);
+        const { release } = await refuseHeld(h, pressed.done);
         expect(h.view()).toMatchObject({
           status: "stopped",
           content: "A",
+          problem: { code: "refused" },
+        });
+        // The ending adoption shows the host's current body alone.
+        h.reply().content = "A lower more";
+        await release();
+        expect(h.view()).toMatchObject({
+          status: "writing",
+          content: "A lower more",
+          canStop: true,
           problem: { code: "refused" },
         });
       } finally {
@@ -660,10 +669,19 @@ describe("timing of a definite refusal", () => {
         await readNewer(h);
         Object.assign(h.reply(), { versionIndex: 1, content: "AB" });
         await h.client.refresh();
-        await refuseHeld(h, pressed.done);
+        const { release } = await refuseHeld(h, pressed.done);
         expect(h.view()).toMatchObject({
           status: "stopped",
           content: "A",
+          problem: { code: "refused" },
+        });
+        // The ending adoption shows the host's current body alone.
+        h.reply().content = "ABC";
+        await release();
+        expect(h.view()).toMatchObject({
+          status: "writing",
+          content: "ABC",
+          canStop: true,
           problem: { code: "refused" },
         });
       } finally {

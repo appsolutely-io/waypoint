@@ -2020,6 +2020,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // The host itself showed this stopped: a read or an admitted end said
     // so. A definite refusal then has nothing left to explain.
     hostStopped?: boolean;
+    // The attempt of the reply the press stopped: host-stopped evidence
+    // explains its refusal only while that attempt is still the reply's.
+    attempt: object | undefined;
   }
   const stopped = new Map<string, StopRecord>();
   // Stops pressed and not yet handed to the transport. Until then the reply
@@ -2074,7 +2077,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // The refusal told for a pressed Stop, while it is the Problem shown: the
   // host's own stopped ending of that reply explains it away.
   let refusal:
-    { problem: Problem; id: string; version: number | undefined } | undefined;
+    | {
+        problem: Problem;
+        id: string;
+        version: number | undefined;
+        attempt: object | undefined;
+      }
+    | undefined;
   const covers = (
     target: { version: number | undefined },
     version: number | undefined,
@@ -2103,6 +2112,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     return (
       told !== undefined &&
       told.problem === state.problem &&
+      attempts.get(told.id) === told.attempt &&
       hostStopped.some(
         ([id, version]) => id === told.id && covers(told, version),
       )
@@ -4645,7 +4655,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           // Another Stop for this reply, sent directly, is not this press.
           if (sending !== replyId) return;
           stopping.delete(message.id);
-          const stop: StopRecord = { replyId, content, version };
+          const stop: StopRecord = { replyId, content, version, attempt };
           stopped.set(message.id, stop);
           entry.handed = stop;
           held?.handoff(displayOwner, stop);
@@ -5042,7 +5052,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       stop.refused = readGeneration;
       if (stop.hostStopped) return true;
       const told: Problem = { ...problem, id: "reply-stop-refused" };
-      refusal = { problem: told, id, version: stop.version };
+      refusal = {
+        problem: told,
+        id,
+        version: stop.version,
+        attempt: stop.attempt,
+      };
       report(told);
       return true;
     }

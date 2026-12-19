@@ -206,6 +206,36 @@ describe("the Problem of an owned Stop refusal", () => {
     }
   });
 
+  it("stop refusal stays when the host stops a later attempt of the same version", async () => {
+    const h = await stopHost({ streamed: true });
+    try {
+      const first = await h.press();
+      await refuseNow(h, first.done);
+      expect(h.view()).toMatchObject({
+        status: "writing",
+        problem: { id: REFUSED, code: "refused" },
+      });
+      // The host writes the same version again: a new attempt, pressed and
+      // stopped. Its stopped ending says nothing about the refused press.
+      h.start(1);
+      h.delta("Again");
+      await flush();
+      const second = await h.press();
+      expect(h.counts().sends).toBe(2);
+      h.settle(1);
+      await second.done;
+      h.reply().status = "stopped";
+      h.end("stopped");
+      await flush();
+      expect(h.view()).toMatchObject({
+        status: "stopped",
+        problem: { id: REFUSED, code: "refused" },
+      });
+    } finally {
+      h.dispose();
+    }
+  });
+
   it("stop refusal ordered with unrelated global problem", async () => {
     // Before the ending adoption another Problem replaces REF, or a sent
     // message clears it: the frozen display stands unexplained until that

@@ -879,11 +879,20 @@ describe("timing of a definite refusal", () => {
           h.delta("C");
           h.reply().content = "ABC";
         } else {
+          h.delta("C");
+          await flush();
+          // The lower body shows only at its read, never over the newer one.
+          expect(h.view()).toMatchObject({ version: 2, content: "Second" });
           h.reply().content = "ABC";
           await h.client.refresh();
         }
         expect(h.view()).toMatchObject({ status: "writing", version: 1 });
         expect(h.view().content).toBe("ABC");
+        // Unfrozen: the next delta joins the read's body once.
+        h.delta("D");
+        h.reply().content = "ABCD";
+        await flush();
+        expect(h.view()).toMatchObject({ status: "writing", content: "ABCD" });
       } finally {
         h.dispose();
       }

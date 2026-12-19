@@ -781,6 +781,52 @@ describe("settling a definite refusal against the press's record", () => {
       }
     }
   });
+
+  it("stop refusal not explained by the end of an older versions stream", async () => {
+    // Version 2 is written and pressed; the host goes on writing it. A late
+    // stream of version 1 starts (the client ignores it as older) and ends
+    // stopped. That end speaks for version 1, not for this Stop: the refusal
+    // is told and stays shown through the reads that follow.
+    const told = { id: "reply-stop-refused", code: "refused" };
+    const oldEnd = async (h: StopHost) => {
+      h.start(1);
+      h.end("stopped");
+      await flush();
+    };
+    for (const order of [
+      "before the refusal",
+      "before the refusal's read",
+      "after the refusal's read",
+    ]) {
+      const h = await stopHost({ streamed: true });
+      try {
+        await writeSecond(h);
+        const pressed = await h.press();
+        expect(h.sends[0]!.reply, order).toMatchObject({ versionIndex: 2 });
+        Object.assign(h.reply(), {
+          versionIndex: 2,
+          status: "writing",
+          content: "Second more",
+        });
+        if (order === "before the refusal") await oldEnd(h);
+        const { release } = await refuseHeld(h, pressed.done);
+        expect(h.problems, order).toEqual(["reply-stop-refused"]);
+        expect(h.view().problem, order).toEqual(told);
+        if (order === "before the refusal's read") await oldEnd(h);
+        await release();
+        expect(h.view().problem, order).toEqual(told);
+        if (order === "after the refusal's read") await oldEnd(h);
+        expect(h.view().problem, order).toEqual(told);
+        h.delta(", still");
+        h.reply().content = "Second more, still";
+        await h.client.refresh();
+        expect(h.view().problem, order).toEqual(told);
+        expect(h.view().version, order).toBe(2);
+      } finally {
+        h.dispose();
+      }
+    }
+  });
 });
 
 describe("timing of a definite refusal", () => {

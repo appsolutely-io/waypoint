@@ -2072,6 +2072,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // the previous version's number until a read shows the new one.
   const started = new Map<string, number | undefined>();
   const startedAt = new Map<string, { at: number; version?: number }>();
+  // A start the client did not admit, as older than the shown version or
+  // already stopped, until the next admitted one: an end on its stream ends
+  // that attempt, not the one shown.
+  const passedStarts = new Map<
+    string,
+    { binding: StreamBinding | undefined; version: number }
+  >();
   const startGenerations = new Map<string, number>();
   let nextStart = 0;
   // The last start of each reply, noted before it is first told of: a Stop
@@ -2108,11 +2115,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   // Whether the host's word is about the Stop's own target. A stopped reply
   // stays frozen when a read shows a lower version of it, but an older
-  // version's stopped status says nothing about a Stop of a newer one. An
-  // unknown version on either side matches any version: an attempt the
-  // client cannot number, and an end, which carries no version, have no
-  // identity a read could be checked against, so a stopped read of an
-  // earlier attempt cannot be told from the host stopping this one.
+  // version's stopped status says nothing about a Stop of a newer one. A
+  // read speaks for its own version, an end for the attempt its stream
+  // started. An unknown version on either side matches any version: an
+  // attempt the client cannot number has no identity a read or its end
+  // could be checked against, so a stopped read of an earlier attempt
+  // cannot be told from the host stopping this one.
   const sameTarget = (
     target: { version: number | undefined },
     version: number | undefined,
@@ -2877,20 +2885,26 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       state.conversation?.messages.find((m) => m.id === frame.messageId);
     if (frame.type === "message.start" && frame.role === "assistant") {
       const stop = stopped.get(frame.messageId);
-      if (
+      const numbered = frame.versionIndex;
+      if (shown && shown.role !== "assistant") return;
+      const older =
+        numbered !== undefined &&
         shown &&
-        (shown.role !== "assistant" ||
-          (frame.versionIndex !== undefined &&
-            versionOf(shown) !== undefined &&
-            frame.versionIndex < versionOf(shown)!))
-      )
-        return;
-      if (
+        versionOf(shown) !== undefined &&
+        numbered < versionOf(shown)!;
+      const held =
         stop?.version !== undefined &&
-        frame.versionIndex !== undefined &&
-        frame.versionIndex <= stop.version
-      )
+        numbered !== undefined &&
+        numbered <= stop.version;
+      if (older || held) {
+        passedStarts.set(frame.messageId, {
+          binding: stream,
+          version: numbered!,
+        });
+        if (older) return;
         return skip(frame.messageId);
+      }
+      passedStarts.delete(frame.messageId);
       attempts.set(frame.messageId, {});
       for (const record of failureMemory.values()) record.retired = true;
       const cleared = {
@@ -2979,8 +2993,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         ? mark.binding === stream
         : !shown.status || shown.status === "writing")
     ) {
-      // An end carries no version: it ends the attempt being written.
-      const ended = versionOf(shown);
+      // An end carries no version: it ends the attempt its stream started,
+      // which is the one being written unless that start was not admitted.
+      const passed = passedStarts.get(frame.messageId);
+      const ended =
+        passed && passed.binding === stream ? passed.version : versionOf(shown);
       markAs(frame.messageId, frame.status, mark?.read ?? shown.status, ended);
       const hostStopped: StopMarks["hostStopped"] =
         frame.status === "stopped" ? [[frame.messageId, ended]] : [];
@@ -5164,6 +5181,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     attempts.clear();
     started.clear();
     startedAt.clear();
+    passedStarts.clear();
     stopped.clear();
     held?.clear();
     overlays.clear();

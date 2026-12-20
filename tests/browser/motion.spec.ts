@@ -98,6 +98,59 @@ for (const pseudo of [null, "::before", "::after"])
     }
     expect(longest).toBeGreaterThan(0);
   });
+for (const pseudo of [null, "::before", "::after"])
+  test(`checker: removed-node records alone detect ${pseudo ?? "element"} motion`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto("/tests/browser/transcript.html?skin=neutral", {
+      waitUntil: "domcontentloaded",
+    });
+    await page.evaluate(() => {
+      const scope = document.createElement("div");
+      scope.id = "motion-removal-scope";
+      document.body.append(scope);
+    });
+    const scope = page.locator("#motion-removal-scope");
+    const baseline = await observeMotion(scope, { allowReplyFade: true });
+    expect(await baseline()).toBe(0);
+    const stop = await observeMotion(scope, { allowReplyFade: true });
+    let longest = 0;
+    try {
+      await scope.evaluate(async (root, pseudo) => {
+        const name = "motion-removal-calibration";
+        const probe = document.createElement("span");
+        probe.setAttribute(`data-${name}`, "");
+        root.append(probe);
+        await new Promise<void>((resolve) => queueMicrotask(resolve));
+        const style = document.createElement("style");
+        style.setAttribute(`data-${name}`, "");
+        style.textContent = `
+          @keyframes ${name} { from { opacity: 0.4; } to { opacity: 1; } }
+          span[data-${name}]${pseudo ?? ""} {
+            content: "";
+            animation: ${name} 1s linear infinite;
+          }
+        `;
+        document.head.append(style);
+        // Outside the observed scope, CSS stays readable for the removal record.
+        root.after(probe);
+      }, pseudo);
+    } finally {
+      try {
+        longest = await stop();
+      } finally {
+        await page.evaluate(() => {
+          document
+            .querySelectorAll(
+              "[data-motion-removal-calibration], #motion-removal-scope",
+            )
+            .forEach((element) => element.remove());
+        });
+      }
+    }
+    expect(longest).toBeGreaterThan(0);
+  });
 // A reply arriving under reduced motion. The page holds ten finished
 // replies ("100" each, as prose) and the last one is being written, so a
 // shown list of those ten plus one text adds a new reply being written, m11.

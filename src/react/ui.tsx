@@ -403,6 +403,7 @@ export interface PartPending {
     host?: Problem["host"];
   } | null;
   attachments?: readonly PartAttachment[];
+  attachmentsUnavailable?: boolean;
 }
 /** A plan step as its row sees it. */
 export type PartStep = Pick<
@@ -439,7 +440,7 @@ export interface PartDataMap {
   widgetFrame: { block: BlockSummary };
   messageActions: { message: PartMessage };
   composer: { sending: boolean };
-  failedSendControls: { pending: PartPending };
+  failedSendControls: { pending: PartPending; describedBy: string };
   confirmBar: { view: PlanView; actions: ActionEntry[] };
   confirmation: { confirmation: ConfirmationRecord };
   planNode: { view: PlanView };
@@ -1339,6 +1340,7 @@ function pendingSummary(
     content: string;
     failure: Problem | null;
     attachments?: readonly PendingAttachment[];
+    attachmentsUnavailable?: boolean;
   },
   status: PartPending["status"],
 ): PartPending {
@@ -1346,6 +1348,9 @@ function pendingSummary(
     id: pending.id,
     content: pending.content,
     status,
+    ...(pending.attachmentsUnavailable !== undefined && {
+      attachmentsUnavailable: pending.attachmentsUnavailable,
+    }),
     ...(pending.attachments
       ? {
           attachments: attachmentsOf(pending.attachments, false).map(
@@ -4258,6 +4263,7 @@ function ChatBody({
                                   slots={slots}
                                   data={{
                                     pending: pendingSummary(pending, status),
+                                    describedBy,
                                   }}
                                 >
                                   {!pending.attachmentsUnavailable &&

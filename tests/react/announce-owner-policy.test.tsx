@@ -1,11 +1,19 @@
 // @vitest-environment jsdom
 import { StrictMode } from "react";
-import { act, cleanup, render, within } from "@testing-library/react";
+import { act, cleanup, render, waitFor, within } from "@testing-library/react";
+import {
+  createMemoryStorage,
+  createWaypointClient,
+  type WaypointClient,
+} from "../../src/core/client";
+import { config } from "../support/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   WaypointChat,
   WaypointProvider,
   type WaypointChatProps,
+  type PartPending,
+  type PartProps,
 } from "../../src/react";
 import type {
   Conversation,
@@ -23,6 +31,7 @@ import {
 
 const hosts: AwaitedHost[] = [];
 const observers: MutationObserver[] = [];
+const pendingClients: WaypointClient[] = [];
 const draftNotice =
   "Conversation switched. Your earlier input stays in the previous conversation.";
 const failureWords = "The host could not finish this reply.";
@@ -42,6 +51,7 @@ afterEach(() => {
   cleanup();
   for (const observer of observers.splice(0)) observer.disconnect();
   for (const host of hosts.splice(0)) host.client.dispose();
+  for (const client of pendingClients.splice(0)) client.dispose();
   vi.useRealTimers();
 });
 
@@ -447,3 +457,131 @@ for (const [skinName, primitives] of [
       expect(row().textContent).toContain("Writing");
     });
   });
+
+async function failedPending(files = false, lost = false) {
+  const storage = createMemoryStorage();
+  const base = config();
+  const options = {
+    ...base,
+    storage,
+    attachments: {
+      upload: async () => {
+        throw new Error("Upload offline");
+      },
+    },
+    transport: {
+      ...base.transport,
+      send: async () => {
+        throw { code: "retryable", id: "send" };
+      },
+    },
+  };
+  let client = createWaypointClient(options);
+  pendingClients.push(client);
+  await client.ready;
+  await client.setDraft("Pending question");
+  await client.send(
+    files
+      ? [
+          {
+            name: "report.txt",
+            mediaType: "text/plain",
+            data: new Uint8Array([1, 2, 3]),
+          },
+        ]
+      : undefined,
+  );
+  await waitFor(() =>
+    expect(client.getSnapshot().pending[0]?.failure).toBeTruthy(),
+  );
+  if (lost) {
+    client.dispose();
+    client = createWaypointClient(options);
+    pendingClients.push(client);
+    await client.ready;
+    await client.retry(client.getSnapshot().pending[0]!.id);
+    await waitFor(() =>
+      expect(client.getSnapshot().pending[0]?.attachmentsUnavailable).toBe(
+        true,
+      ),
+    );
+  }
+  expect(client.getSnapshot().pending[0]?.failure).toBeTruthy();
+  return client;
+}
+
+function pendingView(client: WaypointClient) {
+  let controls: { pending: PartPending; describedBy?: string } | undefined;
+  let bubble: PartPending | undefined;
+  const view = render(
+    <WaypointChat
+      client={client}
+      slots={{
+        bubble: (props: PartProps<"bubble">) => {
+          if (props.data && "pending" in props.data)
+            bubble = props.data.pending;
+          return <>{props.children}</>;
+        },
+        failedSendControls: (props: PartProps<"failedSendControls">) => {
+          controls = props.data;
+          return (
+            <>
+              {props.children}
+              <button aria-describedby={controls?.describedBy}>
+                Custom retry
+              </button>
+            </>
+          );
+        },
+      }}
+    />,
+  );
+  const row = view.container.querySelector<HTMLElement>(
+    '[data-role="pending"]',
+  )!;
+  expect(row).not.toBeNull();
+  return { ...view, row, controls: () => controls!, bubble: () => bubble! };
+}
+
+describe("pending part data", () => {
+  it("part_pending_attachments_unavailable", async () => {
+    const ordinary = pendingView(await failedPending());
+    expect(ordinary.bubble()).not.toHaveProperty("attachmentsUnavailable");
+    expect(ordinary.controls().pending).not.toHaveProperty(
+      "attachmentsUnavailable",
+    );
+    ordinary.unmount();
+    const lost = pendingView(await failedPending(true, true));
+    expect(lost.bubble()).toHaveProperty("attachmentsUnavailable", true);
+    expect(lost.controls().pending).toHaveProperty(
+      "attachmentsUnavailable",
+      true,
+    );
+    expect(
+      within(lost.row).queryByRole("button", { name: "Retry" }),
+    ).toBeNull();
+  });
+
+  for (const [name, files] of [
+    ["failed_send_controls_described_by_matches_stock_no_unstored", false],
+    ["failed_send_controls_described_by_matches_stock_with_unstored", true],
+  ] as const)
+    it(name, async () => {
+      const h = pendingView(await failedPending(files));
+      const status = h.row.querySelector<HTMLElement>("[data-pending-status]")!;
+      const expected = files ? `${status.id} ${status.id}-files` : status.id;
+      expect(h.controls().describedBy).toBe(expected);
+      expect(h.controls().pending).toEqual(h.bubble());
+      const buttons = within(h.row).getAllByRole("button");
+      expect(buttons.map((button) => button.textContent)).toEqual([
+        "Retry",
+        "Withdraw",
+        "Dismiss",
+        "Custom retry",
+      ]);
+      for (const button of buttons)
+        expect(button.getAttribute("aria-describedby")).toBe(expected);
+      for (const id of expected.split(" "))
+        expect(document.getElementById(id)).not.toBeNull();
+    });
+});

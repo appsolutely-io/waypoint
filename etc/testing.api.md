@@ -2095,6 +2095,7 @@ export interface PartDataMap {
     // (undocumented)
     failedSendControls: {
         pending: PartPending;
+        describedBy: string;
     };
     // (undocumented)
     messageActions: {
@@ -2166,6 +2167,8 @@ export const partNames: readonly PartName[];
 export interface PartPending {
     // (undocumented)
     attachments?: readonly PartAttachment[];
+    // (undocumented)
+    attachmentsUnavailable?: boolean;
     // (undocumented)
     content: string;
     // (undocumented)

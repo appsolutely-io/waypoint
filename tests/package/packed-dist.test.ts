@@ -26,13 +26,21 @@ function fixture() {
   return { write, check, packed };
 }
 
-it("packs the changelog so consumers can read upgrade instructions", () => {
+it("packs upgrade instructions without the local playground or its startup script", () => {
   const [packed] = JSON.parse(
     execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
       encoding: "utf8",
     }),
   ) as { files: { path: string }[] }[];
-  expect(packed!.files.map((file) => file.path)).toContain("CHANGELOG.md");
+  const files = packed!.files.map((file) => file.path);
+  expect(files).toContain("CHANGELOG.md");
+  expect(files).toContain("package.json");
+  expect(
+    files.filter(
+      (file) =>
+        file.startsWith("playground/") || file === "scripts/playground.mjs",
+    ),
+  ).toEqual([]);
 });
 
 it("accepts an install of exactly what was packed, whatever else was built", () => {

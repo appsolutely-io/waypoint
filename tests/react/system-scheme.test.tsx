@@ -2,7 +2,13 @@
 // The chat follows the system colour scheme unless the host sets one or
 // paints its own theme.
 import { afterEach, describe, expect, it } from "vitest";
-import { act, cleanup, render } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { ConfigProvider, theme } from "antd";
 import { WaypointChat } from "../../src/react/index";
 import { createWaypointClient } from "../../src/core/client";
@@ -112,3 +118,45 @@ describe("the colour scheme", () => {
     client.dispose();
   });
 });
+
+it.each(["system", "host"] as const)(
+  "keeps draft, composer identity and focus through rapid live %s scheme changes",
+  async (source) => {
+    const change = preferDark(false);
+    const client = createWaypointClient(config());
+    await client.ready;
+    const view = (dark: boolean) =>
+      source === "host" ? (
+        <ConfigProvider
+          theme={{
+            algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm,
+          }}
+        >
+          <WaypointChat client={client} {...antdSkin} theme={{}} />
+        </ConfigProvider>
+      ) : (
+        <WaypointChat client={client} />
+      );
+    const shown = render(view(false));
+    try {
+      const field = await screen.findByRole("textbox", { name: "Message" });
+      fireEvent.change(field, { target: { value: "Keep this draft" } });
+      field.focus();
+      for (const dark of [true, false, true]) {
+        await act(async () => {
+          change(source === "system" ? dark : !dark);
+          if (source === "host") shown.rerender(view(dark));
+        });
+        expect(root().getAttribute("data-color-scheme")).toBe(
+          dark ? "dark" : "light",
+        );
+        expect(client.getSnapshot().draft).toBe("Keep this draft");
+        expect(screen.getByRole("textbox", { name: "Message" })).toBe(field);
+        expect(field).toHaveProperty("value", "Keep this draft");
+        expect(document.activeElement).toBe(field);
+      }
+    } finally {
+      client.dispose();
+    }
+  },
+);

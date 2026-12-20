@@ -4,7 +4,9 @@ import { createRoot } from "react-dom/client";
 import {
   ConversationReadError,
   createWaypointClient,
+  type ReplyRecoveryInput,
 } from "../../src/core/client";
+import type { Conversation, Message } from "../../src/protocol/generated";
 import { createTestPlatform } from "../../src/testing/transport";
 import { WaypointChat } from "../../src/react/index";
 import { antdSkin } from "../../src/skin-antd/index";
@@ -15,10 +17,24 @@ let refused = false;
 let negotiations = 0;
 let regenerated = 0;
 let sent = 0;
+const requestedRecovery = new URLSearchParams(location.search).get("recovery");
+const recovery =
+  requestedRecovery === "resend" || requestedRecovery === "regenerate"
+    ? requestedRecovery
+    : undefined;
+let recovered = false;
+const recoveries: { kind: ReplyRecoveryInput["kind"]; messageId: string }[] =
+  [];
 const client = createWaypointClient({
   accountId: "reply-stop",
   conversationId: "conversation",
   platform: createTestPlatform(),
+  replies: {
+    recover: async (input) => {
+      recoveries.push({ kind: input.kind, messageId: input.messageId });
+      recovered = true;
+    },
+  },
   versions: {
     regenerate: async () => {
       regenerated++;
@@ -35,7 +51,45 @@ const client = createWaypointClient({
         agreementId: "binding",
       };
     },
-    read: async (id) => {
+    read: async (id): Promise<Conversation> => {
+      if (recovery) {
+        const messages: Message[] = [
+          {
+            id: "user",
+            role: "user",
+            content: "Question",
+            blocks: [],
+            createdAt: 0,
+          },
+        ];
+        if (recovery === "regenerate" || recovered)
+          messages.push({
+            id: "reply",
+            role: "assistant",
+            content: recovered ? "Recovered reply" : "Partial answer",
+            status: recovered ? "completed" : "failed",
+            blocks: [],
+            createdAt: 1,
+            versionIndex: recovered && recovery === "regenerate" ? 2 : 1,
+            versionCount: recovered && recovery === "regenerate" ? 2 : 1,
+          });
+        return {
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages,
+          replyStatus: recovered ? "complete" : "failed",
+          replyFailure: recovered
+            ? null
+            : {
+                id: "failure",
+                recovery: {
+                  kind: recovery,
+                  messageId: recovery === "regenerate" ? "reply" : "user",
+                },
+              },
+        };
+      }
       if (refused)
         throw new ConversationReadError(id, 409, {
           code: "agreement-expired",
@@ -71,17 +125,27 @@ const client = createWaypointClient({
 });
 await client.ready;
 createRoot(document.getElementById("root")!).render(
-  <WaypointChat client={client} {...(antd && antdSkin)} />,
+  <>
+    {recovery ? (
+      <button id="keyboard-start">Start keyboard navigation</button>
+    ) : null}
+    <WaypointChat client={client} {...(antd && antdSkin)} />
+  </>,
 );
 declare global {
   interface Window {
     replyStopFixture: {
       refuse(): void;
       settled(): Promise<{ regenerated: number; sent: number }>;
+      recoveries(): readonly {
+        kind: ReplyRecoveryInput["kind"];
+        messageId: string;
+      }[];
     };
   }
 }
 window.replyStopFixture = {
+  recoveries: () => recoveries,
   refuse() {
     refused = true;
     void client.refresh();

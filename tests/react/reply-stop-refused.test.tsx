@@ -68,6 +68,42 @@ describe("the refused Stop Problem in the chat", () => {
     }
   });
 
+  it.each(CODES)(
+    "undefined problem text keeps the stock Stop sentence without Refresh (%s)",
+    async (code) => {
+      const h = await stopHost();
+      const problemText = vi.fn(() => undefined);
+      const view = render(
+        <WaypointChat client={h.client} problemText={problemText} />,
+      );
+      try {
+        const pressed = await h.press();
+        await act(() => refuseNow(h, pressed.done, code));
+        await waitFor(() => expect(alert()?.textContent).toBe(SENTENCE));
+        expect(problemText).toHaveBeenCalledWith(
+          { code, id: REFUSED },
+          { answeredElsewhere: false },
+        );
+        expect(buttons(alert())).toEqual([]);
+        view.rerender(
+          <WaypointChat
+            client={h.client}
+            problemText={() => ({
+              text: "Our Stop words",
+              action: <button>Our recovery</button>,
+            })}
+          />,
+        );
+        expect(alert()?.textContent).toBe("Our Stop wordsOur recovery");
+        expect(buttons(alert())).toEqual(["Our recovery"]);
+        expect(alert()?.textContent).not.toContain(SENTENCE);
+      } finally {
+        view.unmount();
+        h.dispose();
+      }
+    },
+  );
+
   it("stop refusal custom problem text keyed by code receives reserved id", async () => {
     const format = createFormatter();
     const texts = {

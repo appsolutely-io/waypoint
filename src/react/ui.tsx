@@ -589,23 +589,25 @@ export interface WaypointProviderProps {
   extraUrlSchemes?: readonly string[];
   flowTabLabel?: (labelKey: string) => string;
   /**
-   * A host's words for a problem. `context.answeredElsewhere`: a card
+   * A host's words for a problem. Return `undefined` to keep its stock
+   * sentence, including the answered-elsewhere sentence and a confirmation
+   * card's reason-specific sentence. `context.answeredElsewhere`: a card
    * answer was refused because the read after it shows the card answered
    * elsewhere (another tab, an earlier page).
    *
    * A Stop the user pressed that the host definitely refuses reaches
    * `problemText` with code `refused` or `agreement-expired` and id
-   * `reply-stop-refused`. Every `problemText` must test
-   * `problem.id === "reply-stop-refused"` before any branch on
-   * `problem.code` or `problem.host`, and return its own Stop sentence for
-   * it; the default Refresh action is not drawn when a `problemText` is
-   * provided, whatever it returns, so a host that wants one returns it as
-   * `action`.
+   * `reply-stop-refused`. Before branching on `problem.code` or `problem.host`,
+   * test `problem.id === "reply-stop-refused"` and return a Stop sentence or
+   * `undefined` to keep the stock one. The default Refresh action is not
+   * drawn anywhere, including the confirmation card, when `problemText` is
+   * provided, even when it returns `undefined`; a host that wants Refresh
+   * returns it as `action`.
    */
   problemText?: (
     problem: Problem,
     context?: { answeredElsewhere: boolean },
-  ) => { text: string; action?: ReactNode };
+  ) => { text: string; action?: ReactNode } | undefined;
   expectedReplyStop?: HostBusyStopControl;
   replyFailureText?: (failure: ReplyFailure) => {
     text: string;
@@ -3546,11 +3548,15 @@ function ChatBody({
   }, [settledCards]);
   const elsewhere =
     !!state.problem && state.problem === answeredElsewhere.current;
+  const problemOverride =
+    state.problem && !checking.current.has(state.problem.id)
+      ? provider.problemText?.(state.problem, {
+          answeredElsewhere: elsewhere,
+        })
+      : undefined;
   const problem =
     state.problem && !checking.current.has(state.problem.id)
-      ? (provider.problemText?.(state.problem, {
-          answeredElsewhere: elsewhere,
-        }) ??
+      ? (problemOverride ??
         (elsewhere
           ? { text: t("chat.problem.answered") || t("chat.failure") }
           : defaultProblemText(state.problem, t)))
@@ -3683,7 +3689,7 @@ function ChatBody({
                     }
                     onConfirm={() => record && confirmShown(record.token)}
                     refusal={refusal}
-                    override={provider.problemText && problem}
+                    override={problemOverride}
                     replaced={replaced}
                     complete={complete}
                     onShown={showConfirmation}

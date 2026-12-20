@@ -3501,7 +3501,7 @@ export interface WaypointProviderProps {
     }) => {
         text: string;
         action?: ReactNode;
-    };
+    } | undefined;
     // (undocumented)
     renderers?: {
         markdown?: ComponentType<{

@@ -1,3 +1,4 @@
+import { reportHostError } from "./host-callback";
 import type {
   ManifestEntry,
   ToolCall,
@@ -124,16 +125,21 @@ export async function answerRead(
   send: (reply: ReplyInput) => Promise<unknown>,
 ): Promise<boolean | void> {
   const ask =
-    <C, R>(request: (call: C) => Promise<R>) =>
+    <C, R>(callback: string, request: (call: C) => Promise<R>) =>
     async (call: C) => {
       if (!current()) throw new Error("stale-read");
-      return request(call);
+      try {
+        return await request(call);
+      } catch (error) {
+        reportHostError(callback, error);
+        throw error;
+      }
     };
   if (frame.type === "tool.call") {
     const result = await handleToolRead(
       frame.call,
       reads.manifest,
-      ask((call: ToolCall) => reads.request(call)),
+      ask("reads.request", (call: ToolCall) => reads.request(call)),
     );
     if (!current()) return;
     const problem =
@@ -152,7 +158,13 @@ export async function answerRead(
     return !problem;
   }
   const planning = reads.planning;
-  const template = await planning?.template(frame.planId, frame.stepId);
+  let template: ReadTemplate | null | undefined;
+  try {
+    template = await planning?.template(frame.planId, frame.stepId);
+  } catch (error) {
+    reportHostError("reads.planning.template", error);
+    throw error;
+  }
   if (!current()) return;
   const result =
     template &&
@@ -160,7 +172,9 @@ export async function answerRead(
     (await handlePlanningRead(
       frame.template,
       template,
-      ask((call: ReadTemplate) => planning.request(call)),
+      ask("reads.planning.request", (call: ReadTemplate) =>
+        planning.request(call),
+      ),
     ));
   if (!current()) return;
   if (!result || result.kind === "refused")

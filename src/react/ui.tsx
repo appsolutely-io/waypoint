@@ -62,17 +62,17 @@ import {
   useHeldWhileInert,
 } from "./announcements";
 import { createPopupGenerations, PopupGenerations } from "./form-generation";
-import {
-  confirmationOf,
-  flowTabId,
-  type ReplyState,
-  type ReplyFailureRecord,
-  type WaypointClient,
-  type AttachmentUpload,
-  type AwaitedReply,
-  type ClientSnapshot,
-  type PendingAttachment,
-  type PendingSend,
+import { confirmationOf } from "../core/confirmation";
+import { flowTabId } from "../core/flow-tabs";
+import type {
+  ReplyState,
+  ReplyFailureRecord,
+  WaypointClient,
+  AttachmentUpload,
+  AwaitedReply,
+  ClientSnapshot,
+  PendingAttachment,
+  PendingSend,
 } from "../core/client";
 import type { Capability } from "../protocol/index";
 import {

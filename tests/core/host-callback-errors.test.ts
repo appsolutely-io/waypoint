@@ -1,0 +1,451 @@
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  createMemoryStorage,
+  createWaypointClient,
+  type ClientConfig,
+  type WaypointClient,
+} from "../../src/core/client";
+import { config, createManualClock, deferred, flush } from "../support/client";
+import type { Flow, PlanRecord } from "../../src/protocol/generated";
+import samples from "../protocol/samples.json";
+
+const clients: WaypointClient[] = [];
+afterEach(() => {
+  clients.splice(0).forEach((client) => client.dispose());
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+function create(settings: ClientConfig): WaypointClient {
+  const client = createWaypointClient(settings);
+  clients.push(client);
+  return client;
+}
+const message = (name: string): string => `Waypoint ${name} failed`;
+
+for (const thrown of [
+  new Error("application failure"),
+  "failure",
+  null,
+  undefined,
+])
+  it(`reports an observer's thrown ${String(thrown)} once and keeps sending`, async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const base = config();
+    const send = vi.fn(base.transport.send);
+    const client = create({ ...base, transport: { ...base.transport, send } });
+    await client.ready;
+    const off = client.on(() => {
+      off();
+      throw thrown;
+    });
+    await client.setDraft("Private draft");
+    expect(await client.send()).toBe(true);
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(client.getSnapshot().observerFailures).toBe(1);
+    expect(error.mock.calls).toEqual([[message("event observer"), thrown]]);
+  });
+
+for (const callback of ["beforeSend", "contribution.evaluate"] as const)
+  for (const asynchronous of [false, true])
+    it(`reports ${asynchronous ? "async" : "sync"} ${callback} once and permits the next send`, async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const original = new Error("Private application message");
+      let fail = true;
+      const invoke = () => {
+        if (!fail) return;
+        fail = false;
+        if (asynchronous) return Promise.reject(original);
+        throw original;
+      };
+      const client = create(
+        config(
+          callback === "beforeSend"
+            ? { beforeSend: invoke }
+            : {
+                contributions: [
+                  {
+                    id: "private-contribution",
+                    evaluate: async () => {
+                      await invoke();
+                      return {};
+                    },
+                  },
+                ],
+              },
+        ),
+      );
+      await client.ready;
+      await client.setDraft("Private draft");
+      expect(await client.send()).toBe(false);
+      expect(client.getSnapshot().draft).toBe("Private draft");
+      expect(error.mock.calls).toEqual([[message(callback), original]]);
+      expect(await client.send()).toBe(true);
+      await flush();
+      expect(error).toHaveBeenCalledTimes(1);
+    });
+
+for (const callback of ["subscribeOnline", "subscribeVisibility"] as const)
+  it(`reports platform.${callback} failure and retains the startup timer fallback`, async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const original = new Error("notification adapter");
+    const base = config();
+    const clock = createManualClock();
+    let attempts = 0;
+    const client = create({
+      ...base,
+      platform: {
+        ...base.platform,
+        clock: clock.clock,
+        [callback]: () => {
+          throw original;
+        },
+      },
+      transport: {
+        ...base.transport,
+        negotiate: async () => {
+          attempts++;
+          if (attempts === 1) return { protocol: "", capabilities: [] };
+          return { protocol: "1.0", capabilities: [] };
+        },
+      },
+    });
+    await client.ready;
+    expect(error.mock.calls).toEqual([
+      [message(`platform.${callback}`), original],
+    ]);
+    await clock.advance(30000);
+    expect(client.getSnapshot().protocol).toBe("1.0");
+    expect(error).toHaveBeenCalledTimes(1);
+  });
+
+for (const callback of ["get", "set", "compareAndSet"] as const)
+  it(`reports storage.${callback} once without poisoning subsequent writes`, async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const memory = createMemoryStorage();
+    const original = new Error("storage adapter");
+    let armed = false;
+    const fail = () => {
+      if (!armed) return;
+      armed = false;
+      throw original;
+    };
+    const storage =
+      callback === "set"
+        ? {
+            get: memory.get,
+            remove: memory.remove,
+            set: (key: string, value: string) => {
+              fail();
+              return memory.set(key, value);
+            },
+          }
+        : {
+            ...memory,
+            get: (key: string) => {
+              if (callback === "get") fail();
+              return memory.get(key);
+            },
+            compareAndSet: (
+              key: string,
+              expected: string | null,
+              value: string,
+            ) => {
+              if (callback === "compareAndSet") fail();
+              return memory.compareAndSet!(key, expected, value);
+            },
+          };
+    const client = create(config({ storage }));
+    await client.ready;
+    armed = true;
+    await client.setDraft("first");
+    expect(client.getSnapshot().problem?.id).toBe("storage-write");
+    expect(error.mock.calls).toEqual([
+      [message(`storage.${callback}`), original],
+    ]);
+    await client.setDraft("second");
+    expect(client.getSnapshot().draft).toBe("second");
+    expect(error).toHaveBeenCalledTimes(1);
+  });
+
+it("reports each failed subscriber invocation even when it reuses an Error", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const client = create(config());
+  await client.ready;
+  const original = new Error("subscriber");
+  const off = client.subscribe(() => {
+    throw original;
+  });
+  expect(() => client.report({ code: "refused", id: "first" })).toThrow(
+    original,
+  );
+  expect(() => client.report({ code: "refused", id: "second" })).toThrow(
+    original,
+  );
+  off();
+  expect(error.mock.calls).toEqual([
+    [message("snapshot subscriber"), original],
+    [message("snapshot subscriber"), original],
+  ]);
+  await client.setDraft("usable");
+  expect(client.getSnapshot().draft).toBe("usable");
+});
+
+it("reports a read publication once and preserves the documented conversation-read outcome", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const client = create(config());
+  await client.ready;
+  const original = new Error("read subscriber");
+  const off = client.subscribe(() => {
+    off();
+    throw original;
+  });
+  await client.refresh();
+  expect(client.getSnapshot().problem).toEqual({
+    code: "unavailable",
+    id: "conversation-read",
+  });
+  expect(error.mock.calls).toEqual([
+    [message("snapshot subscriber"), original],
+  ]);
+  await client.refresh();
+  expect(client.getSnapshot().problem).toBeNull();
+  expect(error).toHaveBeenCalledTimes(1);
+});
+
+for (const unavailable of [
+  "absent",
+  "missing method",
+  "not callable",
+  "throwing method",
+] as const)
+  it(`contains callback failures with console ${unavailable}`, async () => {
+    const client = create(config());
+    await client.ready;
+    const off = client.on(() => {
+      off();
+      throw new Error("observer");
+    });
+    const hostConsole =
+      unavailable === "absent"
+        ? undefined
+        : unavailable === "missing method"
+          ? {}
+          : {
+              error:
+                unavailable === "not callable"
+                  ? false
+                  : () => {
+                      throw new Error("console failed");
+                    },
+            };
+    try {
+      vi.stubGlobal("console", hostConsole);
+      client.report({ code: "refused", id: "original" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(client.getSnapshot().observerFailures).toBe(1);
+    expect(client.getSnapshot().problem?.id).toBe("original");
+    await client.setDraft("usable");
+    expect(client.getSnapshot().draft).toBe("usable");
+  });
+
+for (const callback of ["negotiate", "read", "subscribe", "send"] as const)
+  for (const asynchronous of callback === "subscribe" ? [false] : [false, true])
+    it(`reports ${asynchronous ? "async" : "sync"} transport.${callback} once and permits recovery`, async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const original = new Error("transport adapter");
+      const base = config();
+      let armed = callback !== "send";
+      const fail = () => {
+        if (!armed) return;
+        armed = false;
+        if (asynchronous) return Promise.reject(original);
+        throw original;
+      };
+      const transport = {
+        ...base.transport,
+        negotiate: (...args: Parameters<typeof base.transport.negotiate>) =>
+          callback === "negotiate" && armed
+            ? fail()!
+            : base.transport.negotiate(...args),
+        read: (...args: Parameters<typeof base.transport.read>) =>
+          callback === "read" && armed ? fail()! : base.transport.read(...args),
+        send: (...args: Parameters<typeof base.transport.send>) =>
+          callback === "send" && armed ? fail()! : base.transport.send(...args),
+        subscribe: (...args: Parameters<typeof base.transport.subscribe>) => {
+          if (callback === "subscribe" && armed) fail();
+          return base.transport.subscribe(...args);
+        },
+      };
+      const client = create({ ...base, transport });
+      await client.ready;
+      if (callback === "send") {
+        armed = true;
+        await client.setDraft("message");
+        await client.send();
+        await flush();
+      }
+      expect(error.mock.calls).toEqual([
+        [message(`transport.${callback}`), original],
+      ]);
+      await client.refresh();
+      await client.setDraft("usable");
+      expect(client.getSnapshot().conversation?.id).toBe(base.conversationId);
+      expect(client.getSnapshot().draft).toBe("usable");
+      expect(error).toHaveBeenCalledTimes(1);
+    });
+
+for (const callback of ["load", "run", "list"] as const)
+  it(`reports a superseded flowSource.${callback} rejection once and keeps the client usable`, async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const original = new Error("superseded flow adapter");
+    const pending = deferred<never>();
+    const invoked = vi.fn();
+    let armed = true;
+    const client = create(
+      config({
+        flowSource: {
+          ...(callback === "load" && {
+            load: () => {
+              invoked();
+              return pending.promise as Promise<Flow>;
+            },
+          }),
+          list: () => {
+            if (callback === "list" && armed) {
+              armed = false;
+              invoked();
+              return pending.promise;
+            }
+            return [];
+          },
+          setFavourite: () => {},
+          run: () => {
+            if (callback === "run" && armed) {
+              armed = false;
+              invoked();
+              return pending.promise;
+            }
+            return { conversationId: "conversation-a" };
+          },
+        },
+      }),
+    );
+    await client.ready;
+    const action =
+      callback === "list" ? client.loadFlows() : client.runFlow("flow-a", {});
+    await vi.waitFor(() => expect(invoked).toHaveBeenCalledTimes(1));
+    if (callback === "list") await client.loadFlows();
+    else await client.switchConversation("conversation-b");
+    pending.reject(original);
+    await expect(action).resolves.toBeUndefined();
+    expect(error.mock.calls).toEqual([
+      [message(`flowSource.${callback}`), original],
+    ]);
+    await client.setDraft("usable");
+    expect(client.getSnapshot().draft).toBe("usable");
+  });
+
+it("reports a failed flow reload without failing the favourite write", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("flow list");
+  let armed = true;
+  const client = create(
+    config({
+      flowSource: {
+        list: () => {
+          if (armed) {
+            armed = false;
+            throw original;
+          }
+          return [];
+        },
+        setFavourite: () => {},
+        run: () => ({ conversationId: "conversation-a" }),
+      },
+    }),
+  );
+  await client.ready;
+  await expect(client.setFavourite("flow-a", true)).resolves.toBeUndefined();
+  expect(client.getSnapshot().flowsLoad).toBe("failed");
+  expect(error.mock.calls).toEqual([[message("flowSource.list"), original]]);
+  await client.loadFlows();
+  expect(client.getSnapshot().flowsLoad).toBe("done");
+});
+
+for (const callback of ["read", "request", "stepUp", "onRecord"] as const)
+  it(`reports plans.${callback} once through the public client and preserves recovery`, async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const original = new Error("plan adapter");
+    const record = structuredClone(samples.PlanRecord) as PlanRecord;
+    if (callback === "stepUp" && record.plan.kind === "immediate")
+      record.plan.steps[0]!.stepUp = true;
+    let armed = true;
+    const fail = () => {
+      if (armed) {
+        armed = false;
+        throw original;
+      }
+    };
+    const client = create(
+      config({
+        plans: {
+          read: async () => {
+            if (callback === "read") fail();
+            return record;
+          },
+          request: async () => {
+            if (callback === "request") fail();
+            record.state = "completed";
+            record.outcomes = [
+              { stepId: "step-a", status: 200, attributed: true },
+            ];
+          },
+          heartbeat: async () => {},
+          stepUp: async () => {
+            if (callback === "stepUp") fail();
+            return "code";
+          },
+          onRecord: () => {
+            if (callback === "onRecord") fail();
+          },
+        },
+      }),
+    );
+    await client.ready;
+    client.setPlan(record);
+    await client.runPlan(record.id, "plan-digest");
+    expect(error.mock.calls).toEqual([
+      [message(`plans.${callback}`), original],
+    ]);
+    await client.setDraft("usable");
+    expect(client.getSnapshot().draft).toBe("usable");
+    expect(error).toHaveBeenCalledTimes(1);
+  });
+
+it("logs a storage hydration failure once and permits later writes", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const memory = createMemoryStorage();
+  const original = new Error("hydration");
+  let armed = true;
+  const client = create(
+    config({
+      storage: {
+        ...memory,
+        get: (key) => {
+          if (armed) {
+            armed = false;
+            throw original;
+          }
+          return memory.get(key);
+        },
+      },
+    }),
+  );
+  await client.ready;
+  expect(error.mock.calls).toEqual([[message("storage.get"), original]]);
+  await client.setDraft("usable");
+  expect(client.getSnapshot().draft).toBe("usable");
+});

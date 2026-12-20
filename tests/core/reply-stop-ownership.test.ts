@@ -2413,12 +2413,13 @@ it.each([undefined, 2, 3])(
 const throwOnce = (
   h: Awaited<ReturnType<typeof lazyWriter>>,
   when: () => boolean,
+  error = new Error("subscriber"),
 ) => {
   let thrown = false;
   h.client.subscribe(() => {
     if (thrown || !when()) return;
     thrown = true;
-    throw new Error("subscriber");
+    throw error;
   });
   return () => thrown;
 };
@@ -2460,28 +2461,49 @@ it.each([
 ] as const)(
   "keeps what the transport said of a Stop when a subscriber throws at the stopped mark (send %s)",
   async (what, problem) => {
-    watchUncaught();
-    const h = await lazyWriter();
-    const refusal = { code: "refused", id: "host" };
-    h.sent.mockImplementationOnce((() => {
-      if (what === "throws at once") throw refusal;
-      return what === "rejects"
-        ? Promise.reject(refusal)
-        : Promise.resolve({ id: "sent" });
-    }) as never);
-    const thrown = throwOnce(h, () => h.shown().status === "stopped");
-    await h.client.stopReply();
-    await flush();
-    expect(thrown()).toBe(true);
-    expect(stopsSent(h)).toHaveLength(1);
-    expect(h.client.getSnapshot().problem?.code).toBe(problem);
-    // A refusal ends the stopped display at the read that follows it.
-    expect(h.shown()).toMatchObject({
-      status: problem ? "writing" : "stopped",
-      content: "Partial",
-    });
-    expect(h.client.isStoppingReply()).toBe(false);
-    expect(uncaught).toEqual([]);
+    const diagnostics = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      watchUncaught();
+      const h = await lazyWriter();
+      const callbackError = new Error("subscriber");
+      const refusal = { code: "refused", id: "host" };
+      h.sent.mockImplementationOnce((() => {
+        if (what === "throws at once") throw refusal;
+        return what === "rejects"
+          ? Promise.reject(refusal)
+          : Promise.resolve({ id: "sent" });
+      }) as never);
+      const thrown = throwOnce(
+        h,
+        () => h.shown().status === "stopped",
+        callbackError,
+      );
+      await h.client.stopReply();
+      await flush();
+      expect(thrown()).toBe(true);
+      expect(stopsSent(h)).toHaveLength(1);
+      expect(h.client.getSnapshot().problem?.code).toBe(problem);
+      // A refusal ends the stopped display at the read that follows it.
+      expect(h.shown()).toMatchObject({
+        status: problem ? "writing" : "stopped",
+        content: "Partial",
+      });
+      expect(h.client.isStoppingReply()).toBe(false);
+      expect(uncaught).toEqual([]);
+      expect(
+        diagnostics.mock.calls.filter(
+          ([name]) => name === "Waypoint snapshot subscriber failed",
+        ),
+      ).toEqual([["Waypoint snapshot subscriber failed", callbackError]]);
+      expect(diagnostics).toHaveBeenCalledTimes(what === "accepts" ? 1 : 2);
+      if (what !== "accepts")
+        expect(diagnostics).toHaveBeenCalledWith(
+          "Waypoint transport.send failed",
+          refusal,
+        );
+    } finally {
+      diagnostics.mockRestore();
+    }
   },
 );
 

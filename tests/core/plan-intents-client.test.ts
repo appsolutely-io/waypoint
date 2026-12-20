@@ -9,6 +9,29 @@ const truth = (record: PlanRecord) =>
   );
 
 describe("client delivery of terminal intents", () => {
+  it("diagnoses a contained intent adapter rejection once and keeps editing available", async () => {
+    const diagnostics = vi.spyOn(console, "error").mockImplementation(() => {});
+    const original = new Error("intent adapter");
+    const h = await protectedHost();
+    let client: Awaited<ReturnType<typeof h.open>> | undefined;
+    try {
+      client = await h.open({
+        intent: async () => {
+          throw original;
+        },
+      });
+      await client.declinePlan();
+      expect(diagnostics.mock.calls).toEqual([
+        ["Waypoint plans.intent failed", original],
+      ]);
+      await client.setDraft("usable");
+      expect(client.getSnapshot().draft).toBe("usable");
+    } finally {
+      client?.dispose();
+      await h.close();
+      diagnostics.mockRestore();
+    }
+  });
   it("a confirmed protected plan runs under its private acceptance to completion", async () => {
     const h = await protectedHost();
     try {

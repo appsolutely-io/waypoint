@@ -3,6 +3,7 @@
 // request from what the core captured before any await, keeps one pending
 // overlay per plan with its delivery state, delivers within the logical
 // budget, and accepts only a reply that answers this exact request.
+import { reportHostError } from "./host-callback";
 import { acknowledgmentOf } from "./acknowledgment";
 import { readProblem } from "./client";
 import { onAbort, type ScopeSignal } from "./scope";
@@ -636,7 +637,15 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     current.timer = clock.setTimeout(() => {
       if (live.attempt === current && lives.get(planId) === live) expire();
     }, deadlineAt - clock.now());
-    context.config.plans!.intent!(live.overlay.request).then(
+    const callback = "plans.intent";
+    let delivery: Promise<PlanIntentReply>;
+    try {
+      delivery = context.config.plans!.intent!(live.overlay.request);
+    } catch (error) {
+      reportHostError(callback, error);
+      throw error;
+    }
+    delivery.then(
       (reply) => {
         if (!isCurrent()) return;
         if (answers(reply, live.overlay.request)) {
@@ -658,6 +667,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
         settleAll(waiters);
       },
       (error: { status?: unknown; retryAfter?: unknown }) => {
+        reportHostError(callback, error);
         if (!isCurrent()) return;
         end();
         const status =

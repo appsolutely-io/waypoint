@@ -1,3 +1,4 @@
+import { reportHostError } from "./host-callback";
 // Client actions that wait on the client or a host first and are never
 // needed by ordinary first renders: message versions, flow lists, favourites
 // and runs, plan resume and undo retry, and reading a plan again. Loaded
@@ -236,11 +237,13 @@ export function createOnDemand(context: OnDemandContext) {
       });
       hooks?.onDispatch?.();
       if (!current()) return "not-sent";
+      let received = false;
       try {
         const result =
           request.episode !== undefined && config.replies
-            ? await config.replies.recover(input)
+            ? await config.replies!.recover(input)
             : await config.versions!.regenerate(input);
+        received = true;
         if (scope.aborted) return "not-sent";
         if (result && result.accepted === false) {
           replyReplay.delete(key);
@@ -258,6 +261,13 @@ export function createOnDemand(context: OnDemandContext) {
           replyReplay.delete(key);
         return "accepted";
       } catch (error) {
+        if (!received)
+          reportHostError(
+            request.episode !== undefined && config.replies
+              ? "replies.recover"
+              : "versions.regenerate",
+            error,
+          );
         if (scope.aborted) return "not-sent";
         report(asProblem(error, clientReplyId));
         return "error";
@@ -293,6 +303,7 @@ export function createOnDemand(context: OnDemandContext) {
           await config.feedback!.send(input);
           return true;
         } catch (error) {
+          reportHostError("feedback.send", error);
           if (!scope.aborted) report(asProblem(error, input.clientReplyId));
           return false;
         }
@@ -374,16 +385,23 @@ export function createOnDemand(context: OnDemandContext) {
           conversationId: input.conversationId,
           replyId: input.clientReplyId,
         });
+        let changed = false;
         try {
           if (operation === "edit")
             await config.versions!.edit({ ...input, content: content ?? "" });
           else await config.versions!.select({ ...input, index: index! });
+          changed = true;
           versionAttempts.delete(key);
           if (!scope.aborted)
             await context.refresh(
               operation === "select" ? messageId : undefined,
             );
         } catch (error) {
+          if (!changed)
+            reportHostError(
+              operation === "edit" ? "versions.edit" : "versions.select",
+              error,
+            );
           if (!scope.aborted) report(asProblem(error, input.clientReplyId));
         }
       })().finally(() => {
@@ -466,8 +484,10 @@ export function createOnDemand(context: OnDemandContext) {
         report({ code: "refused", id: plan.id });
         return;
       }
+      let resumed = false;
       try {
-        const record = await config.plans.resume(plan.id);
+        const record = await config.plans!.resume!(plan.id);
+        resumed = true;
         if (scope.aborted || context.disposed()) return;
         if (record.id !== plan.id) {
           client.setPlan(
@@ -496,6 +516,7 @@ export function createOnDemand(context: OnDemandContext) {
         client.setPlan(record);
         await client.runPlan(record.id, digest);
       } catch (error) {
+        if (!resumed) reportHostError("plans.resume", error);
         if (!scope.aborted && !context.disposed())
           report(asProblem(error, plan.id));
       }
@@ -555,6 +576,7 @@ export function createOnDemand(context: OnDemandContext) {
         // A kept document is not loaded again.
         if (!kept) loaded = await config.flowSource?.load?.(id);
       } catch (error) {
+        reportHostError("flowSource.load", error);
         // A superseded run's failure is no one's to show.
         if (!live()) return;
         throw error;
@@ -593,6 +615,7 @@ export function createOnDemand(context: OnDemandContext) {
         const copy = document && (jsonData(document) as Flow);
         result = await config.flowSource?.run(id, sent, copy, { runId });
       } catch (error) {
+        reportHostError("flowSource.run", error);
         // A superseded run's failure is no one's to show.
         if (!live()) return;
         throw error;
@@ -654,6 +677,7 @@ export function createOnDemand(context: OnDemandContext) {
           flows[flowTabId(tab)] = await config.flowSource!.list(tab);
         }
       } catch (error) {
+        reportHostError("flowSource.list", error);
         if (load.signal.aborted) return;
         context.update({ flowsLoad: "failed" });
         throw error;

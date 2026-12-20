@@ -1,3 +1,4 @@
+import { reportHostError } from "./host-callback";
 import type { StoragePort } from "./client";
 import { revisionOf, storageLocks, type StoredRecord } from "./stored-record";
 // Loaded on first use by the client's storage writes, outside the core
@@ -31,21 +32,39 @@ export function commitRecord(
     revision: number,
   ) => Record<string, unknown> | null,
 ): Promise<number | undefined> {
+  const read = async () => {
+    try {
+      return await port.get(key);
+    } catch (error) {
+      reportHostError("storage.get", error);
+      throw error;
+    }
+  };
   const attempt = async (verify: boolean) => {
-    const raw = await port.get(key);
+    const raw = await read();
     const stored = parse(raw);
     const revision = revisionOf(stored);
     const next = build(stored, revision);
     if (!next) return { done: true, committed: undefined };
     const value = JSON.stringify({ ...next, revision: revision + 1 });
     if (port.compareAndSet) {
-      if (!(await port.compareAndSet(key, raw, value)))
-        return { done: false, committed: undefined };
+      try {
+        if (!(await port.compareAndSet!(key, raw, value)))
+          return { done: false, committed: undefined };
+      } catch (error) {
+        reportHostError("storage.compareAndSet", error);
+        throw error;
+      }
     } else {
-      await port.set(key, value);
+      try {
+        await port.set(key, value);
+      } catch (error) {
+        reportHostError("storage.set", error);
+        throw error;
+      }
       // Detect only an overwrite visible now; a later write can still erase
       // this commit after both writers observed their own values.
-      if (verify && (await port.get(key)) !== value)
+      if (verify && (await read()) !== value)
         return { done: false, committed: undefined };
     }
     return { done: true, committed: revision + 1 };

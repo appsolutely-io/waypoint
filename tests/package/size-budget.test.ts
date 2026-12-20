@@ -102,7 +102,9 @@ it.each(["core with lazy recovery", "lazy intent client"])(
       ).toBe(0);
       writeFileSync(
         `${root}/frame-decoder.js`,
-        `export const value=${JSON.stringify(randomBytes(35000).toString("hex"))};`,
+        // Random hex compresses to more bytes than it encodes, so as many
+        // random bytes as the budget allows is always over it.
+        `export const value=${JSON.stringify(randomBytes(Number.parseFloat(budget.limit) * 1000).toString("hex"))};`,
       );
       const oversized = run();
       expect(

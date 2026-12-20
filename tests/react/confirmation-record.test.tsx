@@ -427,6 +427,46 @@ describe.each(skins)("the host's confirmation (%s)", (_, skin) => {
       expect(document.querySelector("main [role=alert]")!.textContent).toBe("");
     },
   );
+  it.each([
+    ["used", "chat.confirmation.used"],
+    ["expired", "chat.confirmation.expired"],
+    ["stale", "chat.confirmation.changed"],
+    ["mismatch", "chat.confirmation.mismatch"],
+  ] as const)(
+    "undefined problem text keeps the stock %s refusal without Refresh",
+    async (reason, key) => {
+      const problemText = vi.fn(() => undefined);
+      const { client } = await chat(
+        awaiting(),
+        skin,
+        () => ({ code: "refused", id: "r", confirmation: { reason } }),
+        { problemText },
+      );
+      try {
+        await waitFor(() => expect(apply()).not.toBeNull());
+        fireEvent.click(apply()!);
+        await waitFor(() => expect(region()!.textContent).toContain(t(key)));
+        expect(problemText).toHaveBeenCalledWith(
+          expect.objectContaining({
+            code: "refused",
+            confirmation: { reason },
+          }),
+          { answeredElsewhere: false },
+        );
+        expect(
+          within(region()!).queryByRole("button", {
+            name: t("chat.confirmation.refresh"),
+          }),
+        ).toBeNull();
+        expect(region()!.textContent).not.toContain(t("chat.problem.refused"));
+        expect(document.querySelector('main [role="alert"]')!.textContent).toBe(
+          "",
+        );
+      } finally {
+        client.dispose();
+      }
+    },
+  );
   it("a refusal for a confirmation that is no longer shown is not shown", async () => {
     let refuse!: () => void;
     const answer = new Promise<void>((resolve) => (refuse = resolve));

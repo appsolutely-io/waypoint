@@ -13,7 +13,7 @@ import type {
   Message,
   Reply,
 } from "../../src/protocol/generated";
-import { config, createManualClock } from "./client";
+import { config, createManualClock, deferred } from "./client";
 
 const clients: WaypointClient[] = [];
 afterEach(() => clients.splice(0).forEach((client) => client.dispose()));
@@ -34,15 +34,6 @@ const writer: Message = {
   versionIndex: 2,
   versionCount: 3,
 };
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-  return { promise, resolve, reject };
-}
 async function harness(
   initial: Message = writer,
   versioned = true,

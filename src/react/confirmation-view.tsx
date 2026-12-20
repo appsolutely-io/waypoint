@@ -54,7 +54,7 @@ export default function ConfirmationRecordView({
   complete?: boolean;
   onShown?(record?: ConfirmationRecord): void;
 }) {
-  const { format: t, primitives, locale, client } = context();
+  const { format: t, primitives, locale, client, problemText } = context();
   // The refusal's Refresh reads the conversation and the plan again, one
   // refresh at a time, so the plan's factual state replaces the refusal.
   const refresh = useRefresh(() =>
@@ -257,7 +257,8 @@ export default function ConfirmationRecordView({
         ) : notice ? (
           <>
             <span key={shown.revision}>{t(notice) || t("chat.failure")}</span>
-            {notice !== "chat.confirmation.expired" &&
+            {!problemText &&
+            notice !== "chat.confirmation.expired" &&
             notice !== "chat.problem.refused" ? (
               <B
                 onPress={refresh.press}

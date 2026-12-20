@@ -797,24 +797,33 @@ it.each(
   },
 );
 
-it.each(["refused", "lost"] as const)(
-  "keeps the existing stopped behavior after a transport %s answer",
-  async (outcome) => {
-    const h = await lazyWriter();
-    h.sent.mockImplementationOnce(async () => {
-      throw outcome === "refused"
-        ? { code: "refused", id: "stop" }
-        : new Error("answer lost");
-    });
-    await h.client.stopReply();
-    expect(h.sent).toHaveBeenCalledOnce();
-    expect(h.shown()).toMatchObject({ status: "stopped", content: "Partial" });
-    expect(h.client.getSnapshot().problem).not.toBeNull();
-    h.delta(" tail");
-    expect(h.shown().content).toBe("Partial");
-    expect(h.client.canStopReply()).toBe(false);
-  },
-);
+it("keeps the existing stopped behavior after a transport lost answer", async () => {
+  const h = await lazyWriter();
+  h.sent.mockImplementationOnce(async () => {
+    throw new Error("answer lost");
+  });
+  await h.client.stopReply();
+  expect(h.sent).toHaveBeenCalledOnce();
+  expect(h.shown()).toMatchObject({ status: "stopped", content: "Partial" });
+  expect(h.client.getSnapshot().problem).not.toBeNull();
+  h.delta(" tail");
+  expect(h.shown().content).toBe("Partial");
+  expect(h.client.canStopReply()).toBe(false);
+});
+
+it("ends the stopped display at the read after a transport refused answer", async () => {
+  const h = await lazyWriter();
+  h.sent.mockImplementationOnce(async () => {
+    throw { code: "refused", id: "stop" };
+  });
+  await h.client.stopReply();
+  expect(h.sent).toHaveBeenCalledOnce();
+  expect(h.shown()).toMatchObject({ status: "writing", content: "Partial" });
+  expect(h.client.getSnapshot().problem?.code).toBe("refused");
+  h.delta(" tail");
+  expect(h.shown().content).toBe("Partial tail");
+  expect(h.client.canStopReply()).toBe(true);
+});
 
 it("cancels Stop when a subscriber starts a new attempt while it is stopping", async () => {
   const h = await lazyWriter();
@@ -2466,7 +2475,11 @@ it.each([
     expect(thrown()).toBe(true);
     expect(stopsSent(h)).toHaveLength(1);
     expect(h.client.getSnapshot().problem?.code).toBe(problem);
-    expect(h.shown()).toMatchObject({ status: "stopped", content: "Partial" });
+    // A refusal ends the stopped display at the read that follows it.
+    expect(h.shown()).toMatchObject({
+      status: problem ? "writing" : "stopped",
+      content: "Partial",
+    });
     expect(h.client.isStoppingReply()).toBe(false);
     expect(uncaught).toEqual([]);
   },

@@ -594,6 +594,32 @@ it("an answer refused because the card was answered elsewhere never announces th
   here.dispose();
   elsewhere.dispose();
 });
+it("undefined problem text keeps the stock answered-elsewhere sentence", async () => {
+  const host = createCardHost();
+  const here = host.client();
+  const elsewhere = host.client();
+  await Promise.all([here.ready, elsewhere.ready]);
+  await elsewhere.replyOutcome(answerElsewhere("accept"));
+  const problemText = vi.fn(() => undefined);
+  render(<WaypointChat client={here} problemText={problemText} />);
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: "Decline" }));
+    await screen.findByText("This question was already answered.");
+    expect(problemText).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "refused" }),
+      { answeredElsewhere: true },
+    );
+    const alert = document.querySelector('main [role="alert"]')!;
+    expect(alert.textContent).toBe("This question was already answered.");
+    expect(alert.querySelector("button")).toBeNull();
+    expect(screen.queryByText("The site refused this request.")).toBeNull();
+    expect(host.applied).toEqual(["accept"]);
+  } finally {
+    here.dispose();
+    elsewhere.dispose();
+  }
+});
+
 it("a host's problemText words an answer refused because the card was answered elsewhere", async () => {
   const host = createCardHost();
   const here = host.client();

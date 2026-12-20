@@ -525,3 +525,48 @@ it("an aborted connection suppresses a later observer import rejection", async (
   expect(client.getSnapshot().problem?.id).not.toBe("conversation-read");
   expect(client.getSnapshot().conversation?.replyStatus).toBeUndefined();
 });
+it("stop load failure is not a host refusal", async () => {
+  const base = config();
+  const send = vi.fn(base.transport.send);
+  const client = await load({
+    transport: {
+      ...base.transport,
+      negotiate: async () => ({
+        protocol: "1.2",
+        capabilities: ["reply-stop"],
+        agreementId: "binding",
+      }),
+      read: async (id) => ({
+        ...ordinary(id),
+        protocol: "1.2",
+        messages: [
+          ...ordinary(id).messages,
+          {
+            id: "a",
+            role: "assistant",
+            content: "Writing",
+            blocks: [],
+            createdAt: 1,
+            status: "writing",
+          },
+        ],
+      }),
+      send,
+    },
+  });
+  await client.ready;
+  chunk.fail = true;
+  expect(client.canStopReply()).toBe(true);
+  await client.stopReply();
+  await flush();
+  expect(send).not.toHaveBeenCalled();
+  const snapshot = client.getSnapshot();
+  expect(snapshot.problem).toEqual({ code: "retryable", id: "on-demand-load" });
+  // The host's reply is shown as the host writes it; Stop is offered again.
+  expect(snapshot.conversation?.messages.at(-1)).toMatchObject({
+    status: "writing",
+    content: "Writing",
+  });
+  expect(client.isStoppingReply()).toBe(false);
+  expect(client.canStopReply()).toBe(true);
+});

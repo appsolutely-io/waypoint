@@ -10,6 +10,7 @@ import type {
 } from "../core/client";
 import type { Problem } from "../protocol/generated";
 import type { MessageKey } from "./i18n";
+import { definiteStopRefusal, stopRefusedId } from "../core/stop-refusal";
 
 // The client's default words for each problem code (a host's
 // `problemText` replaces them).
@@ -35,11 +36,16 @@ const PROBLEM_TEXT: Partial<Record<Problem["code"], MessageKey>> = {
   "needs-attention": "chat.problem.needsAttention",
   stopped: "chat.stopped",
 };
+// A Stop the user pressed that the host definitely refused, under the
+// client's reserved id: the reply may still be writing, so the next step is
+// to see what it is doing, never to try the Stop again.
+const stopRefused = (problem: Problem) =>
+  problem.id === stopRefusedId && definiteStopRefusal(problem.code);
 /** The one action a default problem text offers. */
 export const problemAction = (
   problem: Problem,
 ): "retry" | "refresh" | undefined =>
-  problem.code === "replaced"
+  problem.code === "replaced" || stopRefused(problem)
     ? "refresh"
     : [
           "retryable",
@@ -108,11 +114,13 @@ export function problemView(
   const key: MessageKey =
     problem.id === "conversation-unavailable"
       ? "chat.conversationUnavailable"
-      : readFailed
-        ? "chat.conversationReadFailed"
-        : options.answeredElsewhere
-          ? "chat.problem.answered"
-          : (PROBLEM_TEXT[problem.code] ?? "chat.failure");
+      : stopRefused(problem)
+        ? "chat.reply.stopRefused"
+        : readFailed
+          ? "chat.conversationReadFailed"
+          : options.answeredElsewhere
+            ? "chat.problem.answered"
+            : (PROBLEM_TEXT[problem.code] ?? "chat.failure");
   const action = problemAction(problem);
   return {
     key,

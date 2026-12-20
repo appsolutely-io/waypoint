@@ -3417,6 +3417,8 @@ export function WaypointProvider(props: WaypointProviderProps): react.JSX.Elemen
 // @public (undocumented)
 export interface WaypointProviderProps {
     // (undocumented)
+    assistantAnnouncements?: "stock" | "host";
+    // (undocumented)
     children?: ReactNode;
     // (undocumented)
     client: WaypointClient;

@@ -1,0 +1,449 @@
+// @vitest-environment jsdom
+import { StrictMode } from "react";
+import { act, cleanup, render, within } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  WaypointChat,
+  WaypointProvider,
+  type WaypointChatProps,
+} from "../../src/react";
+import type {
+  Conversation,
+  Message,
+  ReplyFailure,
+} from "../../src/protocol/generated";
+import { ANNOUNCEMENT_BATCH_MS } from "../../src/react/announcements";
+import { antdPrimitives } from "../../src/skin-antd";
+import {
+  assistant,
+  awaitedHost,
+  user,
+  type AwaitedHost,
+} from "../support/awaited";
+
+const hosts: AwaitedHost[] = [];
+const observers: MutationObserver[] = [];
+const draftNotice =
+  "Conversation switched. Your earlier input stays in the previous conversation.";
+const failureWords = "The host could not finish this reply.";
+const failure: ReplyFailure = {
+  id: "failure",
+  forMessageId: "reply",
+  reason: { code: "availability", qualifier: "temporary" },
+  recovery: { kind: "resend", messageId: "question" },
+};
+
+beforeAll(async () => {
+  await import("../../src/react/markdown");
+  await import("../../src/react/reply-controls");
+  await import("../../src/core/on-demand");
+});
+afterEach(() => {
+  cleanup();
+  for (const observer of observers.splice(0)) observer.disconnect();
+  for (const host of hosts.splice(0)) host.client.dispose();
+  vi.useRealTimers();
+});
+
+async function make(
+  messages: Message[] = [],
+  conversationId = "conversation-a",
+) {
+  const host = awaitedHost({ messages, config: { conversationId } });
+  hosts.push(host);
+  await host.ready();
+  return host;
+}
+const advance = (ms = ANNOUNCEMENT_BATCH_MS + 100) =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+const refresh = (host: AwaitedHost, value: Partial<Conversation>) =>
+  act(async () => {
+    host.set(value);
+    await host.client.refresh();
+  });
+const liveSelector =
+  '[role="status"], [role="alert"], [role="log"], [aria-live="polite"], [aria-live="assertive"]';
+function expectNotLive(element: Element) {
+  expect(element.closest(liveSelector)).toBeNull();
+}
+
+for (const [skinName, primitives] of [
+  ["neutral", undefined],
+  ["antd", antdPrimitives],
+] as const)
+  describe(`announcement ownership (${skinName})`, () => {
+    async function show(
+      options: Omit<WaypointChatProps, "client"> = {
+        assistantAnnouncements: "host",
+      },
+      messages: Message[] = [],
+      inherited = false,
+    ) {
+      let host = await make(messages);
+      let props = options;
+      let hostText = "";
+      const tree = () => (
+        <StrictMode>
+          {inherited ? (
+            <WaypointProvider
+              client={host.client}
+              primitives={primitives}
+              {...props}
+            >
+              <WaypointChat />
+            </WaypointProvider>
+          ) : (
+            <WaypointChat
+              client={host.client}
+              primitives={primitives}
+              {...props}
+            />
+          )}
+          <div role="status" data-host-outcome="">
+            {hostText}
+          </div>
+        </StrictMode>
+      );
+      const view = render(tree());
+      const region = view.container.querySelector<HTMLElement>(
+        "[data-announcements]",
+      )!;
+      const emissions: string[] = [];
+      const observer = new MutationObserver(() => {
+        if (region.textContent) emissions.push(region.textContent);
+      });
+      observer.observe(region, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+      observers.push(observer);
+      vi.useFakeTimers();
+      return {
+        host,
+        view,
+        region,
+        emissions,
+        rerender(next: object) {
+          props = next;
+          view.rerender(tree());
+        },
+        replace(next: AwaitedHost, words = "") {
+          host = next;
+          hostText = words;
+          view.rerender(tree());
+        },
+        async receive(...messages: Message[]) {
+          await act(async () => {
+            host.push(...messages);
+            await host.client.refresh();
+          });
+        },
+        async finish(
+          status: "completed" | "failed" = "completed",
+          id = "reply",
+          text = "Answer",
+        ) {
+          await act(async () => {
+            host.frame({
+              type: "message.start",
+              messageId: id,
+              role: "assistant",
+            });
+            host.frame({ type: "text.delta", messageId: id, text });
+            host.push(assistant(id, text, status));
+            host.frame({ type: "message.end", messageId: id, status });
+          });
+          expect(
+            host
+              .snapshot()
+              .conversation?.messages.some((message) => message.id === id),
+          ).toBe(true);
+        },
+      };
+    }
+
+    it.each([{}, { assistantAnnouncements: "stock" }] as const)(
+      "keeps stock delivery for %j",
+      async (options) => {
+        const h = await show(options);
+        await h.finish();
+        await advance();
+        expect(h.emissions).toEqual(["New reply: ⁨Answer⁩"]);
+        expect(h.region.getAttribute("aria-relevant")).toBe("additions text");
+      },
+    );
+
+    it("assistant_host_no_publish_completion", async () => {
+      const h = await show();
+      await h.finish();
+      await advance();
+      expect(h.emissions).toEqual([]);
+      expect(h.region.textContent).toBe("");
+      expect(h.view.getByText("Answer")).toBeTruthy();
+    });
+
+    it("assistant_host_no_publish_failure", async () => {
+      const h = await show();
+      await h.finish("failed");
+      await advance();
+      expect(h.emissions).toEqual([]);
+      expect(h.region.textContent).toBe("");
+    });
+
+    it("assistant_host_no_publish_failure_text_change", async () => {
+      const h = await show(
+        {
+          assistantAnnouncements: "host",
+          replyFailureText: (value: ReplyFailure) => ({
+            text: value.reason?.code ?? "Failed",
+          }),
+        },
+        [
+          user("question", "Question"),
+          assistant("reply", "Partial", "writing"),
+        ],
+      );
+      await refresh(h.host, { replyStatus: "failed", replyFailure: failure });
+      await advance();
+      expect(
+        h.view.container.querySelector("[data-reply-failure]")?.textContent,
+      ).toBe("availability");
+      await refresh(h.host, {
+        replyFailure: { ...failure, reason: { code: "limit" } },
+      });
+      await advance();
+      expect(
+        h.view.container.querySelector("[data-reply-failure]")?.textContent,
+      ).toBe("limit");
+      expect(h.emissions).toEqual([]);
+      h.rerender({
+        assistantAnnouncements: "stock",
+        replyFailureText: (value: ReplyFailure) => ({
+          text: value.reason?.code ?? "Failed",
+        }),
+      });
+      await refresh(h.host, {});
+      await advance();
+      expect(h.emissions).toEqual([]);
+    });
+
+    it("assistant_host_no_publish_batch", async () => {
+      const h = await show();
+      await h.receive(
+        assistant("one", "First", "completed"),
+        assistant("two", "Second", "completed"),
+        assistant("three", "Partial", "failed"),
+      );
+      await advance();
+      expect(h.host.snapshot().conversation?.messages).toHaveLength(3);
+      expect(h.emissions).toEqual([]);
+    });
+
+    it("assistant_host_no_publish_repeat", async () => {
+      const h = await show();
+      await h.finish("completed", "one", "Identical");
+      await advance();
+      await h.finish("completed", "two", "Identical");
+      await advance();
+      expect(
+        h.host
+          .snapshot()
+          .conversation?.messages.filter(
+            (message) => message.content === "Identical",
+          ),
+      ).toHaveLength(2);
+      expect(h.emissions).toEqual([]);
+    });
+
+    it("assistant_host_notice_only_stock_notice", async () => {
+      const second = await make([], "second");
+      const h = await show();
+      await act(async () => {
+        await h.host.client.setDraft("Keep my input");
+      });
+      h.replace(second);
+      await advance();
+      expect(h.emissions).toEqual([draftNotice]);
+      expect(h.host.client.getSnapshot().draft).toBe("Keep my input");
+    });
+
+    it("assistant_host_notice_with_outcome_split", async () => {
+      const second = await make([], "second");
+      const h = await show();
+      h.region.setAttribute("inert", "");
+      await act(async () => {
+        await h.host.client.setDraft("Keep my input");
+      });
+      h.replace(second, "Host completed the answer.");
+      await h.finish();
+      await advance();
+      expect(h.emissions).toEqual([]);
+      h.region.removeAttribute("inert");
+      await advance();
+      expect(h.emissions).toEqual([draftNotice]);
+      expect(
+        h.view.container.querySelector("[data-host-outcome]")?.textContent,
+      ).toBe("Host completed the answer.");
+    });
+
+    it("assistant_announcements_switch_to_host_no_replay", async () => {
+      const h = await show({ assistantAnnouncements: "stock" });
+      await h.finish("completed", "one", "First");
+      await advance();
+      expect(h.emissions).toEqual(["New reply: ⁨First⁩"]);
+      h.rerender({ assistantAnnouncements: "host" });
+      await refresh(h.host, {});
+      await advance();
+      expect(h.emissions).toEqual(["New reply: ⁨First⁩"]);
+      await h.finish("completed", "two", "Second");
+      await advance();
+      expect(h.emissions).toEqual(["New reply: ⁨First⁩"]);
+      expect(h.region.textContent).toBe("");
+    });
+
+    it("assistant_announcements_switch_to_stock_no_replay", async () => {
+      const h = await show();
+      await h.finish("completed", "one", "First");
+      await advance();
+      h.rerender({ assistantAnnouncements: "stock" });
+      await refresh(h.host, {});
+      await advance();
+      expect(h.emissions).toEqual([]);
+      await h.finish("completed", "two", "Second");
+      await advance();
+      expect(h.emissions).toEqual(["New reply: ⁨Second⁩"]);
+    });
+
+    it("assistant_host_inert_hold_unchanged", async () => {
+      const h = await show({ assistantAnnouncements: "stock" }, [], true);
+      h.region.setAttribute("inert", "");
+      await h.finish();
+      await advance();
+      h.rerender({ assistantAnnouncements: "host" });
+      h.region.removeAttribute("inert");
+      await advance();
+      expect(h.emissions).toEqual([]);
+      h.rerender({ assistantAnnouncements: "stock" });
+      await refresh(h.host, {});
+      await advance();
+      expect(h.emissions).toEqual([]);
+      await h.finish("completed", "another", "After hold");
+      await advance();
+      expect(h.emissions).toEqual(["New reply: ⁨After hold⁩"]);
+    });
+
+    it.each(["host", "stock"])(
+      "reads %s policy at the delivery frame",
+      async (policy) => {
+        const h = await show({
+          assistantAnnouncements: policy === "host" ? "stock" : "host",
+        });
+        await h.finish();
+        await advance(ANNOUNCEMENT_BATCH_MS);
+        h.rerender({ assistantAnnouncements: policy });
+        await advance(100);
+        expect(h.emissions).toEqual(
+          policy === "host" ? [] : ["New reply: ⁨Answer⁩"],
+        );
+      },
+    );
+
+    it("assistant_host_stock_reply_row_unanchored_failure_not_live", async () => {
+      const options = { replyFailureText: () => ({ text: failureWords }) };
+      const h = await show({ ...options, assistantAnnouncements: "stock" }, [
+        user("question", "Question"),
+      ]);
+      await refresh(h.host, { replyStatus: "failed", replyFailure: failure });
+      const words = h.view.getByText(failureWords);
+      expect(words.closest('[role="status"]')).not.toBeNull();
+      const row = h.view.container.querySelector('[data-part="replyRow"]')!;
+      const controls = () =>
+        within(row as HTMLElement)
+          .queryAllByRole("button")
+          .map((button) => button.textContent);
+      const stockControls = controls();
+      expect(row.querySelector("[data-reply-recovery]")).not.toBeNull();
+      h.rerender({ ...options, assistantAnnouncements: "host" });
+      expectNotLive(h.view.container.querySelector("[data-reply-failure]")!);
+      expect(controls()).toEqual(stockControls);
+      await refresh(h.host, {
+        replyFailure: { ...failure, reason: { code: "limit" } },
+      });
+      h.rerender({
+        assistantAnnouncements: "host",
+        replyFailureText: () => ({ text: "Allowance reached." }),
+      });
+      expectNotLive(h.view.getByText("Allowance reached."));
+      expect(controls()).toEqual(stockControls);
+    });
+
+    it("assistant_host_replaced_reply_row_unanchored_failure_not_live", async () => {
+      const h = await show(
+        {
+          assistantAnnouncements: "host",
+          slots: { replyRow: () => <p>Host recovery controls</p> },
+          replyFailureText: () => ({ text: failureWords }),
+        },
+        [user("question", "Question")],
+      );
+      await refresh(h.host, { replyStatus: "failed", replyFailure: failure });
+      await advance();
+      expect(h.view.getByText("Host recovery controls")).toBeTruthy();
+      expect(h.view.queryByText(failureWords)).toBeNull();
+      expect(h.emissions).toEqual([]);
+    });
+
+    it.each(["assistant", "user"] as const)(
+      "assistant_host_anchored_reply_failure_not_live (%s)",
+      async (role) => {
+        const message =
+          role === "assistant"
+            ? assistant("reply", "Partial", "writing")
+            : user("question", "Question");
+        const h = await show(
+          {
+            assistantAnnouncements: "host",
+            replyFailureText: () => ({
+              text: failureWords,
+              action: <button>Host recovery</button>,
+            }),
+          },
+          [message],
+        );
+        await refresh(h.host, {
+          replyStatus: "failed",
+          replyFailure: { ...failure, forMessageId: message.id },
+        });
+        await advance();
+        expectNotLive(h.view.container.querySelector("[data-reply-failure]")!);
+        expect(
+          h.view.getByRole("button", { name: "Host recovery" }),
+        ).toBeTruthy();
+        expect(h.emissions).toEqual([]);
+      },
+    );
+
+    it("assistant_host_reply_row_outcome_only_suppressed", async () => {
+      const h = await show(undefined, [user("question", "Question")]);
+      const row = () => h.view.container.querySelector("[data-reply-state]")!;
+      expect(row().getAttribute("role")).toBe("status");
+      expect(row().textContent).toContain("Waiting for a reply");
+      await refresh(h.host, { replyStatus: "failed" });
+      expect(row().textContent).toContain("Reply failed");
+      expectNotLive(row());
+      await refresh(h.host, { replyStatus: "unavailable" });
+      expectNotLive(row());
+      await refresh(h.host, {
+        replyStatus: undefined,
+        messages: [
+          user("question", "Question"),
+          assistant("reply", "Partial", "writing"),
+        ],
+      });
+      expect(row().getAttribute("role")).toBe("status");
+      expect(row().textContent).toContain("Writing");
+    });
+  });

@@ -598,6 +598,7 @@ export interface WaypointProviderProps {
     context?: { answeredElsewhere: boolean },
   ) => { text: string; action?: ReactNode };
   expectedReplyStop?: HostBusyStopControl;
+  assistantAnnouncements?: "stock" | "host";
   replyFailureText?: (failure: ReplyFailure) => {
     text: string;
     action?: ReactNode;
@@ -2009,10 +2010,13 @@ function ReplyFailureText({
   failure: FailurePresentation;
   announce?: boolean;
 }) {
+  const { assistantAnnouncements } = context();
   return (
     <div
       data-reply-failure={failure.record.failure.id}
-      role={announce ? "status" : undefined}
+      role={
+        announce && assistantAnnouncements !== "host" ? "status" : undefined
+      }
     >
       <p>
         {failure.view.text}
@@ -3360,6 +3364,7 @@ function ChatBody({
     failureAnnouncements,
     instanceKey,
     client,
+    provider.assistantAnnouncements === "host",
   );
   // A flow run started by a press here. Focus moves to the composer only
   // when this run's own navigation succeeded and its conversation is
@@ -4362,7 +4367,16 @@ function ChatBody({
               </div>
             </Part>
             <Part name="replyRow" slots={slots}>
-              <div ref={replyRow} role="status" data-reply-state={row}>
+              <div
+                ref={replyRow}
+                role={
+                  provider.assistantAnnouncements === "host" &&
+                  (heldRow === "failed" || heldRow === "unavailable")
+                    ? undefined
+                    : "status"
+                }
+                data-reply-state={row}
+              >
                 {rowWords ? (
                   <p
                     id={rowWordsId}
@@ -4735,6 +4749,7 @@ function ChatBody({
               ref={liveRegion}
               className="wp-sr"
               role="status"
+              aria-relevant="additions text"
               data-announcements=""
             >
               {announcement}

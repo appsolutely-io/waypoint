@@ -2289,6 +2289,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       } else {
         mark.read = { status: message.status, version: readVersion(message) };
         if (message.status && message.status !== "writing") {
+          if (
+            mark.version !== undefined &&
+            message.versionIndex !== undefined &&
+            message.versionIndex < mark.version
+          )
+            return message;
           mark.status = message.status;
           mark.statusVersion = readVersion(message);
           mark.at = token;

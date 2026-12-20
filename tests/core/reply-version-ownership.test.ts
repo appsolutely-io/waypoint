@@ -576,3 +576,30 @@ for (const previous of [
     });
   }
 }
+
+for (const status of [
+  "completed",
+  "failed",
+  "unavailable",
+  "stopped",
+] as const) {
+  it(`a lower terminal read cannot finish the current stream version: ${status}`, async () => {
+    const h = await harness();
+    h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+    h.frame({ type: "text.delta", text: "Second" });
+    const lower = {
+      ...writer,
+      versionIndex: 1,
+      content: "First ended",
+      status,
+    };
+    h.set(lower);
+    await h.client.refresh();
+    expect(h.shown()).toEqual(lower);
+    const live = { ...writer, versionIndex: 2, content: "Second whole" };
+    h.set(live);
+    await h.client.refresh();
+    expect(h.shown()).toEqual(live);
+    expect(h.client.canStopReply()).toBe(true);
+  });
+}

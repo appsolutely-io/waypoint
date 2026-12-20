@@ -738,6 +738,8 @@ describe("settling a definite refusal against the press's record", () => {
           }
           expect(h.view().problem, label).toEqual(told);
           expect(h.view().version, label).toBe(2);
+          expect(h.view().status, label).toBe("writing");
+          expect(h.view().canStop, label).toBe(true);
         } finally {
           h.dispose();
         }
@@ -899,3 +901,66 @@ describe("timing of a definite refusal", () => {
     }
   });
 });
+
+for (const status of [
+  "completed",
+  "failed",
+  "unavailable",
+  "stopped",
+] as const) {
+  for (const order of ["before refusal", "after refusal"] as const) {
+    it(`a target terminal survives an older stopped read and refusal: ${status}, ${order}`, async () => {
+      const h = await stopHost({ streamed: true });
+      try {
+        await writeSecond(h);
+        const pressed = await h.press();
+        await showFirstStopped(h);
+        const terminal = async () => {
+          Object.assign(h.reply(), {
+            versionIndex: 2,
+            status,
+            content: "Target ended",
+          });
+          await h.client.refresh();
+        };
+        if (order === "before refusal") await terminal();
+        const { release } = await refuseHeld(h, pressed.done);
+        if (order === "after refusal") {
+          Object.assign(h.reply(), {
+            versionIndex: 2,
+            status,
+            content: "Target ended",
+          });
+          await release();
+        } else {
+          Object.assign(h.reply(), {
+            versionIndex: 2,
+            status: "writing",
+            content: "Host writing read",
+          });
+          await release();
+        }
+        Object.assign(h.reply(), {
+          versionIndex: 2,
+          status: "writing",
+          content: "Host writing read",
+        });
+        await h.client.refresh();
+        expect(h.view()).toMatchObject({
+          status,
+          content: "Host writing read",
+          version: 2,
+          canStop: false,
+        });
+        expect(h.view().problem).toEqual(
+          status === "stopped"
+            ? null
+            : { id: "reply-stop-refused", code: "refused" },
+        );
+        expect(h.counts().sends).toBe(1);
+      } finally {
+        h.dispose();
+      }
+    });
+  }
+}

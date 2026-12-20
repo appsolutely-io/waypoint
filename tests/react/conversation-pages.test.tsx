@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import {
   createWaypointClient,
@@ -198,5 +199,62 @@ it("Page Up loads the preceding unloaded outline message", async () => {
     expect(readPage).toHaveBeenCalledTimes(2);
   } finally {
     client.dispose();
+  }
+});
+
+it("loads older history explicitly, suppresses duplicate scrolls and retries only on request", async () => {
+  const h = await show();
+  let reject!: (error: unknown) => void;
+  let resolve!: (page: ConversationPage) => void;
+  const held = new Promise<ConversationPage>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  h.readPage.mockImplementationOnce(() => held);
+  try {
+    fireEvent.click(
+      screen.getByRole("button", { name: "Load older messages" }),
+    );
+    await waitFor(() => expect(h.readPage).toHaveBeenCalledTimes(2));
+    const region = screen.getByRole("region", { name: "Messages" });
+    expect(h.client.getSnapshot().history?.loading).toBe(true);
+    expect(screen.getByRole("button", { name: /Loading/ })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    await act(async () => {
+      for (let i = 0; i < 3; i++) fireEvent.scroll(region);
+    });
+    expect(h.readPage).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      reject(new Error("History unavailable"));
+    });
+    const history = h.container.querySelector<HTMLElement>("[data-history]")!;
+    const retry = await within(history).findByRole("button", { name: "Retry" });
+    expect(h.client.getSnapshot().history?.failed).toBe(true);
+    expect(screen.getByText("Latest reply")).toBeTruthy();
+    await act(async () => {
+      for (let i = 0; i < 3; i++) fireEvent.scroll(region);
+    });
+    expect(h.readPage).toHaveBeenCalledTimes(2);
+    fireEvent.click(retry);
+    expect(await screen.findByText("Earlier shipping question")).toBeTruthy();
+    expect(h.readPage).toHaveBeenCalledTimes(3);
+    expect(h.client.getSnapshot().history?.failed).toBe(false);
+    expect(within(region).queryByRole("button", { name: "Retry" })).toBeNull();
+  } finally {
+    resolve({
+      conversation: {
+        protocol: "1.0",
+        id: "conversation-a",
+        title: "Chat",
+        messages: [],
+      },
+      snapshotId: "snapshot",
+      outline,
+      olderCursor: null,
+      heldClientMessageIds: [],
+    });
+    h.client.dispose();
   }
 });

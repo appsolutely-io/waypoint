@@ -3472,7 +3472,6 @@ export function WaypointProvider(props: WaypointProviderProps): react.JSX.Elemen
 
 // @public (undocumented)
 export interface WaypointProviderProps {
-    // (undocumented)
     assistantAnnouncements?: "stock" | "host";
     // (undocumented)
     children?: ReactNode;
@@ -3498,7 +3497,6 @@ export interface WaypointProviderProps {
     parts?: {
         [N in PartName]?: ComponentType<PartProps<N>>;
     };
-    // (undocumented)
     pendingStatusText?: (pending: PartPending) => string | undefined;
     planLabels?: PlanLabels;
     // (undocumented)

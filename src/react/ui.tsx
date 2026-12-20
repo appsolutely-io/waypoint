@@ -610,7 +610,15 @@ export interface WaypointProviderProps {
     context?: { answeredElsewhere: boolean },
   ) => { text: string; action?: ReactNode } | undefined;
   expectedReplyStop?: HostBusyStopControl;
+  /**
+   * Assistant outcome announcement ownership. Set on the provider, or a chat
+   * with its own client; a client-less chat uses only its provider's setting.
+   */
   assistantAnnouncements?: "stock" | "host";
+  /**
+   * The pending row's non-live status sentence. Set on the provider, or a chat
+   * with its own client; a client-less chat uses only its provider's setting.
+   */
   pendingStatusText?: (pending: PartPending) => string | undefined;
   replyFailureText?: (failure: ReplyFailure) => {
     text: string;

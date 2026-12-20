@@ -91,6 +91,7 @@ for (const [skinName, primitives] of [
       },
       messages: Message[] = [],
       inherited = false,
+      chatProps: Omit<WaypointChatProps, "client"> = {},
     ) {
       let host = await make(messages);
       let props = options;
@@ -103,7 +104,7 @@ for (const [skinName, primitives] of [
               primitives={primitives}
               {...props}
             >
-              <WaypointChat />
+              <WaypointChat {...chatProps} />
             </WaypointProvider>
           ) : (
             <WaypointChat
@@ -184,6 +185,80 @@ for (const [skinName, primitives] of [
         await advance();
         expect(h.emissions).toEqual(["New reply: ⁨Answer⁩"]);
         expect(h.region.getAttribute("aria-relevant")).toBe("additions text");
+      },
+    );
+
+    it.each([
+      ["chat host only", undefined, "host", "stock"],
+      ["chat stock only", undefined, "stock", "stock"],
+      ["provider host only", "host", undefined, "host"],
+      ["provider stock only", "stock", undefined, "stock"],
+      ["provider host, chat stock", "host", "stock", "host"],
+      ["provider stock, chat host", "stock", "host", "stock"],
+    ] as const)(
+      "uses inherited announcement ownership for %s",
+      async (_placement, providerOwner, chatOwner, expectedOwner) => {
+        const h = await show(
+          { assistantAnnouncements: providerOwner },
+          [],
+          true,
+          { assistantAnnouncements: chatOwner },
+        );
+        await h.finish();
+        await advance();
+        expect(h.emissions).toEqual(
+          expectedOwner === "stock" ? ["New reply: ⁨Answer⁩"] : [],
+        );
+        expect(h.region.textContent).toBe(
+          expectedOwner === "stock" ? "New reply: ⁨Answer⁩" : "",
+        );
+        expect(h.view.getByText("Answer")).toBeTruthy();
+      },
+    );
+
+    it.each([
+      ["chat only", false, true, false],
+      ["provider only", true, false, false],
+      ["both", true, true, false],
+      ["provider fallback, chat override", true, true, true],
+    ] as const)(
+      "uses inherited pending wording for %s",
+      async (_placement, onProvider, onChat, fallback) => {
+        const client = await pendingState("sending");
+        const providerText = vi.fn((pending: PartPending) =>
+          fallback ? undefined : `Provider ${pending.status}`,
+        );
+        const chatText = vi.fn(
+          (pending: PartPending) => `Chat ${pending.status}`,
+        );
+        const view = render(
+          <StrictMode>
+            <WaypointProvider
+              client={client}
+              primitives={primitives}
+              {...(onProvider && { pendingStatusText: providerText })}
+            >
+              <WaypointChat {...(onChat && { pendingStatusText: chatText })} />
+            </WaypointProvider>
+          </StrictMode>,
+        );
+        const status = () =>
+          view.container.querySelector<HTMLElement>("[data-pending-status]")!;
+        await waitFor(() =>
+          expect(status()?.dataset.pendingStatus).toBe("sending"),
+        );
+        expect(status().textContent).toBe(
+          onProvider && !fallback
+            ? "Provider sending"
+            : stockFormat("chat.pendingSending"),
+        );
+        expect(chatText).not.toHaveBeenCalled();
+        if (onProvider)
+          expect(providerText).toHaveBeenCalledWith(
+            expect.objectContaining({ status: "sending" }),
+          );
+        else expect(providerText).not.toHaveBeenCalled();
+        expectNotLive(status());
       },
     );
 

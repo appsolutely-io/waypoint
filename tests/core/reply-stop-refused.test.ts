@@ -1,3 +1,4 @@
+import { REFUSED } from "../support/reply-stop-constants";
 // A pressed Stop the host definitely refused: a rejecting `refused`, or
 // `agreement-expired` for the agreement the Stop was sent under. Only the
 // press that still owns its stop record explains the refusal; the record's
@@ -121,9 +122,9 @@ describe("settling a definite refusal against the press's record", () => {
         expect(h.view()).toMatchObject({
           status: "stopped",
           content: "A",
-          problem: { code: "refused", id: "reply-stop-refused" },
+          problem: { code: "refused", id: REFUSED },
         });
-        expect(h.problems).toEqual(["reply-stop-refused"]);
+        expect(h.problems).toEqual([REFUSED]);
         await release();
         expect(h.counts().reads).toBe(reads + 1);
       } finally {
@@ -549,7 +550,9 @@ describe("settling a definite refusal against the press's record", () => {
       const h = await stopHost({ streamed: true });
       try {
         const pressed = await h.press();
-        h.holdRead();
+        const reads = h.counts().reads;
+        const followUp = reentry === "dispose" ? undefined : h.holdRead();
+        let switching: Promise<unknown> | undefined;
         let reentered = false;
         h.client.on((event) => {
           if (event.type !== "problem" || reentered) return;
@@ -559,19 +562,27 @@ describe("settling a definite refusal against the press's record", () => {
             h.reply().versionIndex = 2;
             h.start(2);
           }
-          if (reentry === "switch") void h.client.switchConversation("other");
+          if (reentry === "switch")
+            switching = h.client.switchConversation("other");
           if (reentry === "dispose") h.dispose();
         });
         h.rejectCode(0, "refused");
         await flush();
         await flush();
-        expect(reentered).toBe(true);
-        expect(h.problems).toEqual(["reply-stop-refused"]);
-        // At most one send for the one explicit press.
-        expect(h.counts().sends).toBe(1);
+        expect(reentered, reentry).toBe(true);
+        expect(h.problems, reentry).toEqual([REFUSED]);
+        expect(h.counts().sends, reentry).toBe(1);
+        expect(h.counts().reads, reentry).toBe(reads + (followUp ? 1 : 0));
         if (reentry === "start")
           expect(h.view()).toMatchObject({ status: "writing", version: 2 });
-        void pressed;
+        followUp?.resolve({
+          ...structuredClone(h.host),
+          id: h.client.getSnapshot().conversationId,
+        });
+        await pressed.done;
+        await switching;
+        await flush();
+        expect(h.counts().reads, reentry).toBe(reads + (followUp ? 1 : 0));
       } finally {
         h.dispose();
       }
@@ -648,9 +659,9 @@ describe("settling a definite refusal against the press's record", () => {
         }),
       );
       const { release } = await refuseHeld(h, pressed.done);
-      expect(h.problems).toEqual(["reply-stop-refused"]);
+      expect(h.problems).toEqual([REFUSED]);
       expect(h.view().problem).toEqual({
-        id: "reply-stop-refused",
+        id: REFUSED,
         code: "refused",
       });
       await release();
@@ -669,12 +680,12 @@ describe("settling a definite refusal against the press's record", () => {
       const { release } = await refuseHeld(h, pressed.done);
       await release();
       expect(h.view().problem).toEqual({
-        id: "reply-stop-refused",
+        id: REFUSED,
         code: "refused",
       });
       await showFirstStopped(h);
       expect(h.view().problem).toEqual({
-        id: "reply-stop-refused",
+        id: REFUSED,
         code: "refused",
       });
     } finally {
@@ -706,7 +717,7 @@ describe("settling a definite refusal against the press's record", () => {
     for (const source of sources)
       for (const order of ["before the refusal", "after the refusal"]) {
         const label = `${source.name}, ${order}`;
-        const told = { id: "reply-stop-refused", code: source.code };
+        const told = { id: REFUSED, code: source.code };
         const h = await stopHost({
           streamed: source.streamed,
           ...(source.pages && { pages: true }),
@@ -723,7 +734,7 @@ describe("settling a definite refusal against the press's record", () => {
             content: "Second more",
           });
           const { release } = await refuseHeld(h, pressed.done, source.code);
-          expect(h.problems, label).toEqual(["reply-stop-refused"]);
+          expect(h.problems, label).toEqual([REFUSED]);
           expect(h.view().problem, label).toEqual(told);
           await release();
           expect(h.view().problem, label).toEqual(told);
@@ -775,21 +786,19 @@ describe("settling a definite refusal against the press's record", () => {
           });
         }
         await refuseHeld(h, pressed.done);
-        expect(h.problems, label).toEqual(
-          lagging ? [] : ["reply-stop-refused"],
-        );
+        expect(h.problems, label).toEqual(lagging ? [] : [REFUSED]);
       } finally {
         h.dispose();
       }
     }
   });
 
-  it("stop refusal not explained by the end of an older versions stream", async () => {
+  it("stop refusal not explained by the end of an older version's stream", async () => {
     // Version 2 is written and pressed; the host goes on writing it. A late
     // stream of version 1 starts (the client ignores it as older) and ends
     // stopped. That end speaks for version 1, not for this Stop: the refusal
     // is told and stays shown through the reads that follow.
-    const told = { id: "reply-stop-refused", code: "refused" };
+    const told = { id: REFUSED, code: "refused" };
     const oldEnd = async (h: StopHost) => {
       h.start(1);
       h.end("stopped");
@@ -812,7 +821,7 @@ describe("settling a definite refusal against the press's record", () => {
         });
         if (order === "before the refusal") await oldEnd(h);
         const { release } = await refuseHeld(h, pressed.done);
-        expect(h.problems, order).toEqual(["reply-stop-refused"]);
+        expect(h.problems, order).toEqual([REFUSED]);
         expect(h.view().problem, order).toEqual(told);
         if (order === "before the refusal's read") await oldEnd(h);
         await release();
@@ -955,9 +964,7 @@ for (const status of [
           canStop: false,
         });
         expect(h.view().problem).toEqual(
-          status === "stopped"
-            ? null
-            : { id: "reply-stop-refused", code: "refused" },
+          status === "stopped" ? null : { id: REFUSED, code: "refused" },
         );
         expect(h.counts().sends).toBe(1);
       } finally {
@@ -987,7 +994,7 @@ it("an ignored start can associate only one end", async () => {
       status: "writing",
       version: 2,
       canStop: true,
-      problem: { id: "reply-stop-refused", code: "refused" },
+      problem: { id: REFUSED, code: "refused" },
     });
     const currentRead = h.holdRead();
     h.end("stopped");

@@ -2901,11 +2901,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         shown &&
         versionOf(shown) !== undefined &&
         numbered < versionOf(shown)!;
-      const held =
+      const stopCovered =
         stop?.version !== undefined &&
         numbered !== undefined &&
         numbered <= stop.version;
-      if (older || held) {
+      if (older || stopCovered) {
         passedStarts.set(frame.messageId, {
           binding: stream,
           version: numbered!,

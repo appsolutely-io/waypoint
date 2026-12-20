@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { expectNoMotion } from "./motion-check";
+import { observeMotion } from "./motion-check";
 
 for (const skin of ["neutral", "antd"])
   test(`a second click where Stop was does not regenerate an overdue reply: ${skin}`, async ({
@@ -79,22 +79,31 @@ for (const skin of ["neutral", "antd"])
               break;
           }
           await expect(action).toBeFocused();
-          await page.keyboard.press(key);
-          await expect
-            .poll(() =>
-              page.evaluate(() => window.replyStopFixture.recoveries()),
-            )
-            .toEqual([
-              { kind, messageId: kind === "resend" ? "user" : "reply" },
-            ]);
-          await expect(
-            page.locator('article[data-message-id="reply"]'),
-          ).toContainText("Recovered reply");
-          await expect(action).toHaveCount(0);
-          const users = page.locator('article[data-message-id="user"]');
-          await expect(users).toHaveCount(1);
-          expect(
-            (await page.evaluate(() => window.replyStopFixture.settled())).sent,
-          ).toBe(0);
-          if (reduced) await expectNoMotion(page.locator(".waypoint"));
+          const stop = await observeMotion(page.locator(".waypoint"), {
+            allowReplyFade: true,
+          });
+          let longest = 0;
+          try {
+            await page.keyboard.press(key);
+            await expect
+              .poll(() =>
+                page.evaluate(() => window.replyStopFixture.recoveries()),
+              )
+              .toEqual([
+                { kind, messageId: kind === "resend" ? "user" : "reply" },
+              ]);
+            await expect(
+              page.locator('article[data-message-id="reply"]'),
+            ).toContainText("Recovered reply");
+            await expect(action).toHaveCount(0);
+            const users = page.locator('article[data-message-id="user"]');
+            await expect(users).toHaveCount(1);
+            expect(
+              (await page.evaluate(() => window.replyStopFixture.settled()))
+                .sent,
+            ).toBe(0);
+          } finally {
+            longest = await stop();
+          }
+          if (reduced) expect(longest).toBe(0);
         });

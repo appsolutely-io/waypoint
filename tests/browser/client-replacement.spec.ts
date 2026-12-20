@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { expectNoMotion } from "./motion-check";
+import { observeMotion } from "./motion-check";
 
 const path = "/tests/browser/client-replacement.html";
 for (const skin of ["neutral", "antd"]) {
@@ -812,18 +812,28 @@ for (const skin of ["neutral", "antd"])
           exact: true,
         });
         await expect(submit).toBeFocused();
-        await page.keyboard.press(key);
-        await expect
-          .poll(() =>
-            page.evaluate(() => window.replacementFixture.cardAnswers()),
-          )
-          .toBe(1);
-        await expect(left.getByText("Answered", { exact: true })).toBeVisible();
-        await expect(submit).toBeDisabled();
-        await expect(
-          left.getByRole("textbox", { name: "Message", exact: true }),
-        ).toBeFocused();
-        if (reduced) await expectNoMotion(left.locator(".waypoint"));
+        const stop = await observeMotion(left.locator(".waypoint"), {
+          allowReplyFade: true,
+        });
+        let longest = 0;
+        try {
+          await page.keyboard.press(key);
+          await expect
+            .poll(() =>
+              page.evaluate(() => window.replacementFixture.cardAnswers()),
+            )
+            .toBe(1);
+          await expect(
+            left.getByText("Answered", { exact: true }),
+          ).toBeVisible();
+          await expect(submit).toBeDisabled();
+          await expect(
+            left.getByRole("textbox", { name: "Message", exact: true }),
+          ).toBeFocused();
+        } finally {
+          longest = await stop();
+        }
+        if (reduced) expect(longest).toBe(0);
       });
 
 for (const skin of ["neutral", "antd"])

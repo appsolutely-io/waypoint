@@ -783,3 +783,52 @@ describe("startup fix-diff regressions", () => {
     }
   });
 });
+
+it.each(["throw", "reject", "json"] as const)(
+  "reports a safe storage-read failure and settles ready after %s",
+  async (mode) => {
+    const observed = new Set<string>();
+    let conversationId = "conversation-a";
+    const h = harness({
+      read: async () => ({ ...conversation, id: conversationId }),
+      storage: {
+        get: (key) => {
+          if (observed.has(key)) return null;
+          observed.add(key);
+          if (mode === "throw") throw new Error("Untrusted storage failure");
+          if (mode === "reject")
+            return Promise.reject(new Error("Untrusted storage failure"));
+          return "{invalid json";
+        },
+        set: () => {},
+        remove: () => {},
+      },
+    });
+    const problems: string[] = [];
+    h.client.on((event) => {
+      if (event.type === "problem") problems.push(event.problemId);
+    });
+    try {
+      await h.client.ready;
+      expect(h.settled()).toBe(true);
+      expect(h.counts.read).toBe(1);
+      expect(h.client.getSnapshot().conversation?.id).toBe("conversation-a");
+      expect(h.client.getSnapshot().problem).toEqual({
+        code: "unavailable",
+        id: "storage-read",
+      });
+      expect(h.client.getSnapshot().announcement).toBe(1);
+      problems.length = 0;
+      conversationId = "another-conversation";
+      await h.client.switchConversation(conversationId);
+      expect(problems).toEqual(["storage-read"]);
+      expect(h.client.getSnapshot().announcement).toBe(2);
+      expect(h.client.getSnapshot().problem).toEqual({
+        code: "unavailable",
+        id: "storage-read",
+      });
+    } finally {
+      h.client.dispose();
+    }
+  },
+);

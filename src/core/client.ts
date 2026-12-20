@@ -908,10 +908,10 @@ function hostCallback<T>(callback: string, invoke: () => T): T {
       result !== undefined &&
       typeof (result as { then?: unknown }).then === "function"
     )
-      return Promise.resolve(result).catch((error: unknown) => {
+      // Observe without postponing the host promise's existing consumers.
+      void Promise.resolve(result).catch((error: unknown) => {
         reportHostError(callback, error);
-        throw error;
-      }) as T;
+      });
     return result;
   } catch (error) {
     reportHostError(callback, error);

@@ -269,6 +269,48 @@ it("keeps a read loaded when its persistence publication subscriber throws", asy
   expect(client.getSnapshot().draft).toBe("usable");
 });
 
+it("publishes send acceptance before later reactions to the adapter promise", async () => {
+  const cfg = config();
+  const delivery = deferred<{ id: string }>();
+  cfg.transport.send = vi.fn(() => delivery.promise);
+  const client = create(cfg);
+  await client.ready;
+  await client.setDraft("queued");
+  const sending = client.send();
+  await vi.waitFor(() => expect(cfg.transport.send).toHaveBeenCalledOnce());
+  let pendingAtSettlement = -1;
+  const observed = delivery.promise.then(() => {
+    pendingAtSettlement = client.getSnapshot().pending.length;
+  });
+  delivery.resolve({ id: "accepted" });
+  await sending;
+  await observed;
+  expect(pendingAtSettlement).toBe(0);
+});
+
+it("adopts a read before later reactions to the adapter promise", async () => {
+  const cfg = config();
+  const client = create(cfg);
+  await client.ready;
+  const reading = deferred<Awaited<ReturnType<typeof cfg.transport.read>>>();
+  cfg.transport.read = vi.fn(() => reading.promise);
+  const refreshing = client.refresh();
+  await vi.waitFor(() => expect(cfg.transport.read).toHaveBeenCalledOnce());
+  let titleAtSettlement: string | undefined;
+  const observed = reading.promise.then(() => {
+    titleAtSettlement = client.getSnapshot().conversation?.title;
+  });
+  reading.resolve({
+    protocol: "1.0",
+    id: cfg.conversationId,
+    title: "settled",
+    messages: [],
+  });
+  await refreshing;
+  await observed;
+  expect(titleAtSettlement).toBe("settled");
+});
+
 for (const unavailable of [
   "absent",
   "missing method",

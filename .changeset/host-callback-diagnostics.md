@@ -2,7 +2,7 @@
 "@appsolutely-io/waypoint": patch
 ---
 
-Report application callback failures through guarded `console.error` without changing delivery, cleanup or caller rejection behavior. The fixed diagnostic names the callback and passes its original thrown value separately.
+Report application callback failures through guarded `console.error` without changing delivery, cleanup or caller rejection behavior. The fixed diagnostic names the callback and passes its original thrown value separately. Rejection observation retains the adapter's original Promise so diagnostics do not postpone client completion behind the host's other reactions.
 
 ### Upgrading
 

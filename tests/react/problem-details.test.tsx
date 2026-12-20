@@ -641,13 +641,17 @@ it("does not classify a live refusal as restored when slow hydration catches up"
   original.dispose();
   await flush();
   let first = true;
-  const held = deferred<void>();
+  const held = deferred<string | null>();
+  let release!: () => void;
   const storage = {
     ...saved,
     get: (key: string) => {
       if (!first) return saved.get(key);
       first = false;
-      return held.promise.then(() => saved.get(key));
+      release = () => {
+        void Promise.resolve(saved.get(key)).then(held.resolve);
+      };
+      return held.promise;
     },
   };
   const client = createWaypointClient({ ...base, storage, transport });
@@ -668,7 +672,7 @@ it("does not classify a live refusal as restored when slow hydration catches up"
       .pending.find((row) => row.id !== storedId)!;
     expect(fresh.failure?.code).toBe("refused");
     await act(async () => {
-      held.resolve();
+      release();
       await flush();
     });
     expect(client.getSnapshot().pendingRestoration).toEqual({
@@ -681,7 +685,7 @@ it("does not classify a live refusal as restored when slow hydration catches up"
     expect(row).not.toBeNull();
     expect(row?.querySelector('[role="alert"]')).not.toBeNull();
   } finally {
-    held.resolve();
+    release?.();
     client.dispose();
   }
 });

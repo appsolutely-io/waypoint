@@ -824,6 +824,8 @@ describe("settling a definite refusal against the press's record", () => {
         await h.client.refresh();
         expect(h.view().problem, order).toEqual(told);
         expect(h.view().version, order).toBe(2);
+        expect(h.view().status, order).toBe("writing");
+        expect(h.view().canStop, order).toBe(true);
       } finally {
         h.dispose();
       }
@@ -964,3 +966,46 @@ for (const status of [
     });
   }
 }
+
+it("an ignored start can associate only one end", async () => {
+  const h = await stopHost({ streamed: true });
+  try {
+    await writeSecond(h);
+    const pressed = await h.press();
+    const { release } = await refuseHeld(h, pressed.done);
+    await release();
+    h.start(1);
+    const oldRead = h.holdRead();
+    const reads = h.counts().reads;
+    h.end("stopped");
+    const afterOldEnd = h.view();
+    await flush();
+    oldRead.resolve(structuredClone(h.host));
+    await flush();
+    expect(h.counts().reads).toBe(reads + 1);
+    expect(afterOldEnd).toMatchObject({
+      status: "writing",
+      version: 2,
+      canStop: true,
+      problem: { id: "reply-stop-refused", code: "refused" },
+    });
+    const currentRead = h.holdRead();
+    h.end("stopped");
+    const afterCurrentEnd = h.view();
+    Object.assign(h.reply(), { status: "stopped" });
+    await flush();
+    currentRead.resolve(structuredClone(h.host));
+    await flush();
+    expect(h.counts().reads).toBe(reads + 2);
+    expect(afterCurrentEnd).toMatchObject({
+      status: "stopped",
+      version: 2,
+      canStop: false,
+      problem: null,
+    });
+    expect(h.view().problem).toBeNull();
+    expect(h.counts().sends).toBe(1);
+  } finally {
+    h.dispose();
+  }
+});

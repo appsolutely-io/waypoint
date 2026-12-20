@@ -603,3 +603,34 @@ for (const status of [
     expect(h.client.canStopReply()).toBe(true);
   });
 }
+
+for (const status of [
+  "completed",
+  "failed",
+  "unavailable",
+  "stopped",
+] as const) {
+  it(`an ignored older start's end cannot finish the current writer: ${status}`, async () => {
+    const h = await harness();
+    h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+    h.frame({ type: "text.delta", text: "Second" });
+    h.frame({ type: "message.start", role: "assistant", versionIndex: 1 });
+    const before = structuredClone(h.shown());
+    const reads = h.reads();
+    const read = h.holdRead();
+    h.frame({ type: "message.end", status });
+    const immediate = structuredClone(h.shown());
+    await flush();
+    read.resolve({
+      protocol: "1.2",
+      id: "conversation-a",
+      title: "Chat",
+      messages: [user, before],
+    });
+    await flush();
+    expect(h.reads()).toBe(reads + 1);
+    expect(immediate).toEqual(before);
+    expect(h.shown()).toEqual(before);
+    expect(h.client.canStopReply()).toBe(true);
+  });
+}

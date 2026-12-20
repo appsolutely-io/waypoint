@@ -2077,9 +2077,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // the previous version's number until a read shows the new one.
   const started = new Map<string, number | undefined>();
   const startedAt = new Map<string, { at: number; version?: number }>();
-  // A start the client did not admit, as older than the shown version or
-  // already stopped, until the next admitted one: an end on its stream ends
-  // that attempt, not the one shown.
+  // An older or already stopped start still identifies its stream's next
+  // end. Consume that association once: a later end may end the shown reply.
   const passedStarts = new Map<
     string,
     { binding: StreamBinding | undefined; version: number }
@@ -2987,47 +2986,57 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         }),
       }));
     }
-    if (
-      frame.type === "message.end" &&
-      shown &&
-      ["completed", "failed", "unavailable", "stopped"].includes(
-        frame.status,
-      ) &&
-      // A reply stopped here stays stopped whatever end the host sent
-      // before it handled the stop; the read after the end decides.
-      !(stopOf(frame.messageId) && frame.status !== "stopped") &&
-      !newerThanMark(shown, mark) &&
-      (shown.status === "writing" ||
-        (mark && mark.binding === stream && mark.status === "writing")) &&
-      (mark
-        ? mark.binding === stream
-        : !shown.status || shown.status === "writing")
-    ) {
-      // An end carries no version: it ends the attempt its stream started,
-      // which is the one being written unless that start was not admitted.
+    if (frame.type === "message.end") {
       const passed = passedStarts.get(frame.messageId);
       const ended =
-        passed && passed.binding === stream ? passed.version : versionOf(shown);
-      markAs(
-        frame.messageId,
-        frame.status,
-        mark?.read ?? { status: shown.status, version: readVersion(shown) },
-        ended,
-      );
-      const hostStopped: StopMarks["hostStopped"] =
-        frame.status === "stopped" ? [[frame.messageId, ended]] : [];
-      const explained = explainsRefusal(hostStopped);
-      applyMarks(
-        { ended: new Map(), hostStopped, released: new Map() },
-        explained,
-      );
-      setStatus(
-        frame.messageId,
-        frame.status,
-        explained ? { problem: null } : {},
-      );
-    } else if (frame.type === "message.end" && stopOf(frame.messageId))
-      skip(frame.messageId);
+        passed && passed.binding === stream
+          ? passed.version
+          : shown
+            ? versionOf(shown)
+            : undefined;
+      passedStarts.delete(frame.messageId);
+      const version = shown ? versionOf(shown) : undefined;
+      const older =
+        passed &&
+        passed.binding === stream &&
+        version !== undefined &&
+        passed.version < version;
+      if (
+        shown &&
+        ["completed", "failed", "unavailable", "stopped"].includes(
+          frame.status,
+        ) &&
+        !older &&
+        // A reply stopped here stays stopped whatever end the host sent
+        // before it handled the stop; the read after the end decides.
+        !(stopOf(frame.messageId) && frame.status !== "stopped") &&
+        !newerThanMark(shown, mark) &&
+        (shown.status === "writing" ||
+          (mark && mark.binding === stream && mark.status === "writing")) &&
+        (mark
+          ? mark.binding === stream
+          : !shown.status || shown.status === "writing")
+      ) {
+        markAs(
+          frame.messageId,
+          frame.status,
+          mark?.read ?? { status: shown.status, version: readVersion(shown) },
+          ended,
+        );
+        const hostStopped: StopMarks["hostStopped"] =
+          frame.status === "stopped" ? [[frame.messageId, ended]] : [];
+        const explained = explainsRefusal(hostStopped);
+        applyMarks(
+          { ended: new Map(), hostStopped, released: new Map() },
+          explained,
+        );
+        setStatus(
+          frame.messageId,
+          frame.status,
+          explained ? { problem: null } : {},
+        );
+      } else if (stopOf(frame.messageId)) skip(frame.messageId);
+    }
     if (frame.type === "message.start" && shown && frame.sender)
       framePatch(frame.messageId, () => ({ sender: frame.sender }));
     if (frame.type === "message.start" && state.conversation && !shown) {

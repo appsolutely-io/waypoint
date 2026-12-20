@@ -9,7 +9,7 @@ import {
   createWaypointClient,
   type StoragePort,
 } from "../../src/core/client";
-import { config, createManualClock, flush } from "../support/client";
+import { config, createManualClock, deferred, flush } from "../support/client";
 afterEach(cleanup);
 
 for (const [locale, summary, code, reference] of [
@@ -641,17 +641,13 @@ it("does not classify a live refusal as restored when slow hydration catches up"
   original.dispose();
   await flush();
   let first = true;
-  let release!: () => void;
+  const held = deferred<void>();
   const storage = {
     ...saved,
     get: (key: string) => {
       if (!first) return saved.get(key);
       first = false;
-      return new Promise<string | null>((resolve) => {
-        release = () => {
-          void Promise.resolve(saved.get(key)).then(resolve);
-        };
-      });
+      return held.promise.then(() => saved.get(key));
     },
   };
   const client = createWaypointClient({ ...base, storage, transport });
@@ -672,7 +668,7 @@ it("does not classify a live refusal as restored when slow hydration catches up"
       .pending.find((row) => row.id !== storedId)!;
     expect(fresh.failure?.code).toBe("refused");
     await act(async () => {
-      release();
+      held.resolve();
       await flush();
     });
     expect(client.getSnapshot().pendingRestoration).toEqual({
@@ -685,7 +681,7 @@ it("does not classify a live refusal as restored when slow hydration catches up"
     expect(row).not.toBeNull();
     expect(row?.querySelector('[role="alert"]')).not.toBeNull();
   } finally {
-    release?.();
+    held.resolve();
     client.dispose();
   }
 });

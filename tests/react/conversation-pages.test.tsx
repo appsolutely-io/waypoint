@@ -19,7 +19,7 @@ import type {
   Message,
   OutlineMessage,
 } from "../../src/protocol/generated";
-import { config } from "../support/client";
+import { config, deferred } from "../support/client";
 afterEach(cleanup);
 const messages: Message[] = [
   {
@@ -204,13 +204,8 @@ it("Page Up loads the preceding unloaded outline message", async () => {
 
 it("loads older history explicitly, suppresses duplicate scrolls and retries only on request", async () => {
   const h = await show();
-  let reject!: (error: unknown) => void;
-  let resolve!: (page: ConversationPage) => void;
-  const held = new Promise<ConversationPage>((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-  h.readPage.mockImplementationOnce(() => held);
+  const held = deferred<ConversationPage>();
+  h.readPage.mockImplementationOnce(() => held.promise);
   try {
     fireEvent.click(
       screen.getByRole("button", { name: "Load older messages" }),
@@ -227,7 +222,7 @@ it("loads older history explicitly, suppresses duplicate scrolls and retries onl
     });
     expect(h.readPage).toHaveBeenCalledTimes(2);
     await act(async () => {
-      reject(new Error("History unavailable"));
+      held.reject(new Error("History unavailable"));
     });
     const history = h.container.querySelector<HTMLElement>("[data-history]")!;
     const retry = await within(history).findByRole("button", { name: "Retry" });
@@ -243,7 +238,7 @@ it("loads older history explicitly, suppresses duplicate scrolls and retries onl
     expect(h.client.getSnapshot().history?.failed).toBe(false);
     expect(within(region).queryByRole("button", { name: "Retry" })).toBeNull();
   } finally {
-    resolve({
+    held.resolve({
       conversation: {
         protocol: "1.0",
         id: "conversation-a",

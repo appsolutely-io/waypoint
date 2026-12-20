@@ -13,7 +13,7 @@ import type {
   ManifestEntry,
   ToolCall,
 } from "../../src/protocol/generated";
-import { config, flush } from "../support/client";
+import { config, deferred, flush } from "../support/client";
 import samples from "../protocol/samples.json";
 
 async function setup(request: (call: ToolCall) => Promise<unknown>) {
@@ -822,13 +822,8 @@ it("accepts steps only for the latest assistant writer", async () => {
 it.each(["switch", "dispose", "reconnect"] as const)(
   "does not publish a retired tool completion after %s",
   async (transition) => {
-    let release!: (value: unknown) => void;
-    const request = vi.fn(
-      () =>
-        new Promise((resolve) => {
-          release = resolve;
-        }),
-    );
+    const held = deferred<unknown>();
+    const request = vi.fn(() => held.promise);
     const h = await hostChat([], {
       reads: { manifest: [samples.ManifestEntry as ManifestEntry], request },
     });
@@ -867,12 +862,12 @@ it.each(["switch", "dispose", "reconnect"] as const)(
         h.status("open");
       }
       const before = structuredClone(h.client.getSnapshot().toolSteps);
-      release({ title: "Old answer" });
+      held.resolve({ title: "Old answer" });
       await flush(30);
       expect(h.client.getSnapshot().toolSteps).toEqual(before);
       if (transition !== "dispose") expect(before).toEqual([]);
     } finally {
-      release?.({});
+      held.resolve({});
       h.client.dispose();
     }
   },

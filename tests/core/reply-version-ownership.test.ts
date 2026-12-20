@@ -306,7 +306,7 @@ it("an older start cannot withdraw a Stop pressed on a delayed newer read", asyn
   expect(h.sends[0]).toMatchObject({ kind: "stop", versionIndex: 3 });
 });
 
-it("giving up recovery publishes the saved authoritative failure after a new start", async () => {
+it("giving up recovery never restores an earlier version's failure", async () => {
   const h = await harness({ ...writer, versionIndex: 7, versionCount: 9 });
   h.frame({ type: "message.start", role: "assistant", versionIndex: 7 });
   h.set({ ...writer, versionIndex: 7, versionCount: 9, status: "failed" });
@@ -325,8 +325,8 @@ it("giving up recovery publishes the saved authoritative failure after a new sta
   expect(h.reads() - reads).toBe(5);
   expect(h.client.getSnapshot().streamUnavailable).toBe(true);
   expect(publications.length).toBeGreaterThan(0);
-  expect(publications.at(-1)).toBe("failed");
-  expect(h.shown().status).toBe("failed");
+  expect(publications.at(-1)).toBeUndefined();
+  expect(h.shown().status).toBeUndefined();
 });
 
 for (const versionIndex of [1, 2]) {
@@ -525,3 +525,54 @@ it("an unknown unnumbered attempt retains its existing read inference", async ()
   await h.client.stopReply();
   expect(h.sends.at(-1)).not.toHaveProperty("versionIndex");
 });
+
+for (const previous of [
+  undefined,
+  "completed",
+  "failed",
+  "unavailable",
+  "stopped",
+] as const) {
+  for (const replacement of [undefined, "writing", "failed"] as const) {
+    it(`renewal never restores an earlier version's read status: previous=${previous ?? "absent"}, replacement=${replacement ?? "absent"}`, async () => {
+      const h = await harness({ ...writer, versionIndex: 1 });
+      h.frame({ type: "message.start", role: "assistant", versionIndex: 1 });
+      h.set({ ...writer, versionIndex: 1, status: previous });
+      await h.client.refresh();
+      h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+      h.frame({ type: "text.delta", text: "Second" });
+      const publications: Message[] = [];
+      h.client.subscribe(() => publications.push(structuredClone(h.shown())));
+      const read = h.holdRead();
+      h.failRead("agreement-expired", true);
+      const refreshing = h.client.refresh();
+      await flush(32);
+      const beforeAdoption = [...publications];
+      const next = {
+        ...writer,
+        versionIndex: 2,
+        content: "Second whole",
+        status: replacement,
+      };
+      read.resolve({
+        protocol: "1.2",
+        id: "conversation-a",
+        title: "Chat",
+        messages: [user, next],
+      });
+      await refreshing;
+      await flush(32);
+      expect(h.subscriptions()).toBe(2);
+      expect(beforeAdoption.length).toBeGreaterThan(0);
+      expect(
+        beforeAdoption.every(
+          (message) =>
+            message.versionIndex === 2 &&
+            (message.status === "writing" || message.status === undefined),
+        ),
+      ).toBe(true);
+      expect(h.shown()).toEqual(next);
+      expect(h.client.canStopReply()).toBe(replacement === "writing");
+    });
+  }
+}

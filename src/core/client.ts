@@ -1946,7 +1946,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     binding?: StreamBinding;
     status?: Status;
     at: number;
-    read?: Status;
+    read?: { status: Status; version: number };
     reopen?: number;
     version?: number;
     // The version the read or end that set a final `status` spoke for:
@@ -1994,7 +1994,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const markAs = (
     id: string,
     status: Status,
-    read?: Status,
+    read?: Mark["read"],
     statusVersion?: number,
   ) =>
     marks.set(id, {
@@ -2026,7 +2026,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             (message) => message.id === id && newerThanMark(message, mark),
           )
         )
-          setStatus(id, mark.read);
+          patch(id, (message) => ({
+            status:
+              mark.read?.version === readVersion(message)
+                ? mark.read.status
+                : undefined,
+          }));
       }
   };
   // Replies the user stopped, each with the version it stopped, the id of
@@ -2282,7 +2287,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         const prior = before.find((shown) => shown.id === message.id);
         status = prior ? prior.status : mark.status;
       } else {
-        mark.read = message.status;
+        mark.read = { status: message.status, version: readVersion(message) };
         if (message.status && message.status !== "writing") {
           mark.status = message.status;
           mark.statusVersion = readVersion(message);
@@ -2997,7 +3002,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const passed = passedStarts.get(frame.messageId);
       const ended =
         passed && passed.binding === stream ? passed.version : versionOf(shown);
-      markAs(frame.messageId, frame.status, mark?.read ?? shown.status, ended);
+      markAs(
+        frame.messageId,
+        frame.status,
+        mark?.read ?? { status: shown.status, version: readVersion(shown) },
+        ended,
+      );
       const hostStopped: StopMarks["hostStopped"] =
         frame.status === "stopped" ? [[frame.messageId, ended]] : [];
       const explained = explainsRefusal(hostStopped);

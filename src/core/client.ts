@@ -2109,12 +2109,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       ? stop
       : undefined;
   };
-  const withStops = (message: Message): Message => {
+  const withStops = (message: Message, content?: string): Message => {
     const stop = stopped.get(message.id);
     return stop &&
       message.status === "writing" &&
       (stop.version === undefined || readVersion(message) <= stop.version)
-      ? { ...message, status: "stopped", content: stop.content }
+      ? { ...message, status: "stopped", content: content ?? stop.content }
       : message;
   };
   // Whether the host's word is about the Stop's own target. A stopped reply
@@ -4736,7 +4736,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           attempts.get(message.id) === attempt
         );
       };
-      let content = message.content;
+      let content = stoppable()!.content;
       const entry: StopPress = {
         promise: Promise.resolve(),
         abort: owner.abort,
@@ -4775,8 +4775,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (!live()) return owner.abort();
         // A read of a lower version shows its own text, but the version a
         // numbered start named stays the one being written.
-        const liveMessage = stoppable()!;
-        const shown = held?.stoppable(liveMessage) ?? liveMessage;
+        const shown = stoppable()!;
         const written =
           startedAt.get(shown.id)?.version === undefined
             ? versionOf(shown)

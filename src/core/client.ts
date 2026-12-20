@@ -2087,10 +2087,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const versionOf = (message: Message) => {
     const version = started.has(message.id)
       ? started.get(message.id)
-      : (message.versionIndex ?? 1);
+      : readVersion(message);
     return version === undefined
       ? undefined
-      : Math.max(version, message.versionIndex ?? 1);
+      : Math.max(version, readVersion(message));
   };
   // A stop that still holds: for the version being written now.
   const stopOf = (id: string) => {
@@ -2108,8 +2108,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const stop = stopped.get(message.id);
     return stop &&
       message.status === "writing" &&
-      (stop.version === undefined ||
-        (message.versionIndex ?? 1) <= stop.version)
+      (stop.version === undefined || readVersion(message) <= stop.version)
       ? { ...message, status: "stopped", content: stop.content }
       : message;
   };
@@ -2216,7 +2215,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           (startedAt.get(message.id)?.at ?? -1) &&
         (known === undefined
           ? message.status === "writing"
-          : (message.versionIndex ?? 1) >= known)
+          : readVersion(message) >= known)
       ) {
         started.delete(message.id);
         startedAt.delete(message.id);
@@ -2241,7 +2240,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const own = read.messages.find((one) => one.id === message.id);
       const mark = marks.get(message.id);
       if (own?.status === "stopped")
-        marked.hostStopped.push([message.id, own.versionIndex ?? 1]);
+        marked.hostStopped.push([message.id, readVersion(own)]);
       else if (mark?.status === "stopped")
         marked.hostStopped.push([message.id, mark.statusVersion]);
     }
@@ -2286,7 +2285,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         mark.read = message.status;
         if (message.status && message.status !== "writing") {
           mark.status = message.status;
-          mark.statusVersion = message.versionIndex ?? 1;
+          mark.statusVersion = readVersion(message);
           mark.at = token;
         }
         status = mark.status;
@@ -4771,7 +4770,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         const written =
           startedAt.get(shown.id)?.version === undefined
             ? versionOf(shown)
-            : (shown.versionIndex ?? 1);
+            : readVersion(shown);
         if (version === undefined || written === version)
           content = shown.content;
       });
@@ -5737,6 +5736,9 @@ const PROBLEM_CODES: readonly Problem["code"][] = [
 export function replyRow(input: ReplyDecisionInput): ReplyState {
   return replyDecision(input).state;
 }
+function readVersion(message: { versionIndex?: number | null }): number {
+  return message.versionIndex ?? 1;
+}
 export function versionWalk(message: {
   versionIndex?: number | null;
   versionCount?: number | null;
@@ -5746,7 +5748,7 @@ export function versionWalk(message: {
   previous: number | null;
   next: number | null;
 } | null {
-  const index = message.versionIndex ?? 1;
+  const index = readVersion(message);
   const count = message.versionCount ?? 1;
   if (
     !Number.isInteger(index) ||

@@ -12,6 +12,7 @@ import {
   type GateDecision,
 } from "./plan-gate";
 import { semanticKey, type CoreIntentKind } from "./same-intent";
+import { definiteStopRefusal, stopRefusedId } from "./stop-refusal";
 import { createScope, onAbort, type Scope, type ScopeSignal } from "./scope";
 import type { OnDemand } from "./on-demand";
 import type { VersionDisplay } from "./version-display";
@@ -760,6 +761,20 @@ export interface WaypointClient {
    * `canStopReply()` is false: without an agreement that includes
    * `reply-stop`, or while a replacement for it is being negotiated. The
    * start of such a negotiation withdraws a Stop not yet handed over.
+   * A Stop the host definitely refuses (`refused`, or `agreement-expired`
+   * for the agreement it was sent under) is reported under the id
+   * `reply-stop-refused`; the reply stays as shown until a read whose body
+   * for it was fetched after the refusal and after the last stream frame
+   * the stopped display hid shows it as the host has it. A read that
+   * catches up while a history display is shown releases the live reply
+   * only when no stream frame was hidden and Stop was pressed on the live
+   * reply; otherwise the live reply stays stopped, with Stop not offered
+   * for it, until the next read of the live version fetched after the last
+   * hidden frame. Nothing is reported when the host has already shown that
+   * reply stopped, or when the press no longer holds its display: a newer
+   * version was read or the reply is gone (the stopped display goes at
+   * once), or another press or a new start replaced it. The Stop is never
+   * sent again.
    */
   stopReply(): Promise<void>;
   /**
@@ -1116,6 +1131,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     unread = [];
     streamedCopies.clear();
   };
+  // The refusal told for a pressed Stop, kept only while it is the Problem
+  // shown: the host's own stopped ending of that reply explains it away.
+  let refusal:
+    | {
+        problem: Problem;
+        id: string;
+        version: number | undefined;
+        attempt: object | undefined;
+      }
+    | undefined;
   const update = (patch: Partial<ClientSnapshot>) => {
     if (isDisposed()) return;
     if (patch.conversation) {
@@ -1139,6 +1164,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       };
     }
     state = { ...state, ...patch };
+    if (refusal && refusal.problem !== state.problem) refusal = undefined;
     state = {
       ...state,
       toolSteps: replySteps.display(
@@ -1923,6 +1949,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     read?: Status;
     reopen?: number;
     version?: number;
+    // The version the read or end that set a final `status` spoke for:
+    // only a `stopped` of the stopped version is the host's word on it.
+    statusVersion?: number;
   }
   const marks = new Map<string, Mark>();
   let held: VersionDisplay | undefined;
@@ -1933,9 +1962,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     mark.version !== undefined &&
     message.versionIndex !== undefined &&
     message.versionIndex > mark.version;
-  const patch = (id: string, change: (message: Message) => Partial<Message>) =>
+  const patch = (
+    id: string,
+    change: (message: Message) => Partial<Message>,
+    also: Partial<ClientSnapshot> = {},
+  ) =>
     state.conversation &&
     update({
+      ...also,
       conversation: {
         ...state.conversation,
         messages: state.conversation.messages.map((message) =>
@@ -1952,14 +1986,23 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       overlays.writeMessage(message, next, readGeneration);
       return next;
     });
-  const setStatus = (id: string, status: Status) =>
-    patch(id, () => ({ status }));
-  const markAs = (id: string, status: Status, read?: Status) =>
+  const setStatus = (
+    id: string,
+    status: Status,
+    also: Partial<ClientSnapshot> = {},
+  ) => patch(id, () => ({ status }), also);
+  const markAs = (
+    id: string,
+    status: Status,
+    read?: Status,
+    statusVersion?: number,
+  ) =>
     marks.set(id, {
       binding: stream,
       status,
       at: readGeneration,
       read,
+      statusVersion,
       version: started.has(id)
         ? started.get(id)
         : marks.has(id)
@@ -1992,25 +2035,50 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // that arrives for it is dropped. A new version of the message is a new
   // attempt, with its own stop. A version the client cannot number is
   // undefined, and its stop holds for whichever version is written.
-  const stopped = new Map<
-    string,
-    { replyId: string; content: string; version: number | undefined }
-  >();
+  interface StopRecord {
+    replyId: string;
+    content: string;
+    version: number | undefined;
+    // The read generation when the host definitely refused this stop. The
+    // freeze then ends at the first read whose body for the message was
+    // fetched after it and after the last frame the freeze skipped for it;
+    // a read a history display holds ends it only as `withMarks` allows.
+    refused?: number;
+    // The read generation when the freeze last skipped a frame for the
+    // message: a read issued before it lacks what that frame brought.
+    skipped?: number;
+    // The host itself showed this stopped: a read or an admitted end said
+    // so. A definite refusal is then not told.
+    hostStopped?: boolean;
+    // Stop was pressed on a history display.
+    onHistory?: boolean;
+    // The attempt of the reply the press stopped: host-stopped evidence
+    // explains its refusal only while that attempt is still the reply's.
+    attempt: object | undefined;
+  }
+  const stopped = new Map<string, StopRecord>();
   // Stops pressed and not yet handed to the transport. Until then the reply
   // stays as the host writes it; only the Stop control says it is stopping.
-  const stopping = new Map<
-    string,
-    {
-      promise: Promise<void>;
-      abort(): void;
-      live(): boolean;
-      handOff(sending: string): void;
-    }
-  >();
+  interface StopPress {
+    promise: Promise<void>;
+    abort(): void;
+    live(): boolean;
+    handOff(sending: string): void;
+    // The record this press handed off, kept for its own outcome.
+    handed?: StopRecord;
+  }
+  const stopping = new Map<string, StopPress>();
   // The version of each reply that started on the stream: a message keeps
   // the previous version's number until a read shows the new one.
   const started = new Map<string, number | undefined>();
   const startedAt = new Map<string, { at: number; version?: number }>();
+  // A start the client did not admit, as older than the shown version or
+  // already stopped, until the next admitted one: an end on its stream ends
+  // that attempt, not the one shown.
+  const passedStarts = new Map<
+    string,
+    { binding: StreamBinding | undefined; version: number }
+  >();
   const startGenerations = new Map<string, number>();
   let nextStart = 0;
   // The last start of each reply, noted before it is first told of: a Stop
@@ -2045,15 +2113,100 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       ? { ...message, status: "stopped", content: stop.content }
       : message;
   };
+  // Whether the host's word is about the Stop's own target. A stopped reply
+  // stays frozen when a read shows a lower version of it, but an older
+  // version's stopped status says nothing about a Stop of a newer one. A
+  // read speaks for its own version, an end for the attempt its stream
+  // started. An unknown version on either side matches any version: an
+  // attempt the client cannot number has no identity a read or its end
+  // could be checked against, so a stopped read of an earlier attempt
+  // cannot be told from the host stopping this one.
+  const sameTarget = (
+    target: { version: number | undefined },
+    version: number | undefined,
+  ) =>
+    target.version === undefined ||
+    version === undefined ||
+    version === target.version;
+  // The host's own word that a stopped reply is stopped. The client's own
+  // marking, at hand-off or over a writing read, never counts.
+  const noteHostStopped = (id: string, version: number | undefined) => {
+    const stop = stopped.get(id);
+    if (stop && sameTarget(stop, version)) stop.hostStopped = true;
+  };
+  // What showing a read or an end changes about stops. It is applied in the
+  // change that shows it, so a read that fails before then changes nothing:
+  // `ended` holds the records whose freeze the read ends, `hostStopped` the
+  // replies it shows the host itself stopped.
+  interface StopMarks {
+    ended: Map<string, StopRecord>;
+    hostStopped: [id: string, version: number | undefined][];
+    // Records whose history display the read releases while the live reply
+    // under it stays frozen.
+    released: Map<string, StopRecord>;
+  }
+  // A told refusal the host's own stopped ending explains goes, in the same
+  // change that shows the ending; any other Problem stays.
+  const explainsRefusal = (hostStopped: StopMarks["hostStopped"]) => {
+    const told = refusal;
+    return (
+      told !== undefined &&
+      told.problem === state.problem &&
+      attempts.get(told.id) === told.attempt &&
+      hostStopped.some(
+        ([id, version]) => id === told.id && sameTarget(told, version),
+      )
+    );
+  };
+  const applyMarks = (marked: StopMarks, explained: boolean) => {
+    for (const [id, stop] of marked.ended)
+      if (stopped.get(id) === stop) stopped.delete(id);
+    for (const [id, version] of marked.hostStopped)
+      noteHostStopped(id, version);
+    if (explained) refusal = undefined;
+    for (const [id, stop] of marked.released) held?.release(id, stop);
+  };
+  const skip = (id: string) => {
+    const stop = stopped.get(id);
+    if (stop) stop.skipped = readGeneration;
+  };
   const withMarks = (
     conversation: Conversation,
     token: number,
     tokens?: ReadonlyMap<string, number>,
     selectedMessageId?: string,
   ) => {
+    const read = conversation;
+    const marked: StopMarks = {
+      ended: new Map(),
+      hostStopped: [],
+      released: new Map(),
+    };
+    // A refused stop holds its freeze until a read of the message carries
+    // everything the freeze skipped: one whose body was fetched after the
+    // refusal and after the last skipped frame. That read is then shown as
+    // if the stop had never been pressed.
+    for (const message of read.messages) {
+      const stop = stopped.get(message.id);
+      const fetched = tokens?.get(message.id) ?? token;
+      if (
+        stop?.refused !== undefined &&
+        fetched > stop.refused &&
+        fetched > (stop.skipped ?? -1)
+      )
+        marked.ended.set(message.id, stop);
+    }
     conversation =
       held?.adopt(conversation, token, tokens, selectedMessageId) ??
       conversation;
+    // A read the history display holds carries no live text. It ends the
+    // freeze of the live reply underneath only when that reply already has
+    // its whole text: no frame was skipped and the press was not on history.
+    for (const [id, stop] of marked.ended)
+      if (held?.holding(id) && (stop.skipped !== undefined || stop.onHistory)) {
+        marked.ended.delete(id);
+        marked.released.set(id, stop);
+      }
     for (const message of conversation.messages) {
       if (held?.holding(message.id)) continue;
       const known = startedAt.get(message.id)?.version;
@@ -2081,7 +2234,33 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         !held?.holding(message.id) &&
         !newerThanMark(message, marks.get(message.id)),
     );
-    return { ...next, messages: next.messages.map(withStops) };
+    // Each `stopped` counts for the version that said it: this read's own,
+    // or the one recorded when an earlier read or end set the mark.
+    for (const message of next.messages) {
+      if (message.status !== "stopped" || held?.holding(message.id)) continue;
+      const own = read.messages.find((one) => one.id === message.id);
+      const mark = marks.get(message.id);
+      if (own?.status === "stopped")
+        marked.hostStopped.push([message.id, own.versionIndex ?? 1]);
+      else if (mark?.status === "stopped")
+        marked.hostStopped.push([message.id, mark.statusVersion]);
+    }
+    return {
+      conversation: {
+        ...next,
+        messages: next.messages.map((message) =>
+          !marked.ended.has(message.id)
+            ? withStops(message)
+            : // Under a history display: the status the hand-off took.
+              held?.holding(message.id) &&
+                message.status === "stopped" &&
+                !marked.ended.get(message.id)!.hostStopped
+              ? { ...message, status: "writing" as const }
+              : message,
+        ),
+      },
+      marked,
+    };
   };
   const shownWithMarks = (
     conversation: Conversation,
@@ -2107,6 +2286,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         mark.read = message.status;
         if (message.status && message.status !== "writing") {
           mark.status = message.status;
+          mark.statusVersion = message.versionIndex ?? 1;
           mark.at = token;
         }
         status = mark.status;
@@ -2216,7 +2396,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             )
             .map((message) => message.id),
         );
-      const adoptedConversation = withMarks(
+      const { conversation: adoptedConversation, marked } = withMarks(
         conversation,
         token,
         candidate?.tokens,
@@ -2282,20 +2462,24 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       // no subscriber sees their work before it, and also when a subscriber
       // throws on that snapshot.
       try {
+        const clearsReadProblem = [
+          "conversation-read",
+          "conversation-unavailable",
+        ].includes(state.problem?.id ?? "");
+        const explained =
+          !clearsReadProblem && explainsRefusal(marked.hostStopped);
         const patch: Partial<ClientSnapshot> = {
           conversation: adoptedConversation,
           ...(candidate ? { history: historyOf(candidate) } : {}),
           conversationUnavailable: false,
-          ...(["conversation-read", "conversation-unavailable"].includes(
-            state.problem?.id ?? "",
-          )
-            ? { problem: null }
-            : {}),
+          ...(clearsReadProblem || explained ? { problem: null } : {}),
         };
         if (candidate) {
           pages!.adopt(candidate);
+          applyMarks(marked, explained);
           derive(patch);
         } else {
+          applyMarks(marked, explained);
           update(patch);
           derive();
         }
@@ -2484,19 +2668,23 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           state.conversationUnavailable
         )
           return false;
-        const conversation = withMarks(
+        const { conversation, marked } = withMarks(
           candidate.conversation,
           candidate.token,
           candidate.tokens,
         );
         settlePage(candidate);
         pager.adopt(candidate);
+        // A page read clears a failed read's Problem, not an unavailable
+        // conversation's.
+        const clearsReadFailure = state.problem?.id === "conversation-read";
+        const explained =
+          !clearsReadFailure && explainsRefusal(marked.hostStopped);
+        applyMarks(marked, explained);
         derive({
           conversation,
           history: historyOf(candidate),
-          ...(state.problem?.id === "conversation-read"
-            ? { problem: null }
-            : {}),
+          ...(clearsReadFailure || explained ? { problem: null } : {}),
         });
         await persist();
         return true;
@@ -2604,6 +2792,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         framePatch(tail.id, (message) => ({
           steps: upsertStep(message.steps ?? [], step),
         }));
+      // Only a step the freeze itself drops: its reply is the tail and shows
+      // the stopped status the hand-off gave it.
+      else if (
+        step &&
+        tail?.id === frame.messageId &&
+        tail.role === "assistant" &&
+        tail.status === "stopped" &&
+        stopOf(frame.messageId)
+      )
+        skip(frame.messageId);
       return;
     }
     if (frame.type === "tool.call" || frame.type === "planning-read") {
@@ -2687,20 +2885,26 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       state.conversation?.messages.find((m) => m.id === frame.messageId);
     if (frame.type === "message.start" && frame.role === "assistant") {
       const stop = stopped.get(frame.messageId);
-      if (
+      const numbered = frame.versionIndex;
+      if (shown && shown.role !== "assistant") return;
+      const older =
+        numbered !== undefined &&
         shown &&
-        (shown.role !== "assistant" ||
-          (frame.versionIndex !== undefined &&
-            versionOf(shown) !== undefined &&
-            frame.versionIndex < versionOf(shown)!))
-      )
-        return;
-      if (
+        versionOf(shown) !== undefined &&
+        numbered < versionOf(shown)!;
+      const held =
         stop?.version !== undefined &&
-        frame.versionIndex !== undefined &&
-        frame.versionIndex <= stop.version
-      )
-        return;
+        numbered !== undefined &&
+        numbered <= stop.version;
+      if (older || held) {
+        passedStarts.set(frame.messageId, {
+          binding: stream,
+          version: numbered!,
+        });
+        if (older) return;
+        return skip(frame.messageId);
+      }
+      passedStarts.delete(frame.messageId);
       attempts.set(frame.messageId, {});
       for (const record of failureMemory.values()) record.retired = true;
       const cleared = {
@@ -2713,10 +2917,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (state.conversation)
         update({ conversation: { ...state.conversation, ...cleared } });
     }
-    if (
-      frame.type === "text.delta" &&
-      (stopOf(frame.messageId) || (shown && newerThanMark(shown, mark)))
-    )
+    if (frame.type === "text.delta" && stopOf(frame.messageId))
+      return skip(frame.messageId);
+    if (frame.type === "text.delta" && shown && newerThanMark(shown, mark))
       return;
     if (frame.type === "text.delta") {
       // A reply that went on after its mark was dropped is written again.
@@ -2790,9 +2993,26 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         ? mark.binding === stream
         : !shown.status || shown.status === "writing")
     ) {
-      markAs(frame.messageId, frame.status, mark?.read ?? shown.status);
-      setStatus(frame.messageId, frame.status);
-    }
+      // An end carries no version: it ends the attempt its stream started,
+      // which is the one being written unless that start was not admitted.
+      const passed = passedStarts.get(frame.messageId);
+      const ended =
+        passed && passed.binding === stream ? passed.version : versionOf(shown);
+      markAs(frame.messageId, frame.status, mark?.read ?? shown.status, ended);
+      const hostStopped: StopMarks["hostStopped"] =
+        frame.status === "stopped" ? [[frame.messageId, ended]] : [];
+      const explained = explainsRefusal(hostStopped);
+      applyMarks(
+        { ended: new Map(), hostStopped, released: new Map() },
+        explained,
+      );
+      setStatus(
+        frame.messageId,
+        frame.status,
+        explained ? { problem: null } : {},
+      );
+    } else if (frame.type === "message.end" && stopOf(frame.messageId))
+      skip(frame.messageId);
     if (frame.type === "message.start" && shown && frame.sender)
       framePatch(frame.messageId, () => ({ sender: frame.sender }));
     if (frame.type === "message.start" && state.conversation && !shown) {
@@ -4508,7 +4728,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         );
       };
       let content = message.content;
-      const entry = {
+      const entry: StopPress = {
         promise: Promise.resolve(),
         abort: owner.abort,
         live,
@@ -4516,8 +4736,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           // Another Stop for this reply, sent directly, is not this press.
           if (sending !== replyId) return;
           stopping.delete(message.id);
-          const stop = { replyId, content, version };
+          const stop: StopRecord = {
+            replyId,
+            content,
+            version,
+            attempt,
+            ...(displayOwner && { onHistory: true }),
+          };
           stopped.set(message.id, stop);
+          entry.handed = stop;
           held?.handoff(displayOwner, stop);
           patch(message.id, () => ({ status: "stopped", content }));
         },
@@ -4724,6 +4951,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       let undoMessage: (() => void) | undefined;
       let requested: ReturnType<typeof requestReply>;
       let bound = agreement;
+      // Kept here because the hand-off removes the press from `stopping`
+      // and a newer press or start can replace the record in `stopped`: the
+      // outcome settles against this very record.
+      let pressed: StopRecord | undefined;
       try {
         if (reply.kind === "message") {
           const previousIndex = entries.findIndex(
@@ -4802,12 +5033,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         }
         // Marked only now, so nothing a listener does about the mark comes
         // between that check and the Stop.
-        if (reply.kind === "stop")
+        if (reply.kind === "stop") {
+          const press = stopping.get(reply.messageId);
           try {
-            stopping.get(reply.messageId)?.handOff(reply.clientReplyId);
+            press?.handOff(reply.clientReplyId);
           } catch {
             // A listener's error says nothing about the delivery under way.
           }
+          pressed = press?.handed;
+        }
         const delivery = await sending;
         accepted = true;
         // An answer after the conversation was left is not this attempt's.
@@ -4840,12 +5074,31 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         // a reply from a retired conversation cannot disturb the current one.
         const problem = asProblem(error, reply.clientReplyId);
         if (reply.kind === "message") dropEntry(reply.clientMessageId);
-        if (current()) report(problem);
+        let holds = false;
+        if (
+          reply.kind === "stop" &&
+          pressed &&
+          definiteStopRefusal(problem.code)
+        )
+          holds = settleRefused(reply.messageId, pressed, problem);
+        else if (current()) report(problem);
         // Whatever the failure, the host may hold this reply or another one
         // for the same card: the read that follows shows what it holds. On
         // an agreement refusal the binding owner renegotiates and reads.
-        if (current() && isAgreementRefusal(error)) void bindingRefused(bound);
-        else if (current()) await readAfter(refresh(owner), owner ?? scope);
+        if (current() && isAgreementRefusal(error)) {
+          const renewal = bindingRefused(bound);
+          // A refused Stop's freeze waits for a read fetched after the
+          // refusal. When no renewal is negotiating to issue one (the binding
+          // was already replaced, or its renewal has read already), this
+          // reads once; a stalled binding reads only on an explicit refresh.
+          if (
+            holds &&
+            current() &&
+            !bindingStalled &&
+            (renewal === undefined || !negotiating)
+          )
+            await readAfter(refresh(owner), owner ?? scope);
+        } else if (current()) await readAfter(refresh(owner), owner ?? scope);
         return current() ? { accepted: false, problem } : notSent;
       } finally {
         if (!dispatched)
@@ -4866,6 +5119,38 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       detach();
       detachOwner();
     });
+  };
+  // A Stop the host definitely refused, settled once against the record its
+  // press handed off, as the conversation stands now. While the record still
+  // holds the reply, the stopped text shown is the refusal's to tell, so it
+  // is told unless the host itself has shown the reply stopped, and the
+  // record is marked so a read that catches up ends its freeze. A record a
+  // newer version or a removed reply left behind goes, with whatever
+  // display it froze, and says nothing; nor does a record another press or
+  // a new start replaced. It is told under the reserved id, with the host's
+  // code and detail; only this association, not the id, lets host-stopped
+  // evidence clear it.
+  const settleRefused = (id: string, stop: StopRecord, problem: Problem) => {
+    if (stopped.get(id) !== stop) return false;
+    if (
+      state.conversation?.messages.some((message) => message.id === id) &&
+      stopOf(id) === stop
+    ) {
+      stop.refused = readGeneration;
+      if (stop.hostStopped) return true;
+      const told: Problem = { ...problem, id: stopRefusedId };
+      refusal = {
+        problem: told,
+        id,
+        version: stop.version,
+        attempt: stop.attempt,
+      };
+      report(told);
+      return true;
+    }
+    stopped.delete(id);
+    if (held?.froze(id, stop)) update({});
+    return false;
   };
   // A read after a reply, within the startup step's budget: one that never
   // answers ends as the failed read, whose Retry reads again.
@@ -4896,6 +5181,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     attempts.clear();
     started.clear();
     startedAt.clear();
+    passedStarts.clear();
     stopped.clear();
     held?.clear();
     overlays.clear();

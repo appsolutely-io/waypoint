@@ -9,9 +9,9 @@ const budgets = [
     // Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard, which also counts the
     // attachments' lazy upload chunk — the upload of a message's files, and the settle it leaves on the conversation it started in
     // when that conversation moves on — and the reply steps a host runs.
-    // Measured with Node 22's zlib: 33,202 B;
+    // Measured with Node 22's zlib on the lockfile install: 36,740 B;
     // add 5% and round up to 100 B.
-    limit: "36.7 KB",
+    limit: "38.6 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -36,9 +36,10 @@ const budgets = [
     // send waits for its reply: its entry, its state from each read, Keep waiting and Retry for it, and the one reply request
     // at a time. The protected plan gate compares a same-revision record by content, and an answered retry of a lost
     // confirmation clears its own in-doubt problem.
-    // Measured across lockfile and lowest peers with Node 22's zlib, as CI measures it: 24,234 B
+    // A Stop the host definitely refused settles against its own press, and its freeze ends at the read that catches up.
+    // Measured on the lockfile install with Node 22's zlib, as CI measures it: 27,347 B
     // when the limit last changed; add 5% and round up to 100 B.
-    limit: "26.9 KB",
+    limit: "28.8 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -202,9 +203,10 @@ const budgets = [
     name: "hooks",
     path: "dist/hooks/index.js",
     // Renderer-neutral reply presentations share recovery eligibility and host-activity decisions with the web UI.
-    // Node 22 maximum across lockfile/lowest peers: 6,697 B;
+    // A refused Stop's Problem is worded and offers Refresh here too.
+    // Node 22 lockfile install when the limit last changed: 7,142 B;
     // add 5% and round up to 100 B.
-    limit: "7.1 KB",
+    limit: "7.5 KB",
     gzip: true,
     brotli: false,
     ignore: ["react"],
@@ -396,11 +398,11 @@ const budgets = [
     name: "testing",
     path: "dist/testing/index.js",
     // The scripted host and React test fixtures include reply recovery, reconciliation and the expanded presentation contracts.
-    // Node 22 lockfile install when the limit last changed: 92,603 B; add
+    // Node 22 lockfile install when the limit last changed: 97,899 B; add
     // 5% and round up to 100 B. Lowest peers measure the same: the entry's
     // peer imports are react and @testing-library/react, which this budget
     // ignores, and it does not import antd.
-    limit: "97.3 KB",
+    limit: "102.8 KB",
     gzip: true,
     brotli: false,
     ignore: [

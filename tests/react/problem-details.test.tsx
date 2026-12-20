@@ -33,6 +33,69 @@ for (const [locale, summary, code, reference] of [
     client.dispose();
   });
 
+it("undefined problem text keeps an ordinary problem's stock sentence", async () => {
+  const client = createWaypointClient(config());
+  await client.ready;
+  const problemText = vi.fn(() => undefined);
+  render(<WaypointChat client={client} problemText={problemText} />);
+  try {
+    act(() => client.report({ code: "retryable", id: "ordinary" }));
+    const alert = document.querySelector('main [role="alert"]')!;
+    await waitFor(() =>
+      expect(alert.textContent).toBe(
+        "Something went wrong for a moment. Try again.",
+      ),
+    );
+    expect(problemText).toHaveBeenCalledWith(
+      { code: "retryable", id: "ordinary" },
+      { answeredElsewhere: false },
+    );
+    expect(alert.querySelector("button")).toBeNull();
+  } finally {
+    client.dispose();
+  }
+});
+
+it("undefined problem text keeps a failed pending row's stock words", async () => {
+  const base = config({ storage: createMemoryStorage(true) });
+  const client = createWaypointClient({
+    ...base,
+    transport: {
+      ...base.transport,
+      send: async () => {
+        throw { code: "refused" };
+      },
+    },
+  });
+  await client.ready;
+  const problemText = vi.fn(() => undefined);
+  render(<WaypointChat client={client} problemText={problemText} />);
+  try {
+    await act(async () => {
+      await client.setDraft("Not sent");
+      await client.send();
+    });
+    await waitFor(() =>
+      expect(client.getSnapshot().pending[0]?.failure?.code).toBe("refused"),
+    );
+    const row = document.querySelector('article[data-role="pending"]')!;
+    expect(row.textContent).toContain("The site refused this request.");
+    expect(problemText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: "refused",
+        id: client.getSnapshot().pending[0]!.id,
+      }),
+      { answeredElsewhere: false },
+    );
+    expect(document.querySelector("[data-announcement]")!.textContent).toBe("");
+    expect(
+      [...row.querySelectorAll("button")].map((button) => button.textContent),
+    ).not.toContain("Refresh");
+  } finally {
+    client.dispose();
+  }
+});
+
 it("no disclosure without a problem", async () => {
   const client = createWaypointClient(config());
   await client.ready;

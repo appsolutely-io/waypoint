@@ -21,6 +21,7 @@ import type {
   ReplyFailure,
 } from "../../src/protocol/generated";
 import { ANNOUNCEMENT_BATCH_MS } from "../../src/react/announcements";
+import { createFormatter } from "../../src/react/i18n";
 import { antdPrimitives } from "../../src/skin-antd";
 import {
   assistant,
@@ -584,4 +585,254 @@ describe("pending part data", () => {
       for (const id of expected.split(" "))
         expect(document.getElementById(id)).not.toBeNull();
     });
+});
+
+const pendingStatusKeys = {
+  sending: "chat.pendingSending",
+  uploading: "chat.pendingUploading",
+  failed: "chat.pendingFailed",
+  sent: "chat.pendingSent",
+} as const;
+const pendingStatuses = ["sending", "uploading", "failed", "sent"] as const;
+type PendingStatusOptions = Omit<WaypointChatProps, "client">;
+const stockFormat = createFormatter("en");
+
+async function pendingState(status: PartPending["status"]) {
+  if (status === "failed") return failedPending();
+  const host = awaitedHost({
+    store: false,
+    ...(status === "uploading" && {
+      config: {
+        attachments: {
+          upload: async () => new Promise<{ id: string }>(() => {}),
+        },
+      },
+    }),
+  });
+  hosts.push(host);
+  await host.ready();
+  if (status === "sending") host.holdSends();
+  await host.client.setDraft("Pending question");
+  await host.client.send(
+    status === "uploading"
+      ? [
+          {
+            name: "report.txt",
+            mediaType: "text/plain",
+            data: new Uint8Array([1]),
+          },
+        ]
+      : undefined,
+  );
+  return host.client;
+}
+
+function statusView(
+  client: WaypointClient,
+  initial: PendingStatusOptions = {},
+) {
+  let options = initial;
+  const tree = () => <WaypointChat client={client} {...options} />;
+  const view = render(tree());
+  const status = () =>
+    view.container.querySelector<HTMLElement>("[data-pending-status]")!;
+  const row = () =>
+    status().closest<HTMLElement>('article[data-role="pending"]')!;
+  return {
+    ...view,
+    status,
+    row,
+    setOptions(next: PendingStatusOptions) {
+      options = next;
+      view.rerender(tree());
+    },
+  };
+}
+
+describe("pending status wording", () => {
+  it.each(["stock", "host"] as const)(
+    "pending_status_independent_of_announcement_callback (%s)",
+    async (ownership) => {
+      const host = await make();
+      host.script(() => ({ code: "retryable", id: "pending" }));
+      await host.send("Pending question");
+      const seen: PartPending[] = [];
+      const h = statusView(host.client, {
+        assistantAnnouncements: ownership,
+        pendingStatusText: (pending: PartPending) => {
+          seen.push(pending);
+          return "Host pending status";
+        },
+      });
+      await waitFor(() =>
+        expect(h.status()?.dataset.pendingStatus).toBe("failed"),
+      );
+      expect(h.status().textContent).toBe("Host pending status");
+      expect(seen.at(-1)?.failure?.code).toBe("retryable");
+      vi.useFakeTimers();
+      await act(async () => {
+        host.frame({
+          type: "message.start",
+          messageId: "outcome",
+          role: "assistant",
+        });
+        host.push(assistant("outcome", "Outcome", "completed"));
+        host.frame({
+          type: "message.end",
+          messageId: "outcome",
+          status: "completed",
+        });
+      });
+      await advance();
+      const announcements = h.container.querySelector("[data-announcements]")!;
+      expect(announcements.textContent).toBe(
+        ownership === "stock" ? "New reply: ⁨Outcome⁩" : "",
+      );
+      expect(h.status().textContent).toBe("Host pending status");
+      expectNotLive(h.status());
+    },
+  );
+
+  it.each(pendingStatuses)(
+    "pending_status_undefined_keeps_format_and_describedby (%s)",
+    async (status) => {
+      const client = await pendingState(status);
+      const format: WaypointChatProps["format"] = (key, values) =>
+        key === pendingStatusKeys[status]
+          ? `Formatted ${key}`
+          : stockFormat(key, values);
+      const h = statusView(client, { format });
+      await waitFor(() =>
+        expect(h.status()?.dataset.pendingStatus).toBe(status),
+      );
+      const element = h.status();
+      const id = element.id;
+      const descriptions = [...h.row().querySelectorAll("button")].map(
+        (button) => button.getAttribute("aria-describedby"),
+      );
+      const seen: PartPending[] = [];
+      h.setOptions({
+        format,
+        pendingStatusText: (pending: PartPending) => {
+          seen.push(pending);
+          return undefined;
+        },
+      });
+      expect(h.status()).toBe(element);
+      expect(element.id).toBe(id);
+      expect(element.textContent).toBe(
+        `Formatted ${pendingStatusKeys[status]}`,
+      );
+      expect(seen.at(-1)?.status).toBe(status);
+      expect(
+        [...h.row().querySelectorAll("button")].map((button) =>
+          button.getAttribute("aria-describedby"),
+        ),
+      ).toEqual(descriptions);
+      expectNotLive(element);
+    },
+  );
+
+  it("pending_status_string_on_attachments_lost", async () => {
+    const h = statusView(await failedPending(true, true));
+    const element = h.status();
+    const id = element.id;
+    const files = h.row().querySelector(".wp-attachment-line")!;
+    expect(files.textContent).toContain("report.txt");
+    const fileWords = files.textContent;
+    const seen: PartPending[] = [];
+    h.setOptions({
+      pendingStatusText: (pending: PartPending) => {
+        seen.push(pending);
+        return pending.attachmentsUnavailable
+          ? "  Select the files again.  "
+          : undefined;
+      },
+    });
+    expect(h.status()).toBe(element);
+    expect(element.id).toBe(id);
+    expect(element.textContent).toBe("  Select the files again.  ");
+    expect(h.row().querySelector(".wp-attachment-line")).toBe(files);
+    expect(files.textContent).toBe(fileWords);
+    expect(seen.at(-1)?.attachmentsUnavailable).toBe(true);
+    expectNotLive(element);
+  });
+
+  it.each([false, true])(
+    "pending_controls_unchanged_by_status_text (files=%s)",
+    async (files) => {
+      const h = statusView(await failedPending(files));
+      const element = h.status();
+      const buttons = () => [...h.row().querySelectorAll("button")];
+      const before = buttons().map((button) => ({
+        name: button.textContent,
+        describedBy: button.getAttribute("aria-describedby"),
+        disabled: button.disabled,
+      }));
+      expect(before.map((button) => button.name)).toEqual([
+        "Retry",
+        "Withdraw",
+        "Dismiss",
+      ]);
+      h.setOptions({ pendingStatusText: () => "Host wording" });
+      expect(h.status()).toBe(element);
+      expect(
+        buttons().map((button) => ({
+          name: button.textContent,
+          describedBy: button.getAttribute("aria-describedby"),
+          disabled: button.disabled,
+        })),
+      ).toEqual(before);
+      for (const button of buttons())
+        for (const id of button.getAttribute("aria-describedby")!.split(" "))
+          expect(document.getElementById(id)).not.toBeNull();
+    },
+  );
+
+  it.each([false, true])(
+    "pending_status_string_keeps_alert (lost=%s)",
+    async (lost) => {
+      const h = statusView(await failedPending(lost, lost));
+      const selector = lost ? ".wp-attachment-line" : '[role="alert"]';
+      await waitFor(() =>
+        expect(h.row().querySelector(selector)).not.toBeNull(),
+      );
+      const alert = h.row().querySelector(selector)!;
+      const liveRole = alert.getAttribute("role");
+      expect(liveRole).toBe(lost ? null : "alert");
+      const words = alert.textContent;
+      const details = h.row().querySelector("[data-problem-details]")!;
+      expect(words?.length).toBeGreaterThan(0);
+      h.setOptions({ pendingStatusText: () => "Host pending sentence" });
+      expect(h.status().textContent).toBe("Host pending sentence");
+      expect(h.row().querySelector(selector)).toBe(alert);
+      expect(alert.getAttribute("role")).toBe(liveRole);
+      expect(alert.textContent).toBe(words);
+      expect(h.row().querySelector("[data-problem-details]")).toBe(details);
+      expectNotLive(h.status());
+    },
+  );
+
+  it.each(
+    pendingStatuses.flatMap((status) =>
+      ["", " \t\n "].map((text) => ({ status, text })),
+    ),
+  )(
+    "pending_status_empty_string_keeps_format ($status, $text)",
+    async ({ status, text }) => {
+      const h = statusView(await pendingState(status));
+      await waitFor(() =>
+        expect(h.status()?.dataset.pendingStatus).toBe(status),
+      );
+      const element = h.status();
+      const words = element.textContent;
+      const id = element.id;
+      h.setOptions({ pendingStatusText: () => text });
+      expect(h.status()).toBe(element);
+      expect(element.id).toBe(id);
+      expect(element.textContent).toBe(words);
+      expect(words?.length).toBeGreaterThan(0);
+      expectNotLive(element);
+    },
+  );
 });

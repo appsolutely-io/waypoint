@@ -600,6 +600,7 @@ export interface WaypointProviderProps {
   ) => { text: string; action?: ReactNode };
   expectedReplyStop?: HostBusyStopControl;
   assistantAnnouncements?: "stock" | "host";
+  pendingStatusText?: (pending: PartPending) => string | undefined;
   replyFailureText?: (failure: ReplyFailure) => {
     text: string;
     action?: ReactNode;
@@ -4118,6 +4119,9 @@ function ChatBody({
                               : uploading
                                 ? "uploading"
                                 : "sending";
+                          const statusText = provider.pendingStatusText?.(
+                            pendingSummary(pending, status),
+                          );
                           // The store met these files: a failure that never
                           // reached them does not name them. The words follow
                           // the outcome, one text per code.
@@ -4212,15 +4216,17 @@ function ChatBody({
                                 id={`${pendingId}-${pending.id}`}
                                 data-pending-status={status}
                               >
-                                {t(
-                                  status === "failed"
-                                    ? "chat.pendingFailed"
-                                    : status === "sent"
-                                      ? "chat.pendingSent"
-                                      : status === "uploading"
-                                        ? "chat.pendingUploading"
-                                        : "chat.pendingSending",
-                                )}
+                                {statusText?.trim()
+                                  ? statusText
+                                  : t(
+                                      status === "failed"
+                                        ? "chat.pendingFailed"
+                                        : status === "sent"
+                                          ? "chat.pendingSent"
+                                          : status === "uploading"
+                                            ? "chat.pendingUploading"
+                                            : "chat.pendingSending",
+                                    )}
                               </p>
                               {filesLine && !filesLost ? (
                                 <p

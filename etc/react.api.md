@@ -3424,6 +3424,8 @@ export interface WaypointProviderProps {
     parts?: {
         [N in PartName]?: ComponentType<PartProps<N>>;
     };
+    // (undocumented)
+    pendingStatusText?: (pending: PartPending) => string | undefined;
     planLabels?: PlanLabels;
     // (undocumented)
     primitives?: Partial<PrimitiveComponents>;

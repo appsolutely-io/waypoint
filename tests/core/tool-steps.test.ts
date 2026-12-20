@@ -13,7 +13,7 @@ import type {
   ManifestEntry,
   ToolCall,
 } from "../../src/protocol/generated";
-import { config, flush } from "../support/client";
+import { config, deferred, flush } from "../support/client";
 import samples from "../protocol/samples.json";
 
 async function setup(request: (call: ToolCall) => Promise<unknown>) {
@@ -48,11 +48,12 @@ async function setup(request: (call: ToolCall) => Promise<unknown>) {
 async function hostChat(
   messages?: Conversation["messages"],
   extra: Partial<ClientConfig> = {},
+  protocol = "1.2",
 ) {
   const cfg = config();
   let listener!: (event: TransportEvent) => void;
   let conversation: Conversation = {
-    protocol: "1.2",
+    protocol,
     id: "conversation-a",
     title: "Chat",
     messages: messages ?? [
@@ -74,7 +75,7 @@ async function hostChat(
     ...extra,
     transport: {
       ...cfg.transport,
-      negotiate: async () => ({ protocol: "1.2", capabilities: [] }),
+      negotiate: async () => ({ protocol, capabilities: [] }),
       read,
       send,
       subscribe: (_id, fn) => {
@@ -90,7 +91,7 @@ async function hostChat(
     receive({
       type: "frame",
       frame: {
-        protocol: "1.2",
+        protocol,
         sequence: ++sequence,
         ...value,
       } as Frame,
@@ -100,6 +101,8 @@ async function hostChat(
     frame,
     send,
     read,
+    status: (status: "reconnecting" | "open") =>
+      receive({ type: "status", status }),
     replace: (value: Conversation) => {
       conversation = value;
     },
@@ -726,3 +729,146 @@ it("forgets the steps when the user sends the next message", async () => {
   expect(client.getSnapshot().toolSteps).toEqual([]);
   client.dispose();
 });
+
+it.each([0, 200, 201])(
+  "normalizes Unicode step labels through frames and reads (%i characters)",
+  async (length) => {
+    const h = await hostChat();
+    const label = "😀".repeat(length);
+    const expected = {
+      id: "unicode-step",
+      status: "running",
+      ...(length === 200 ? { label } : {}),
+    };
+    try {
+      h.step({ id: "unicode-step", status: "running", label });
+      expect(h.client.getSnapshot().toolSteps).toEqual([expected]);
+      h.replace({
+        ...h.client.getSnapshot().conversation!,
+        messages: h.client
+          .getSnapshot()
+          .conversation!.messages.map((message) =>
+            message.id === "a"
+              ? {
+                  ...message,
+                  steps: [{ id: "read-step", status: "failed", label }],
+                }
+              : message,
+          ),
+      });
+      await h.client.refresh();
+      expect(h.client.getSnapshot().toolSteps).toEqual([
+        { ...expected, id: "read-step", status: "failed" },
+      ]);
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it.each(["1.0", "1.1"])(
+  "ignores streamed and read steps under negotiated protocol %s",
+  async (protocol) => {
+    const h = await hostChat(undefined, {}, protocol);
+    try {
+      expect(h.client.getSnapshot().protocol).toBe(protocol);
+      h.step({ id: "streamed", status: "running" });
+      expect(h.client.getSnapshot().toolSteps).toEqual([]);
+      h.replace({
+        ...h.client.getSnapshot().conversation!,
+        messages: h.client
+          .getSnapshot()
+          .conversation!.messages.map((message) =>
+            message.id === "a"
+              ? { ...message, steps: [{ id: "stored", status: "done" }] }
+              : message,
+          ),
+      });
+      await h.client.refresh();
+      expect(h.client.getSnapshot().toolSteps).toEqual([]);
+      expect(h.client.getSnapshot().problem).toBeNull();
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it("accepts steps only for the latest assistant writer", async () => {
+  const message = {
+    role: "assistant",
+    content: "",
+    blocks: [],
+    status: "writing",
+  } as const;
+  const h = await hostChat([
+    { ...message, blocks: [], id: "older", createdAt: 1 },
+    { ...message, blocks: [], id: "a", createdAt: 2 },
+  ]);
+  try {
+    h.step({ id: "old-work", status: "failed" }, "older");
+    expect(h.client.getSnapshot().toolSteps).toEqual([]);
+    expect(
+      h.client.getSnapshot().conversation?.messages[0]?.steps,
+    ).toBeUndefined();
+    h.step({ id: "current-work", status: "running" });
+    expect(h.client.getSnapshot().toolSteps).toEqual([
+      { id: "current-work", status: "running" },
+    ]);
+  } finally {
+    h.client.dispose();
+  }
+});
+
+it.each(["switch", "dispose", "reconnect"] as const)(
+  "does not publish a retired tool completion after %s",
+  async (transition) => {
+    const held = deferred<unknown>();
+    const request = vi.fn(() => held.promise);
+    const h = await hostChat([], {
+      reads: { manifest: [samples.ManifestEntry as ManifestEntry], request },
+    });
+    try {
+      h.frame({
+        type: "tool.call",
+        call: { ...samples.ToolCall, id: "old-work" },
+      });
+      await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
+      expect(h.client.getSnapshot().toolSteps).toEqual([
+        { id: "old-work", status: "running" },
+      ]);
+      if (transition === "switch") await h.client.switchConversation("other");
+      else if (transition === "dispose") h.client.dispose();
+      else {
+        h.replace({
+          ...h.client.getSnapshot().conversation!,
+          messages: [
+            {
+              id: "next-turn",
+              role: "user",
+              content: "New question",
+              blocks: [],
+              createdAt: 2,
+            },
+          ],
+        });
+        const reads = h.read.mock.calls.length;
+        h.status("reconnecting");
+        await vi.waitFor(() =>
+          expect(h.read.mock.calls.length).toBeGreaterThan(reads),
+        );
+        await vi.waitFor(() =>
+          expect(h.client.getSnapshot().toolSteps).toEqual([]),
+        );
+        h.status("open");
+      }
+      const before = structuredClone(h.client.getSnapshot().toolSteps);
+      held.resolve({ title: "Old answer" });
+      await flush(30);
+      expect(h.client.getSnapshot().toolSteps).toEqual(before);
+      if (transition !== "dispose") expect(before).toEqual([]);
+    } finally {
+      held.resolve({});
+      h.client.dispose();
+    }
+  },
+);

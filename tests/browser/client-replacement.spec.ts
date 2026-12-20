@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { observeMotion } from "./motion-check";
 
 const path = "/tests/browser/client-replacement.html";
 for (const skin of ["neutral", "antd"]) {
@@ -790,4 +791,93 @@ for (const surface of ["messages", "plan"] as const)
         body: JSON.stringify(results),
         contentType: "application/json",
       });
+    });
+
+for (const skin of ["neutral", "antd"])
+  for (const key of ["Enter", "Space"])
+    for (const reduced of [false, true])
+      test(`a card answer uses Tab then ${key}, reduced motion ${reduced}: ${skin}`, async ({
+        page,
+      }) => {
+        await page.emulateMedia({
+          reducedMotion: reduced ? "reduce" : "no-preference",
+        });
+        const left = await open(page, "card-focus", skin);
+        const name = left.getByRole("textbox", { name: "Name", exact: true });
+        await name.fill("Keyboard answer");
+        await name.focus();
+        await page.keyboard.press("Tab");
+        const submit = left.getByRole("button", {
+          name: "Submit",
+          exact: true,
+        });
+        await expect(submit).toBeFocused();
+        const stop = await observeMotion(left.locator(".waypoint"), {
+          allowReplyFade: true,
+        });
+        let longest = 0;
+        try {
+          await page.keyboard.press(key);
+          await expect
+            .poll(() =>
+              page.evaluate(() => window.replacementFixture.cardAnswers()),
+            )
+            .toBe(1);
+          await expect(
+            left.getByText("Answered", { exact: true }),
+          ).toBeVisible();
+          await expect(submit).toBeDisabled();
+          await expect(
+            left.getByRole("textbox", { name: "Message", exact: true }),
+          ).toBeFocused();
+        } finally {
+          longest = await stop();
+        }
+        if (reduced) expect(longest).toBe(0);
+      });
+
+for (const skin of ["neutral", "antd"])
+  for (const key of ["Enter", "Space"])
+    test(`version endpoints remain in the Tab order and ignore ${key}: ${skin}`, async ({
+      page,
+    }) => {
+      const left = await open(page, "version-endpoints", skin);
+      const previous = left.getByRole("button", {
+        name: "Previous version",
+        exact: true,
+      });
+      const next = left.getByRole("button", {
+        name: "Next version",
+        exact: true,
+      });
+      await expect(left.getByText("2/3", { exact: true })).toBeVisible();
+      await previous.click();
+      await expect(left.getByText("1/3", { exact: true })).toBeVisible();
+      await expect(previous).toHaveAttribute("aria-disabled", "true");
+      await previous.focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      await expect(previous).toBeFocused();
+      await page.keyboard.press(key);
+      expect(
+        await page.evaluate(() =>
+          window.replacementFixture.versionSelections(),
+        ),
+      ).toEqual([1]);
+      await next.click();
+      await expect(left.getByText("2/3", { exact: true })).toBeVisible();
+      await next.click();
+      await expect(left.getByText("3/3", { exact: true })).toBeVisible();
+      await expect(next).toHaveAttribute("aria-disabled", "true");
+      await next.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(next).toBeFocused();
+      await page.keyboard.press(key);
+      expect(
+        await page.evaluate(() =>
+          window.replacementFixture.versionSelections(),
+        ),
+      ).toEqual([1, 2, 3]);
+      await expect(left.getByText("3/3", { exact: true })).toBeVisible();
     });

@@ -1081,3 +1081,31 @@ it("an answered entry names the assistant message that answered it in answeredBy
   expect(entry(g.snapshot())?.state).toBe("ended");
   expect(entry(g.snapshot())).not.toHaveProperty("answeredBy");
 });
+
+it("keeps unread replies in start order without adding restarted messages", async () => {
+  const h = host();
+  await h.ready();
+  h.frame({ type: "message.start", messageId: "z", role: "assistant" });
+  h.frame({ type: "message.start", messageId: "a", role: "assistant" });
+  expect(h.snapshot().unreadReplies).toEqual(["z", "a"]);
+  h.frame({ type: "message.start", messageId: "z", role: "assistant" });
+  expect(h.snapshot().unreadReplies).toEqual(["z", "a"]);
+});
+
+it("names the first assistant in a read as the answer to a stored send", async () => {
+  const h = host();
+  await h.ready();
+  await h.send("Question");
+  const copy = entry(h.snapshot())!.messageId;
+  expect(copy).toBeDefined();
+  h.push(
+    assistant("first", "First answer", "completed"),
+    assistant("second", "Second answer", "completed"),
+  );
+  await h.client.refresh();
+  expect(entry(h.snapshot())).toMatchObject({
+    messageId: copy,
+    state: "answered",
+    answeredBy: "first",
+  });
+});

@@ -7,8 +7,9 @@ import { WaypointChat } from "../../src/react/index";
 import {
   createMemoryStorage,
   createWaypointClient,
+  type StoragePort,
 } from "../../src/core/client";
-import { config, flush } from "../support/client";
+import { config, createManualClock, deferred, flush } from "../support/client";
 afterEach(cleanup);
 
 for (const [locale, summary, code, reference] of [
@@ -545,3 +546,217 @@ for (const transition of ["reselection", "atomic"] as const)
       underlying.dispose();
     }
   });
+
+it("keeps restored failures silent through a same-id visit and announces a new refusal", async () => {
+  const storage = createMemoryStorage(true);
+  const base = config({ storage });
+  const transport = {
+    ...base.transport,
+    send: async () => {
+      throw { code: "refused" };
+    },
+  };
+  const original = createWaypointClient({ ...base, transport });
+  await original.ready;
+  await original.setDraft("Stored refusal");
+  await original.send();
+  await waitFor(() => expect(original.getSnapshot().sending).toBe(false));
+  const storedId = original.getSnapshot().pending[0]!.id;
+  original.dispose();
+  await flush();
+  const client = createWaypointClient({ ...base, transport });
+  try {
+    await client.ready;
+    render(<WaypointChat client={client} />);
+    await waitFor(() =>
+      expect(
+        document.querySelectorAll('article[data-role="pending"]'),
+      ).toHaveLength(1),
+    );
+    expect(client.getSnapshot().pendingRestoration).toEqual({
+      visit: 0,
+      ids: [storedId],
+    });
+    expect(
+      document.querySelectorAll('article[data-role="pending"] [role="alert"]'),
+    ).toHaveLength(0);
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    await act(async () => {
+      await client.switchConversation("conversation-a");
+    });
+    expect(screen.getByRole("textbox", { name: "Message" })).toBe(composer);
+    expect(client.getSnapshot().pendingRestoration).toEqual({
+      visit: 1,
+      ids: [storedId],
+    });
+    expect(
+      document.querySelectorAll('article[data-role="pending"] [role="alert"]'),
+    ).toHaveLength(0);
+    await act(async () => {
+      await client.setDraft("Live refusal");
+      await client.send();
+      await flush();
+    });
+    await waitFor(() => expect(client.getSnapshot().pending).toHaveLength(2));
+    const fresh = client
+      .getSnapshot()
+      .pending.find((row) => row.id !== storedId)!;
+    expect(fresh.failure?.code).toBe("refused");
+    expect(client.getSnapshot().pendingRestoration).toEqual({
+      visit: 1,
+      ids: [storedId],
+    });
+    const old = document.querySelector(
+      `article[data-pending-id="${storedId}"]`,
+    );
+    expect(old).not.toBeNull();
+    expect(old?.querySelector('[role="alert"]')).toBeNull();
+    expect(
+      document.querySelectorAll('article[data-role="pending"] [role="alert"]'),
+    ).toHaveLength(1);
+  } finally {
+    client.dispose();
+  }
+});
+
+it("does not classify a live refusal as restored when slow hydration catches up", async () => {
+  const saved = createMemoryStorage(true);
+  const manual = createManualClock(1000);
+  const base = config({
+    storage: saved,
+    platform: { ...config().platform, clock: manual.clock },
+  });
+  const transport = {
+    ...base.transport,
+    send: async () => {
+      throw { code: "refused" };
+    },
+  };
+  const original = createWaypointClient({ ...base, transport });
+  await original.ready;
+  await original.setDraft("Stored refusal");
+  await original.send();
+  await waitFor(() => expect(original.getSnapshot().sending).toBe(false));
+  const storedId = original.getSnapshot().pending[0]!.id;
+  original.dispose();
+  await flush();
+  let first = true;
+  const held = deferred<string | null>();
+  let release!: () => void;
+  const storage = {
+    ...saved,
+    get: (key: string) => {
+      if (!first) return saved.get(key);
+      first = false;
+      release = () => {
+        void Promise.resolve(saved.get(key)).then(held.resolve);
+      };
+      return held.promise;
+    },
+  };
+  const client = createWaypointClient({ ...base, storage, transport });
+  render(<WaypointChat client={client} />);
+  try {
+    await act(async () => {
+      await manual.advance(1000);
+      await client.ready;
+    });
+    await act(async () => {
+      await client.setDraft("Live refusal");
+      await client.send();
+      await flush();
+    });
+    await waitFor(() => expect(client.getSnapshot().pending).toHaveLength(2));
+    const fresh = client
+      .getSnapshot()
+      .pending.find((row) => row.id !== storedId)!;
+    expect(fresh.failure?.code).toBe("refused");
+    await act(async () => {
+      release();
+      await flush();
+    });
+    expect(client.getSnapshot().pendingRestoration).toEqual({
+      visit: 0,
+      ids: [storedId],
+    });
+    const row = document.querySelector(
+      `article[data-pending-id="${fresh.id}"]`,
+    );
+    expect(row).not.toBeNull();
+    expect(row?.querySelector('[role="alert"]')).not.toBeNull();
+  } finally {
+    release?.();
+    client.dispose();
+  }
+});
+
+it.each(["setDraft", "editRestored", "discardRestored"] as const)(
+  "reports a failed %s write without claiming persistence succeeded",
+  async (action) => {
+    const saved = createMemoryStorage(true);
+    let failWrites = false;
+    let storageKey = "";
+    const storage: StoragePort = {
+      get: (key) => {
+        storageKey = key;
+        return saved.get(key);
+      },
+      set: (key, value) => {
+        if (failWrites) throw new Error("Storage refused the write");
+        return saved.set(key, value);
+      },
+      remove: (key) => saved.remove(key),
+      compareAndSet: (key, expected, value) => {
+        if (failWrites) throw new Error("Storage refused the write");
+        return saved.compareAndSet!(key, expected, value);
+      },
+    };
+    const base = config({ storage });
+    const client = createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        send: async () => {
+          throw { code: "refused" };
+        },
+      },
+    });
+    try {
+      await client.ready;
+      await client.setDraft("Recoverable text");
+      await client.send();
+      await waitFor(() => expect(client.getSnapshot().sending).toBe(false));
+      await client.withdraw(client.getSnapshot().pending[0]!.id);
+      const restored = client.getSnapshot().restored[0]!;
+      expect(restored.content).toBe("Recoverable text");
+      const committed = await saved.get(storageKey);
+      render(<WaypointChat client={client} />);
+      failWrites = true;
+      let result: unknown;
+      await act(async () => {
+        if (action === "setDraft") result = await client.setDraft("New draft");
+        else if (action === "editRestored")
+          result = await client.editRestored(restored.id);
+        else result = await client.discardRestored(restored.id);
+      });
+      expect(result).toBeUndefined();
+      expect(client.getSnapshot().problem).toEqual({
+        code: "unavailable",
+        id: "storage-write",
+      });
+      expect(await saved.get(storageKey)).toBe(committed);
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain("The site is unavailable right now.");
+      expect(
+        document.querySelector("[data-problem-details]")?.textContent,
+      ).toContain("Reference: storage-write");
+      expect(alert.textContent).not.toContain("storage-write");
+      expect(
+        screen.queryByText(/^(Saved|Changes saved|Successfully saved)$/),
+      ).toBeNull();
+    } finally {
+      failWrites = false;
+      client.dispose();
+    }
+  },
+);

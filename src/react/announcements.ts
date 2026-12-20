@@ -46,6 +46,7 @@ interface AnnouncementInput {
   t: FormatMessage;
   failures?: ReadonlyMap<string, string>;
   region?: { current: Element | null };
+  hostOwnsOutcomes: boolean;
 }
 export function createAnnouncementState() {
   return {
@@ -103,6 +104,7 @@ export function useAnnouncements(
   failures?: ReadonlyMap<string, string>,
   instanceKey?: string,
   chatClient: object & Partial<Pick<WaypointClient, "getSnapshot">> = client,
+  hostOwnsOutcomes = false,
 ): string {
   const owner = useMemo(() => ({}), [client, instanceKey, chatClient]);
   const [text, setText] = useOwnedState(owner, "");
@@ -113,7 +115,14 @@ export function useAnnouncements(
     current: createAnnouncementState(),
   }));
   let state = attachment.current;
-  state.latest = { conversation, excerptOf, t, failures, region };
+  state.latest = {
+    conversation,
+    excerptOf,
+    t,
+    failures,
+    region,
+    hostOwnsOutcomes,
+  };
   const visit = clientVisit(chatClient);
   const active = () => !visit?.aborted && clientVisit(chatClient) === visit;
   const committed = useRef(chatClient);
@@ -191,12 +200,14 @@ export function useAnnouncements(
       conversation: shown,
       excerptOf: excerptFor,
       t: format,
+      hostOwnsOutcomes: hostOwned,
     } = state.latest!;
     const notice = state.draftSwitch ? format("chat.draftLeftBehind") : "";
     const say = (text = ""): void => {
       state.draftSwitch = false;
-      if (notice || text)
-        state.publish?.([notice, text].filter(Boolean).join(" "));
+      const assistant = hostOwned ? "" : text;
+      if (notice || assistant)
+        state.publish?.([notice, assistant].filter(Boolean).join(" "));
     };
     if (!shown || shown.id !== batchFor) return say();
     const byId = new Map(
@@ -284,7 +295,14 @@ export function useAnnouncements(
     if (previous) state = attachment.current = previous;
     state.identity = owned;
     states.add(state);
-    state.latest = { conversation, excerptOf, t, failures, region };
+    state.latest = {
+      conversation,
+      excerptOf,
+      t,
+      failures,
+      region,
+      hostOwnsOutcomes,
+    };
     state.publish = setText;
     return () => {
       if (state.publish === setText) state.publish = undefined;

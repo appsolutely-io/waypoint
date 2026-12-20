@@ -4,55 +4,33 @@
 // before mount or turned on while mounted; scrolls the chat starts land at
 // once even on a host page that asks for smooth scrolling.
 import { test, expect, type Page } from "@playwright/test";
+import { observeMotion } from "./motion-check";
 
 // After a real press, the longest transition or animation of any element
 // in the chat, including nodes added during the press.
-const longestMotion = (page: Page) =>
-  page.evaluate(async () => {
-    const seconds = (value: string) =>
-      Math.max(
-        0,
-        ...value.split(",").map((part) => {
-          const text = part.trim();
-          return text.endsWith("ms")
-            ? parseFloat(text) / 1000
-            : parseFloat(text) || 0;
-        }),
-      );
-    const chat = document.querySelector(".waypoint")!;
-    let longest = 0;
-    const measure = (element: Element) => {
-      const style = getComputedStyle(element);
-      longest = Math.max(
-        longest,
-        seconds(style.transitionDuration),
-        seconds(style.animationDuration),
-      );
-    };
-    const observer = new MutationObserver((records) => {
-      for (const record of records)
-        for (const node of record.addedNodes)
-          if (node instanceof Element) {
-            measure(node);
-            node.querySelectorAll("*").forEach(measure);
-          }
+const longestMotion = async (page: Page) => {
+  const stop = await observeMotion(page.locator(".waypoint"));
+  let longest = 0;
+  try {
+    await page.evaluate(async () => {
+      const chat = document.querySelector(".waypoint")!;
+      const button = [
+        ...chat.querySelectorAll<HTMLButtonElement>("button"),
+      ].find((candidate) => candidate.textContent === "Message outline")!;
+      const rect = button.getBoundingClientRect();
+      const at = { clientX: rect.x + 5, clientY: rect.y + 5, bubbles: true };
+      button.dispatchEvent(new PointerEvent("pointerdown", at));
+      button.dispatchEvent(new MouseEvent("mousedown", at));
+      button.dispatchEvent(new PointerEvent("pointerup", at));
+      button.dispatchEvent(new MouseEvent("mouseup", at));
+      button.click();
+      await new Promise((resolve) => setTimeout(resolve, 100));
     });
-    observer.observe(chat, { childList: true, subtree: true });
-    const button = [...chat.querySelectorAll<HTMLButtonElement>("button")].find(
-      (candidate) => candidate.textContent === "Message outline",
-    )!;
-    const rect = button.getBoundingClientRect();
-    const at = { clientX: rect.x + 5, clientY: rect.y + 5, bubbles: true };
-    button.dispatchEvent(new PointerEvent("pointerdown", at));
-    button.dispatchEvent(new MouseEvent("mousedown", at));
-    button.dispatchEvent(new PointerEvent("pointerup", at));
-    button.dispatchEvent(new MouseEvent("mouseup", at));
-    button.click();
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    observer.disconnect();
-    chat.querySelectorAll("*").forEach(measure);
-    return longest;
-  });
+  } finally {
+    longest = await stop();
+  }
+  return longest;
+};
 for (const skin of ["neutral", "antd"])
   for (const when of ["before mount", "while mounted"])
     test(`reduced motion ${when}: nothing in the chat animates after a press: ${skin}`, async ({
@@ -82,6 +60,97 @@ test("checker: without the preference, antd's wave does animate", async ({
   ).toBeVisible();
   expect(await longestMotion(page)).toBeGreaterThan(0);
 });
+for (const pseudo of [null, "::before", "::after"])
+  test(`checker: motion observation retains removed ${pseudo ?? "element"} motion`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto("/tests/browser/transcript.html?skin=neutral", {
+      waitUntil: "domcontentloaded",
+    });
+    const chat = page.locator(".waypoint");
+    await expect(chat).toBeVisible();
+    const stop = await observeMotion(chat, { allowReplyFade: true });
+    let longest = 0;
+    try {
+      await chat.evaluate(async (root, pseudo) => {
+        const name = "motion-calibration";
+        const style = document.createElement("style");
+        style.textContent = `
+          @keyframes ${name} { from { opacity: 0.4; } to { opacity: 1; } }
+          [data-${name}]${pseudo ?? ""} {
+            content: "";
+            animation: ${name} 1s linear infinite;
+          }
+        `;
+        root.append(style);
+        const probe = document.createElement("span");
+        probe.setAttribute(`data-${name}`, "");
+        root.append(probe);
+        await new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        );
+        probe.remove();
+        style.remove();
+      }, pseudo);
+    } finally {
+      longest = await stop();
+    }
+    expect(longest).toBeGreaterThan(0);
+  });
+for (const pseudo of [null, "::before", "::after"])
+  test(`checker: removed-node records alone detect ${pseudo ?? "element"} motion`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto("/tests/browser/transcript.html?skin=neutral", {
+      waitUntil: "domcontentloaded",
+    });
+    await page.evaluate(() => {
+      const scope = document.createElement("div");
+      scope.id = "motion-removal-scope";
+      document.body.append(scope);
+    });
+    const scope = page.locator("#motion-removal-scope");
+    const baseline = await observeMotion(scope, { allowReplyFade: true });
+    expect(await baseline()).toBe(0);
+    const stop = await observeMotion(scope, { allowReplyFade: true });
+    let longest = 0;
+    try {
+      await scope.evaluate(async (root, pseudo) => {
+        const name = "motion-removal-calibration";
+        const probe = document.createElement("span");
+        probe.setAttribute(`data-${name}`, "");
+        root.append(probe);
+        await new Promise<void>((resolve) => queueMicrotask(resolve));
+        const style = document.createElement("style");
+        style.setAttribute(`data-${name}`, "");
+        style.textContent = `
+          @keyframes ${name} { from { opacity: 0.4; } to { opacity: 1; } }
+          span[data-${name}]${pseudo ?? ""} {
+            content: "";
+            animation: ${name} 1s linear infinite;
+          }
+        `;
+        document.head.append(style);
+        // Outside the observed scope, CSS stays readable for the removal record.
+        root.after(probe);
+      }, pseudo);
+    } finally {
+      try {
+        longest = await stop();
+      } finally {
+        await page.evaluate(() => {
+          document
+            .querySelectorAll(
+              "[data-motion-removal-calibration], #motion-removal-scope",
+            )
+            .forEach((element) => element.remove());
+        });
+      }
+    }
+    expect(longest).toBeGreaterThan(0);
+  });
 // A reply arriving under reduced motion. The page holds ten finished
 // replies ("100" each, as prose) and the last one is being written, so a
 // shown list of those ten plus one text adds a new reply being written, m11.
@@ -141,53 +210,50 @@ const settle = (page: Page) =>
   );
 // The reply's own motion, and the longest motion of anything else in the
 // chat, its ::before and ::after included.
-const replyMotion = (page: Page) =>
-  page.evaluate((selector) => {
-    const seconds = (value: string) =>
-      Math.max(0, ...value.split(",").map((part) => parseFloat(part) || 0));
-    const chat = document.querySelector(".waypoint")!;
-    const reply = chat.querySelector(selector)!;
-    const own = getComputedStyle(reply);
-    let still = true;
-    for (let at: Element | null = reply; at && at !== chat.parentElement;) {
-      const style = getComputedStyle(at);
-      if (style.transform !== "none" || seconds(style.transitionDuration) > 0)
-        still = false;
-      at = at.parentElement;
-    }
-    let others = 0;
-    for (const element of [chat, ...chat.querySelectorAll("*")])
-      for (const pseudo of [null, "::before", "::after"]) {
-        if (element === reply && pseudo === null) continue;
-        const style = getComputedStyle(element, pseudo);
-        others = Math.max(
-          others,
-          seconds(style.animationDuration),
-          seconds(style.transitionDuration),
-        );
+const replyMotion = async (page: Page) => {
+  const stop = await observeMotion(page.locator(".waypoint"), {
+    ignoreOwn: NEW,
+  });
+  const others = await stop();
+  return page.evaluate(
+    ({ selector, others }) => {
+      const seconds = (value: string) =>
+        Math.max(0, ...value.split(",").map((part) => parseFloat(part) || 0));
+      const chat = document.querySelector(".waypoint")!;
+      const reply = chat.querySelector(selector)!;
+      const own = getComputedStyle(reply);
+      let still = true;
+      for (let at: Element | null = reply; at && at !== chat.parentElement;) {
+        const style = getComputedStyle(at);
+        if (style.transform !== "none" || seconds(style.transitionDuration) > 0)
+          still = false;
+        at = at.parentElement;
       }
-    const fade = [...document.styleSheets]
-      .flatMap((sheet) => [...sheet.cssRules])
-      .find(
-        (rule): rule is CSSKeyframesRule =>
-          rule instanceof CSSKeyframesRule && rule.name === "wp-fade-in",
-      )!;
-    const fadeProperties = [
-      ...new Set(
-        [...fade.cssRules].flatMap((frame) => [
-          ...(frame as CSSKeyframeRule).style,
-        ]),
-      ),
-    ];
-    return {
-      fadeMark: reply.hasAttribute("data-fade"),
-      name: own.animationName,
-      duration: own.animationDuration,
-      still,
-      others,
-      fadeProperties,
-    };
-  }, NEW);
+      const fade = [...document.styleSheets]
+        .flatMap((sheet) => [...sheet.cssRules])
+        .find(
+          (rule): rule is CSSKeyframesRule =>
+            rule instanceof CSSKeyframesRule && rule.name === "wp-fade-in",
+        )!;
+      const fadeProperties = [
+        ...new Set(
+          [...fade.cssRules].flatMap((frame) => [
+            ...(frame as CSSKeyframeRule).style,
+          ]),
+        ),
+      ];
+      return {
+        fadeMark: reply.hasAttribute("data-fade"),
+        name: own.animationName,
+        duration: own.animationDuration,
+        still,
+        others,
+        fadeProperties,
+      };
+    },
+    { selector: NEW, others },
+  );
+};
 // prose=1: without it the fixture draws each message as a sized box
 // instead of markdown, so a reply has no .wp-markdown to look at.
 const openReplies = async (page: Page, skin: string) => {

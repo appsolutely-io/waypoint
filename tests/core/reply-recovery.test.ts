@@ -618,3 +618,48 @@ it("a conversation-failed writing reply offers recovery but not Stop", async () 
   expect(send).not.toHaveBeenCalled();
   client.dispose();
 });
+
+it.each(["failed", "unavailable"] as const)(
+  "retains an unanchored failure's first observed turn and terminal status (%s)",
+  async (status) => {
+    const base = config();
+    const episode: ReplyFailure = {
+      id: "unanchored-episode",
+      reason: { code: "availability" },
+      recovery: { kind: "none" },
+    };
+    let current: Conversation = {
+      ...conversation(episode),
+      replyStatus: status,
+    };
+    const client = createWaypointClient({
+      ...base,
+      transport: { ...base.transport, read: async () => current },
+    });
+    try {
+      await client.ready;
+      expect(client.getSnapshot().replyFailures).toEqual([
+        { failure: episode, messageId: user.id, status, active: true },
+      ]);
+      current = {
+        ...current,
+        replyStatus: undefined,
+        messages: [
+          user,
+          {
+            ...user,
+            id: "later-user",
+            content: "Another question",
+            createdAt: 100,
+          },
+        ],
+      };
+      await client.refresh();
+      expect(client.getSnapshot().replyFailures).toEqual([
+        { failure: episode, messageId: user.id, status, active: false },
+      ]);
+    } finally {
+      client.dispose();
+    }
+  },
+);

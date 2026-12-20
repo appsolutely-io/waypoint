@@ -1,3 +1,4 @@
+import { REFUSED } from "../support/reply-stop-constants";
 // A pressed Stop refused with `agreement-expired`: the binding owner renews
 // the agreement the Stop was sent under, and the refused Stop's freeze ends at
 // the first read fetched after the refusal. When no renewal is left to issue
@@ -176,7 +177,7 @@ describe("a Stop refused with agreement-expired", () => {
           status: "stopped",
           content: "A",
           canStop: false,
-          problem: { id: "reply-stop-refused", code: "agreement-expired" },
+          problem: { id: REFUSED, code: "agreement-expired" },
         });
         negotiation.resolve();
         await vi.waitFor(() =>
@@ -186,7 +187,7 @@ describe("a Stop refused with agreement-expired", () => {
           content: "A and more",
           canStop: true,
         });
-        expect(h.problems).toEqual(["reply-stop-refused"]);
+        expect(h.problems).toEqual([REFUSED]);
         expect(h.counts().sends).toBe(1);
       } finally {
         h.dispose();
@@ -204,10 +205,8 @@ describe("a Stop refused with agreement-expired", () => {
         read.reject(new ConversationReadError("conversation-a", 503));
         await flush();
         await flush();
-        expect(h.view().problem?.id).not.toBe("reply-stop-refused");
-        expect(h.problems.filter((id) => id === "reply-stop-refused")).toEqual([
-          "reply-stop-refused",
-        ]);
+        expect(h.view().problem?.id).not.toBe(REFUSED);
+        expect(h.problems.filter((id) => id === REFUSED)).toEqual([REFUSED]);
         expect(h.view()).toMatchObject({ status: "stopped", content: "A" });
         expect(h.counts().sends).toBe(1);
       } finally {
@@ -247,15 +246,15 @@ describe("a Stop refused with agreement-expired", () => {
         await flush();
         const told =
           stalled === "earlier"
-            ? ["agreement", "reply-stop-refused"]
-            : ["reply-stop-refused", "agreement"];
+            ? ["agreement", REFUSED]
+            : [REFUSED, "agreement"];
         expect(h.problems, stalled).toEqual(told);
         expect(h.client.getSnapshot().announcement, stalled).toBe(
           announced + (stalled === "earlier" ? 1 : 2),
         );
         expect(h.view().problem, stalled).toEqual(
           stalled === "earlier"
-            ? { id: "reply-stop-refused", code: "agreement-expired" }
+            ? { id: REFUSED, code: "agreement-expired" }
             : { id: "agreement", code: "unavailable" },
         );
         expect(h.counts(), stalled).toMatchObject({
@@ -376,10 +375,10 @@ describe("a Stop refused with agreement-expired", () => {
         expect(h.view().problem).toMatchObject({ id: "conversation-read" });
         const { release } = await refuseHeld(h, pressed.done);
         expect(h.view().problem).toEqual({
-          id: "reply-stop-refused",
+          id: REFUSED,
           code: "refused",
         });
-        expect(h.problems.at(-1)).toBe("reply-stop-refused");
+        expect(h.problems.at(-1)).toBe(REFUSED);
         await release();
       } finally {
         h.dispose();
@@ -407,7 +406,7 @@ describe("a Stop refused with agreement-expired", () => {
         );
         expect(h.view()).toEqual({
           ...shown,
-          problem: { id: "reply-stop-refused", code: "agreement-expired" },
+          problem: { id: REFUSED, code: "agreement-expired" },
         });
         expect(h.counts().reads).toBe(reads + 1);
         await release();
@@ -448,7 +447,7 @@ describe("a Stop refused with agreement-expired", () => {
           reads: before.reads + 1,
           sends: 2,
         });
-        expect(h.problems).toEqual(["reply-stop-refused"]);
+        expect(h.problems).toEqual([REFUSED]);
         expect(h.sends[1]?.reply.kind).toBe("stop");
         expect(h.view()).toMatchObject({
           status: "writing",
@@ -479,7 +478,7 @@ describe("a Stop refused with agreement-expired", () => {
             code: "unavailable",
           }),
         );
-        expect(h.problems).toEqual(["reply-stop-refused", "agreement"]);
+        expect(h.problems).toEqual([REFUSED, "agreement"]);
         expect(h.counts()).toMatchObject({
           negotiations: before.negotiations + 1,
           reads: before.reads,

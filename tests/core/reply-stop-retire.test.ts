@@ -1,3 +1,4 @@
+import { REFUSED } from "../support/reply-stop-constants";
 // What a refused Stop leaves to today's code: presses, starts, reads,
 // history, other clients and the visit's lifecycle around its freeze and its
 // ending adoption.
@@ -36,7 +37,7 @@ describe("presses and direct Stops around a refused Stop", () => {
       frozen(h);
       // Pressing again does not clear the refusal shown.
       expect(h.view().problem).toEqual({
-        id: "reply-stop-refused",
+        id: REFUSED,
         code: "refused",
       });
       h.settle(1, { id: "stop-2" });
@@ -89,7 +90,7 @@ describe("presses and direct Stops around a refused Stop", () => {
       await refuseNow(h, pressed.done);
       expect(h.view()).toMatchObject({
         status: "writing",
-        problem: { id: "reply-stop-refused", code: "refused" },
+        problem: { id: REFUSED, code: "refused" },
       });
     } finally {
       h.dispose();
@@ -137,7 +138,7 @@ describe("presses and direct Stops around a refused Stop", () => {
       await refuseNow(h, pressed.done, "refused", 1);
       expect(h.view()).toMatchObject({
         status: "writing",
-        problem: { id: "reply-stop-refused" },
+        problem: { id: REFUSED },
       });
     } finally {
       h.dispose();
@@ -363,7 +364,7 @@ describe("frames after or during a refused freeze", () => {
       h.delta("Old");
       frozen(h, "Two");
       const { release } = await refuseHeld(h, pressed.done);
-      expect(h.problems).toEqual(["reply-stop-refused"]);
+      expect(h.problems).toEqual([REFUSED]);
       await release();
       expect(h.view()).toMatchObject({
         status: "writing",
@@ -731,7 +732,7 @@ describe("history around a refused Stop", () => {
         status: "writing",
         content: "History 1, revised",
         version: 1,
-        problem: { id: "reply-stop-refused", code: "refused" },
+        problem: { id: REFUSED, code: "refused" },
       });
     } finally {
       h.dispose();
@@ -786,7 +787,7 @@ describe("history around a refused Stop", () => {
       await refuseNow(h, pressed.done);
       expect(h.message()).toEqual(chosen);
       expect(h.view().problem).toMatchObject({
-        id: "reply-stop-refused",
+        id: REFUSED,
         code: "refused",
       });
       expect(pair.seen(h)).toEqual(pair.seen(t));
@@ -851,7 +852,7 @@ describe("history around a refused Stop", () => {
             version: 1,
             status: "writing",
             canStop: complete,
-            problem: { id: "reply-stop-refused", code: "refused" },
+            problem: { id: REFUSED, code: "refused" },
           });
           if (complete) expect(pair.seen(h), label).toEqual(pair.seen(t));
           if (timing === "before the return") {
@@ -945,7 +946,7 @@ describe("history around a refused Stop", () => {
         content: "History 1",
         version: 1,
         canStop: false,
-        problem: { id: "reply-stop-refused", code: "refused" },
+        problem: { id: REFUSED, code: "refused" },
       });
       expect(t.client.canStopReply()).toBe(true);
       await pair.both((x) => x.delta("C"));
@@ -975,7 +976,7 @@ describe("history around a refused Stop", () => {
         content: "History 1",
         version: 1,
         canStop: false,
-        problem: { id: "reply-stop-refused", code: "refused" },
+        problem: { id: REFUSED, code: "refused" },
       });
       expect(pair.seen(h)).toEqual(pair.seen(t));
     } finally {
@@ -1126,7 +1127,7 @@ describe("version requests around a refused Stop", () => {
         await flush();
         if (order === "before the refusal") await refuseNow(h, pressed.done);
         expect(h.problems).toEqual(
-          order === "after the refusal" ? ["reply-stop-refused"] : [],
+          order === "after the refusal" ? [REFUSED] : [],
         );
         expect(h.counts().sends).toBe(1);
       } finally {
@@ -1147,7 +1148,7 @@ describe("version requests around a refused Stop", () => {
       await refuseNow(h, pressed.done);
       expect(h.view()).toMatchObject({
         status: "writing",
-        problem: { id: "reply-stop-refused", code: "refused" },
+        problem: { id: REFUSED, code: "refused" },
       });
     } finally {
       h.dispose();
@@ -1196,9 +1197,7 @@ describe("other clients and the stream around a refused Stop", () => {
             content: "Host",
             canStop: false,
             problem:
-              status === "stopped"
-                ? null
-                : { id: "reply-stop-refused", code: "refused" },
+              status === "stopped" ? null : { id: REFUSED, code: "refused" },
           });
         } finally {
           h.dispose();
@@ -1460,7 +1459,7 @@ describe("other clients and the stream around a refused Stop", () => {
             status: "writing",
             version: 2,
             canStop: true,
-            problem: { id: "reply-stop-refused", code: "refused" },
+            problem: { id: REFUSED, code: "refused" },
           });
           expect(h.view().content).toBe(h.reply().content);
           expect(["X", "XY"]).toContain(shown);
@@ -1571,7 +1570,7 @@ describe("the visit and the client around a refused Stop", () => {
         const { release } = await refuseHeld(h, pressed.done);
         expect(h.view(), write).toMatchObject({
           status: "stopped",
-          problem: { id: "reply-stop-refused" },
+          problem: { id: REFUSED },
         });
         holding = true;
         const drafted = h.client.setDraft("pending");
@@ -1583,7 +1582,7 @@ describe("the visit and the client around a refused Stop", () => {
         const reads = h.counts().reads;
         await flush();
         expect(h.client.getSnapshot().conversationId, write).toBe(before);
-        expect(h.view().problem?.id, write).toBe("reply-stop-refused");
+        expect(h.view().problem?.id, write).toBe(REFUSED);
         expect(published, write).toBe(0);
         expect(h.counts().reads, write).toBe(reads);
         holding = false;
@@ -1594,9 +1593,7 @@ describe("the visit and the client around a refused Stop", () => {
         expect(h.counts().sends, write).toBe(1);
         expect(h.view().problem, write).toBeNull();
         expect(h.problems, write).toEqual(
-          write === "succeeds"
-            ? ["reply-stop-refused"]
-            : ["reply-stop-refused", "storage-write"],
+          write === "succeeds" ? [REFUSED] : [REFUSED, "storage-write"],
         );
       } finally {
         h.dispose();
@@ -1628,7 +1625,7 @@ describe("the visit and the client around a refused Stop", () => {
     await flush();
     expect(h.problems).toEqual(problems);
     expect(h.counts().sends).toBe(1);
-    void published;
+    expect(published).toBe(0);
   });
 
   it("stop reload uses host state without resending local intent", async () => {
@@ -1752,9 +1749,7 @@ describe("the visit and the client around a refused Stop", () => {
         expect(h.counts().sends).toBeLessThanOrEqual(2);
         // The refusal is told once; a throwing observer of the read that
         // ends the freeze is that read's own failure, as for any read.
-        expect(h.problems.filter((id) => id === "reply-stop-refused")).toEqual([
-          "reply-stop-refused",
-        ]);
+        expect(h.problems.filter((id) => id === REFUSED)).toEqual([REFUSED]);
         // A press from the observer is a new Stop with its own freeze.
         if (reentry === "press") expect(h.counts().sends).toBe(2);
         else expect(h.message()?.status).not.toBe("stopped");

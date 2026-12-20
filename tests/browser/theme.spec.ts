@@ -173,3 +173,52 @@ for (const query of ["grey=1", "scheme=light", "scheme=dark"])
     expect(ratios).toHaveLength(2);
     for (const ratio of ratios) expect(ratio).toBeGreaterThanOrEqual(4.6);
   });
+
+for (const skin of ["neutral", "antd"])
+  test(`a scheme change stays inside its chat beside another chat and native control: ${skin}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto(`/tests/browser/index.html?skin=${skin}&isolation`, {
+      waitUntil: "domcontentloaded",
+    });
+    const chats = page.locator(".waypoint");
+    await expect(chats).toHaveCount(2);
+    await expect(
+      chats.first().getByRole("textbox", { name: "Message" }),
+    ).toBeVisible();
+    await expect(
+      chats.last().getByRole("textbox", { name: "Message" }),
+    ).toBeVisible();
+    const unchanged = () =>
+      page.evaluate(() => {
+        const sibling = document.querySelector("#sibling-chat .waypoint")!;
+        const elements = [
+          document.documentElement,
+          document.querySelector("#outside-native")!,
+          sibling,
+          sibling.querySelector("textarea")!,
+        ];
+        return elements.map((element) => {
+          const style = getComputedStyle(element);
+          return {
+            color: style.color,
+            background: style.backgroundColor,
+            scheme: style.colorScheme,
+            border: style.borderColor,
+            foregroundToken: style.getPropertyValue("--wp-foreground"),
+            backgroundToken: style.getPropertyValue("--wp-background"),
+          };
+        });
+      });
+    const before = await unchanged();
+    await page.locator("#switch").click();
+    await expect(chats.first()).toHaveAttribute("data-color-scheme", "dark");
+    await expect(chats.first()).toHaveCSS("color-scheme", "dark");
+    await expect(chats.last()).toHaveAttribute("data-color-scheme", "light");
+    await expect(chats.last()).toHaveCSS("color-scheme", "light");
+    expect(await unchanged()).toEqual(before);
+    await page.locator("#switch").click();
+    await expect(chats.first()).toHaveAttribute("data-color-scheme", "light");
+    expect(await unchanged()).toEqual(before);
+  });

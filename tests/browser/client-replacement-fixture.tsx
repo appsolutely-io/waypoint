@@ -40,6 +40,9 @@ const outlineCount =
 const skin: Partial<typeof antdSkin> =
   new URLSearchParams(location.search).get("skin") === "antd" ? antdSkin : {};
 let cardAnswered = false;
+let cardAnswers = 0;
+let selectedVersion = 2;
+const versionSelections: number[] = [];
 let releaseNavigation: (() => void) | undefined;
 type Replacement = "loaded" | "loading" | "failed";
 const releases = new Map<string, () => void>();
@@ -61,7 +64,12 @@ function make(label: string, held = false, failed = false) {
           });
       },
       regenerate: async () => {},
-      select: async () => {},
+      select: async ({ index }) => {
+        if (kind === "version-endpoints" && label === "Earlier") {
+          versionSelections.push(index);
+          selectedVersion = index;
+        }
+      },
     },
     replies: { recover: async () => {} },
     attachments: { upload: async () => ({ id: "attachment" }) },
@@ -104,7 +112,10 @@ function make(label: string, held = false, failed = false) {
             id: "reply",
             role: "assistant",
             ...(recoverySequence && { status: recoveryStage }),
-            ...(kind === "visit-walk" && { versionIndex: 2, versionCount: 3 }),
+            ...((kind === "visit-walk" || kind === "version-endpoints") && {
+              versionIndex: selectedVersion,
+              versionCount: 3,
+            }),
             content: "A [reference](https://example.test/).",
             createdAt: 2,
             blocks: [
@@ -166,7 +177,10 @@ function make(label: string, held = false, failed = false) {
         };
       },
       send: async (reply) => {
-        if (kind === "card-focus") cardAnswered = true;
+        if (kind === "card-focus") {
+          cardAnswered = true;
+          cardAnswers++;
+        }
         return { id: reply.clientReplyId };
       },
       subscribe: (_id, on) => {
@@ -412,6 +426,8 @@ declare global {
       editPending(): ReturnType<typeof Boolean>;
       finishEdit(): void;
       readCount(): number;
+      cardAnswers(): number;
+      versionSelections(): readonly number[];
       recovery(stage: "failed" | "completed"): Promise<void>;
       startReply(): void;
       atomicVisit(): void;
@@ -433,6 +449,8 @@ window.replacementFixture = {
   editPending: () => finishEdit !== undefined,
   finishEdit: () => finishEdit?.(),
   readCount: () => earlierReads,
+  cardAnswers: () => cardAnswers,
+  versionSelections: () => versionSelections,
   async release() {
     for (const release of releases.values()) release();
     releases.clear();

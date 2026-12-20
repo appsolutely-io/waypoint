@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectNoMotion } from "./motion-check";
 
 for (const skin of ["neutral", "antd"])
   test(`a second click where Stop was does not regenerate an overdue reply: ${skin}`, async ({
@@ -46,3 +47,54 @@ for (const skin of ["neutral", "antd"])
       release();
     }
   });
+
+for (const skin of ["neutral", "antd"])
+  for (const kind of ["resend", "regenerate"] as const)
+    for (const key of ["Enter", "Space"])
+      for (const reduced of [false, true])
+        test(`keyboard ${key} activates ${kind}, reduced motion ${reduced}: ${skin}`, async ({
+          page,
+        }) => {
+          await page.emulateMedia({
+            reducedMotion: reduced ? "reduce" : "no-preference",
+          });
+          const query = new URLSearchParams({ skin, recovery: kind });
+          await page.goto(`/tests/browser/reply-stop.html?${query}`, {
+            waitUntil: "domcontentloaded",
+          });
+          const row = page.getByRole("group", { name: "Reply recovery" });
+          const action = row.getByRole("button", {
+            name: kind === "resend" ? "Resend" : "Regenerate",
+            exact: true,
+          });
+          await expect(action).toBeVisible();
+          await page.locator("#keyboard-start").focus();
+          for (let tabs = 0; tabs < 30; tabs++) {
+            await page.keyboard.press("Tab");
+            if (
+              await action.evaluate(
+                (element) => element === document.activeElement,
+              )
+            )
+              break;
+          }
+          await expect(action).toBeFocused();
+          await page.keyboard.press(key);
+          await expect
+            .poll(() =>
+              page.evaluate(() => window.replyStopFixture.recoveries()),
+            )
+            .toEqual([
+              { kind, messageId: kind === "resend" ? "user" : "reply" },
+            ]);
+          await expect(
+            page.locator('article[data-message-id="reply"]'),
+          ).toContainText("Recovered reply");
+          await expect(action).toHaveCount(0);
+          const users = page.locator('article[data-message-id="user"]');
+          await expect(users).toHaveCount(1);
+          expect(
+            (await page.evaluate(() => window.replyStopFixture.settled())).sent,
+          ).toBe(0);
+          if (reduced) await expectNoMotion(page.locator(".waypoint"));
+        });

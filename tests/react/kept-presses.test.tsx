@@ -161,7 +161,8 @@ function clipboard() {
 }
 async function copyShown() {
   await screen.findByText("Hi, how can I help?", {}, { timeout: 5000 });
-  return keep("Copy");
+  // The message actions can mount a render after the message text.
+  return waitFor(() => keep("Copy"), { timeout: 5000 });
 }
 
 it("a Copy press kept from before an unmount still copies", async () => {

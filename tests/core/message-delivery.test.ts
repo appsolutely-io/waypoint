@@ -976,7 +976,7 @@ for (const method of ["send", "reply", "replyOutcome"] as const)
         delivered = outcome === true || outcome.accepted === true;
       } catch (error) { errors.push(error.message); }
       await flush(20);
-      const { problem, pending, awaitedReplies } = client.getSnapshot();
+      const { conversation, problem, pending, awaitedReplies } = client.getSnapshot();
       const sent = awaitedReplies?.some(row => row.status === "sent") ?? false;
       client.dispose();
       const restored = createWaypointClient(settings);
@@ -985,7 +985,7 @@ for (const method of ["send", "reply", "replyOutcome"] as const)
       const reloadedPending = restored.getSnapshot().pending;
       restored.dispose();
       console.log(JSON.stringify({ delivered, acceptancePublished: acceptancePublications > 0,
-        readErrors, errors, sends, pending, reloadedPending, sent, problem }));
+        readErrors, errors, sends, pending, reloadedPending, sent, problem, title: conversation?.title }));
     `,
       ],
       { encoding: "utf8", timeout: 4000 },
@@ -1002,7 +1002,8 @@ for (const method of ["send", "reply", "replyOutcome"] as const)
       pending: [],
       reloadedPending: [],
       sent: true,
-      problem: { code: "unavailable", id: "conversation-read" },
+      problem: null,
+      title: "accepted-read",
     });
   });
 

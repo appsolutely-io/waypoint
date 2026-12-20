@@ -86,6 +86,35 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+for (const older of [false, true])
+  it(`keeps a successful ${older ? "historical" : "latest"} page when its subscriber throws`, async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const h = setup();
+    const client = createWaypointClient(h.cfg);
+    try {
+      await client.ready;
+      const original = new Error("page publication subscriber");
+      const off = client.subscribe(() => {
+        if (client.getSnapshot().history?.loading) return;
+        off();
+        throw original;
+      });
+      if (older) expect(await client.loadOlder()).toBe(true);
+      else expect(await client.refresh()).toMatchObject({ kind: "loaded" });
+      expect(client.getSnapshot().problem).toBeNull();
+      expect(client.getSnapshot().history?.loading).toBe(false);
+      expect(
+        client.getSnapshot().conversation?.messages.map((item) => item.id),
+      ).toEqual(older ? ["middle", "latest"] : ["latest"]);
+      expect(error.mock.calls).toEqual([
+        ["Waypoint snapshot subscriber failed", original],
+      ]);
+    } finally {
+      client.dispose();
+      error.mockRestore();
+    }
+  });
+
 it("releases history loading when its initial publication throws", async () => {
   const h = setup();
   const client = createWaypointClient(h.cfg);

@@ -1165,7 +1165,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         attempt: object | undefined;
       }
     | undefined;
-  const update = (patch: Partial<ClientSnapshot>) => {
+  const update = (
+    patch: Partial<ClientSnapshot>,
+    containSubscribers = false,
+  ) => {
     if (isDisposed()) return;
     if (patch.conversation) {
       const shown = new Set(state.conversation?.messages);
@@ -1412,7 +1415,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         },
         Math.min(...due) - now,
       );
-    for (const fn of listeners) hostCallback("snapshot subscriber", fn);
+    for (const fn of listeners) {
+      try {
+        hostCallback("snapshot subscriber", fn);
+      } catch (error) {
+        // Host rendering must not turn a completed read into a failed read.
+        if (!containSubscribers) throw error;
+      }
+    }
   };
   const emit = (event: WaypointEvent) => {
     for (const fn of observers) {
@@ -1729,7 +1739,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // callback error. Re-raising would be an unhandled rejection that can end
     // a Node process; hosts must catch errors in their own callbacks.
   };
-  const derive = (patch: Partial<ClientSnapshot> = {}) => {
+  const derive = (
+    patch: Partial<ClientSnapshot> = {},
+    containSubscribers = false,
+  ) => {
     view = queued.reduce(applyOperation, stored);
     // A row the transcript already acknowledges is removed, wherever the
     // record it came from was loaded.
@@ -1742,29 +1755,32 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (acknowledged.length) {
       for (const row of acknowledged) remove(row.id);
       view = queued.reduce(applyOperation, stored);
-      void persist().catch(containAutomaticError);
+      void persist(containSubscribers).catch(containAutomaticError);
     }
-    update({
-      ...patch,
-      draft: view.draft,
-      draftAttachmentsUnavailable: view.draftAttachmentSources.length > 0,
-      restored: view.restored,
-      pendingRestoration,
-      // A row without a settled outcome, and not being sent here, may or may
-      // not have been delivered.
-      pending: view.pending.map((row) => ({
-        id: row.id,
-        content: row.content,
-        failure: row.open.some((attempt) => inFlight.has(attempt))
-          ? null
-          : row.open.length === 0 && row.failure
-            ? row.failure
-            : { code: "in-doubt", id: row.id },
-        ...(row.extensions ? { extensions: row.extensions } : {}),
-        attachments: row.attachments,
-        attachmentsUnavailable: row.attachmentsUnavailable,
-      })),
-    });
+    update(
+      {
+        ...patch,
+        draft: view.draft,
+        draftAttachmentsUnavailable: view.draftAttachmentSources.length > 0,
+        restored: view.restored,
+        pendingRestoration,
+        // A row without a settled outcome, and not being sent here, may or may
+        // not have been delivered.
+        pending: view.pending.map((row) => ({
+          id: row.id,
+          content: row.content,
+          failure: row.open.some((attempt) => inFlight.has(attempt))
+            ? null
+            : row.open.length === 0 && row.failure
+              ? row.failure
+              : { code: "in-doubt", id: row.id },
+          ...(row.extensions ? { extensions: row.extensions } : {}),
+          attachments: row.attachments,
+          attachmentsUnavailable: row.attachmentsUnavailable,
+        })),
+      },
+      containSubscribers,
+    );
   };
   // The bytes a message's files hold are released through this one point,
   // whichever way the row goes: acknowledged by the transcript, withdrawn,
@@ -1860,7 +1876,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   // Edit time, strictly after the draft this client last saw.
   const editTime = () => ({ seen: draftVersion(view) });
-  const persist = () => {
+  const persist = (containSubscribers = false) => {
     if (isDisposed()) return storageWrites;
     const port = config.storage;
     const at = storedKey;
@@ -1896,7 +1912,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       stored = { ...next, revision: committed ?? next.revision };
       for (const operation of batch) landed.add(operation);
       queued = queued.filter((operation) => !batch.includes(operation));
-      if (!isDisposed()) derive();
+      if (!isDisposed()) derive({}, containSubscribers);
     });
     storageWrites = work.catch(() => {});
     return work;
@@ -2490,7 +2506,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         conversation,
       };
       appliedRead = { scope, token, result };
-      boundResponse(bound);
+      boundResponse(bound, true);
       knownMode = conversation.mode === "form-fill" ? "form-fill" : "ordinary";
       // Held frames start once the conversation they belong to is shown, so
       // no subscriber sees their work before it, and also when a subscriber
@@ -2511,11 +2527,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (candidate) {
           pages!.adopt(candidate);
           applyMarks(marked, explained);
-          derive(patch);
+          derive(patch, true);
         } else {
           applyMarks(marked, explained);
-          update(patch);
-          derive();
+          update(patch, true);
+          derive({}, true);
         }
       } finally {
         releaseFrames();
@@ -2528,7 +2544,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
                 config.formSession?.receive(block.body),
               );
       }
-      await persist();
+      await persist(true);
       return result;
     } catch (error) {
       if (
@@ -2717,12 +2733,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         const explained =
           !clearsReadFailure && explainsRefusal(marked.hostStopped);
         applyMarks(marked, explained);
-        derive({
-          conversation,
-          history: historyOf(candidate),
-          ...(clearsReadFailure || explained ? { problem: null } : {}),
-        });
-        await persist();
+        derive(
+          {
+            conversation,
+            history: historyOf(candidate),
+            ...(clearsReadFailure || explained ? { problem: null } : {}),
+          },
+          true,
+        );
+        await persist(true);
         return true;
       } catch (error) {
         if (overtaken()) return "overtaken";
@@ -5364,14 +5383,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       : typeof error === "object" && error !== null
         ? (error as { code?: unknown }).code
         : undefined) === "agreement-expired";
-  const boundResponse = (bound: string | undefined) => {
+  const boundResponse = (
+    bound: string | undefined,
+    containSubscribers = false,
+  ) => {
     // A successful authenticated response lets a sign-in-blocked intent
     // be delivered once more.
     machine?.authenticated();
     // A stalled episode ends only on an explicit refresh.
     if (bindingStalled || bound === undefined || bound !== agreement) return;
     replacementPending = false;
-    if (state.problem?.id === "agreement") update({ problem: null });
+    if (state.problem?.id === "agreement")
+      update({ problem: null }, containSubscribers);
   };
   const stallBinding = (code: StartupFailure) => {
     bindingStalled = true;

@@ -191,26 +191,82 @@ it("reports each failed subscriber invocation even when it reuses an Error", asy
   expect(client.getSnapshot().draft).toBe("usable");
 });
 
-it("reports a read publication once and preserves the documented conversation-read outcome", async () => {
+it("keeps a successful read loaded when its subscriber throws, but reports a later read failure", async () => {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
-  const client = create(config());
+  const cfg = config();
+  const read = cfg.transport.read;
+  let title = "initial";
+  let failRead = false;
+  const readError = new Error("read failed");
+  cfg.transport.read = async (id, context) => {
+    if (failRead) throw readError;
+    return { ...(await read(id, context)), title };
+  };
+  const client = create(cfg);
   await client.ready;
   const original = new Error("read subscriber");
   const off = client.subscribe(() => {
     off();
     throw original;
   });
-  await client.refresh();
+  const observed: string[] = [];
+  client.subscribe(() =>
+    observed.push(client.getSnapshot().conversation!.title),
+  );
+  title = "adopted";
+  const result = await client.refresh();
+  expect(result).toMatchObject({ kind: "loaded", conversation: { title } });
+  expect(client.getSnapshot().conversation?.title).toBe(title);
+  expect(client.getSnapshot().problem).toBeNull();
+  expect(observed).toContain(title);
+  expect(error.mock.calls).toEqual([
+    [message("snapshot subscriber"), original],
+  ]);
+  failRead = true;
+  expect(await client.refresh()).toMatchObject({ kind: "unavailable" });
+  expect(client.getSnapshot().conversation?.title).toBe(title);
   expect(client.getSnapshot().problem).toEqual({
     code: "unavailable",
     id: "conversation-read",
   });
   expect(error.mock.calls).toEqual([
     [message("snapshot subscriber"), original],
+    [message("transport.read"), readError],
   ]);
+  failRead = false;
   await client.refresh();
   expect(client.getSnapshot().problem).toBeNull();
-  expect(error).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a read loaded when its persistence publication subscriber throws", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const storage = createMemoryStorage();
+  let committing = false;
+  const client = create({
+    ...config(),
+    storage: {
+      ...storage,
+      get(key) {
+        committing = true;
+        return storage.get(key);
+      },
+    },
+  });
+  await client.ready;
+  committing = false;
+  const original = new Error("read persistence subscriber");
+  const off = client.subscribe(() => {
+    if (!committing) return;
+    off();
+    throw original;
+  });
+  expect(await client.refresh()).toMatchObject({ kind: "loaded" });
+  expect(client.getSnapshot().problem).toBeNull();
+  expect(error.mock.calls).toEqual([
+    [message("snapshot subscriber"), original],
+  ]);
+  await client.setDraft("usable");
+  expect(client.getSnapshot().draft).toBe("usable");
 });
 
 for (const unavailable of [

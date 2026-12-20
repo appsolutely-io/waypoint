@@ -290,10 +290,8 @@ describe("a Stop refused with agreement-expired", () => {
     }
   });
 
-  it("stop refusal read that fails before it is shown changes nothing", async () => {
-    // A stalled binding's explicit refresh clears the stall's Problem while
-    // its read is being adopted; a subscriber that throws on that change
-    // fails the read before the conversation is shown.
+  it("keeps a successful stop refusal read when its subscriber throws", async () => {
+    // Clearing the binding Problem is part of adopting the successful read.
     const throwOnClear = (h: StopHost) => {
       let armed = true;
       h.client.subscribe(() => {
@@ -304,7 +302,7 @@ describe("a Stop refused with agreement-expired", () => {
       });
       return () => armed;
     };
-    // The freeze a refusal kept stays: the failed read did not end it.
+    // Subscriber failure must not prevent the successful read ending the freeze.
     {
       const h = await stopHost();
       try {
@@ -330,27 +328,21 @@ describe("a Stop refused with agreement-expired", () => {
         await flush();
         expect(armed()).toBe(false);
         expect(h.view()).toMatchObject({
-          status: "stopped",
-          content: "A",
-          problem: { id: "conversation-read" },
+          status: "writing",
+          content: "A and more",
+          problem: null,
         });
-        // Text the host still writes is dropped, as while any freeze holds.
-        h.delta(" and more");
-        await flush();
-        expect(h.view()).toMatchObject({ status: "stopped", content: "A" });
-        // The next read issued after the refusal ends the freeze.
-        await h.client.refresh();
+        h.delta(" after read");
         await flush();
         expect(h.view()).toMatchObject({
           status: "writing",
-          content: "A and more",
+          content: "A and more after read",
         });
       } finally {
         h.dispose();
       }
     }
-    // The host's stopped ending in the failed read is no evidence: the
-    // refusal that settles afterwards is told.
+    // A successful read's stopped ending remains evidence for the pending Stop.
     {
       const h = await stopHost();
       try {
@@ -373,13 +365,10 @@ describe("a Stop refused with agreement-expired", () => {
         await h.client.refresh();
         await flush();
         expect(armed()).toBe(false);
-        expect(h.view().problem).toMatchObject({ id: "conversation-read" });
+        expect(h.view()).toMatchObject({ status: "stopped", problem: null });
         const { release } = await refuseHeld(h, pressed.done);
-        expect(h.view().problem).toEqual({
-          id: "reply-stop-refused",
-          code: "refused",
-        });
-        expect(h.problems.at(-1)).toBe("reply-stop-refused");
+        expect(h.view().problem).toBeNull();
+        expect(h.problems).toEqual(["agreement"]);
         await release();
       } finally {
         h.dispose();

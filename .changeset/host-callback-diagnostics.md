@@ -2,7 +2,7 @@
 "@appsolutely-io/waypoint": patch
 ---
 
-Report application callback failures through guarded `console.error` without changing delivery, cleanup or caller rejection behavior. The fixed diagnostic names the callback and passes its original thrown value separately. Snapshot subscriber errors during a following conversation read retain the documented `conversation-read` Problem.
+Report application callback failures through guarded `console.error` without changing delivery, cleanup or caller rejection behavior. The fixed diagnostic names the callback and passes its original thrown value separately.
 
 ### Upgrading
 

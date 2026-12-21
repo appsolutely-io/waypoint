@@ -1,4 +1,4 @@
-import { reportHostError } from "./host-callback";
+import { hostCallback } from "./host-callback";
 import type {
   ManifestEntry,
   ToolCall,
@@ -128,17 +128,9 @@ export async function answerRead(
     <C, R>(callback: string, request: (call: C) => Promise<R>) =>
     async (call: C): Promise<R> => {
       if (!current()) throw new Error("stale-read");
-      try {
-        const result = request(call);
-        // Retain async adoption so cancellation keeps its existing send boundary.
-        void Promise.resolve(result).catch((error: unknown) => {
-          reportHostError(callback, error);
-        });
-        return result;
-      } catch (error) {
-        reportHostError(callback, error);
-        throw error;
-      }
+      // The host's promise is returned as it is, so cancellation keeps its
+      // existing send boundary.
+      return hostCallback(callback, () => request(call));
     };
   if (frame.type === "tool.call") {
     const result = await handleToolRead(
@@ -163,13 +155,10 @@ export async function answerRead(
     return !problem;
   }
   const planning = reads.planning;
-  let template: ReadTemplate | null | undefined;
-  try {
-    template = await planning?.template(frame.planId, frame.stepId);
-  } catch (error) {
-    reportHostError("reads.planning.template", error);
-    throw error;
-  }
+  const template: ReadTemplate | null | undefined = await hostCallback(
+    "reads.planning.template",
+    () => planning?.template(frame.planId, frame.stepId),
+  );
   if (!current()) return;
   const result =
     template &&

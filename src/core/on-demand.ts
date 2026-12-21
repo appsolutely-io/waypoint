@@ -1,8 +1,8 @@
-import { reportHostError } from "./host-callback";
 // Client actions that wait on the client or a host first and are never
 // needed by ordinary first renders: message versions, flow lists, favourites
 // and runs, plan resume and undo retry, and reading a plan again. Loaded
 // the first time one is used.
+import { reportHostError } from "./host-callback";
 import {
   asProblem,
   type ClientConfig,
@@ -241,7 +241,7 @@ export function createOnDemand(context: OnDemandContext) {
       try {
         const result =
           request.episode !== undefined && config.replies
-            ? await config.replies!.recover(input)
+            ? await config.replies.recover(input)
             : await config.versions!.regenerate(input);
         received = true;
         if (scope.aborted) return "not-sent";
@@ -486,7 +486,7 @@ export function createOnDemand(context: OnDemandContext) {
       }
       let resumed = false;
       try {
-        const record = await config.plans!.resume!(plan.id);
+        const record = await config.plans.resume(plan.id);
         resumed = true;
         if (scope.aborted || context.disposed()) return;
         if (record.id !== plan.id) {

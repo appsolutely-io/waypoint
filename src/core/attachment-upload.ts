@@ -1,6 +1,6 @@
-import { reportHostError } from "./host-callback";
 // The files a message carries: kept out of the eager core and loaded only
 // when a host gives the client an upload port.
+import { reportHostError } from "./host-callback";
 import type {
   AttachmentPort,
   AttachmentUpload,

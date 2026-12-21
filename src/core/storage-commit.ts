@@ -1,4 +1,8 @@
-import { reportHostError, STORAGE_GET_CALLBACK } from "./host-callback";
+import {
+  hostCallback,
+  reportHostError,
+  STORAGE_GET_CALLBACK,
+} from "./host-callback";
 import type { StoragePort } from "./client";
 import { revisionOf, storageLocks, type StoredRecord } from "./stored-record";
 // Loaded on first use by the client's storage writes, outside the core
@@ -32,19 +36,7 @@ export function commitRecord(
     revision: number,
   ) => Record<string, unknown> | null,
 ): Promise<number | undefined> {
-  const read = () => {
-    try {
-      const result = port.get(key);
-      if (result !== null && typeof result !== "string")
-        void Promise.resolve(result).catch((error: unknown) => {
-          reportHostError(STORAGE_GET_CALLBACK, error);
-        });
-      return result;
-    } catch (error) {
-      reportHostError(STORAGE_GET_CALLBACK, error);
-      throw error;
-    }
-  };
+  const read = () => hostCallback(STORAGE_GET_CALLBACK, () => port.get(key));
   const attempt = async (verify: boolean) => {
     const raw = await read();
     const stored = parse(raw);
@@ -54,7 +46,7 @@ export function commitRecord(
     const value = JSON.stringify({ ...next, revision: revision + 1 });
     if (port.compareAndSet) {
       try {
-        if (!(await port.compareAndSet!(key, raw, value)))
+        if (!(await port.compareAndSet(key, raw, value)))
           return { done: false, committed: undefined };
       } catch (error) {
         reportHostError("storage.compareAndSet", error);

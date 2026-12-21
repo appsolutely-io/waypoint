@@ -11,7 +11,7 @@ export {
   type FlowTab,
 } from "./flow-tabs";
 import {
-  reportHostError,
+  hostCallback,
   FORM_SESSION_RECEIVE_CALLBACK,
   PLATFORM_CLOCK_NOW_CALLBACK,
   PLATFORM_IDS_CALLBACK,
@@ -910,24 +910,12 @@ function negotiatedCapabilities(
     ),
   );
 }
-function hostCallback<T>(callback: string, invoke: () => T): T {
-  try {
-    const result = invoke();
-    if (
-      result !== null &&
-      result !== undefined &&
-      typeof (result as { then?: unknown }).then === "function"
-    )
-      // Observe without postponing the host promise's existing consumers.
-      void Promise.resolve(result).catch((error: unknown) => {
-        reportHostError(callback, error);
-      });
-    return result;
-  } catch (error) {
-    reportHostError(callback, error);
-    throw error;
-  }
-}
+const hostNow = (config: ClientConfig): number =>
+  hostCallback(PLATFORM_CLOCK_NOW_CALLBACK, () => config.platform.clock.now());
+const hostId = (config: ClientConfig): string =>
+  hostCallback(PLATFORM_IDS_CALLBACK, () => config.platform.ids());
+const hostOnline = (config: ClientConfig): boolean =>
+  hostCallback(PLATFORM_ONLINE_CALLBACK, () => config.platform.online());
 
 export function createWaypointClient(config: ClientConfig): WaypointClient {
   // The files a message will carry, until the host has stored them. Kept
@@ -999,9 +987,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       ? undefined
       : {
           order: ++replyRequestOrder,
-          at: hostCallback(PLATFORM_CLOCK_NOW_CALLBACK, () =>
-            config.platform.clock.now(),
-          ),
+          at: hostNow(config),
           users: new Set(
             [
               ...(state.history?.outline ?? []),
@@ -1235,9 +1221,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       entry.messageId ??= shown.find(
         (message) => message.clientMessageId === entry.id,
       )?.id;
-    const clock = hostCallback(PLATFORM_CLOCK_NOW_CALLBACK, () =>
-      config.platform.clock.now(),
-    );
+    const clock = hostNow(config);
     const awaited = entries.map((entry, index) => {
       const copy = entry.messageId
         ? shown.find((message) => message.id === entry.messageId)
@@ -1301,9 +1285,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       config.platform.clock.clearTimeout(replyTimer);
       replyTimer = undefined;
     }
-    const now = hostCallback(PLATFORM_CLOCK_NOW_CALLBACK, () =>
-      config.platform.clock.now(),
-    );
+    const now = hostNow(config);
     const latest = conversationTail(state.conversation?.messages ?? []);
     const streaming =
       latest?.role === "assistant" && latest.status === "writing";
@@ -1854,9 +1836,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (!entry) return;
     entry.inFlight = false;
     entry.accepted = true;
-    entry.acceptedAt = hostCallback(PLATFORM_CLOCK_NOW_CALLBACK, () =>
-      config.platform.clock.now(),
-    );
+    entry.acceptedAt = hostNow(config);
   };
   const dropEntry = (id: string) => {
     entries = entries.filter((entry) => entry.id !== id);
@@ -2947,12 +2927,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         (row) => row.id === frame.problem.id && row.failure === null,
       );
       report(
-        asProblem(
-          frame.problem,
-          collision
-            ? hostCallback(PLATFORM_IDS_CALLBACK, () => config.platform.ids())
-            : frame.problem.id,
-        ),
+        asProblem(frame.problem, collision ? hostId(config) : frame.problem.id),
       );
       return;
     }
@@ -3099,9 +3074,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         ...(frame.sender && { sender: frame.sender }),
         content: "",
         blocks: [],
-        createdAt: hostCallback(PLATFORM_CLOCK_NOW_CALLBACK, () =>
-          config.platform.clock.now(),
-        ),
+        createdAt: hostNow(config),
         ...(frame.versionIndex !== undefined && {
           versionIndex: frame.versionIndex,
         }),
@@ -3318,12 +3291,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         // While offline an attempt waits for connectivity without being
         // spent; regaining it resets the count.
         let offline = false;
-        while (
-          !signal.aborted &&
-          !hostCallback(PLATFORM_ONLINE_CALLBACK, () =>
-            config.platform.online(),
-          )
-        ) {
+        while (!signal.aborted && !hostOnline(config)) {
           offline = true;
           await wait(STREAM_OFFLINE_RECHECK_MS, signal, (go) => {
             binding.online = go;
@@ -3663,9 +3631,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const send = (pressedAt?: number) =>
       machine!.submit(record, kind, cause, ownRun, pressedAt);
     if (machine) return send();
-    const startedAt = hostCallback(PLATFORM_CLOCK_NOW_CALLBACK, () =>
-      config.platform.clock.now(),
-    );
+    const startedAt = hostNow(config);
     const entry = {
       kind,
       key,
@@ -4193,9 +4159,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         update({ hints });
         if (held || scope.aborted || state.conversationUnavailable)
           return false;
-        const id = hostCallback(PLATFORM_IDS_CALLBACK, () =>
-          config.platform.ids(),
-        );
+        const id = hostId(config);
         if (attachments && attachments.length > MAX_ATTACHMENTS) {
           report({ code: "refused", id });
           return false;
@@ -4336,9 +4300,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const operation: Operation = {
         kind: "withdraw",
         id,
-        restoredId: hostCallback(PLATFORM_IDS_CALLBACK, () =>
-          config.platform.ids(),
-        ),
+        restoredId: hostId(config),
       };
       committing.push(operation);
       let failed = false;
@@ -4380,9 +4342,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const operation: Operation = {
         kind: "dismiss",
         id,
-        restoredId: hostCallback(PLATFORM_IDS_CALLBACK, () =>
-          config.platform.ids(),
-        ),
+        restoredId: hostId(config),
       };
       committing.push(operation);
       dismissing.set(operation, storedKey);
@@ -4506,7 +4466,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (existing?.active) return existing.active;
       if (plan.state !== "awaiting-confirmation") return sendsNothing;
       const attempt = existing ?? {
-        id: hostCallback(PLATFORM_IDS_CALLBACK, () => config.platform.ids()),
+        id: hostId(config),
         planId: plan.id,
       };
       confirmations.set(key, attempt);
@@ -4595,13 +4555,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       await submitIntent(plan, "cancel-initial");
     },
     checkIntentStatus,
-    getIntentRetryAt: (id) =>
-      machine?.retryAt(
-        id,
-        hostCallback(PLATFORM_CLOCK_NOW_CALLBACK, () =>
-          config.platform.clock.now(),
-        ),
-      ),
+    getIntentRetryAt: (id) => machine?.retryAt(id, hostNow(config)),
     checkSavedChoice: checkIntentStatus,
     checkKeepStatus: checkIntentStatus,
     retryIntent: checkIntentStatus,
@@ -4700,13 +4654,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     setFavourite: (id, favourite) =>
       later((actions) => actions.setFavourite(id, favourite)),
     canPrepareFlow: () => !!config.flowSource?.load,
-    flowRunId: () =>
-      hostCallback(PLATFORM_IDS_CALLBACK, () => config.platform.ids()),
+    flowRunId: () => hostId(config),
     keepWaiting() {
-      const until =
-        hostCallback(PLATFORM_CLOCK_NOW_CALLBACK, () =>
-          config.platform.clock.now(),
-        ) + REPLY_STALL_MS;
+      const until = hostNow(config) + REPLY_STALL_MS;
       if (held?.wait(until)) {
         update({});
         return;
@@ -4750,10 +4700,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               onAccepted: () => {
                 if (!live()) return;
                 entry.inFlight = false;
-                entry.acceptedAt = hostCallback(
-                  PLATFORM_CLOCK_NOW_CALLBACK,
-                  () => config.platform.clock.now(),
-                );
+                entry.acceptedAt = hostNow(config);
                 update({});
               },
             },
@@ -4830,9 +4777,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const pending = stopping.get(message.id);
       if (pending) return pending.promise;
       const owner = createScope("reply-stop", conversationScope.signal);
-      const replyId = hostCallback(PLATFORM_IDS_CALLBACK, () =>
-        config.platform.ids(),
-      );
+      const replyId = hostId(config);
       const version = versionOf(stoppable()!);
       const attempt = attempts.get(message.id);
       const displayOwner = held?.press(message.id);
@@ -5634,9 +5579,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       retryTimer = undefined;
       if (!awaitingStartup()) return;
       if (
-        hostCallback(PLATFORM_ONLINE_CALLBACK, () =>
-          config.platform.online(),
-        ) &&
+        hostOnline(config) &&
         hostCallback(PLATFORM_VISIBILITY_CALLBACK, () =>
           config.platform.visibility(),
         )
@@ -5735,7 +5678,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (!available || !awaitingStartup() || startupAttempt) return;
     if (startupFailure === "update-required") return;
     if (
-      !hostCallback(PLATFORM_ONLINE_CALLBACK, () => config.platform.online()) ||
+      !hostOnline(config) ||
       !hostCallback(PLATFORM_VISIBILITY_CALLBACK, () =>
         config.platform.visibility(),
       )

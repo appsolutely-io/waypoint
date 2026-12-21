@@ -1,4 +1,4 @@
-import { reportHostError } from "./host-callback";
+import { reportHostError, STORAGE_GET_CALLBACK } from "./host-callback";
 import type { StoragePort } from "./client";
 import { revisionOf, storageLocks, type StoredRecord } from "./stored-record";
 // Loaded on first use by the client's storage writes, outside the core
@@ -37,11 +37,11 @@ export function commitRecord(
       const result = port.get(key);
       if (result !== null && typeof result !== "string")
         void Promise.resolve(result).catch((error: unknown) => {
-          reportHostError("storage.get", error);
+          reportHostError(STORAGE_GET_CALLBACK, error);
         });
       return result;
     } catch (error) {
-      reportHostError("storage.get", error);
+      reportHostError(STORAGE_GET_CALLBACK, error);
       throw error;
     }
   };

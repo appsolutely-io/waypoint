@@ -551,7 +551,11 @@ export function createOnDemand(context: OnDemandContext) {
         report({ code: "refused", id: planId });
         return;
       }
-      const record = await config.plans.retryUndo(planId);
+      const record = await context.awaited(
+        "plans.retryUndo",
+        () => config.plans!.retryUndo!(planId),
+        () => read.signal.aborted,
+      );
       if (context.finishPlanRead(read) && !scope.aborted)
         client.setPlan(record);
     },
@@ -713,7 +717,11 @@ export function createOnDemand(context: OnDemandContext) {
       });
     },
     async setFavourite(id: string, favourite: boolean): Promise<void> {
-      await config.flowSource?.setFavourite(id, favourite);
+      await context.awaited(
+        "flowSource.setFavourite",
+        () => config.flowSource?.setFavourite(id, favourite),
+        context.disposed,
+      );
       // A failed reload is the lists' own failure, reported by their status
       // with the lists' Retry; the favourite itself was written.
       await client.loadFlows().catch(() => {});

@@ -1,5 +1,7 @@
 import {
   awaitedCallback,
+  NOT_CANCELLABLE,
+  NOT_CANCELLED,
   reportHostError,
   STORAGE_GET_CALLBACK,
 } from "./host-callback";
@@ -36,7 +38,8 @@ export function commitRecord(
     revision: number,
   ) => Record<string, unknown> | null,
 ): Promise<number | undefined> {
-  const read = () => awaitedCallback(STORAGE_GET_CALLBACK, () => port.get(key));
+  const read = () =>
+    awaitedCallback(STORAGE_GET_CALLBACK, () => port.get(key), NOT_CANCELLABLE);
   const attempt = async (verify: boolean) => {
     const raw = await read();
     const stored = parse(raw);
@@ -49,14 +52,14 @@ export function commitRecord(
         if (!(await port.compareAndSet(key, raw, value)))
           return { done: false, committed: undefined };
       } catch (error) {
-        reportHostError("storage.compareAndSet", error);
+        reportHostError("storage.compareAndSet", error, NOT_CANCELLED);
         throw error;
       }
     } else {
       try {
         await port.set(key, value);
       } catch (error) {
-        reportHostError("storage.set", error);
+        reportHostError("storage.set", error, NOT_CANCELLED);
         throw error;
       }
       // Detect only an overwrite visible now; a later write can still erase

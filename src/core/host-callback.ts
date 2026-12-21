@@ -3,6 +3,14 @@ export const STORAGE_GET_CALLBACK: string = "storage.get";
 export const TRANSPORT_NEGOTIATE_CALLBACK: string = "transport.negotiate";
 export const TRANSPORT_SEND_CALLBACK: string = "transport.send";
 
+// The cancellation answer of work the core cannot cancel (a storage write, a
+// callback that only observes): its failure is always a host failure. The
+// reporting functions require an answer, so a site cannot leave it out; one
+// with nothing to cancel passes the value, or the function where a test is
+// expected.
+export const NOT_CANCELLED: boolean = false;
+export const NOT_CANCELLABLE = (): boolean => NOT_CANCELLED;
+
 // Calls a host callback and reports whatever it throws synchronously or
 // rejects with, leaving the result and the error themselves untouched. A
 // callback the core only calls is observed when it returns a native Promise,
@@ -11,7 +19,7 @@ export const TRANSPORT_SEND_CALLBACK: string = "transport.send";
 // work a second time. A callback the core awaits goes through
 // `awaitedCallback` instead.
 export function hostCallback<T>(callback: string, invoke: () => T): T {
-  return observed(callback, invoke, false);
+  return observed(callback, invoke, false, NOT_CANCELLABLE);
 }
 
 // The same for a callback the core awaits: the core's own await is then the
@@ -23,7 +31,7 @@ export function hostCallback<T>(callback: string, invoke: () => T): T {
 export function awaitedCallback<T>(
   callback: string,
   invoke: () => T,
-  cancelled?: () => boolean,
+  cancelled: () => boolean,
 ): T {
   return observed(callback, invoke, true, cancelled);
 }
@@ -32,10 +40,10 @@ function observed<T>(
   callback: string,
   invoke: () => T,
   awaited: boolean,
-  cancelled?: () => boolean,
+  cancelled: () => boolean,
 ): T {
   const report = (error: unknown) =>
-    reportHostError(callback, error, cancelled?.());
+    reportHostError(callback, error, cancelled());
   try {
     let result: unknown = invoke();
     if (
@@ -58,7 +66,7 @@ function observed<T>(
 export function reportHostError(
   callback: string,
   error: unknown,
-  cancelled = false,
+  cancelled: boolean,
 ): void {
   if (cancelled) return;
   try {

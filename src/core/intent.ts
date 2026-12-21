@@ -3,7 +3,7 @@
 // request from what the core captured before any await, keeps one pending
 // overlay per plan with its delivery state, delivers within the logical
 // budget, and accepts only a reply that answers this exact request.
-import { reportHostError } from "./host-callback";
+import { NOT_CANCELLED, reportHostError } from "./host-callback";
 import { acknowledgmentOf } from "./acknowledgment";
 import { readProblem } from "./client";
 import { onAbort, type ScopeSignal } from "./scope";
@@ -668,7 +668,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       // the other waiting intents: the throw ends this attempt through the
       // rejection handler, as an adapter rejection with no status does.
       if (!contained) {
-        reportHostError(callback, error);
+        reportHostError(callback, error, NOT_CANCELLED);
         throw error;
       }
       delivery = Promise.reject(error);

@@ -1017,8 +1017,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     (pageCode ??= import("./conversation-pages").then(
       ({ ConversationPages }) =>
         (pages ??= new ConversationPages((id, input) =>
-          awaitedCallback("transport.readPage", () =>
-            config.transport.readPage!(id, input),
+          awaitedCallback(
+            "transport.readPage",
+            () => config.transport.readPage!(id, input),
+            () => input.signal.aborted || isDisposed(),
           ),
         )),
       (error: unknown) => {

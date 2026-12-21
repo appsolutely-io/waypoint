@@ -910,6 +910,126 @@ it("does not report a flowSource.run rejection that arrives after dispose", asyn
   expect(error).not.toHaveBeenCalled();
 });
 
+it("does not report a transport.readPage rejection that arrives after dispose", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const cfg = config();
+  const entry = (id: string) => ({
+    id,
+    role: "assistant",
+    content: id,
+    blocks: [],
+    createdAt: 1,
+  });
+  const outline = ["old", "latest"].map((id) => ({
+    id,
+    role: "assistant",
+    text: id,
+    revision: "1",
+  }));
+  const asked = vi.fn();
+  cfg.transport.readPage = (async (
+    _id: string,
+    input: { cursor?: string; signal: AbortSignal },
+  ) => {
+    if (!input.cursor)
+      return {
+        conversation: {
+          protocol: "1.0",
+          id: "conversation-a",
+          title: "Chat",
+          messages: [entry("latest")],
+        },
+        snapshotId: "snapshot-a",
+        olderCursor: "older-cursor",
+        outline,
+        heldClientMessageIds: [],
+      };
+    asked();
+    return new Promise((_resolve, reject) =>
+      input.signal.addEventListener("abort", () =>
+        reject(new DOMException("aborted", "AbortError")),
+      ),
+    );
+  }) as never;
+  const client = create(cfg);
+  await client.ready;
+  const older = client.loadOlder();
+  await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+  client.dispose();
+  await older.catch(() => undefined);
+  await flush();
+  expect(error).not.toHaveBeenCalled();
+});
+
+it("reports a failing plans.retryUndo once, and none after dispose", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("undo failed");
+  const record = structuredClone(samples.PlanRecord) as PlanRecord;
+  const late = deferred<PlanRecord>();
+  let mode: "fail" | "late" = "fail";
+  const client = create(
+    config({
+      plans: {
+        read: async () => record,
+        request: async () => {},
+        heartbeat: async () => {},
+        retryUndo: () => {
+          if (mode === "fail") return Promise.reject(original);
+          return late.promise;
+        },
+      },
+    }),
+  );
+  await client.ready;
+  client.setPlan(record);
+  await client.retryUndo().catch(() => undefined);
+  await flush();
+  expect(error.mock.calls).toEqual([[message("plans.retryUndo"), original]]);
+  error.mockClear();
+  mode = "late";
+  const pending = client.retryUndo().catch(() => undefined);
+  await flush();
+  client.dispose();
+  late.reject(new Error("late"));
+  await pending;
+  await flush();
+  expect(error).not.toHaveBeenCalled();
+});
+
+it("reports a failing flowSource.setFavourite once, and none after dispose", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("favourite failed");
+  const late = deferred<void>();
+  let mode: "fail" | "late" = "fail";
+  const client = create(
+    config({
+      flowSource: {
+        list: () => [],
+        run: () => ({ conversationId: "conversation-a" }),
+        setFavourite: () => {
+          if (mode === "fail") return Promise.reject(original);
+          return late.promise;
+        },
+      },
+    }),
+  );
+  await client.ready;
+  await client.setFavourite("flow-a", true).catch(() => undefined);
+  await flush();
+  expect(error.mock.calls).toEqual([
+    [message("flowSource.setFavourite"), original],
+  ]);
+  error.mockClear();
+  mode = "late";
+  const pending = client.setFavourite("flow-a", true).catch(() => undefined);
+  await flush();
+  client.dispose();
+  late.reject(new Error("late"));
+  await pending;
+  await flush();
+  expect(error).not.toHaveBeenCalled();
+});
+
 it("reports plans.heartbeat once and permits a later plan run", async () => {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   const original = new Error("heartbeat failed");

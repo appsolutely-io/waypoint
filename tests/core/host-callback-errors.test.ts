@@ -54,6 +54,234 @@ for (const thrown of [
     expect(error.mock.calls).toEqual([[message("event observer"), thrown]]);
   });
 
+it("reports two sibling inner failures with the same Error only twice", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("shared sibling failure");
+  let notifying = false;
+  const cfg = config();
+  cfg.beforeSend = () => {
+    for (let index = 0; index < 2; index++) {
+      notifying = true;
+      try {
+        client.report({ code: "refused", id: "sibling-publication" });
+      } catch (caught) {
+        expect(caught).toBe(original);
+      } finally {
+        notifying = false;
+      }
+    }
+    throw original;
+  };
+  const client = create(cfg);
+  await client.ready;
+  await client.setDraft("send");
+  const off = client.subscribe(() => {
+    if (notifying) throw original;
+  });
+  try {
+    expect(await client.send()).toBe(false);
+    expect(error.mock.calls).toEqual([
+      [message("snapshot subscriber"), original],
+      [message("snapshot subscriber"), original],
+    ]);
+  } finally {
+    off();
+  }
+  await client.setDraft("usable");
+  expect(client.getSnapshot().draft).toBe("usable");
+});
+
+it("does not hide a later heartbeat reusing a handled synchronous error", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("shared later failure");
+  const clock = createManualClock();
+  const pending = deferred<void>();
+  const record = structuredClone(samples.PlanRecord) as PlanRecord;
+  let failHeartbeat = false;
+  const heartbeat = vi.fn(async () => {
+    if (failHeartbeat) throw original;
+  });
+  const request = vi.fn(async () => {
+    await pending.promise;
+    record.state = "completed";
+    record.outcomes = [{ stepId: "step-a", status: 200, attributed: true }];
+  });
+  const cfg = config({
+    plans: { read: async () => record, heartbeat, request },
+  });
+  cfg.platform = { ...cfg.platform, clock: clock.clock };
+  const client = create(cfg);
+  await client.ready;
+  client.setPlan(record);
+  const running = client.runPlan(record.id, "plan-digest");
+  try {
+    await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
+    await flush();
+    const off = client.subscribe(() => {
+      off();
+      throw original;
+    });
+    expect(() =>
+      client.report({ code: "refused", id: "handled-publication" }),
+    ).toThrow(original);
+    await Promise.resolve();
+    failHeartbeat = true;
+    await clock.advance(10000);
+    expect(heartbeat).toHaveBeenCalledTimes(2);
+    expect(error.mock.calls).toEqual([
+      [message("snapshot subscriber"), original],
+      [message("plans.heartbeat"), original],
+    ]);
+  } finally {
+    failHeartbeat = false;
+    pending.resolve();
+    await running;
+  }
+  await client.setDraft("usable");
+  expect(client.getSnapshot().draft).toBe("usable");
+});
+
+for (const repeats of [1, 2])
+  it(`reports nested subscription failures once per invocation (repeats=${repeats})`, async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const original = new Error("nested subscriber");
+    for (let index = 0; index < repeats; index++) {
+      const cfg = config();
+      let notifying = false;
+      cfg.transport.subscribe = (_id, receive) => {
+        notifying = true;
+        try {
+          receive({ type: "status", status: "open" });
+        } finally {
+          notifying = false;
+        }
+        return () => {};
+      };
+      const client = create(cfg);
+      const off = client.subscribe(() => {
+        if (!notifying) return;
+        off();
+        throw original;
+      });
+      await client.ready;
+      await client.setDraft("usable");
+      expect(client.getSnapshot().draft).toBe("usable");
+    }
+    expect(error.mock.calls).toEqual(
+      Array.from({ length: repeats }, () => [
+        message("snapshot subscriber"),
+        original,
+      ]),
+    );
+  });
+
+it("reports an adapter's own failure after a caught nested subscriber error", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const inner = new Error("nested subscriber");
+  const own = new Error("adapter failure");
+  const cfg = config();
+  let notifying = false;
+  cfg.transport.subscribe = (_id, receive) => {
+    notifying = true;
+    try {
+      receive({ type: "status", status: "open" });
+    } catch {
+      throw own;
+    } finally {
+      notifying = false;
+    }
+    return () => {};
+  };
+  const client = create(cfg);
+  const off = client.subscribe(() => {
+    if (notifying) {
+      off();
+      throw inner;
+    }
+  });
+  await client.ready;
+  expect(error.mock.calls).toEqual([
+    [message("snapshot subscriber"), inner],
+    [message("transport.subscribe"), own],
+  ]);
+});
+
+for (const callback of [
+  "beforeSend",
+  "transport.read",
+  "storage.get",
+  "flowSource.list",
+] as const)
+  it(`does not relabel a nested subscriber error as ${callback}`, async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const original = new Error("nested subscriber");
+    let armed = false;
+    let notifying = false;
+    const nested = () => {
+      if (!armed) return;
+      armed = false;
+      notifying = true;
+      try {
+        client.report({ code: "refused", id: "nested-publication" });
+      } finally {
+        notifying = false;
+      }
+    };
+    const cfg = config();
+    if (callback === "beforeSend")
+      cfg.beforeSend = async () => {
+        nested();
+      };
+    if (callback === "transport.read") {
+      const read = cfg.transport.read;
+      cfg.transport.read = (id, context) => {
+        nested();
+        return read(id, context);
+      };
+    }
+    if (callback === "storage.get") {
+      const storage = createMemoryStorage();
+      cfg.storage = {
+        ...storage,
+        get(key) {
+          nested();
+          return storage.get(key);
+        },
+      };
+    }
+    if (callback === "flowSource.list")
+      cfg.flowSource = {
+        list: () => {
+          nested();
+          return [];
+        },
+        setFavourite: () => {},
+        run: () => ({ conversationId: "conversation-a" }),
+      };
+    const client = create(cfg);
+    await client.ready;
+    if (callback === "flowSource.list") await client.loadFlows();
+    const off = client.subscribe(() => {
+      if (notifying) {
+        off();
+        throw original;
+      }
+    });
+    armed = true;
+    if (callback === "beforeSend") {
+      await client.setDraft("send");
+      await client.send();
+    } else if (callback === "transport.read") await client.refresh();
+    else if (callback === "storage.get") await client.setDraft("stored");
+    else await client.loadFlows().catch(() => {});
+    expect(armed).toBe(false);
+    expect(error.mock.calls).toEqual([
+      [message("snapshot subscriber"), original],
+    ]);
+    await client.setDraft("usable");
+    expect(client.getSnapshot().draft).toBe("usable");
+  });
+
 for (const callback of ["beforeSend", "contribution.evaluate"] as const)
   for (const asynchronous of [false, true])
     it(`reports ${asynchronous ? "async" : "sync"} ${callback} once and permits the next send`, async () => {

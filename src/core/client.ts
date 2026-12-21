@@ -10,7 +10,11 @@ export {
   type BuiltinFlowTab,
   type FlowTab,
 } from "./flow-tabs";
-import { reportHostError } from "./host-callback";
+import {
+  reportHostError,
+  takeHostError,
+  propagateHostError,
+} from "./host-callback";
 import type { FormSession } from "./form-fill";
 import { confirmationOf } from "./confirmation";
 import { registerReadConfirmation } from "./read-confirmation";
@@ -901,23 +905,26 @@ function negotiatedCapabilities(
   );
 }
 function hostCallback<T>(callback: string, invoke: () => T): T {
+  takeHostError();
   try {
     const result = invoke();
+    // An async adapter can reject from a synchronous callback it invoked.
+    const nested = takeHostError();
     if (
       result !== null &&
       result !== undefined &&
       typeof (result as { then?: unknown }).then === "function"
     )
-      // Observe without postponing the host promise's existing consumers.
       void Promise.resolve(result).catch((error: unknown) => {
-        reportHostError(callback, error);
+        reportHostError(callback, error, nested);
       });
     return result;
   } catch (error) {
     reportHostError(callback, error);
-    throw error;
+    return propagateHostError(error);
   }
 }
+
 export function createWaypointClient(config: ClientConfig): WaypointClient {
   // The files a message will carry, until the host has stored them. Kept
   // here, not in the chunk, so they belong to this client alone and go when

@@ -32,3 +32,22 @@ export function reportHostError(callback: string, error: unknown): void {
     // A broken diagnostic sink must not replace the application's error.
   }
 }
+
+// The platform callbacks every module calls directly, so a failure is
+// reported once under the same name wherever it happens.
+export const hostNow = (config: {
+  platform: { clock: { now(): number } };
+}): number =>
+  hostCallback(PLATFORM_CLOCK_NOW_CALLBACK, () => config.platform.clock.now());
+export const hostId = (config: { platform: { ids(): string } }): string =>
+  hostCallback(PLATFORM_IDS_CALLBACK, () => config.platform.ids());
+export const hostOnline = (config: {
+  platform: { online(): boolean };
+}): boolean =>
+  hostCallback(PLATFORM_ONLINE_CALLBACK, () => config.platform.online());
+export const hostVisible = (config: {
+  platform: { visibility(): boolean };
+}): boolean =>
+  hostCallback(PLATFORM_VISIBILITY_CALLBACK, () =>
+    config.platform.visibility(),
+  );

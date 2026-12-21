@@ -3,7 +3,7 @@
 // request from what the core captured before any await, keeps one pending
 // overlay per plan with its delivery state, delivers within the logical
 // budget, and accepts only a reply that answers this exact request.
-import { reportHostError } from "./host-callback";
+import { hostId, hostNow, hostOnline, reportHostError } from "./host-callback";
 import { acknowledgmentOf } from "./acknowledgment";
 import { readProblem } from "./client";
 import { onAbort, type ScopeSignal } from "./scope";
@@ -434,6 +434,7 @@ const ALERT: Record<
 
 export function createIntentMachine(context: IntentContext): IntentMachine {
   const clock = context.config.platform.clock;
+  const clockNow = () => hostNow(context.config);
   const allowed = (capability: string) =>
     context.client.getSnapshot().capabilities.includes(capability);
   const lives = new Map<string, Live>();
@@ -529,7 +530,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     // ending retires the read silently. It may publish only inside its
     // absolute deadline; a result arriving later expires it instead.
     const [owner, reading, live] = context.read(planId);
-    const deadline = clock.now() + INTENT_BUDGET_MS;
+    const deadline = clockNow() + INTENT_BUDGET_MS;
     let over = false;
     const end = () => {
       over = true;
@@ -554,7 +555,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     onAbort(owner.signal, stop);
     reads.set(planId, stop);
     const settle = (apply: (owned: boolean) => unknown) => {
-      if (!over && clock.now() >= deadline) expire();
+      if (!over && clockNow() >= deadline) expire();
       if (over) return live();
       end();
       apply(live());
@@ -622,8 +623,8 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       syncAlert(false, contained);
     // Proven not dispatched (offline, or the operation's budget already
     // spent): the port is not called.
-    const spent = clock.now() >= deadlineAt;
-    if (spent || !context.config.platform.online()) {
+    const spent = clockNow() >= deadlineAt;
+    if (spent || !hostOnline(context.config)) {
       fail(live, spent ? "timeout" : "offline", "not-sent", contained);
       settleAll(waiters);
       return;
@@ -642,7 +643,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     // one arriving after the deadline (before the timer ran) expires it.
     const isCurrent = () => {
       if (live.attempt !== current || lives.get(planId) !== live) return false;
-      if (clock.now() < deadlineAt) return true;
+      if (clockNow() < deadlineAt) return true;
       expire();
       return false;
     };
@@ -652,7 +653,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     };
     current.timer = clock.setTimeout(() => {
       if (live.attempt === current && lives.get(planId) === live) expire();
-    }, deadlineAt - clock.now());
+    }, deadlineAt - clockNow());
     const callback = "plans.intent";
     let delivery: Promise<PlanIntentReply>;
     try {
@@ -712,7 +713,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
           let notified = false;
           let checkingClock = false;
           const wait: RetryWait = createRetryWait(
-            clock,
+            { now: clockNow },
             seconds,
             (deadline, now) => {
               if (lives.get(planId) !== live || live.retryWait !== wait) return;
@@ -736,7 +737,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
                   return;
                 live.retryTimer = undefined;
                 if (live.overlay.lastProblem?.cause !== "rate-limited") return;
-                const current = clock.now();
+                const current = clockNow();
                 if (!Number.isFinite(current)) {
                   live.retryTimer = clock.setTimeout(
                     notify,
@@ -799,7 +800,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
         attempt(
           planId,
           live,
-          deadlines.get(planId) ?? clock.now() + INTENT_BUDGET_MS,
+          deadlines.get(planId) ?? clockNow() + INTENT_BUDGET_MS,
         );
     }
     deferredPlans.clear();
@@ -878,14 +879,14 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
             captured: {
               record,
               kind,
-              correlation: context.config.platform.ids(),
+              correlation: hostId(context.config),
             },
             cause,
             producer: cause === "user" ? "user" : "automatic",
             scope: context.scope(),
             ...(kind === "leave" ? { capability: "plan-leave" } : {}),
             ownRun,
-            startedAt: pressedAt ?? clock.now(),
+            startedAt: pressedAt ?? clockNow(),
             done,
           },
           pressedAt !== undefined,
@@ -905,7 +906,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
           return;
         }
         if (live.overlay.lastProblem?.cause === "rate-limited") {
-          const now = clock.now();
+          const now = clockNow();
           const retryAt = live.retryWait?.deadline(now) ?? live.overlay.retryAt;
           if (
             !Number.isFinite(now) ||
@@ -928,14 +929,27 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
           }
         }
         live.waiting.push(resolve);
-        attempt(planId, live, clock.now() + INTENT_BUDGET_MS);
+        attempt(planId, live, clockNow() + INTENT_BUDGET_MS);
       });
     },
     authenticated(contained = false) {
       for (const [planId, live] of lives)
         if (signInRetryAllowed(live)) {
+          let deadline: number;
+          try {
+            deadline = clockNow() + INTENT_BUDGET_MS;
+            // Read before the retry changes anything: a platform that cannot
+            // answer must leave the intent waiting for the user's Retry, not
+            // half sent.
+            hostOnline(context.config);
+          } catch (error) {
+            // Already reported by the platform helper; a completed read must
+            // not fail over it.
+            if (contained) continue;
+            throw error;
+          }
           live.autoRetried = true;
-          attempt(planId, live, clock.now() + INTENT_BUDGET_MS, contained);
+          attempt(planId, live, deadline, contained);
         }
     },
     pending: (planId) => lives.has(planId),
@@ -971,7 +985,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
         source: {
           record: record!,
           kind: "keep",
-          correlation: context.config.platform.ids(),
+          correlation: hostId(context.config),
         },
         scope: context.scope(),
       });
@@ -992,7 +1006,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
           scope: issued.scope,
           capability: "plan-keep",
           ownRun: false,
-          startedAt: clock.now(),
+          startedAt: clockNow(),
           done,
         }),
       );

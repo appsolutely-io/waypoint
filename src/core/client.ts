@@ -12,11 +12,11 @@ export {
 } from "./flow-tabs";
 import {
   hostCallback,
+  hostId,
+  hostNow,
+  hostOnline,
+  hostVisible,
   FORM_SESSION_RECEIVE_CALLBACK,
-  PLATFORM_CLOCK_NOW_CALLBACK,
-  PLATFORM_IDS_CALLBACK,
-  PLATFORM_ONLINE_CALLBACK,
-  PLATFORM_VISIBILITY_CALLBACK,
   STORAGE_GET_CALLBACK,
   TRANSPORT_NEGOTIATE_CALLBACK,
   TRANSPORT_SEND_CALLBACK,
@@ -910,12 +910,6 @@ function negotiatedCapabilities(
     ),
   );
 }
-const hostNow = (config: ClientConfig): number =>
-  hostCallback(PLATFORM_CLOCK_NOW_CALLBACK, () => config.platform.clock.now());
-const hostId = (config: ClientConfig): string =>
-  hostCallback(PLATFORM_IDS_CALLBACK, () => config.platform.ids());
-const hostOnline = (config: ClientConfig): boolean =>
-  hostCallback(PLATFORM_ONLINE_CALLBACK, () => config.platform.online());
 
 export function createWaypointClient(config: ClientConfig): WaypointClient {
   // The files a message will carry, until the host has stored them. Kept
@@ -1962,7 +1956,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         report({ code: "unavailable", id: "frame-dispatch" });
     }
   };
-  const releaseFrames = () => {
+  const releaseFrames = (contained: boolean) => {
     const frames = heldFrames;
     heldFrames = [];
     heldSequences.clear();
@@ -1971,7 +1965,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       // connection's sequence alone.
       if (origin.aborted) continue;
       sequence = Math.max(sequence, frame.sequence);
-      if (formMode()) processFrame(frame, origin);
+      if (formMode()) processFrame(frame, origin, false, contained);
       else startFrame(frame, origin);
     }
   };
@@ -2532,7 +2526,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           derive({}, true);
         }
       } finally {
-        releaseFrames();
+        releaseFrames(true);
       }
       if (conversation.mode === "form-fill") {
         for (const message of conversation.messages)
@@ -2789,6 +2783,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     frame: Frame,
     scope: ScopeSignal,
     readFailed = false,
+    contained = false,
   ) => {
     if (isDisposed() || scope.aborted) return;
     const gated = gatedFrames.length;
@@ -2813,17 +2808,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       void loadReadHandlers().then(open, () => open(false));
       return;
     }
-    handleFrame(frame, scope, readFailed);
+    handleFrame(frame, scope, readFailed, contained);
   };
   const handleFrame = (
     frame: Frame,
     scope: ScopeSignal,
     readFailed: boolean,
+    contained: boolean,
   ) => {
     if (isDisposed() || scope.aborted) return;
     frame = normalizeReplyFrame(frame);
     if (formMode() && sensitiveFrame(frame)) {
-      report({ code: "refused", id: "form-tools" });
+      reportIn({ code: "refused", id: "form-tools" }, contained);
       return;
     }
     if (
@@ -5578,13 +5574,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     retryTimer = config.platform.clock.setTimeout(() => {
       retryTimer = undefined;
       if (!awaitingStartup()) return;
-      if (
-        hostOnline(config) &&
-        hostCallback(PLATFORM_VISIBILITY_CALLBACK, () =>
-          config.platform.visibility(),
-        )
-      )
-        void startup();
+      if (hostOnline(config) && hostVisible(config)) void startup();
       else scheduleRetry();
     }, delay);
   };
@@ -5677,13 +5667,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const onPlatformChange = (available: boolean) => {
     if (!available || !awaitingStartup() || startupAttempt) return;
     if (startupFailure === "update-required") return;
-    if (
-      !hostOnline(config) ||
-      !hostCallback(PLATFORM_VISIBILITY_CALLBACK, () =>
-        config.platform.visibility(),
-      )
-    )
-      return;
+    if (!hostOnline(config) || !hostVisible(config)) return;
     void startup();
   };
   for (const [callback, subscribe, listener] of [

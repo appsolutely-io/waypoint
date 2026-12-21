@@ -1057,3 +1057,103 @@ it("logs a storage hydration failure once and permits later writes", async () =>
   await client.setDraft("usable");
   expect(client.getSnapshot().draft).toBe("usable");
 });
+
+for (const held of [true, false])
+  it(`keeps a form-fill read loaded when a subscriber throws ${held ? "as held frames are released" : "with no frame held"}`, async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const original = new Error("snapshot subscriber");
+    const gate = deferred<void>();
+    let receive!: (event: TransportEvent) => void;
+    const cfg = config();
+    cfg.reads = {
+      manifest: [samples.ManifestEntry as ManifestEntry],
+      request: async () => ({}),
+    };
+    cfg.transport.subscribe = (_id, listener) => {
+      receive = listener;
+      return () => {};
+    };
+    cfg.transport.read = async (id) => {
+      await gate.promise;
+      return {
+        protocol: "1.0",
+        id,
+        title: "Form",
+        messages: [],
+        mode: "form-fill",
+      } as Awaited<ReturnType<typeof cfg.transport.read>>;
+    };
+    const client = create(cfg);
+    await vi.waitFor(() => expect(receive).toBeDefined());
+    if (held)
+      receive({
+        type: "frame",
+        frame: {
+          type: "tool.call",
+          protocol: "1.0",
+          sequence: 1,
+          call: samples.ToolCall as ToolCall,
+        },
+      });
+    let throwOnce = true;
+    const notified: (string | undefined)[] = [];
+    client.subscribe(() => {
+      notified.push(client.getSnapshot().problem?.id);
+      if (!throwOnce || client.getSnapshot().problem?.id !== "form-tools")
+        return;
+      throwOnce = false;
+      throw original;
+    });
+    gate.resolve();
+    await client.ready;
+    await flush();
+    const snapshot = client.getSnapshot();
+    expect(snapshot.conversation?.id).toBe(cfg.conversationId);
+    expect(snapshot.problem?.id).toBe(held ? "form-tools" : undefined);
+    expect(notified).not.toContain("conversation-read");
+    // The read's persistence publication still ran after the held frame.
+    expect(notified.at(-1)).toBe(held ? "form-tools" : undefined);
+    expect(notified.filter((id) => id === "form-tools")).toHaveLength(
+      held ? 2 : 0,
+    );
+    expect(error.mock.calls).toEqual(
+      held ? [[message("subscribe"), original]] : [],
+    );
+    await client.setDraft("usable");
+    expect(client.getSnapshot().draft).toBe("usable");
+  });
+
+it("still reports conversation-read when a form-fill read really fails while a frame is held", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const gate = deferred<void>();
+  let receive!: (event: TransportEvent) => void;
+  const cfg = config();
+  cfg.reads = {
+    manifest: [samples.ManifestEntry as ManifestEntry],
+    request: async () => ({}),
+  };
+  cfg.transport.subscribe = (_id, listener) => {
+    receive = listener;
+    return () => {};
+  };
+  cfg.transport.read = async () => {
+    await gate.promise;
+    throw new Error("read failed");
+  };
+  const client = create(cfg);
+  await vi.waitFor(() => expect(receive).toBeDefined());
+  receive({
+    type: "frame",
+    frame: {
+      type: "tool.call",
+      protocol: "1.0",
+      sequence: 1,
+      call: samples.ToolCall as ToolCall,
+    },
+  });
+  gate.resolve();
+  await client.ready;
+  await flush();
+  expect(client.getSnapshot().problem?.id).toBe("conversation-read");
+  expect(client.getSnapshot().conversation).toBeNull();
+});

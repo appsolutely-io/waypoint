@@ -2,7 +2,7 @@
 // needed by ordinary first renders: message versions, flow lists, favourites
 // and runs, plan resume and undo retry, and reading a plan again. Loaded
 // the first time one is used.
-import { reportHostError } from "./host-callback";
+import { hostId, reportHostError } from "./host-callback";
 import {
   asProblem,
   type ClientConfig,
@@ -217,7 +217,7 @@ export function createOnDemand(context: OnDemandContext) {
         request.messageId,
         version,
       ]);
-      const clientReplyId = replyReplay.get(key) ?? config.platform.ids();
+      const clientReplyId = replyReplay.get(key) ?? hostId(config);
       replyReplay.set(key, clientReplyId);
       const input: ReplyRecoveryInput = {
         conversationId: state.conversationId,
@@ -295,7 +295,7 @@ export function createOnDemand(context: OnDemandContext) {
       const input = {
         conversationId: state.conversationId,
         messageId,
-        clientReplyId: config.platform.ids(),
+        clientReplyId: hostId(config),
         rating,
       };
       const attempt = (async () => {
@@ -371,7 +371,7 @@ export function createOnDemand(context: OnDemandContext) {
       ]);
       const previous = versionAttempts.get(key);
       if (previous?.active) return previous.active;
-      const attempt = previous ?? { id: config.platform.ids() };
+      const attempt = previous ?? { id: hostId(config) };
       versionAttempts.set(key, attempt);
       const input = {
         conversationId: state.conversationId,
@@ -569,7 +569,7 @@ export function createOnDemand(context: OnDemandContext) {
         !live()
       )
         return;
-      const runId = options.runId ?? config.platform.ids();
+      const runId = options.runId ?? hostId(config);
       const kept = prepared?.id === id && !prepared.scope.aborted;
       let loaded;
       try {

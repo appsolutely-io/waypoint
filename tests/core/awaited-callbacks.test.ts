@@ -5,6 +5,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import ts from "typescript";
 import {
   ConversationReadError,
   createMemoryStorage,
@@ -74,6 +75,9 @@ const harness = (mode: Mode): Harness => {
 
 interface Row {
   name: string;
+  // The callback the diagnostic names, when the row's own name tells two
+  // sites of one callback apart.
+  callback?: string;
   // Whether the site has work the core can cancel; a storage commit has none.
   cancellable: boolean;
   run(h: Harness): Promise<void>;
@@ -642,7 +646,8 @@ const ROWS: Row[] = [
   },
   {
     // The port throws instead of rejecting, on the person's own press.
-    name: "plans.intent",
+    name: "plans.intent (call throws)",
+    callback: "plans.intent",
     cancellable: false,
     run: async (h) => {
       const host = await protectedHost();
@@ -670,56 +675,96 @@ const ROWS: Row[] = [
 // Every site that reports a host callback failure, found in the sources: the
 // helpers that wrap a callback, and the calls that report one by hand with
 // their own cancellation answer. The first argument names the callback; a
-// call whose first argument names nothing is listed as unnamed, so it cannot
-// pass unnoticed. The helpers' own file is where they are defined.
+// call whose first argument names nothing is listed as unnamed, and any other
+// use of a helper (an alias, a reference that is not a call) as unaccounted,
+// so none can pass unnoticed.
 const NAMED_CALLBACKS: Record<string, string> = {
   STORAGE_GET_CALLBACK,
   TRANSPORT_NEGOTIATE_CALLBACK,
   TRANSPORT_SEND_CALLBACK,
 };
+// Sites that share a callback's name are told apart by the cancellation
+// answer they give, so a row is bound to the site it tests.
+const SITE_NAMES: Record<string, string> = {
+  "plans.intent|NOT_CANCELLED": "plans.intent (call throws)",
+};
+// The functions that pass their own `callback` or `name` on to a helper; their
+// callers are the sites.
+const FORWARDERS = new Set(["observed", "watch"]);
+const HELPERS = new Set(["awaitedCallback", "reportHostError"]);
 const awaitedSites = (): string[] => {
   const directory = join(__dirname, "../../src/core");
   const names: string[] = [];
-  for (const file of readdirSync(directory).filter(
-    (name) => name.endsWith(".ts") && name !== "host-callback.ts",
+  for (const file of readdirSync(directory).filter((name) =>
+    name.endsWith(".ts"),
   )) {
     const text = readFileSync(join(directory, file), "utf8");
-    for (const call of text.matchAll(
-      /\b(?:awaitedCallback|context\.awaited|watch|reportHostError)\(\s*/g,
-    )) {
-      let depth = 0;
-      let at = call.index + call[0].length;
-      const start = at;
-      for (; at < text.length; at++) {
-        const char = text[at]!;
-        if ("([{".includes(char)) depth++;
-        else if (")]}".includes(char)) depth--;
-        else if (char === "," && depth === 0) break;
-      }
-      const argument = text.slice(start, at).trim();
-      // The read wrapper forwards its own `name`; its callers are scanned
-      // as `watch(` calls.
-      if (
-        argument === "name" &&
-        /const watch = [^;]*$/.test(
-          text.slice(Math.max(0, call.index - 120), call.index),
-        )
-      )
-        continue;
+    const source = ts.createSourceFile(
+      file,
+      text,
+      ts.ScriptTarget.Latest,
+      true,
+    );
+    const site = (call: ts.CallExpression) => {
+      const argument = call.arguments[0]?.getText(source) ?? "";
       const named: string[] = [];
       for (const literal of argument.matchAll(/"([^"]+)"/g))
         named.push(literal[1]!);
       for (const constant of argument.matchAll(/\b([A-Z][A-Z_]*_CALLBACK)\b/g))
         named.push(NAMED_CALLBACKS[constant[1]!]!);
-      // A local name bound to the callback's name in the same file.
-      const bound = /^[a-z]\w*$/.test(argument)
-        ? text.match(new RegExp(`const ${argument} = "([^"]+)"`))
-        : null;
-      if (bound) named.push(bound[1]!);
-      names.push(
-        ...(named.length ? named : [`unnamed in ${file}: ${argument}`]),
-      );
-    }
+      // A local name bound to the callback's name in the same file, once.
+      if (/^[a-z]\w*$/.test(argument)) {
+        const bindings = [
+          ...text.matchAll(new RegExp(`const ${argument} = "([^"]+)"`, "g")),
+        ];
+        if (bindings.length === 1) named.push(bindings[0]![1]!);
+      }
+      if (!named.length) {
+        let up: ts.Node | undefined = call.parent;
+        for (; up; up = up.parent)
+          if (
+            (ts.isVariableDeclaration(up) || ts.isFunctionDeclaration(up)) &&
+            up.name &&
+            FORWARDERS.has(up.name.getText(source))
+          )
+            return;
+        names.push(`unnamed in ${file}: ${argument}`);
+        return;
+      }
+      const answer = call.arguments[2]?.getText(source) ?? "";
+      for (const name of named)
+        names.push(SITE_NAMES[`${name}|${answer}`] ?? name);
+    };
+    const visit = (node: ts.Node) => {
+      const parent = node.parent;
+      if (ts.isIdentifier(node) && HELPERS.has(node.text)) {
+        if (ts.isImportSpecifier(parent)) {
+          if (parent.propertyName === node && parent.name !== node)
+            names.push(`aliased import in ${file}: ${parent.getText(source)}`);
+        } else if (
+          ts.isFunctionDeclaration(parent) ||
+          ts.isTypeQueryNode(parent)
+        ) {
+          // The definition, or a type taken from it.
+        } else if (ts.isCallExpression(parent) && parent.expression === node)
+          site(parent);
+        else if (
+          ts.isPropertyAssignment(parent) &&
+          parent.name.getText(source) === "awaited"
+        ) {
+          // Handed to the lazy code, whose `context.awaited(` calls are sites.
+        } else
+          names.push(
+            `unaccounted in ${file}: ${parent.getText(source).slice(0, 60)}`,
+          );
+      } else if (
+        ts.isCallExpression(node) &&
+        ["context.awaited", "watch"].includes(node.expression.getText(source))
+      )
+        site(node);
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
   }
   return names.sort();
 };
@@ -737,6 +782,12 @@ for (const row of ROWS)
         await row.run(h);
         // Only this callback's diagnostics: the work around it may fail too.
         expect(
-          error.mock.calls.filter(([text]) => text === message(row.name)),
-        ).toEqual(mode === "live" ? [[message(row.name), h.original]] : []);
+          error.mock.calls.filter(
+            ([text]) => text === message(row.callback ?? row.name),
+          ),
+        ).toEqual(
+          mode === "live"
+            ? [[message(row.callback ?? row.name), h.original]]
+            : [],
+        );
       });

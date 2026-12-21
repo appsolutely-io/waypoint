@@ -32,9 +32,14 @@ export function commitRecord(
     revision: number,
   ) => Record<string, unknown> | null,
 ): Promise<number | undefined> {
-  const read = async () => {
+  const read = () => {
     try {
-      return await port.get(key);
+      const result = port.get(key);
+      if (result !== null && typeof result !== "string")
+        void Promise.resolve(result).catch((error: unknown) => {
+          reportHostError("storage.get", error);
+        });
+      return result;
     } catch (error) {
       reportHostError("storage.get", error);
       throw error;

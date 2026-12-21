@@ -119,6 +119,38 @@ for (const callback of ["subscribeOnline", "subscribeVisibility"] as const)
     expect(error).toHaveBeenCalledTimes(1);
   });
 
+it("commits a draft between the host storage read's queued microtasks", async () => {
+  const memory = createMemoryStorage();
+  const order: string[] = [];
+  let armed = false;
+  const client = create(
+    config({
+      storage: {
+        ...memory,
+        get(key) {
+          if (armed) {
+            order.push("get");
+            queueMicrotask(() => {
+              order.push("tick-1");
+              queueMicrotask(() => order.push("tick-2"));
+            });
+          }
+          return Promise.resolve(memory.get(key));
+        },
+        compareAndSet(key, expected, value) {
+          if (armed) order.push("compareAndSet");
+          return memory.compareAndSet!(key, expected, value);
+        },
+      },
+    }),
+  );
+  await client.ready;
+  armed = true;
+  await client.setDraft("stored");
+  expect(order).toEqual(["get", "tick-1", "compareAndSet", "tick-2"]);
+  expect(client.getSnapshot().draft).toBe("stored");
+});
+
 for (const callback of ["get", "set", "compareAndSet"] as const)
   it(`reports storage.${callback} once without poisoning subsequent writes`, async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});

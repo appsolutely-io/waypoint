@@ -1,4 +1,10 @@
+import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
+import {
+  awaitedCallback,
+  hostCallback,
+  NOT_CANCELLED,
+} from "../../src/core/host-callback";
 import {
   createMemoryStorage,
   createWaypointClient,
@@ -1395,6 +1401,183 @@ it("still reports conversation-read when a form-fill read really fails while a f
   await flush();
   expect(client.getSnapshot().problem?.id).toBe("conversation-read");
   expect(client.getSnapshot().conversation).toBeNull();
+});
+
+it("reads and calls an awaited then getter once without changing its result", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  let reads = 0;
+  let calls = 0;
+  const cfg = config();
+  const send = vi.spyOn(cfg.transport, "send");
+  cfg.beforeSend = (reply) =>
+    ({
+      get then() {
+        reads++;
+        if (reads > 1) throw new Error("then read twice");
+        return (resolve: (value: Reply) => void) => {
+          calls++;
+          resolve(reply);
+        };
+      },
+    }) as never;
+  const client = create(cfg);
+  await client.ready;
+  await client.setDraft("message");
+  expect(await client.send()).toBe(true);
+  await flush();
+  expect(reads).toBe(1);
+  expect(calls).toBe(1);
+  expect(send).toHaveBeenCalledOnce();
+  expect(error).not.toHaveBeenCalled();
+});
+
+it("reports a throwing awaited then getter once and rejects with its value", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("then getter failed");
+  let reads = 0;
+  const result = awaitedCallback(
+    "beforeSend",
+    () => ({
+      get then(): never {
+        reads++;
+        throw original;
+      },
+    }),
+    () => NOT_CANCELLED,
+  );
+  await expect(result).rejects.toBe(original);
+  expect(reads).toBe(1);
+  expect(error.mock.calls).toEqual([[message("beforeSend"), original]]);
+});
+
+for (const awaited of [false, true])
+  for (const rejected of [false, true])
+    it(`${awaited ? "awaits" : "only calls"} a cross-realm Promise that ${rejected ? "rejects" : "resolves"}`, async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const original = new Error("cross-realm rejection");
+      const value = { delivered: true };
+      const promise = runInNewContext(
+        rejected ? "Promise.reject(original)" : "Promise.resolve(value)",
+        { original, value },
+      ) as Promise<typeof value>;
+      expect(promise instanceof Promise).toBe(false);
+      const result = awaited
+        ? awaitedCallback(
+            "beforeSend",
+            () => promise,
+            () => NOT_CANCELLED,
+          )
+        : hostCallback("subscribe", () => promise);
+      if (!awaited) expect(result).toBe(promise);
+      if (rejected) await expect(result).rejects.toBe(original);
+      else await expect(result).resolves.toBe(value);
+      await flush();
+      expect(error.mock.calls).toEqual(
+        rejected
+          ? [[message(awaited ? "beforeSend" : "subscribe"), original]]
+          : [],
+      );
+    });
+
+for (const rejected of [false, true])
+  it(`does not start an only-called Promise subclass's own then when it ${rejected ? "rejects" : "resolves"}`, async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const original = new Error("subclass rejection");
+    let started = 0;
+    class WorkPromise extends Promise<void> {
+      override then<TResult1 = void, TResult2 = never>(
+        fulfilled?: ((value: void) => TResult1 | PromiseLike<TResult1>) | null,
+        rejected?:
+          ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
+      ): Promise<TResult1 | TResult2> {
+        started++;
+        return super.then(fulfilled, rejected);
+      }
+    }
+    const promise = new WorkPromise((resolve, reject) => {
+      if (rejected) reject(original);
+      else resolve();
+    });
+    const result = hostCallback("subscribe", () => promise);
+    expect(result).toBe(promise);
+    await new Promise<void>((resolve) => {
+      Promise.prototype.then.call(
+        result,
+        () => resolve(),
+        () => resolve(),
+      );
+    });
+    expect(started).toBe(0);
+    expect(error.mock.calls).toEqual(
+      rejected ? [[message("subscribe"), original]] : [],
+    );
+  });
+
+it("ignores an observation failure without reporting or replacing the return value", () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  class UnobservablePromise extends Promise<void> {
+    static get [Symbol.species](): PromiseConstructor {
+      throw new Error("observer construction failed");
+    }
+  }
+  const promise = new UnobservablePromise((resolve) => resolve());
+  expect(hostCallback("subscribe", () => promise)).toBe(promise);
+  expect(error).not.toHaveBeenCalled();
+});
+
+for (const promised of [false, true])
+  it(`preserves the await boundary for a ${promised ? "native Promise" : "synchronous value"}`, async () => {
+    const order: string[] = [];
+    const value = { delivered: true };
+    const returned = promised ? Promise.resolve(value) : value;
+    const work = (async () => {
+      const result = await awaitedCallback(
+        "beforeSend",
+        () => {
+          queueMicrotask(() => {
+            order.push("tick-1");
+            queueMicrotask(() => order.push("tick-2"));
+          });
+          return returned;
+        },
+        () => NOT_CANCELLED,
+      );
+      expect(result).toBe(value);
+      order.push("resumed");
+    })();
+    order.push("caller");
+    await work;
+    expect(order).toEqual(["caller", "tick-1", "resumed", "tick-2"]);
+  });
+
+it("does not read or call an only-called ordinary thenable", () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const then = vi.fn();
+  const read = vi.fn(() => then);
+  const thenable = {
+    get then() {
+      return read();
+    },
+  };
+  expect(hostCallback("subscribe", () => thenable)).toBe(thenable);
+  expect(read).not.toHaveBeenCalled();
+  expect(then).not.toHaveBeenCalled();
+  expect(error).not.toHaveBeenCalled();
+});
+
+it("keeps an awaited callback's synchronous throw synchronous", () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("synchronous host failure");
+  expect(() =>
+    awaitedCallback(
+      "beforeSend",
+      () => {
+        throw original;
+      },
+      () => NOT_CANCELLED,
+    ),
+  ).toThrow(original);
+  expect(error.mock.calls).toEqual([[message("beforeSend"), original]]);
 });
 
 // A callback the core awaits is reported on rejection whatever kind of

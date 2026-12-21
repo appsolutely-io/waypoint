@@ -2936,7 +2936,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           return report({ code: "invalid-read", id: "read-unavailable" });
         // The host's read callbacks are awaited by the lazy code; their
         // failures are reported here, unless the read is no longer current.
-        const watch = <T>(name: string, invoke: () => T): T =>
+        const watch = <T>(name: string, invoke: () => T): Promise<Awaited<T>> =>
           awaitedCallback(name, invoke, () => !current());
         const reads: ReadPorts = {
           manifest: ports.manifest,

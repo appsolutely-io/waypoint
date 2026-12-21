@@ -17,29 +17,22 @@ export const NOT_CANCELLED: boolean = false;
 // `contained` instead.
 export const UNCONTAINED: boolean = false;
 
-// Calls a host callback and reports whatever it throws synchronously or
-// rejects with, leaving the result and the error themselves untouched. A
-// callback the core only calls is observed when it returns a native Promise,
-// which is retained as it is so the host's own consumers keep their existing
-// reaction order; calling `then` on another thenable again could start its
-// work a second time. A callback the core awaits goes through
-// `awaitedCallback` instead.
+// The intrinsic observes native Promises across realms without calling a
+// host-defined `then`. Only-called results retain their identity and reaction
+// order; touching another thenable could start work the core never awaited.
 export function hostCallback<T>(callback: string, invoke: () => T): T {
-  return observed(callback, invoke, false, () => NOT_CANCELLED);
+  return observed(callback, invoke, false, () => NOT_CANCELLED) as T;
 }
 
-// The same for a callback the core awaits: the core's own await is then the
-// only reaction, so a rejection is reported whatever kind of thenable the
-// host returns (another kind is replaced by one native Promise built from it,
-// which calls its `then` once). Nothing is reported when `cancelled` says the
-// work the callback belongs to was already cancelled at the moment the failure
-// is seen.
+// Resolve exactly as await would, without a preliminary `then` read. Promises
+// with the intrinsic constructor keep their identity; values keep the await boundary.
+// Invocation throws stay synchronous, and cancelled work is not reported.
 export function awaitedCallback<T>(
   callback: string,
   invoke: () => T,
   cancelled: () => boolean,
-): T {
-  return observed(callback, invoke, true, cancelled);
+): Promise<Awaited<T>> {
+  return observed(callback, invoke, true, cancelled) as Promise<Awaited<T>>;
 }
 
 function observed<T>(
@@ -47,19 +40,19 @@ function observed<T>(
   invoke: () => T,
   awaited: boolean,
   cancelled: () => boolean,
-): T {
+): T | Promise<Awaited<T>> {
   const report = (error: unknown) =>
     reportHostError(callback, error, cancelled());
   try {
-    let result: unknown = invoke();
-    if (
-      awaited &&
-      !(result instanceof Promise) &&
-      typeof (result as { then?: unknown } | null)?.then === "function"
-    )
-      result = Promise.resolve(result);
-    if (result instanceof Promise) result.catch(report);
-    return result as T;
+    const returned = invoke();
+    const result = awaited ? Promise.resolve(returned) : returned;
+    try {
+      Promise.prototype.then.call(result, undefined, report);
+    } catch {
+      // Non-Promises and a throwing species must not turn observation into a
+      // host failure or replace the callback's result.
+    }
+    return result;
   } catch (error) {
     report(error);
     throw error;

@@ -3,7 +3,7 @@
 // request from what the core captured before any await, keeps one pending
 // overlay per plan with its delivery state, delivers within the logical
 // budget, and accepts only a reply that answers this exact request.
-import { NOT_CANCELLED, reportHostError } from "./host-callback";
+import { NOT_CANCELLED, reportHostError, UNCONTAINED } from "./host-callback";
 import { acknowledgmentOf } from "./acknowledgment";
 import { readProblem } from "./client";
 import { onAbort, type ScopeSignal } from "./scope";
@@ -296,7 +296,7 @@ export interface IntentContext {
   };
   // The current conversation scope.
   scope(): ScopeSignal;
-  report(problem: Problem, contained?: boolean): void;
+  report(problem: Problem, contained: boolean): void;
   // A factual read of the plan under the core's read ownership: its scope,
   // the read, and whether it is still the live read when it settles.
   read(
@@ -549,7 +549,8 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       const authorized = !scope.aborted && !owner.signal.aborted;
       end();
       owner.abort();
-      if (authorized) context.report({ code: "unavailable", id: "plan-read" });
+      if (authorized)
+        context.report({ code: "unavailable", id: "plan-read" }, UNCONTAINED);
     };
     const timer = clock.setTimeout(expire, INTENT_BUDGET_MS);
     onAbort(scope, stop);
@@ -568,7 +569,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
           (owned) =>
             owned &&
             !scope.aborted &&
-            context.report(readProblem(error, "plan-read")),
+            context.report(readProblem(error, "plan-read"), UNCONTAINED),
         ),
     );
   };
@@ -688,22 +689,22 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
           publish();
         } else {
           end();
-          context.report({ code: "unavailable", id: "intent" });
+          context.report({ code: "unavailable", id: "intent" }, UNCONTAINED);
           fail(live, "connection-lost", "uncertain");
         }
         factualRead(planId, live.scope);
         settleAll(waiters);
       },
       (error: { status?: unknown; retryAfter?: unknown }) => {
-        const current = isCurrent();
-        reportHostError(callback, error, !current);
-        if (!current) return;
+        const stillCurrent = isCurrent();
+        reportHostError(callback, error, !stillCurrent);
+        if (!stillCurrent) return;
         end();
         const status =
           typeof error === "object" && error ? error.status : undefined;
         if (status === 401) {
           fail(live, "sign-in", "not-sent");
-          context.report({ code: "sign-in", id: "intent" });
+          context.report({ code: "sign-in", id: "intent" }, UNCONTAINED);
         } else if (status === 403) fail(live, "forbidden", "not-sent");
         else if (status === 429) {
           const seconds =
@@ -816,14 +817,14 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     const planId = item.captured.record.id;
     if (item.scope.aborted) return item.done();
     if (item.capability && !allowed(item.capability)) {
-      context.report({ code: "unavailable", id: item.capability });
+      context.report({ code: "unavailable", id: item.capability }, UNCONTAINED);
       return item.done();
     }
     const request = buildIntent(captureFrom(item.captured), item.cause);
     const live = lives.get(planId);
     if (live && live.overlay.kind === request.kind) {
       if (semantic(live.overlay.request) !== semantic(request)) {
-        context.report({ code: "refused", id: "intentPending" });
+        context.report({ code: "refused", id: "intentPending" }, UNCONTAINED);
         return item.done();
       }
       // The same intent: join it.
@@ -833,7 +834,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       return;
     }
     if (live && RANK[request.kind] <= RANK[live.overlay.kind]) {
-      context.report({ code: "refused", id: "intentPending" });
+      context.report({ code: "refused", id: "intentPending" }, UNCONTAINED);
       return item.done();
     }
     // The replacing intent carries the plan on: the shown alert stays until
@@ -920,16 +921,19 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
             !Number.isFinite(retryAt) ||
             now < retryAt
           ) {
-            context.report({
-              code: "rate-limited",
-              id: "intent",
-              retryAfter:
-                Number.isFinite(now) &&
-                retryAt !== undefined &&
-                Number.isFinite(retryAt)
-                  ? Math.ceil((retryAt - now) / 1000)
-                  : (live.retryWait?.seconds ?? 1),
-            });
+            context.report(
+              {
+                code: "rate-limited",
+                id: "intent",
+                retryAfter:
+                  Number.isFinite(now) &&
+                  retryAt !== undefined &&
+                  Number.isFinite(retryAt)
+                    ? Math.ceil((retryAt - now) / 1000)
+                    : (live.retryWait?.seconds ?? 1),
+              },
+              UNCONTAINED,
+            );
             resolve();
             return;
           }
@@ -1000,7 +1004,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       // Only a review this machine issued, sent exactly as it was captured.
       const issued = keepReviews.get(review);
       if (!issued) {
-        context.report({ code: "unavailable", id: "plan-keep" });
+        context.report({ code: "unavailable", id: "plan-keep" }, UNCONTAINED);
         return Promise.resolve();
       }
       return new Promise<void>((done) =>

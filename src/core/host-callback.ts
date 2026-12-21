@@ -6,10 +6,15 @@ export const TRANSPORT_SEND_CALLBACK: string = "transport.send";
 // The cancellation answer of work the core cannot cancel (a storage write, a
 // callback that only observes): its failure is always a host failure. The
 // reporting functions require an answer, so a site cannot leave it out; one
-// with nothing to cancel passes the value, or the function where a test is
-// expected.
+// with nothing to cancel passes this value, or `() => NOT_CANCELLED` where a
+// test is expected.
 export const NOT_CANCELLED: boolean = false;
-export const NOT_CANCELLABLE = (): boolean => NOT_CANCELLED;
+
+// The `contained` answer of a publication that no completed read triggered: a
+// subscriber that throws reaches whoever caused the publication, as it always
+// has. The functions that publish require the answer, so a caller cannot
+// forget that a read it runs under must contain it.
+export const UNCONTAINED: boolean = false;
 
 // Calls a host callback and reports whatever it throws synchronously or
 // rejects with, leaving the result and the error themselves untouched. A
@@ -19,7 +24,7 @@ export const NOT_CANCELLABLE = (): boolean => NOT_CANCELLED;
 // work a second time. A callback the core awaits goes through
 // `awaitedCallback` instead.
 export function hostCallback<T>(callback: string, invoke: () => T): T {
-  return observed(callback, invoke, false, NOT_CANCELLABLE);
+  return observed(callback, invoke, false, () => NOT_CANCELLED);
 }
 
 // The same for a callback the core awaits: the core's own await is then the
@@ -72,7 +77,9 @@ export function reportHostError(
   try {
     console.error?.(`Waypoint ${callback} failed`, error);
   } catch {
-    // A broken diagnostic sink must not replace the application's error.
+    // A diagnostic sink that throws, or a console that does not exist at all,
+    // must not replace the application's error. A console without an `error`
+    // method is already skipped by the optional call.
   }
 }
 

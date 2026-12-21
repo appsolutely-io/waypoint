@@ -1,6 +1,5 @@
 import {
   awaitedCallback,
-  NOT_CANCELLABLE,
   NOT_CANCELLED,
   reportHostError,
   STORAGE_GET_CALLBACK,
@@ -39,7 +38,11 @@ export function commitRecord(
   ) => Record<string, unknown> | null,
 ): Promise<number | undefined> {
   const read = () =>
-    awaitedCallback(STORAGE_GET_CALLBACK, () => port.get(key), NOT_CANCELLABLE);
+    awaitedCallback(
+      STORAGE_GET_CALLBACK,
+      () => port.get(key),
+      () => NOT_CANCELLED,
+    );
   const attempt = async (verify: boolean) => {
     const raw = await read();
     const stored = parse(raw);

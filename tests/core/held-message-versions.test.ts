@@ -194,3 +194,85 @@ it("a new live attempt retires the historical Stop projection", async () => {
   expect(h.shown()).toMatchObject({ content: "History 1", status: "writing" });
   expect(h.client.canStopReply()).toBe(true);
 });
+
+for (const outcome of ["pending", "accepted", "unknown", "refused"] as const) {
+  it(`historical Stop keeps separate live and history handoff text: ${outcome}`, async () => {
+    const h = await harness();
+    h.history("writing");
+    h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+    h.frame({ type: "text.delta", text: "Live" });
+    await h.client.selectVersion("a", 1);
+    const send = h.holdSend();
+    const stopping = h.client.stopReply();
+    await vi.waitFor(() => expect(h.sends).toHaveLength(1));
+    expect(h.shown()).toMatchObject({
+      content: "History 1",
+      status: "stopped",
+      versionIndex: 1,
+    });
+    expect(h.sends[0]).toMatchObject({ kind: "stop", versionIndex: 2 });
+    if (outcome === "accepted") send.resolve({ id: "stop" });
+    if (outcome === "unknown") send.reject(new Error("Uncertain delivery"));
+    if (outcome === "refused") send.reject({ code: "refused" });
+    if (outcome !== "pending") await stopping;
+    const live = { ...writer, content: "Live whole", versionIndex: 2 };
+    h.set(live);
+    const read = h.holdRead();
+    const reads = h.reads();
+    const refreshing = h.client.refresh();
+    await vi.waitFor(() => expect(h.reads()).toBe(reads + 1));
+    h.frame({ type: "text.delta", text: "hidden" });
+    read.resolve({
+      protocol: "1.2",
+      id: "conversation-a",
+      title: "Chat",
+      messages: [user, live],
+    });
+    await refreshing;
+    h.releaseReads();
+    expect(h.shown()).toMatchObject({
+      versionIndex: 2,
+      content: "Live",
+      status: "stopped",
+    });
+    expect(h.client.canStopReply()).toBe(false);
+    await h.client.refresh();
+    expect(h.shown()).toMatchObject({
+      content: outcome === "refused" ? "Live whole" : "Live",
+      status: outcome === "refused" ? "writing" : "stopped",
+    });
+    expect(h.client.canStopReply()).toBe(outcome === "refused");
+    expect(h.sends).toHaveLength(1);
+    send.resolve({ id: "stop" });
+    await stopping;
+  });
+}
+
+it("historical Stop captures live progress and historical text at dispatch", async () => {
+  const h = await harness();
+  h.history("writing");
+  h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });
+  h.frame({ type: "text.delta", text: "Live" });
+  await h.client.selectVersion("a", 1);
+  const gate = deferred<void>();
+  stopWait = gate.promise;
+  releaseStop = () => gate.resolve();
+  const stopping = h.client.stopReply();
+  h.frame({ type: "text.delta", text: " before dispatch" });
+  h.set({ ...writer, content: "Updated history", versionIndex: 1 });
+  await h.client.refresh();
+  releaseStop();
+  await vi.waitFor(() => expect(h.sends).toHaveLength(1));
+  await stopping;
+  expect(h.shown()).toMatchObject({
+    content: "Updated history",
+    status: "stopped",
+  });
+  h.set({ ...writer, content: "Live host body", versionIndex: 2 });
+  await h.client.refresh();
+  expect(h.shown()).toMatchObject({
+    content: "Live before dispatch",
+    status: "stopped",
+    versionIndex: 2,
+  });
+});

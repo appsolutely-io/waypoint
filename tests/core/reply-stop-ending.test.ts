@@ -1,3 +1,4 @@
+import { REFUSED } from "../support/reply-stop-constants";
 // A refused Stop keeps today's frozen display until the ending adoption: the
 // first read of the reply whose body was fetched after the refusal and after
 // the last frame the freeze skipped. From then on the reply is what a client
@@ -32,7 +33,7 @@ describe("the ending adoption of a refused Stop", () => {
         version: 1,
         stopping: false,
         canStop: true,
-        problem: { id: "reply-stop-refused", code: "refused" },
+        problem: { id: REFUSED, code: "refused" },
       });
       expect(h.counts().sends).toBe(1);
     } finally {
@@ -495,7 +496,7 @@ describe("what qualifies as the ending read", () => {
         h.rejectCode(0, "agreement-expired");
         await pressed.done;
         await flush();
-        expect(h.view().problem?.id).toBe("reply-stop-refused");
+        expect(h.view().problem?.id).toBe(REFUSED);
         expect(h.olderPages.map((signal) => signal.aborted)).toEqual([true]);
         expect(h.counts()).toMatchObject({
           negotiations: before.negotiations,
@@ -505,7 +506,7 @@ describe("what qualifies as the ending read", () => {
         expect(await done).toBe(false);
         expect(h.counts().reads).toBe(before.reads + 2);
         // The cancelled page's late answer leaves the Problem and history.
-        expect(h.view().problem?.id).toBe("reply-stop-refused");
+        expect(h.view().problem?.id).toBe(REFUSED);
         expect(h.client.getSnapshot().history?.failed).toBe(false);
       } finally {
         h.dispose();
@@ -1021,7 +1022,7 @@ describe("timing of other writers against the refusal", () => {
             expect(h.counts().reads).toBe(reads + 1);
           } else {
             await refuseNow(h, pressed.done);
-            expect(h.problems).toEqual(["reply-stop-refused"]);
+            expect(h.problems).toEqual([REFUSED]);
             succeed();
           }
           expect(h.view()).toMatchObject({
@@ -1059,7 +1060,7 @@ describe("timing of other writers against the refusal", () => {
         ]);
         step(h, "s1", "done");
         expect(h.message()?.steps?.[0]).toEqual({ id: "s1", status: "done" });
-        expect(h.problems).toEqual(["reply-stop-refused"]);
+        expect(h.problems).toEqual([REFUSED]);
       } finally {
         h.dispose();
       }

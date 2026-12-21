@@ -403,6 +403,7 @@ export interface PartPending {
     host?: Problem["host"];
   } | null;
   attachments?: readonly PartAttachment[];
+  attachmentsUnavailable?: boolean;
 }
 /** A plan step as its row sees it. */
 export type PartStep = Pick<
@@ -439,7 +440,7 @@ export interface PartDataMap {
   widgetFrame: { block: BlockSummary };
   messageActions: { message: PartMessage };
   composer: { sending: boolean };
-  failedSendControls: { pending: PartPending };
+  failedSendControls: { pending: PartPending; describedBy: string };
   confirmBar: { view: PlanView; actions: ActionEntry[] };
   confirmation: { confirmation: ConfirmationRecord };
   planNode: { view: PlanView };
@@ -609,6 +610,16 @@ export interface WaypointProviderProps {
     context?: { answeredElsewhere: boolean },
   ) => { text: string; action?: ReactNode } | undefined;
   expectedReplyStop?: HostBusyStopControl;
+  /**
+   * Assistant outcome announcement ownership. Set on the provider, or a chat
+   * with its own client; a client-less chat uses only its provider's setting.
+   */
+  assistantAnnouncements?: "stock" | "host";
+  /**
+   * The pending row's non-live status sentence. Set on the provider, or a chat
+   * with its own client; a client-less chat uses only its provider's setting.
+   */
+  pendingStatusText?: (pending: PartPending) => string | undefined;
   replyFailureText?: (failure: ReplyFailure) => {
     text: string;
     action?: ReactNode;
@@ -1349,6 +1360,7 @@ function pendingSummary(
     content: string;
     failure: Problem | null;
     attachments?: readonly PendingAttachment[];
+    attachmentsUnavailable?: boolean;
   },
   status: PartPending["status"],
 ): PartPending {
@@ -1356,6 +1368,9 @@ function pendingSummary(
     id: pending.id,
     content: pending.content,
     status,
+    ...(pending.attachmentsUnavailable !== undefined && {
+      attachmentsUnavailable: pending.attachmentsUnavailable,
+    }),
     ...(pending.attachments
       ? {
           attachments: attachmentsOf(pending.attachments, false).map(
@@ -2020,10 +2035,13 @@ function ReplyFailureText({
   failure: FailurePresentation;
   announce?: boolean;
 }) {
+  const { assistantAnnouncements } = context();
   return (
     <div
       data-reply-failure={failure.record.failure.id}
-      role={announce ? "status" : undefined}
+      role={
+        announce && assistantAnnouncements !== "host" ? "status" : undefined
+      }
     >
       <p>
         {failure.view.text}
@@ -3371,6 +3389,7 @@ function ChatBody({
     failureAnnouncements,
     instanceKey,
     client,
+    provider.assistantAnnouncements === "host",
   );
   // A flow run started by a press here. Focus moves to the composer only
   // when this run's own navigation succeeded and its conversation is
@@ -4123,6 +4142,9 @@ function ChatBody({
                               : uploading
                                 ? "uploading"
                                 : "sending";
+                          const statusText = provider.pendingStatusText?.(
+                            pendingSummary(pending, status),
+                          );
                           // The store met these files: a failure that never
                           // reached them does not name them. The words follow
                           // the outcome, one text per code.
@@ -4217,15 +4239,17 @@ function ChatBody({
                                 id={`${pendingId}-${pending.id}`}
                                 data-pending-status={status}
                               >
-                                {t(
-                                  status === "failed"
-                                    ? "chat.pendingFailed"
-                                    : status === "sent"
-                                      ? "chat.pendingSent"
-                                      : status === "uploading"
-                                        ? "chat.pendingUploading"
-                                        : "chat.pendingSending",
-                                )}
+                                {statusText?.trim()
+                                  ? statusText
+                                  : t(
+                                      status === "failed"
+                                        ? "chat.pendingFailed"
+                                        : status === "sent"
+                                          ? "chat.pendingSent"
+                                          : status === "uploading"
+                                            ? "chat.pendingUploading"
+                                            : "chat.pendingSending",
+                                    )}
                               </p>
                               {filesLine && !filesLost ? (
                                 <p
@@ -4268,6 +4292,7 @@ function ChatBody({
                                   slots={slots}
                                   data={{
                                     pending: pendingSummary(pending, status),
+                                    describedBy,
                                   }}
                                 >
                                   {!pending.attachmentsUnavailable &&
@@ -4377,7 +4402,16 @@ function ChatBody({
               </div>
             </Part>
             <Part name="replyRow" slots={slots}>
-              <div ref={replyRow} role="status" data-reply-state={row}>
+              <div
+                ref={replyRow}
+                role={
+                  provider.assistantAnnouncements === "host" &&
+                  (heldRow === "failed" || heldRow === "unavailable")
+                    ? undefined
+                    : "status"
+                }
+                data-reply-state={row}
+              >
                 {rowWords ? (
                   <p
                     id={rowWordsId}
@@ -4750,6 +4784,7 @@ function ChatBody({
               ref={liveRegion}
               className="wp-sr"
               role="status"
+              aria-relevant="additions text"
               data-announcements=""
             >
               {announcement}

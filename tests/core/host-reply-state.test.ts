@@ -1436,10 +1436,12 @@ it("Retry for an overdue entry keeps waiting and refreshes; nothing regenerates 
   await h.manual.advance(15000);
   expect(h.snapshot().replyState).toBe("overdue");
   const reads = h.log.reads;
+  const sends = structuredClone(h.log.sends);
   await h.client.retryReply();
   await flush(20);
   expect(h.snapshot().replyState).toBe("writing");
   expect(h.log.reads).toBeGreaterThan(reads);
+  expect(h.log.sends).toEqual(sends);
   expect(h.log.regenerates).toEqual([]);
   expect(h.log.recovers).toEqual([]);
 });
@@ -1962,4 +1964,49 @@ it("a stream that ends before its read: no waiting placeholder below the ended r
   await flush();
   expect(newest(h)?.state).toBe("answered");
   expect(h.snapshot().unreadReplies).toEqual([]);
+});
+
+it.each([0, 200, 201])(
+  "normalizes Unicode host activity labels through conversation reads (%i characters)",
+  async (length) => {
+    const label = "😀".repeat(length);
+    const h = harness({
+      replyStatus: "expected",
+      replyExpectedId: "host-work",
+      replyLabel: label,
+    });
+    await h.client.ready;
+    expect(h.snapshot().replyState).toBe("expected");
+    expect(h.snapshot().replyBusy?.label).toBe(
+      length <= 200 ? label : undefined,
+    );
+    h.set({ replyLabel: "Updated activity" });
+    await h.client.refresh();
+    expect(h.snapshot().replyBusy?.label).toBe("Updated activity");
+  },
+);
+
+it("waits for the stored copy's own deadline after send acceptance", async () => {
+  const h = echoing({ store: false });
+  await h.ready();
+  await h.send("Question");
+  const id = newest(h)!.id;
+  expect(newest(h)).toMatchObject({ status: "sent", state: "waiting" });
+  await h.manual.advance(10000);
+  h.push(sent("copy", "Question", id, 11000));
+  await h.client.refresh();
+  expect(newest(h)).toMatchObject({
+    status: "stored",
+    messageId: "copy",
+    at: 26000,
+  });
+  await h.manual.advance(5000);
+  expect(h.manual.clock.now()).toBe(16000);
+  expect(newest(h)?.state).toBe("waiting");
+  expect(h.snapshot().replyState).toBe("writing");
+  await h.manual.advance(9999);
+  expect(newest(h)?.state).toBe("waiting");
+  await h.manual.advance(1);
+  expect(h.manual.clock.now()).toBe(26000);
+  expect(newest(h)?.state).toBe("overdue");
 });

@@ -2095,6 +2095,7 @@ export interface PartDataMap {
     // (undocumented)
     failedSendControls: {
         pending: PartPending;
+        describedBy: string;
     };
     // (undocumented)
     messageActions: {
@@ -2166,6 +2167,8 @@ export const partNames: readonly PartName[];
 export interface PartPending {
     // (undocumented)
     attachments?: readonly PartAttachment[];
+    // (undocumented)
+    attachmentsUnavailable?: boolean;
     // (undocumented)
     content: string;
     // (undocumented)
@@ -3469,6 +3472,7 @@ export function WaypointProvider(props: WaypointProviderProps): react.JSX.Elemen
 
 // @public (undocumented)
 export interface WaypointProviderProps {
+    assistantAnnouncements?: "stock" | "host";
     // (undocumented)
     children?: ReactNode;
     // (undocumented)
@@ -3493,6 +3497,7 @@ export interface WaypointProviderProps {
     parts?: {
         [N in PartName]?: ComponentType<PartProps<N>>;
     };
+    pendingStatusText?: (pending: PartPending) => string | undefined;
     planLabels?: PlanLabels;
     // (undocumented)
     primitives?: Partial<PrimitiveComponents>;

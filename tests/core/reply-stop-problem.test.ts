@@ -1,5 +1,6 @@
+import { REFUSED } from "../support/reply-stop-constants";
 // The Problem a refused Stop reports. An owned pressed Stop the host
-// definitely refused is reported under the reserved id `reply-stop-refused`,
+// definitely refused is reported under the reserved Stop-refusal id,
 // with the host's code and detail. It lives as any global Problem does; only
 // the press that reported it can clear it on host-stopped evidence. The id
 // is a documented reservation, not proof of origin: anyone else using it
@@ -14,7 +15,6 @@ import {
   type StopHost,
 } from "../support/reply-stop";
 
-const REFUSED = "reply-stop-refused";
 // Safe host detail, as a host words its own problems.
 const DETAIL = { code: "availability", qualifier: "temporary" };
 
@@ -299,4 +299,8 @@ describe("the Problem of an owned Stop refusal", () => {
       }
     }
   });
+});
+
+it("the Stop refusal id preserves its public value", () => {
+  expect(REFUSED).toBe("reply-stop-refused");
 });

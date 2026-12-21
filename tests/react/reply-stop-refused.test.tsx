@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { REFUSED } from "../support/reply-stop-constants";
 // How the chat words a Stop the host definitely refused: the Problem under
 // the reserved id gets its own sentence and a Refresh action, in the
 // ordinary global Problem place and lifecycle.
@@ -12,7 +13,6 @@ import { flush, refuseNow, stopHost } from "../support/reply-stop";
 
 afterEach(cleanup);
 
-const REFUSED = "reply-stop-refused";
 const SENTENCE = "The reply you just asked to stop could not be stopped.";
 const CODES = ["refused", "agreement-expired"] as const;
 // Safe host detail, as a host words its own problems.

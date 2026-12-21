@@ -1,3 +1,4 @@
+import { REFUSED } from "../support/reply-stop-constants";
 import type { ComponentProps } from "react";
 import type { WaypointClient } from "../../src/index";
 import { WaypointProvider } from "../../src/react/index";
@@ -10,7 +11,7 @@ function problemTextPublicTypes(client: WaypointClient): void {
   const selective: ComponentProps<typeof WaypointProvider> = {
     client,
     problemText: (problem) =>
-      problem.id === "reply-stop-refused" ? undefined : { text: problem.code },
+      problem.id === REFUSED ? undefined : { text: problem.code },
   };
   void stock;
   void selective;

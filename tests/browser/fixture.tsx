@@ -111,6 +111,7 @@ client.setPlan({
     ],
   },
 });
+const isolation = new URLSearchParams(location.search).has("isolation");
 function App() {
   const [dark, setDark] = useState(false);
   const [rtl, setRtl] = useState(false);
@@ -128,6 +129,9 @@ function App() {
       <div id="image-preview">
         <Markdown text="![](https://evil/?q=x)" />
       </div>
+      {isolation ? (
+        <input id="outside-native" type="date" aria-label="Outside date" />
+      ) : null}
       <button id="switch" onClick={() => setDark(!dark)}>
         Switch scheme
       </button>
@@ -153,6 +157,11 @@ function App() {
           conversations={[{ id, title: "Fixture conversation" }]}
         />
       </div>
+      {isolation ? (
+        <div id="sibling-chat" style={{ width: 420 }}>
+          <WaypointChat client={client} {...skin} colorScheme="light" />
+        </div>
+      ) : null}
     </>
   );
 }

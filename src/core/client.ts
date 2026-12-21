@@ -1984,7 +1984,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     binding?: StreamBinding;
     status?: Status;
     at: number;
-    read?: Status;
+    read?: { status: Status; version: number };
     reopen?: number;
     version?: number;
     // The version the read or end that set a final `status` spoke for:
@@ -2042,7 +2042,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const markAs = (
     id: string,
     status: Status,
-    read?: Status,
+    read?: Mark["read"],
     statusVersion?: number,
   ) =>
     marks.set(id, {
@@ -2074,7 +2074,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             (message) => message.id === id && newerThanMark(message, mark),
           )
         )
-          setStatus(id, mark.read, UNCONTAINED);
+          patch(
+            id,
+            (message) => ({
+              status:
+                mark.read?.version === readVersion(message)
+                  ? mark.read.status
+                  : undefined,
+            }),
+            UNCONTAINED,
+          );
       }
   };
   // Replies the user stopped, each with the version it stopped, the id of
@@ -2120,9 +2129,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // the previous version's number until a read shows the new one.
   const started = new Map<string, number | undefined>();
   const startedAt = new Map<string, { at: number; version?: number }>();
-  // A start the client did not admit, as older than the shown version or
-  // already stopped, until the next admitted one: an end on its stream ends
-  // that attempt, not the one shown.
+  // An older or already stopped start still identifies its stream's next
+  // end. Consume that association once: a later end may end the shown reply.
   const passedStarts = new Map<
     string,
     { binding: StreamBinding | undefined; version: number }
@@ -2135,10 +2143,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const versionOf = (message: Message) => {
     const version = started.has(message.id)
       ? started.get(message.id)
-      : (message.versionIndex ?? 1);
+      : readVersion(message);
     return version === undefined
       ? undefined
-      : Math.max(version, message.versionIndex ?? 1);
+      : Math.max(version, readVersion(message));
   };
   // A stop that still holds: for the version being written now.
   const stopOf = (id: string) => {
@@ -2152,13 +2160,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       ? stop
       : undefined;
   };
-  const withStops = (message: Message): Message => {
+  const withStops = (message: Message, content?: string): Message => {
     const stop = stopped.get(message.id);
     return stop &&
       message.status === "writing" &&
-      (stop.version === undefined ||
-        (message.versionIndex ?? 1) <= stop.version)
-      ? { ...message, status: "stopped", content: stop.content }
+      (stop.version === undefined || readVersion(message) <= stop.version)
+      ? { ...message, status: "stopped", content: content ?? stop.content }
       : message;
   };
   // Whether the host's word is about the Stop's own target. A stopped reply
@@ -2264,7 +2271,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           (startedAt.get(message.id)?.at ?? -1) &&
         (known === undefined
           ? message.status === "writing"
-          : (message.versionIndex ?? 1) >= known)
+          : readVersion(message) >= known)
       ) {
         started.delete(message.id);
         startedAt.delete(message.id);
@@ -2289,7 +2296,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const own = read.messages.find((one) => one.id === message.id);
       const mark = marks.get(message.id);
       if (own?.status === "stopped")
-        marked.hostStopped.push([message.id, own.versionIndex ?? 1]);
+        marked.hostStopped.push([message.id, readVersion(own)]);
       else if (mark?.status === "stopped")
         marked.hostStopped.push([message.id, mark.statusVersion]);
     }
@@ -2331,10 +2338,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         const prior = before.find((shown) => shown.id === message.id);
         status = prior ? prior.status : mark.status;
       } else {
-        mark.read = message.status;
+        mark.read = { status: message.status, version: readVersion(message) };
         if (message.status && message.status !== "writing") {
+          if (
+            mark.version !== undefined &&
+            message.versionIndex !== undefined &&
+            message.versionIndex < mark.version
+          )
+            return message;
           mark.status = message.status;
-          mark.statusVersion = message.versionIndex ?? 1;
+          mark.statusVersion = readVersion(message);
           mark.at = token;
         }
         status = mark.status;
@@ -2985,11 +2998,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         shown &&
         versionOf(shown) !== undefined &&
         numbered < versionOf(shown)!;
-      const held =
+      const stopCovered =
         stop?.version !== undefined &&
         numbered !== undefined &&
         numbered <= stop.version;
-      if (older || held) {
+      if (older || stopCovered) {
         passedStarts.set(frame.messageId, {
           binding: stream,
           version: numbered!,
@@ -3081,43 +3094,58 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         contained,
       );
     }
-    if (
-      frame.type === "message.end" &&
-      shown &&
-      ["completed", "failed", "unavailable", "stopped"].includes(
-        frame.status,
-      ) &&
-      // A reply stopped here stays stopped whatever end the host sent
-      // before it handled the stop; the read after the end decides.
-      !(stopOf(frame.messageId) && frame.status !== "stopped") &&
-      !newerThanMark(shown, mark) &&
-      (shown.status === "writing" ||
-        (mark && mark.binding === stream && mark.status === "writing")) &&
-      (mark
-        ? mark.binding === stream
-        : !shown.status || shown.status === "writing")
-    ) {
-      // An end carries no version: it ends the attempt its stream started,
-      // which is the one being written unless that start was not admitted.
+    if (frame.type === "message.end") {
       const passed = passedStarts.get(frame.messageId);
       const ended =
-        passed && passed.binding === stream ? passed.version : versionOf(shown);
-      markAs(frame.messageId, frame.status, mark?.read ?? shown.status, ended);
-      const hostStopped: StopMarks["hostStopped"] =
-        frame.status === "stopped" ? [[frame.messageId, ended]] : [];
-      const explained = explainsRefusal(hostStopped);
-      applyMarks(
-        { ended: new Map(), hostStopped, released: new Map() },
-        explained,
-      );
-      setStatus(
-        frame.messageId,
-        frame.status,
-        contained,
-        explained ? { problem: null } : {},
-      );
-    } else if (frame.type === "message.end" && stopOf(frame.messageId))
-      skip(frame.messageId);
+        passed && passed.binding === stream
+          ? passed.version
+          : shown
+            ? versionOf(shown)
+            : undefined;
+      passedStarts.delete(frame.messageId);
+      const version = shown ? versionOf(shown) : undefined;
+      const older =
+        passed &&
+        passed.binding === stream &&
+        version !== undefined &&
+        passed.version < version;
+      if (
+        shown &&
+        ["completed", "failed", "unavailable", "stopped"].includes(
+          frame.status,
+        ) &&
+        !older &&
+        // A reply stopped here stays stopped whatever end the host sent
+        // before it handled the stop; the read after the end decides.
+        !(stopOf(frame.messageId) && frame.status !== "stopped") &&
+        !newerThanMark(shown, mark) &&
+        (shown.status === "writing" ||
+          (mark && mark.binding === stream && mark.status === "writing")) &&
+        (mark
+          ? mark.binding === stream
+          : !shown.status || shown.status === "writing")
+      ) {
+        markAs(
+          frame.messageId,
+          frame.status,
+          mark?.read ?? { status: shown.status, version: readVersion(shown) },
+          ended,
+        );
+        const hostStopped: StopMarks["hostStopped"] =
+          frame.status === "stopped" ? [[frame.messageId, ended]] : [];
+        const explained = explainsRefusal(hostStopped);
+        applyMarks(
+          { ended: new Map(), hostStopped, released: new Map() },
+          explained,
+        );
+        setStatus(
+          frame.messageId,
+          frame.status,
+          contained,
+          explained ? { problem: null } : {},
+        );
+      } else if (stopOf(frame.messageId)) skip(frame.messageId);
+    }
     if (frame.type === "message.start" && shown && frame.sender)
       framePatch(frame.messageId, () => ({ sender: frame.sender }), contained);
     if (frame.type === "message.start" && state.conversation && !shown) {
@@ -4884,7 +4912,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           attempts.get(message.id) === attempt
         );
       };
-      let content = message.content;
+      let content = stoppable()!.content;
       const entry: StopPress = {
         promise: Promise.resolve(),
         abort: owner.abort,
@@ -4927,12 +4955,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (!live()) return owner.abort();
         // A read of a lower version shows its own text, but the version a
         // numbered start named stays the one being written.
-        const liveMessage = stoppable()!;
-        const shown = held?.stoppable(liveMessage) ?? liveMessage;
+        const shown = stoppable()!;
         const written =
           startedAt.get(shown.id)?.version === undefined
             ? versionOf(shown)
-            : (shown.versionIndex ?? 1);
+            : readVersion(shown);
         if (version === undefined || written === version)
           content = shown.content;
       });
@@ -5930,6 +5957,9 @@ const PROBLEM_CODES: readonly Problem["code"][] = [
 export function replyRow(input: ReplyDecisionInput): ReplyState {
   return replyDecision(input).state;
 }
+function readVersion(message: { versionIndex?: number | null }): number {
+  return message.versionIndex ?? 1;
+}
 export function versionWalk(message: {
   versionIndex?: number | null;
   versionCount?: number | null;
@@ -5939,7 +5969,7 @@ export function versionWalk(message: {
   previous: number | null;
   next: number | null;
 } | null {
-  const index = message.versionIndex ?? 1;
+  const index = readVersion(message);
   const count = message.versionCount ?? 1;
   if (
     !Number.isInteger(index) ||

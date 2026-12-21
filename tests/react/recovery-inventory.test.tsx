@@ -724,7 +724,7 @@ describe("every part boundary on the chat", () => {
     recoveryPanel: [["view"]],
     stepStatusRow: [["step"]],
     recoveryActions: [["actions"]],
-    failedSendControls: [["pending"]],
+    failedSendControls: [["describedBy", "pending"]],
     composer: [["sending"]],
     stepUpPrompt: [["stepUpCount"]],
     rail: [["placement"]],
@@ -933,7 +933,7 @@ describe("every part boundary on the chat", () => {
     await client.send();
     await waitFor(() => expect(seen.length).toBeGreaterThan(0));
     const last = seen.at(-1) as { pending: Record<string, unknown> };
-    expect(Object.keys(last)).toEqual(["pending"]);
+    expect(Object.keys(last)).toEqual(["pending", "describedBy"]);
     expect(Object.keys(last.pending).sort()).toEqual([
       "content",
       "failure",

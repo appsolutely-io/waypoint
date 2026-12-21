@@ -14,12 +14,13 @@ interface HeldMessage {
   message: Message;
   read: number;
   stop?: DisplayStop;
+  stopContent?: string;
   at?: number;
   until?: number;
 }
 interface DisplayContext {
   stopped: ReadonlyMap<string, DisplayStop>;
-  withStops(message: Message): Message;
+  withStops(message: Message, content?: string): Message;
   steps: ReplySteps;
   replyDecision: typeof replyDecision;
   conversationTail: typeof conversationTail;
@@ -46,7 +47,7 @@ export function createVersionDisplay(
     const held = messages.get(message.id);
     if (!held) return message;
     return held.stop && context.stopped.get(message.id) === held.stop
-      ? context.withStops(held.message)
+      ? context.withStops(held.message, held.stopContent)
       : held.message;
   };
   const snapshot = (
@@ -105,13 +106,17 @@ export function createVersionDisplay(
     froze: (id: string, stop: DisplayStop): boolean =>
       messages.get(id)?.stop === stop,
     handoff(owner: HeldMessage | undefined, stop: DisplayStop): void {
-      if (owner && messages.get(owner.message.id) === owner) owner.stop = stop;
+      if (owner && messages.get(owner.message.id) === owner) {
+        owner.stop = stop;
+        owner.stopContent = owner.message.content;
+      }
     },
     // Ends one press's freeze of the display; the live reply may stay frozen.
     release(id: string, stop: DisplayStop): void {
       const held = messages.get(id);
       if (held?.stop !== stop) return;
       held.stop = undefined;
+      held.stopContent = undefined;
       cache = undefined;
     },
     wait(until: number): boolean {

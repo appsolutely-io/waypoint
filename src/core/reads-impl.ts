@@ -126,10 +126,15 @@ export async function answerRead(
 ): Promise<boolean | void> {
   const ask =
     <C, R>(callback: string, request: (call: C) => Promise<R>) =>
-    async (call: C) => {
+    async (call: C): Promise<R> => {
       if (!current()) throw new Error("stale-read");
       try {
-        return await request(call);
+        const result = request(call);
+        // Retain async adoption so cancellation keeps its existing send boundary.
+        void Promise.resolve(result).catch((error: unknown) => {
+          reportHostError(callback, error);
+        });
+        return result;
       } catch (error) {
         reportHostError(callback, error);
         throw error;

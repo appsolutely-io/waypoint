@@ -3,14 +3,17 @@ import {
   createWaypointClient,
   type ClientConfig,
   type TransportEvent,
+  type ReadPorts,
 } from "../../src/core/client";
 import type {
   ManifestEntry,
   ToolCall,
   ReadTemplate,
   Reply,
+  Frame,
 } from "../../src/protocol/generated";
-import { config } from "../support/client";
+import { config, flush } from "../support/client";
+import { answerRead } from "../../src/core/reads-impl";
 import samples from "../protocol/samples.json";
 it("answers tool and planning frames through trusted read handlers", async () => {
   const base = config();
@@ -171,3 +174,125 @@ for (const failed of [false, true])
     expect(client.getSnapshot().problem?.code).toBe("stopped");
     client.dispose();
   });
+
+function queuedReads(start: () => void): ReadPorts {
+  return {
+    manifest: [samples.ManifestEntry as ManifestEntry],
+    request: vi.fn(() => {
+      start();
+      return Promise.resolve({ title: "Safe" });
+    }),
+    planning: {
+      template: () => samples.ReadTemplate as ReadTemplate,
+      request: vi.fn(() => {
+        start();
+        return Promise.resolve({
+          rows: { a: { title: "Safe" } },
+          versions: { a: "v1" },
+        });
+      }),
+    },
+  };
+}
+
+for (const kind of ["tool", "planning"] as const) {
+  const frame: Extract<Frame, { type: "tool.call" | "planning-read" }> =
+    kind === "tool"
+      ? {
+          type: "tool.call",
+          protocol: "1.0",
+          sequence: 1,
+          call: samples.ToolCall as ToolCall,
+        }
+      : {
+          type: "planning-read",
+          protocol: "1.0",
+          sequence: 1,
+          planId: "plan-a",
+          stepId: "step-a",
+          template: samples.ReadTemplate as ReadTemplate,
+        };
+  for (const cancel of [false, true])
+    it(`${cancel ? "cancels" : "sends"} a public ${kind} read reply at the original adoption boundary`, async () => {
+      const order: string[] = [];
+      let listener!: (event: TransportEvent) => void;
+      const tick = (number: number): void => {
+        queueMicrotask(() => {
+          order.push(`tick-${number}`);
+          if (cancel && number === 5) client.dispose();
+          if (number < 8) tick(number + 1);
+        });
+      };
+      const reads = queuedReads(() => tick(1));
+      const cfg = config({ reads });
+      const send = vi.fn((reply: Reply) => {
+        order.push("send");
+        return Promise.resolve({ id: reply.clientReplyId });
+      });
+      cfg.transport.subscribe = (_id, receive) => {
+        listener = receive;
+        return () => {};
+      };
+      cfg.transport.send = send;
+      const client = createWaypointClient(cfg);
+      try {
+        await client.ready;
+        listener({ type: "frame", frame });
+        await vi.waitFor(() =>
+          expect(
+            kind === "tool" ? reads.request : reads.planning!.request,
+          ).toHaveBeenCalledOnce(),
+        );
+        await flush(24);
+        const ticks = Array.from(
+          { length: 8 },
+          (_, index) => `tick-${index + 1}`,
+        );
+        if (cancel) {
+          expect(send).not.toHaveBeenCalled();
+          expect(order).toEqual(ticks);
+        } else {
+          expect(send).toHaveBeenCalledOnce();
+          expect(order).toEqual([
+            ...ticks.slice(0, 5),
+            "send",
+            ...ticks.slice(5),
+          ]);
+          expect(send.mock.calls[0]![0].kind).toBe(
+            kind === "tool" ? "tool-result" : "plan.values",
+          );
+        }
+      } finally {
+        client.dispose();
+      }
+    });
+
+  it(`honors cancellation at the original answerRead boundary for ${kind}`, async () => {
+    let current = true;
+    const tick = (number: number): void => {
+      queueMicrotask(() => {
+        if (number === 4) current = false;
+        if (number < 8) tick(number + 1);
+      });
+    };
+    const reads = queuedReads(() => tick(1));
+    const send = vi.fn(async () => {});
+    const report = vi.fn();
+    const answered = await answerRead(
+      frame,
+      reads,
+      "conversation-a",
+      () => current,
+      report,
+      send,
+    );
+    await flush();
+    expect(
+      kind === "tool" ? reads.request : reads.planning!.request,
+    ).toHaveBeenCalledOnce();
+    expect(current).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    expect(answered).toBeUndefined();
+    expect(report).not.toHaveBeenCalled();
+  });
+}

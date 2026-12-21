@@ -813,3 +813,305 @@ for (const row of ROWS)
             : [],
         );
       });
+
+// Start from the public callback types, not from reporting helper names: aliases,
+// destructuring and forwarding to a differently typed parameter retain provenance.
+const hostInvocations = (): string[] => {
+  const directory = join(__dirname, "../../src/core");
+  const files = readdirSync(directory)
+    .filter((file) => file.endsWith(".ts"))
+    .map((file) => join(directory, file));
+  const program = ts.createProgram(files, {
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    strict: true,
+    types: [],
+    skipLibCheck: true,
+  });
+  const checker = program.getTypeChecker();
+  const sources = program
+    .getSourceFiles()
+    .filter((source) => files.includes(source.fileName));
+  const origins = new Map<ts.Node, Set<string>>();
+  let revision = 0;
+  const signatures = (type: ts.Type): readonly ts.Signature[] => {
+    type = checker.getNonNullableType(type);
+    return type.isUnion()
+      ? type.types.flatMap(signatures)
+      : type.getCallSignatures();
+  };
+  const paths = (type: ts.Type): string[] => [
+    ...new Set(
+      signatures(type).flatMap((signature) => [
+        ...((signature.declaration && origins.get(signature.declaration)) ||
+          []),
+      ]),
+    ),
+  ];
+  const remember = (type: ts.Type, names: readonly string[]): void => {
+    for (const signature of signatures(type)) {
+      const declaration = signature.declaration;
+      if (!declaration || !files.includes(declaration.getSourceFile().fileName))
+        continue;
+      const kept = origins.get(declaration) ?? new Set<string>();
+      for (const name of names)
+        if (!kept.has(name)) {
+          kept.add(name);
+          revision++;
+        }
+      origins.set(declaration, kept);
+    }
+  };
+  const object = (type: ts.Type): boolean =>
+    !!(type.flags & ts.TypeFlags.Object) || type.isIntersection();
+  const collect = (
+    type: ts.Type,
+    path: string,
+    ancestors = new Set<ts.Type>(),
+  ): void => {
+    type = checker.getNonNullableType(type);
+    if (ancestors.has(type)) return;
+    ancestors = new Set([...ancestors, type]);
+    const calls = signatures(type);
+    if (calls.length) {
+      remember(type, [path]);
+      for (const signature of calls)
+        remember(signature.getReturnType(), [`${path} return`]);
+      return;
+    }
+    const item = checker.getIndexTypeOfType(type, ts.IndexKind.Number);
+    if (item) return collect(item, `${path}[]`, ancestors);
+    if (!object(type)) return;
+    for (const property of type.getProperties()) {
+      const declaration =
+        property.valueDeclaration ?? property.declarations?.[0];
+      if (declaration && files.includes(declaration.getSourceFile().fileName))
+        collect(
+          checker.getTypeOfSymbolAtLocation(property, declaration),
+          `${path}.${property.name}`,
+          ancestors,
+        );
+    }
+  };
+  const client = program.getSourceFile(join(directory, "client.ts"))!;
+  for (const node of client.statements) {
+    if (!ts.isInterfaceDeclaration(node)) continue;
+    if (node.name.text === "ClientConfig")
+      collect(checker.getTypeAtLocation(node), "config");
+    if (node.name.text === "WaypointClient")
+      for (const member of node.members)
+        if (ts.isMethodSignature(member))
+          for (const parameter of member.parameters)
+            remember(checker.getTypeAtLocation(parameter), [
+              `client.${member.name.getText()}.${parameter.name.getText()}`,
+            ]);
+  }
+  expect(origins.size).toBeGreaterThan(0);
+  const transfer = (
+    from: ts.Type,
+    to: ts.Type,
+    seen = new Map<ts.Type, Set<ts.Type>>(),
+  ): void => {
+    from = checker.getNonNullableType(from);
+    to = checker.getNonNullableType(to);
+    if (from === to || seen.get(from)?.has(to)) return;
+    const destinations = seen.get(from) ?? new Set<ts.Type>();
+    destinations.add(to);
+    seen.set(from, destinations);
+    remember(to, paths(from));
+    if (!object(from) || !object(to)) return;
+    const item = checker.getIndexTypeOfType(from, ts.IndexKind.Number);
+    const destination = checker.getIndexTypeOfType(to, ts.IndexKind.Number);
+    if (item && destination) return transfer(item, destination, seen);
+    for (const property of from.getProperties()) {
+      const target = to.getProperty(property.name);
+      const left = property.valueDeclaration ?? property.declarations?.[0];
+      const right = target?.valueDeclaration ?? target?.declarations?.[0];
+      if (
+        left &&
+        right &&
+        files.includes(left.getSourceFile().fileName) &&
+        files.includes(right.getSourceFile().fileName)
+      )
+        transfer(
+          checker.getTypeOfSymbolAtLocation(property, left),
+          checker.getTypeOfSymbolAtLocation(target!, right),
+          seen,
+        );
+    }
+  };
+  const edges: [ts.Type, ts.Type][] = [];
+  const edge = (from: ts.Type, to: ts.Type): void => {
+    if (from !== to) edges.push([from, to]);
+  };
+  for (const source of sources) {
+    const visit = (node: ts.Node): void => {
+      if (ts.isExpression(node)) {
+        const contextual = checker.getContextualType(node);
+        if (contextual) edge(checker.getTypeAtLocation(node), contextual);
+      }
+      if (ts.isVariableDeclaration(node) && node.initializer)
+        edge(
+          checker.getTypeAtLocation(node.initializer),
+          checker.getTypeAtLocation(node.name),
+        );
+      if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+      )
+        edge(
+          checker.getTypeAtLocation(node.right),
+          checker.getTypeAtLocation(node.left),
+        );
+      if (ts.isCallExpression(node)) {
+        const signature = checker.getResolvedSignature(node);
+        node.arguments.forEach((argument, index) => {
+          const parameter = signature?.parameters[index];
+          if (parameter)
+            edge(
+              checker.getTypeAtLocation(argument),
+              checker.getTypeOfSymbolAtLocation(parameter, argument),
+            );
+        });
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  // Resolve types once; revisit only distinct edges until callback provenance
+  // stops changing, including a callback handed through internal interfaces.
+  for (let round = 0; ; round++) {
+    expect(round, "callback type propagation must converge").toBeLessThan(20);
+    const before = revision;
+    const seen = new Map<ts.Type, Set<ts.Type>>();
+    for (const [from, to] of edges) transfer(from, to, seen);
+    if (before === revision) break;
+  }
+  const owner = (node: ts.Node): string => {
+    for (let up: ts.Node | undefined = node; up; up = up.parent) {
+      if (
+        (ts.isFunctionDeclaration(up) ||
+          ts.isMethodDeclaration(up) ||
+          ts.isGetAccessor(up)) &&
+        up.name
+      )
+        return up.name.getText();
+      if (
+        (ts.isVariableDeclaration(up) || ts.isPropertyAssignment(up)) &&
+        up.initializer &&
+        (ts.isArrowFunction(up.initializer) ||
+          ts.isFunctionExpression(up.initializer))
+      )
+        return up.name.getText();
+    }
+    return "module";
+  };
+  const wraps = (call: ts.CallExpression): boolean => {
+    for (let up: ts.Node = call; up.parent; up = up.parent) {
+      if (ts.isFunctionLike(up)) {
+        const parent = up.parent;
+        return (
+          ts.isCallExpression(parent) &&
+          parent.arguments[1] === up &&
+          [
+            "hostCallback",
+            "awaitedCallback",
+            "context.awaited",
+            "watch",
+          ].includes(parent.expression.getText())
+        );
+      }
+    }
+    return false;
+  };
+  const unwrapped: string[] = [];
+  for (const source of sources) {
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node)) {
+        let callee = node.expression;
+        if (
+          ts.isPropertyAccessExpression(callee) &&
+          ["call", "apply"].includes(callee.name.text)
+        )
+          callee = callee.expression;
+        if (paths(checker.getTypeAtLocation(callee)).length && !wraps(node))
+          unwrapped.push(
+            `${source.fileName.slice(directory.length + 1)}:${owner(node)}:${node.expression.getText().replace(/\s+/g, "")}`,
+          );
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  return unwrapped.sort();
+};
+
+// Each unwrapped sink needs one explicit entry. Counts pin repeated sinks so a
+// new invocation cannot inherit permission merely by sharing a function name.
+const UNWRAPPED_HOST_CALLS: ReadonlyArray<readonly [string, number]> = [
+  // The shared observer owns the try/catch around the callback it invokes.
+  ["host-callback.ts:observed:invoke", 1],
+  // These sinks report in their own catches; the behavior rows pin each report
+  // and its cancellation answer instead of inferring safety from any catch.
+  ["attachment-upload.ts:place:port.upload", 1],
+  ["intent.ts:attempt:context.config.plans!.intent!", 1],
+  ["runner.ts:execute:ports.request", 1],
+  ["runner.ts:execute:ports.stepUp", 1],
+  ["runner.ts:tick:ports.heartbeat", 1],
+  ["storage-commit.ts:attempt:port.compareAndSet", 1],
+  ["storage-commit.ts:attempt:port.set", 1],
+  // These validation and lifecycle failures propagate directly to the caller.
+  ["client.ts:send:config.formSession.begin", 1],
+  ["client.ts:send:config.formSession.getSnapshot", 1],
+  ["client.ts:dispose:config.formSession?.dispose", 1],
+  ["client.ts:switchTo:config.formSession?.cancel", 1],
+  ["on-demand.ts:checkIdentity:config.flowSource?.isAlias", 1],
+  // Cleanup failures leave the core directly; no core catch consumes them.
+  ["client.ts:connect:unsubscribe", 2],
+  ["client.ts:createWaypointClient:unsubscribe", 1],
+  // The client supplies reporting readers, onRecord and intent delivery here.
+  ["reads-impl.ts:answerRead:planning.request", 1],
+  ["reads-impl.ts:answerRead:planning?.template", 1],
+  ["reads-impl.ts:answerRead:reads.request", 1],
+  ["retry-wait.ts:deadline:clock.now", 1],
+  ["runner.ts:halt:ports.interrupted", 1],
+  ["runner.ts:read:ports.onRecord", 1],
+  ["runner.ts:read:ports.read", 1],
+  // Internal timer users receive timerClock, whose methods already report.
+  ["client.ts:connect:timerClock.clearTimeout", 1],
+  ["client.ts:connect:timerClock.setTimeout", 1],
+  ["client.ts:createWaypointClient:timerClock.clearTimeout", 1],
+  ["client.ts:dispose:timerClock.clearTimeout", 1],
+  ["client.ts:finish:timerClock.clearTimeout", 1],
+  ["client.ts:scheduleRetry:timerClock.setTimeout", 1],
+  ["client.ts:startup:timerClock.clearTimeout", 1],
+  ["client.ts:update:timerClock.clearTimeout", 1],
+  ["client.ts:update:timerClock.setTimeout", 1],
+  ["client.ts:wait:timerClock.clearTimeout", 1],
+  ["client.ts:wait:timerClock.setTimeout", 1],
+  ["client.ts:within:timerClock.clearTimeout", 1],
+  ["client.ts:within:timerClock.setTimeout", 1],
+  ["intent.ts:attempt:clock.clearTimeout", 3],
+  ["intent.ts:attempt:clock.setTimeout", 3],
+  ["intent.ts:end:clock.clearTimeout", 2],
+  ["intent.ts:factualRead:clock.setTimeout", 1],
+  ["intent.ts:notify:clock.setTimeout", 1],
+  ["intent.ts:recheck:clock.setTimeout", 1],
+  ["intent.ts:retire:clock.clearTimeout", 2],
+  ["runner.ts:endHeartbeat:ports.clock?.clearTimeout", 1],
+  ["runner.ts:tick:ports.clock.setTimeout", 1],
+  // ScopeSignal is a standard cancellation primitive, not an application hook.
+  ["intent.ts:onScopeEnd:live.scope.addEventListener", 1],
+  ["scope.ts:createScope:parent.addEventListener", 1],
+  ["scope.ts:end:parent.removeEventListener", 1],
+  ["scope.ts:onAbort:signal.addEventListener", 1],
+  ["scope.ts:onAbort:signal.removeEventListener", 1],
+];
+it("wraps configured host callbacks or explicitly accounts for their propagation", () => {
+  expect(hostInvocations()).toEqual(
+    UNWRAPPED_HOST_CALLS.flatMap(([site, count]) =>
+      Array<string>(count).fill(site),
+    ).sort(),
+  );
+});

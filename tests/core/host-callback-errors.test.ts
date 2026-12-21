@@ -3,10 +3,18 @@ import {
   createMemoryStorage,
   createWaypointClient,
   type ClientConfig,
+  type TransportEvent,
   type WaypointClient,
 } from "../../src/core/client";
 import { config, createManualClock, deferred, flush } from "../support/client";
-import type { Flow, PlanRecord } from "../../src/protocol/generated";
+import type {
+  Flow,
+  PlanRecord,
+  ManifestEntry,
+  ReadTemplate,
+  ToolCall,
+  Reply,
+} from "../../src/protocol/generated";
 import samples from "../protocol/samples.json";
 
 const clients: WaypointClient[] = [];
@@ -66,10 +74,15 @@ for (const callback of ["beforeSend", "contribution.evaluate"] as const)
                 contributions: [
                   {
                     id: "private-contribution",
-                    evaluate: async () => {
-                      await invoke();
-                      return {};
-                    },
+                    evaluate: asynchronous
+                      ? async () => {
+                          await invoke();
+                          return {};
+                        }
+                      : () => {
+                          invoke();
+                          return {};
+                        },
                   },
                 ],
               },
@@ -553,6 +566,138 @@ for (const callback of ["read", "request", "stepUp", "onRecord"] as const)
     await client.setDraft("usable");
     expect(client.getSnapshot().draft).toBe("usable");
     expect(error).toHaveBeenCalledTimes(1);
+  });
+
+it("reports plans.heartbeat once and permits a later plan run", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("heartbeat failed");
+  const record = structuredClone(samples.PlanRecord) as PlanRecord;
+  const heartbeat = vi.fn(async () => {}).mockRejectedValueOnce(original);
+  const request = vi.fn(async () => {
+    record.state = "completed";
+    record.outcomes = [{ stepId: "step-a", status: 200, attributed: true }];
+  });
+  const client = create(
+    config({
+      plans: {
+        read: async () => record,
+        request,
+        heartbeat,
+      },
+    }),
+  );
+  await client.ready;
+  client.setPlan(record);
+  await client.runPlan(record.id, "plan-digest");
+  expect(heartbeat).toHaveBeenCalledOnce();
+  expect(request).not.toHaveBeenCalled();
+  expect(error.mock.calls).toEqual([[message("plans.heartbeat"), original]]);
+  await client.runPlan(record.id, "plan-digest");
+  expect(heartbeat).toHaveBeenCalledTimes(2);
+  expect(request).toHaveBeenCalledOnce();
+  await client.setDraft("usable");
+  expect(client.getSnapshot().draft).toBe("usable");
+  expect(error).toHaveBeenCalledOnce();
+});
+
+for (const callback of [
+  "reads.request",
+  "reads.planning.request",
+  "reads.planning.template",
+] as const)
+  it(`reports ${callback} once and answers a later read`, async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const original = new Error("read callback failed");
+    let armed = true;
+    const fail = (name: string) => {
+      if (name === callback && armed) {
+        armed = false;
+        throw original;
+      }
+    };
+    const request = vi.fn(async () => {
+      fail("reads.request");
+      return { title: "Safe" };
+    });
+    const template = vi.fn(() => {
+      fail("reads.planning.template");
+      return samples.ReadTemplate as ReadTemplate;
+    });
+    const planningRequest = vi.fn(async () => {
+      fail("reads.planning.request");
+      return { rows: { a: { title: "Safe" } }, versions: { a: "v1" } };
+    });
+    const cfg = config();
+    cfg.reads = {
+      manifest: [samples.ManifestEntry as ManifestEntry],
+      request,
+      planning: { template, request: planningRequest },
+    };
+    let receive!: (event: TransportEvent) => void;
+    const replies: Reply[] = [];
+    cfg.transport.subscribe = (_id, listener) => {
+      receive = listener;
+      return () => {};
+    };
+    cfg.transport.send = async (reply) => {
+      replies.push(reply);
+      return { id: reply.clientReplyId };
+    };
+    const client = create(cfg);
+    await client.ready;
+    const deliver = (sequence: number) =>
+      receive({
+        type: "frame",
+        frame:
+          callback === "reads.request"
+            ? {
+                type: "tool.call",
+                protocol: "1.0",
+                sequence,
+                call: {
+                  ...samples.ToolCall,
+                  id: `call-${sequence}`,
+                } as ToolCall,
+              }
+            : {
+                type: "planning-read",
+                protocol: "1.0",
+                sequence,
+                planId: "plan-a",
+                stepId: `step-${sequence}`,
+                template: samples.ReadTemplate as ReadTemplate,
+              },
+      });
+    deliver(1);
+    await vi.waitFor(() =>
+      expect(error.mock.calls).toEqual([[message(callback), original]]),
+    );
+    expect(
+      callback === "reads.request"
+        ? request
+        : callback === "reads.planning.request"
+          ? planningRequest
+          : template,
+    ).toHaveBeenCalledOnce();
+    await flush();
+    deliver(2);
+    await vi.waitFor(() =>
+      expect(
+        replies.find((reply) =>
+          callback === "reads.request"
+            ? reply.kind === "tool-result" && reply.callId === "call-2"
+            : reply.kind === "plan.values" &&
+              reply.steps.some((step) => step.stepId === "step-2"),
+        ),
+      ).toMatchObject(
+        callback === "reads.request"
+          ? { result: { title: "Safe" } }
+          : { steps: [{ stepId: "step-2", rows: { a: { title: "Safe" } } }] },
+      ),
+    );
+    await client.setDraft("usable");
+    expect(client.getSnapshot().draft).toBe("usable");
+    expect(error).toHaveBeenCalledOnce();
   });
 
 it("logs a storage hydration failure once and permits later writes", async () => {

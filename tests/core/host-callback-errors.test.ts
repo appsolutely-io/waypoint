@@ -598,33 +598,36 @@ for (const unavailable of [
   "not callable",
   "throwing method",
 ] as const)
-  it(`contains callback failures with console ${unavailable}`, async () => {
+  it(`gives the caller the original error with console ${unavailable}`, async () => {
     const client = create(config());
     await client.ready;
-    const off = client.on(() => {
+    const original = new Error("subscriber");
+    const off = client.subscribe(() => {
       off();
-      throw new Error("observer");
+      throw original;
+    });
+    const sink = vi.fn(() => {
+      throw new Error("console failed");
     });
     const hostConsole =
       unavailable === "absent"
         ? undefined
         : unavailable === "missing method"
           ? {}
-          : {
-              error:
-                unavailable === "not callable"
-                  ? false
-                  : () => {
-                      throw new Error("console failed");
-                    },
-            };
+          : { error: unavailable === "not callable" ? false : sink };
+    let thrown: unknown;
     try {
       vi.stubGlobal("console", hostConsole);
       client.report({ code: "refused", id: "original" });
+    } catch (error) {
+      thrown = error;
     } finally {
       vi.unstubAllGlobals();
     }
-    expect(client.getSnapshot().observerFailures).toBe(1);
+    // A subscriber error propagates to the caller of the publication; a
+    // broken diagnostic sink must not replace it.
+    expect(thrown).toBe(original);
+    if (unavailable === "throwing method") expect(sink).toHaveBeenCalledOnce();
     expect(client.getSnapshot().problem?.id).toBe("original");
     await client.setDraft("usable");
     expect(client.getSnapshot().draft).toBe("usable");
@@ -1156,4 +1159,181 @@ it("still reports conversation-read when a form-fill read really fails while a f
   await flush();
   expect(client.getSnapshot().problem?.id).toBe("conversation-read");
   expect(client.getSnapshot().conversation).toBeNull();
+});
+
+it("does not observe a rejecting thenable that is not a native Promise", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("thenable adapter");
+  let started = 0;
+  const thenable = {
+    // A second `then` call could start the host's work again, so the core
+    // consumes the value once and does not observe it separately.
+    then(_resolve: unknown, reject: (reason: unknown) => void) {
+      started++;
+      reject(original);
+    },
+  };
+  const cfg = config();
+  cfg.transport.send = (() => thenable) as never;
+  const client = create(cfg);
+  await client.ready;
+  await client.setDraft("message");
+  await client.send();
+  await flush();
+  expect(started).toBe(1);
+  expect(error.mock.calls.map(([name]) => name)).not.toContain(
+    message("transport.send"),
+  );
+  await client.setDraft("usable");
+  expect(client.getSnapshot().draft).toBe("usable");
+});
+
+it("reports a failing platform.clock.now once and leaves the client usable", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("clock failure");
+  let armed = false;
+  const cfg = config();
+  cfg.platform = {
+    ...cfg.platform,
+    clock: {
+      ...cfg.platform.clock,
+      now: () => {
+        if (armed) throw original;
+        return 100;
+      },
+    },
+  };
+  const client = create(cfg);
+  await client.ready;
+  armed = true;
+  let thrown: unknown;
+  try {
+    client.report({ code: "refused", id: "clock" });
+  } catch (caught) {
+    thrown = caught;
+  }
+  armed = false;
+  expect(thrown).toBe(original);
+  expect(error.mock.calls).toEqual([[message("platform.clock.now"), original]]);
+  await client.setDraft("usable");
+  expect(client.getSnapshot().draft).toBe("usable");
+});
+
+for (const callback of ["online", "visibility"] as const)
+  it(`reports a failing platform.${callback} read on a platform change once`, async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const original = new Error(`${callback} failure`);
+    let armed = false;
+    let changed!: (available: boolean) => void;
+    const clock = createManualClock();
+    const cfg = config();
+    cfg.platform = {
+      ...cfg.platform,
+      clock: clock.clock,
+      online: () => {
+        if (armed && callback === "online") throw original;
+        return true;
+      },
+      visibility: () => {
+        if (armed && callback === "visibility") throw original;
+        return true;
+      },
+      subscribeVisibility: (listener) => {
+        changed = listener;
+        return () => {};
+      },
+    };
+    // Negotiation fails, so startup waits for a retry the platform change
+    // would hasten.
+    cfg.transport.negotiate = async () => {
+      throw new Error("unavailable");
+    };
+    const client = create(cfg);
+    await client.ready;
+    await flush();
+    armed = true;
+    let thrown: unknown;
+    try {
+      changed(true);
+    } catch (caught) {
+      thrown = caught;
+    }
+    armed = false;
+    expect(thrown).toBe(original);
+    expect(
+      error.mock.calls.filter(
+        ([name]) => name === message(`platform.${callback}`),
+      ),
+    ).toEqual([[message(`platform.${callback}`), original]]);
+    await client.setDraft("usable");
+    expect(client.getSnapshot().draft).toBe("usable");
+  });
+
+it("reports a throwing formSession.receive once while the read of a form-fill conversation fails as before", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("form session failure");
+  const receive = vi.fn(() => {
+    throw original;
+  });
+  const cfg = config();
+  cfg.formSession = {
+    getSnapshot: () => ({ fields: [] }),
+    subscribe: () => () => {},
+    receive,
+    dispose: () => {},
+  } as unknown as NonNullable<ClientConfig["formSession"]>;
+  cfg.transport.read = async (id) =>
+    ({
+      protocol: "1.0",
+      id,
+      title: "Form",
+      mode: "form-fill",
+      messages: [
+        {
+          ...samples.Message,
+          blocks: [samples.BlockFormFill],
+        },
+      ],
+    }) as Awaited<ReturnType<typeof cfg.transport.read>>;
+  const client = create(cfg);
+  await client.ready;
+  await flush();
+  expect(receive).toHaveBeenCalledOnce();
+  expect(error.mock.calls).toEqual([
+    [message("formSession.receive"), original],
+  ]);
+  await client.setDraft("usable");
+  expect(client.getSnapshot().draft).toBe("usable");
+});
+
+it("reports a failing plans.resume once and permits recovery", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("resume failure");
+  const record = structuredClone(samples.PlanRecord) as PlanRecord;
+  let armed = true;
+  const resume = vi.fn(async () => {
+    if (armed) {
+      armed = false;
+      throw original;
+    }
+    return record;
+  });
+  const client = create(
+    config({
+      plans: {
+        read: async () => record,
+        request: async () => {},
+        heartbeat: async () => {},
+        resume,
+      },
+    }),
+  );
+  await client.ready;
+  client.setPlan(record);
+  await client.resumePlan();
+  expect(resume).toHaveBeenCalledOnce();
+  expect(error.mock.calls).toEqual([[message("plans.resume"), original]]);
+  await client.resumePlan();
+  expect(resume).toHaveBeenCalledTimes(2);
+  expect(error).toHaveBeenCalledOnce();
 });

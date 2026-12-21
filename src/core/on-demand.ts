@@ -144,6 +144,8 @@ export interface OnDemandContext {
 }
 export type OnDemand = ReturnType<typeof createOnDemand>;
 
+const flowLoadCallback = "flowSource.load";
+
 // A run's values with no document to check them against: each own property
 // as JSON data, in a copy of the host's own, so an own `toJSON` is one more
 // property rather than the whole copy. A value JSON writes nothing for is
@@ -588,7 +590,7 @@ export function createOnDemand(context: OnDemandContext) {
         // A kept document is not loaded again.
         if (!kept)
           loaded = await context.awaited(
-            "flowSource.load",
+            flowLoadCallback,
             () => config.flowSource?.load?.(id),
             () => !live(),
           );
@@ -678,7 +680,7 @@ export function createOnDemand(context: OnDemandContext) {
       await context.ready;
       const taken = takeFlow(
         await context.awaited(
-          "flowSource.load",
+          flowLoadCallback,
           () => load(id),
           () => scope.aborted || ticket !== preparation,
         ),

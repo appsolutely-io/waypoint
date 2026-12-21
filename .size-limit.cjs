@@ -79,9 +79,8 @@ const budgets = [
     name: "lazy client actions",
     path: "dist/on-demand.js",
     // Host failure observation joins scoped recovery and other optional client actions behind the on-demand entry.
-    // Node 22 maximum across lockfile/lowest peers: 3,970 B;
-    // add 5% and round up to 100 B.
-    limit: "4.2 KB",
+    // Node 22 maximum across lockfile/lowest peers: 4,211 B.
+    limit: "4250 B",
     gzip: true,
     brotli: false,
   },
@@ -123,7 +122,8 @@ const budgets = [
     // the shared committed write and reports a write that failed; the
     // commit code it loads on demand is measured by its own budget and
     // left out here, as every other lazy chunk leaves out such pieces.
-    limit: "1.2 KB",
+    // Node 22 maximum across lockfile/lowest peers: 1,209 B.
+    limit: "1250 B",
     gzip: true,
     brotli: false,
     ignore: ["./storage-commit.js", "./storage-commit-*", "./chunk-*"],
@@ -338,9 +338,8 @@ const budgets = [
     name: "lazy message actions",
     path: "dist/message-actions-*.js",
     // Host-selected regeneration shares message actions and their scoped recovery guard.
-    // Node 22 maximum across lockfile/lowest peers: 1,543 B;
-    // add 5% and round up to 100 B.
-    limit: "1.7 KB",
+    // Node 22 maximum across lockfile/lowest peers: 1,703 B.
+    limit: "1750 B",
     gzip: true,
     brotli: false,
     ignore: ["react", "react-dom", "./chunk-*"],

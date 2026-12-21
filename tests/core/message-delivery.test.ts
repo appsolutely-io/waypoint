@@ -15,6 +15,9 @@ import { MAX_ATTACHMENTS } from "../../src/core/attachment-shape";
 import { webLocks } from "../support/web-locks";
 import { config, createManualClock, flush } from "../support/client";
 
+const captureCallbackErrors = `console.error = (message) => process.stderr.write(message + "\\n");`;
+const subscriberDiagnostic = "Waypoint subscribe failed\n";
+
 const clients: WaypointClient[] = [];
 afterEach(() => {
   clients.splice(0).forEach((client) => client.dispose());
@@ -42,6 +45,7 @@ it("contains an unawaited acknowledgement callback error after another storage w
       `
     import { createMemoryStorage, createWaypointClient } from "./src/core/client.ts";
     import { config, flush } from "./tests/support/client.ts";
+    ${captureCallbackErrors}
     const unhandled = [];
     const original = new Error("ack-publication");
     process.on("unhandledRejection", error => unhandled.push(error.message));
@@ -76,7 +80,7 @@ it("contains an unawaited acknowledgement callback error after another storage w
   );
   expect(result.error).toBeUndefined();
   expect(result.status, result.stderr).toBe(0);
-  expect(result.stderr).toBe("");
+  expect(result.stderr).toBe(subscriberDiagnostic);
   expect(JSON.parse(result.stdout)).toEqual({
     thrown: true,
     unhandled: [],
@@ -97,7 +101,9 @@ for (const source of ["transport", "storage", "upload"] as const)
         import { Session } from "node:inspector/promises";
         import { createMemoryStorage, createWaypointClient } from "./src/core/client.ts";
         import { config, flush } from "./tests/support/client.ts";
+    ${captureCallbackErrors}
         const source = ${JSON.stringify(source)};
+        const expectedDiagnostics = [];
         const unhandled = [];
         process.on("unhandledRejection", error => unhandled.push(error.message));
         const session = new Session();
@@ -128,16 +134,17 @@ for (const source of ["transport", "storage", "upload"] as const)
         let uploads = 0;
         const client = createWaypointClient({ ...base,
           storage: { ...memory, compareAndSet: async (...args) => {
-            if (armed && source === "storage") throw new Error("storage failure");
+            if (armed && source === "storage") { expectedDiagnostics.push("storage.compareAndSet"); throw new Error("storage failure"); }
             return memory.compareAndSet(...args);
           }},
           attachments: { upload: async () => {
             uploads++;
+            expectedDiagnostics.push("attachments.upload");
             throw { code: "rate-limited", retryAfter: 30 };
           }},
           transport: { ...base.transport, send: async reply => {
             sends++;
-            if (armed && source === "transport") throw { code: "refused" };
+            if (armed && source === "transport") { expectedDiagnostics.push("transport.send"); throw { code: "refused" }; }
             accepted = true;
             return { id: reply.clientReplyId };
           }},
@@ -157,6 +164,7 @@ for (const source of ["transport", "storage", "upload"] as const)
         const off = client.subscribe(() => {
           if (accepted && !callbackThrown) {
             callbackThrown = true;
+            expectedDiagnostics.push("subscribe");
             throw new Error("late callback control");
           }
         });
@@ -167,14 +175,19 @@ for (const source of ["transport", "storage", "upload"] as const)
         client.dispose();
         await session.post("Profiler.stopPreciseCoverage");
         session.disconnect();
-        console.log(JSON.stringify({ failure, problem: problem?.id, sending, sends, uploads, operationalCalls, callbackThrown, callbackCalls, unhandled }));
+        console.log(JSON.stringify({ failure, problem: problem?.id, sending, sends, uploads, operationalCalls, callbackThrown, callbackCalls, unhandled, expectedDiagnostics }));
       `,
       ],
       { encoding: "utf8", timeout: 4000 },
     );
     expect(result.error).toBeUndefined();
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stderr).toBe("");
+    const { expectedDiagnostics } = JSON.parse(result.stdout) as {
+      expectedDiagnostics: string[];
+    };
+    expect(result.stderr).toBe(
+      expectedDiagnostics.map((name) => `Waypoint ${name} failed\n`).join(""),
+    );
     const output = JSON.parse(result.stdout);
     expect(output.operationalCalls).toBe(0);
     expect(output.callbackThrown).toBe(true);
@@ -314,6 +327,7 @@ for (const method of ["send", "retry"] as const)
             `
           import { createMemoryStorage, createWaypointClient } from "./src/core/client.ts";
           import { config, flush } from "./tests/support/client.ts";
+    ${captureCallbackErrors}
           const phase = ${JSON.stringify(phase)};
           const method = ${JSON.stringify(method)};
           const unhandled = [];
@@ -375,7 +389,9 @@ for (const method of ["send", "retry"] as const)
         );
         expect(result.error).toBeUndefined();
         expect(result.status, result.stderr).toBe(0);
-        expect(result.stderr).toBe("");
+        expect(result.stderr).toBe(
+          subscriberDiagnostic.repeat(JSON.parse(result.stdout).failures),
+        );
         const output = JSON.parse(result.stdout);
         expect(output.admitted).toBe(true);
         expect(output.failures).toBeGreaterThan(0);
@@ -842,6 +858,7 @@ it("preserves accepted delivery and contains a background subscriber error", () 
       `
     import { createWaypointClient } from "./src/core/client.ts";
     import { config, flush } from "./tests/support/client.ts";
+    ${captureCallbackErrors}
     const unhandled = [];
     process.on("unhandledRejection", error => unhandled.push(error.message));
     let accepted = false;
@@ -870,7 +887,7 @@ it("preserves accepted delivery and contains a background subscriber error", () 
   );
   expect(result.error).toBeUndefined();
   expect(result.status, result.stderr).toBe(0);
-  expect(result.stderr).toBe("");
+  expect(result.stderr).toBe(subscriberDiagnostic);
   expect(JSON.parse(result.stdout)).toEqual({
     admitted: true,
     sends: 1,
@@ -925,6 +942,7 @@ for (const method of ["send", "reply", "replyOutcome"] as const)
         `
       import { createMemoryStorage, createWaypointClient } from "./src/core/client.ts";
       import { config, flush } from "./tests/support/client.ts";
+    ${captureCallbackErrors}
       const errors = [];
       process.on("unhandledRejection", error => errors.push(error.message));
       const storage = createMemoryStorage();
@@ -958,7 +976,7 @@ for (const method of ["send", "reply", "replyOutcome"] as const)
         delivered = outcome === true || outcome.accepted === true;
       } catch (error) { errors.push(error.message); }
       await flush(20);
-      const { problem, pending, awaitedReplies } = client.getSnapshot();
+      const { conversation, problem, pending, awaitedReplies } = client.getSnapshot();
       const sent = awaitedReplies?.some(row => row.status === "sent") ?? false;
       client.dispose();
       const restored = createWaypointClient(settings);
@@ -967,14 +985,14 @@ for (const method of ["send", "reply", "replyOutcome"] as const)
       const reloadedPending = restored.getSnapshot().pending;
       restored.dispose();
       console.log(JSON.stringify({ delivered, acceptancePublished: acceptancePublications > 0,
-        readErrors, errors, sends, pending, reloadedPending, sent, problem }));
+        readErrors, errors, sends, pending, reloadedPending, sent, problem, title: conversation?.title }));
     `,
       ],
       { encoding: "utf8", timeout: 4000 },
     );
     expect(result.error).toBeUndefined();
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stderr).toBe("");
+    expect(result.stderr).toBe(subscriberDiagnostic);
     expect(JSON.parse(result.stdout)).toEqual({
       delivered: true,
       acceptancePublished: true,
@@ -984,7 +1002,8 @@ for (const method of ["send", "reply", "replyOutcome"] as const)
       pending: [],
       reloadedPending: [],
       sent: true,
-      problem: { code: "unavailable", id: "conversation-read" },
+      problem: null,
+      title: "accepted-read",
     });
   });
 
@@ -1008,6 +1027,7 @@ for (const echoes of [false, true])
           `
         import { createMemoryStorage, createWaypointClient } from "./src/core/client.ts";
         import { config, flush } from "./tests/support/client.ts";
+    ${captureCallbackErrors}
         const scenario = ${JSON.stringify(scenario)};
         const unhandled = [];
         process.on("unhandledRejection", error => unhandled.push(error.message));
@@ -1104,7 +1124,9 @@ for (const echoes of [false, true])
       );
       expect(result.error).toBeUndefined();
       expect(result.status, result.stderr).toBe(0);
-      expect(result.stderr).toBe("");
+      expect(result.stderr).toBe(
+        subscriberDiagnostic.repeat(JSON.parse(result.stdout).failures),
+      );
       const { failures, output, unhandled } = JSON.parse(result.stdout);
       expect(unhandled).toEqual([]);
       expect(failures).toBeGreaterThan(0);

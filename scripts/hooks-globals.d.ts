@@ -6,6 +6,8 @@ declare function clearTimeout(handle: unknown): void;
 // The build-time switch a host's bundler replaces (`process.env.NODE_ENV`);
 // read only inside a try, so it may be missing at run time.
 declare const process: { env: Record<string, string | undefined> };
-// The development warning for a message key a catalogue lacks; every one of
-// those runtimes has a console.
-declare const console: { warn(message: string): void };
+// Diagnostics are guarded because a renderer-neutral runtime may omit console.
+declare const console: {
+  warn(message: string): void;
+  error?(message: string, error: unknown): void;
+};

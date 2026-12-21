@@ -1,3 +1,4 @@
+import { reportHostError } from "./host-callback";
 import type {
   CanonicalRequest,
   ExecutionAcceptance,
@@ -163,7 +164,10 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
       if (finished || invocation.signal.aborted) return;
       try {
         await ports.heartbeat(id, invocation.acceptance);
-      } catch {
+      } catch (error) {
+        // An aborted invocation is cancellation the core asked for, not a
+        // host failure.
+        reportHostError("plans.heartbeat", error, invocation.signal.aborted);
         if (!invocation.signal.aborted) heartbeatFailed = true;
       }
       if (!finished && !invocation.signal.aborted && ports.clock)
@@ -277,6 +281,7 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
           try {
             code = await ports.stepUp?.(id, step.id);
           } catch (error) {
+            reportHostError("plans.stepUp", error, invocation.signal.aborted);
             // Stop delivery must not mask the adapter error needed for diagnosis.
             await halt("step-up-failed").catch(() => undefined);
             if (invocation.signal.aborted) return;
@@ -318,7 +323,8 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
             { ...request, headers: { ...request.headers } },
             context,
           );
-        } catch {
+        } catch (error) {
+          reportHostError("plans.request", error, invocation.signal.aborted);
           delete context.stepUpCode;
           if (invocation.context === context) invocation.context = undefined;
           return halt("step-failed");

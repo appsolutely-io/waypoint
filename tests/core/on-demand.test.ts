@@ -1,6 +1,7 @@
 // The lazily loaded client actions, against a constructed client context,
 // so guards that the client's own scopes also enforce are tested alone.
 import { describe, expect, it } from "vitest";
+import { awaitedCallback } from "../../src/core/host-callback";
 import { createOnDemand, type OnDemandContext } from "../../src/core/on-demand";
 import { createScope } from "../../src/core/scope";
 import type { PlanRecord } from "../../src/protocol/generated";
@@ -24,6 +25,8 @@ const context = (plan: PlanRecord, calls: string[]): OnDemandContext =>
     restricted: () => false,
     readOnly: () => false,
     finishPlanRead: () => true,
+    readId: () => "id",
+    awaited: awaitedCallback,
   }) as unknown as OnDemandContext;
 
 // A conversation under a client, and a plan read under its own live

@@ -2,6 +2,7 @@
 // needed by ordinary first renders: message versions, flow lists, favourites
 // and runs, plan resume and undo retry, and reading a plan again. Loaded
 // the first time one is used.
+import type { awaitedCallback } from "./host-callback";
 import {
   asProblem,
   type ClientConfig,
@@ -97,6 +98,12 @@ export interface OnDemandContext {
   restricted(): boolean;
   formMode(): boolean;
   report(problem: Problem): void;
+  // An id from the host's platform, reported once if the host throws.
+  readId(): string;
+  // Calls a host callback this module awaits and reports its failure, unless
+  // the work it belongs to was cancelled. The client gives it, so this lazy
+  // code does not carry the observation itself.
+  awaited: typeof awaitedCallback;
   emit(event: WaypointEvent): void;
   refresh(selectedMessageId?: string): Promise<unknown>;
   stopped(planId: string): boolean;
@@ -136,6 +143,8 @@ export interface OnDemandContext {
   ): Promise<void> | void;
 }
 export type OnDemand = ReturnType<typeof createOnDemand>;
+
+const flowLoadCallback = "flowSource.load";
 
 // A run's values with no document to check them against: each own property
 // as JSON data, in a copy of the host's own, so an own `toJSON` is one more
@@ -216,7 +225,7 @@ export function createOnDemand(context: OnDemandContext) {
         request.messageId,
         version,
       ]);
-      const clientReplyId = replyReplay.get(key) ?? config.platform.ids();
+      const clientReplyId = replyReplay.get(key) ?? context.readId();
       replyReplay.set(key, clientReplyId);
       const input: ReplyRecoveryInput = {
         conversationId: state.conversationId,
@@ -236,11 +245,17 @@ export function createOnDemand(context: OnDemandContext) {
       });
       hooks?.onDispatch?.();
       if (!current()) return "not-sent";
+      const replies =
+        request.episode !== undefined ? config.replies : undefined;
       try {
-        const result =
-          request.episode !== undefined && config.replies
-            ? await config.replies.recover(input)
-            : await config.versions!.regenerate(input);
+        const result = await context.awaited(
+          replies ? "replies.recover" : "versions.regenerate",
+          () =>
+            replies
+              ? replies.recover(input)
+              : config.versions!.regenerate(input),
+          () => scope.aborted,
+        );
         if (scope.aborted) return "not-sent";
         if (result && result.accepted === false) {
           replyReplay.delete(key);
@@ -285,12 +300,16 @@ export function createOnDemand(context: OnDemandContext) {
       const input = {
         conversationId: state.conversationId,
         messageId,
-        clientReplyId: config.platform.ids(),
+        clientReplyId: context.readId(),
         rating,
       };
       const attempt = (async () => {
         try {
-          await config.feedback!.send(input);
+          await context.awaited(
+            "feedback.send",
+            () => config.feedback!.send(input),
+            () => scope.aborted,
+          );
           return true;
         } catch (error) {
           if (!scope.aborted) report(asProblem(error, input.clientReplyId));
@@ -360,7 +379,9 @@ export function createOnDemand(context: OnDemandContext) {
       ]);
       const previous = versionAttempts.get(key);
       if (previous?.active) return previous.active;
-      const attempt = previous ?? { id: config.platform.ids() };
+      const attempt = previous ?? {
+        id: context.readId(),
+      };
       versionAttempts.set(key, attempt);
       const input = {
         conversationId: state.conversationId,
@@ -374,10 +395,16 @@ export function createOnDemand(context: OnDemandContext) {
           conversationId: input.conversationId,
           replyId: input.clientReplyId,
         });
+        const editing = operation === "edit";
         try {
-          if (operation === "edit")
-            await config.versions!.edit({ ...input, content: content ?? "" });
-          else await config.versions!.select({ ...input, index: index! });
+          await context.awaited(
+            editing ? "versions.edit" : "versions.select",
+            () =>
+              editing
+                ? config.versions!.edit({ ...input, content: content ?? "" })
+                : config.versions!.select({ ...input, index: index! }),
+            () => scope.aborted,
+          );
           versionAttempts.delete(key);
           if (!scope.aborted)
             await context.refresh(
@@ -467,7 +494,11 @@ export function createOnDemand(context: OnDemandContext) {
         return;
       }
       try {
-        const record = await config.plans.resume(plan.id);
+        const record = await context.awaited(
+          "plans.resume",
+          () => config.plans!.resume!(plan.id),
+          () => scope.aborted || context.disposed(),
+        );
         if (scope.aborted || context.disposed()) return;
         if (record.id !== plan.id) {
           client.setPlan(
@@ -522,7 +553,11 @@ export function createOnDemand(context: OnDemandContext) {
         report({ code: "refused", id: planId });
         return;
       }
-      const record = await config.plans.retryUndo(planId);
+      const record = await context.awaited(
+        "plans.retryUndo",
+        () => config.plans!.retryUndo!(planId),
+        () => read.signal.aborted,
+      );
       if (context.finishPlanRead(read) && !scope.aborted)
         client.setPlan(record);
     },
@@ -548,12 +583,17 @@ export function createOnDemand(context: OnDemandContext) {
         !live()
       )
         return;
-      const runId = options.runId ?? config.platform.ids();
+      const runId = options.runId ?? context.readId();
       const kept = prepared?.id === id && !prepared.scope.aborted;
       let loaded;
       try {
         // A kept document is not loaded again.
-        if (!kept) loaded = await config.flowSource?.load?.(id);
+        if (!kept)
+          loaded = await context.awaited(
+            flowLoadCallback,
+            () => config.flowSource?.load?.(id),
+            () => !live(),
+          );
       } catch (error) {
         // A superseded run's failure is no one's to show.
         if (!live()) return;
@@ -589,9 +629,15 @@ export function createOnDemand(context: OnDemandContext) {
       try {
         // The host gets its own copy, so the kept document and what the user
         // reviewed stay as they were; a document is taken as JSON data when
-        // loaded, so the JSON copy is exact.
+        // loaded, so the JSON copy is exact. A failure to copy is the core's
+        // own, not a host callback's: it is made here, outside the reported
+        // call, and ends a superseded run like any other failure.
         const copy = document && (jsonData(document) as Flow);
-        result = await config.flowSource?.run(id, sent, copy, { runId });
+        result = await context.awaited(
+          "flowSource.run",
+          () => config.flowSource?.run(id, sent, copy, { runId }),
+          () => !live(),
+        );
       } catch (error) {
         // A superseded run's failure is no one's to show.
         if (!live()) return;
@@ -632,7 +678,14 @@ export function createOnDemand(context: OnDemandContext) {
       const load = config.flowSource?.load;
       if (!id || !load) return;
       await context.ready;
-      const taken = takeFlow(await load(id), config.flowOperations ?? []);
+      const taken = takeFlow(
+        await context.awaited(
+          flowLoadCallback,
+          () => load(id),
+          () => scope.aborted || ticket !== preparation,
+        ),
+        config.flowOperations ?? [],
+      );
       // A document for a conversation no longer shown, or one a later
       // preparation (or forgetting) superseded, is kept by no one.
       if (scope.aborted || ticket !== preparation)
@@ -651,7 +704,11 @@ export function createOnDemand(context: OnDemandContext) {
       try {
         for (const tab of tabs) {
           if (load.signal.aborted) return;
-          flows[flowTabId(tab)] = await config.flowSource!.list(tab);
+          flows[flowTabId(tab)] = await context.awaited(
+            "flowSource.list",
+            () => config.flowSource!.list(tab),
+            () => load.signal.aborted,
+          );
         }
       } catch (error) {
         if (load.signal.aborted) return;
@@ -670,7 +727,11 @@ export function createOnDemand(context: OnDemandContext) {
       });
     },
     async setFavourite(id: string, favourite: boolean): Promise<void> {
-      await config.flowSource?.setFavourite(id, favourite);
+      await context.awaited(
+        "flowSource.setFavourite",
+        () => config.flowSource?.setFavourite(id, favourite),
+        context.disposed,
+      );
       // A failed reload is the lists' own failure, reported by their status
       // with the lists' Retry; the favourite itself was written.
       await client.loadFlows().catch(() => {});

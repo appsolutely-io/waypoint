@@ -2003,6 +2003,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const patch = (
     id: string,
     change: (message: Message) => Partial<Message>,
+    contained: boolean,
     also: Partial<ClientSnapshot> = {},
   ) =>
     state.conversation &&
@@ -2016,22 +2017,28 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           ),
         },
       },
-      UNCONTAINED,
+      contained,
     );
   const framePatch = (
     id: string,
     change: (message: Message) => Partial<Message>,
+    contained: boolean,
   ) =>
-    patch(id, (message) => {
-      const next = change(message);
-      overlays.writeMessage(message, next, readGeneration);
-      return next;
-    });
+    patch(
+      id,
+      (message) => {
+        const next = change(message);
+        overlays.writeMessage(message, next, readGeneration);
+        return next;
+      },
+      contained,
+    );
   const setStatus = (
     id: string,
     status: Status,
+    contained: boolean,
     also: Partial<ClientSnapshot> = {},
-  ) => patch(id, () => ({ status }), also);
+  ) => patch(id, () => ({ status }), contained, also);
   const markAs = (
     id: string,
     status: Status,
@@ -2067,7 +2074,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             (message) => message.id === id && newerThanMark(message, mark),
           )
         )
-          setStatus(id, mark.read);
+          setStatus(id, mark.read, UNCONTAINED);
       }
   };
   // Replies the user stopped, each with the version it stopped, the id of
@@ -2858,9 +2865,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         tail.status === "writing" &&
         !newerThanMark(tail, marks.get(tail.id))
       )
-        framePatch(tail.id, (message) => ({
-          steps: upsertStep(message.steps ?? [], step),
-        }));
+        framePatch(
+          tail.id,
+          (message) => ({
+            steps: upsertStep(message.steps ?? [], step),
+          }),
+          contained,
+        );
       // Only a step the freeze itself drops: its reply is the tail and shows
       // the stopped status the hand-off gave it.
       else if (
@@ -2999,7 +3010,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (state.conversation)
         update(
           { conversation: { ...state.conversation, ...cleared } },
-          UNCONTAINED,
+          contained,
         );
     }
     if (frame.type === "text.delta" && stopOf(frame.messageId))
@@ -3010,10 +3021,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       // A reply that went on after its mark was dropped is written again.
       const again = mark && mark.binding === stream && !mark.status;
       if (again) markAs(frame.messageId, "writing", mark.read);
-      framePatch(frame.messageId, (message) => ({
-        content: message.content + frame.text,
-        ...(again && { status: "writing" as const }),
-      }));
+      framePatch(
+        frame.messageId,
+        (message) => ({
+          content: message.content + frame.text,
+          ...(again && { status: "writing" as const }),
+        }),
+        contained,
+      );
     }
     if (
       frame.type === "message.start" &&
@@ -3052,15 +3067,19 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       )
         stopped.delete(frame.messageId);
       markAs(frame.messageId, "writing", mark?.read);
-      framePatch(frame.messageId, () => ({
-        status: "writing",
-        content: "",
-        blocks: [],
-        steps: [],
-        ...(frame.versionIndex !== undefined && {
-          versionIndex: frame.versionIndex,
+      framePatch(
+        frame.messageId,
+        () => ({
+          status: "writing",
+          content: "",
+          blocks: [],
+          steps: [],
+          ...(frame.versionIndex !== undefined && {
+            versionIndex: frame.versionIndex,
+          }),
         }),
-      }));
+        contained,
+      );
     }
     if (
       frame.type === "message.end" &&
@@ -3094,12 +3113,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       setStatus(
         frame.messageId,
         frame.status,
+        contained,
         explained ? { problem: null } : {},
       );
     } else if (frame.type === "message.end" && stopOf(frame.messageId))
       skip(frame.messageId);
     if (frame.type === "message.start" && shown && frame.sender)
-      framePatch(frame.messageId, () => ({ sender: frame.sender }));
+      framePatch(frame.messageId, () => ({ sender: frame.sender }), contained);
     if (frame.type === "message.start" && state.conversation && !shown) {
       const message: Message = {
         id: frame.messageId,
@@ -3133,7 +3153,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             messages: [...state.conversation.messages, message],
           },
         },
-        UNCONTAINED,
+        contained,
       );
     }
     if (
@@ -3149,7 +3169,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         overlays.writeConversation(deadline, readGeneration);
         update(
           { conversation: { ...state.conversation, ...deadline } },
-          UNCONTAINED,
+          contained,
         );
       }
     }
@@ -4883,7 +4903,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           stopped.set(message.id, stop);
           entry.handed = stop;
           held?.handoff(displayOwner, stop);
-          patch(message.id, () => ({ status: "stopped", content }));
+          patch(
+            message.id,
+            () => ({ status: "stopped", content }),
+            UNCONTAINED,
+          );
         },
       };
       const withdraw = () => {

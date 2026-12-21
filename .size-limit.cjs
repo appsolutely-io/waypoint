@@ -95,8 +95,7 @@ const budgets = [
   {
     name: "lazy stream reads",
     path: "dist/stream-reads.js",
-    // Node 22 maximum across lockfile/lowest peers: 1,045 B.
-    limit: "1050 B",
+    limit: "1 KB",
     gzip: true,
     brotli: false,
   },

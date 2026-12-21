@@ -623,13 +623,14 @@ export function createOnDemand(context: OnDemandContext) {
       const sent = document
         ? { ...flowValues(document, values) }
         : ownValues(values);
-      // The host gets its own copy, so the kept document and what the user
-      // reviewed stay as they were; a document is taken as JSON data when
-      // loaded, so the JSON copy is exact. A failure to copy is the core's
-      // own, not a host callback's.
-      const copy = document && (jsonData(document) as Flow);
       let result;
       try {
+        // The host gets its own copy, so the kept document and what the user
+        // reviewed stay as they were; a document is taken as JSON data when
+        // loaded, so the JSON copy is exact. A failure to copy is the core's
+        // own, not a host callback's: it is made here, outside the reported
+        // call, and ends a superseded run like any other failure.
+        const copy = document && (jsonData(document) as Flow);
         result = await context.awaited(
           "flowSource.run",
           () => config.flowSource?.run(id, sent, copy, { runId }),

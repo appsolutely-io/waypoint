@@ -238,11 +238,12 @@ export function createOnDemand(context: OnDemandContext) {
       hooks?.onDispatch?.();
       if (!current()) return "not-sent";
       let received = false;
+      const replies =
+        request.episode !== undefined ? config.replies : undefined;
       try {
-        const result =
-          request.episode !== undefined && config.replies
-            ? await config.replies.recover(input)
-            : await config.versions!.regenerate(input);
+        const result = replies
+          ? await replies.recover(input)
+          : await config.versions!.regenerate(input);
         received = true;
         if (scope.aborted) return "not-sent";
         if (result && result.accepted === false) {
@@ -263,9 +264,7 @@ export function createOnDemand(context: OnDemandContext) {
       } catch (error) {
         if (!received)
           reportHostError(
-            request.episode !== undefined && config.replies
-              ? "replies.recover"
-              : "versions.regenerate",
+            replies ? "replies.recover" : "versions.regenerate",
             error,
           );
         if (scope.aborted) return "not-sent";
@@ -386,8 +385,9 @@ export function createOnDemand(context: OnDemandContext) {
           replyId: input.clientReplyId,
         });
         let changed = false;
+        const editing = operation === "edit";
         try {
-          if (operation === "edit")
+          if (editing)
             await config.versions!.edit({ ...input, content: content ?? "" });
           else await config.versions!.select({ ...input, index: index! });
           changed = true;
@@ -399,7 +399,7 @@ export function createOnDemand(context: OnDemandContext) {
         } catch (error) {
           if (!changed)
             reportHostError(
-              operation === "edit" ? "versions.edit" : "versions.select",
+              editing ? "versions.edit" : "versions.select",
               error,
             );
           if (!scope.aborted) report(asProblem(error, input.clientReplyId));
@@ -607,12 +607,13 @@ export function createOnDemand(context: OnDemandContext) {
       const sent = document
         ? { ...flowValues(document, values) }
         : ownValues(values);
+      // The host gets its own copy, so the kept document and what the user
+      // reviewed stay as they were; a document is taken as JSON data when
+      // loaded, so the JSON copy is exact. A failure to copy is the core's
+      // own, not a host callback's.
+      const copy = document && (jsonData(document) as Flow);
       let result;
       try {
-        // The host gets its own copy, so the kept document and what the user
-        // reviewed stay as they were; a document is taken as JSON data when
-        // loaded, so the JSON copy is exact.
-        const copy = document && (jsonData(document) as Flow);
         result = await config.flowSource?.run(id, sent, copy, { runId });
       } catch (error) {
         reportHostError("flowSource.run", error);

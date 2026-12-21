@@ -1423,14 +1423,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       }
     }
   };
-  const reportIn = (problem: Problem, containSubscribers = false) => {
-    update(
-      { problem, announcement: state.announcement + 1 },
-      containSubscribers,
-    );
-    emit({ type: "problem", problemId: problem.id }, containSubscribers);
+  const publishProblem = (problem: Problem, contained = false) => {
+    update({ problem, announcement: state.announcement + 1 }, contained);
+    emit({ type: "problem", problemId: problem.id }, contained);
   };
-  const report = (problem: Problem) => reportIn(problem, false);
+  const report = (problem: Problem) => publishProblem(problem);
   const key = (id: string) =>
     JSON.stringify(["waypoint", config.accountId, id]);
   // Saves are operations, not snapshots. Each change (set the draft, add a
@@ -2819,7 +2816,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (isDisposed() || scope.aborted) return;
     frame = normalizeReplyFrame(frame);
     if (formMode() && sensitiveFrame(frame)) {
-      reportIn({ code: "refused", id: "form-tools" }, contained);
+      publishProblem({ code: "refused", id: "form-tools" }, contained);
       return;
     }
     if (
@@ -3583,7 +3580,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             publish: update,
             client,
             scope: () => conversationScope.signal,
-            report: reportIn,
+            report: publishProblem,
             // The core's own read ownership: a newer plan read or a retired
             // scope supersedes this one, and only a live read is published.
             read(id) {

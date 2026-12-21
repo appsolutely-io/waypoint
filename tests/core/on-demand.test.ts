@@ -24,6 +24,7 @@ const context = (plan: PlanRecord, calls: string[]): OnDemandContext =>
     restricted: () => false,
     readOnly: () => false,
     finishPlanRead: () => true,
+    newId: () => "id",
   }) as unknown as OnDemandContext;
 
 // A conversation under a client, and a plan read under its own live

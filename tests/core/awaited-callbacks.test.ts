@@ -2,9 +2,9 @@
 // once, and not at all when the work it belongs to was cancelled before the
 // failure arrived (here by dispose). The table has a row for every awaited
 // site; the scan of the sources fails when a site has no row.
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import ts from "typescript";
 import {
   ConversationReadError,
@@ -714,19 +714,12 @@ const SITE_NAMES: Record<string, string> = {
 // callers are the sites.
 const FORWARDERS = new Set(["observed", "watch"]);
 const HELPERS = new Set(["awaitedCallback", "reportHostError"]);
-const awaitedSites = (): string[] => {
-  const directory = join(__dirname, "../../src/core");
+const CORE_DIRECTORY = join(__dirname, "../../src/core");
+const awaitedSites = (sources: readonly ts.SourceFile[]): string[] => {
   const names: string[] = [];
-  for (const file of readdirSync(directory).filter((name) =>
-    name.endsWith(".ts"),
-  )) {
-    const text = readFileSync(join(directory, file), "utf8");
-    const source = ts.createSourceFile(
-      file,
-      text,
-      ts.ScriptTarget.Latest,
-      true,
-    );
+  for (const source of sources) {
+    const file = source.fileName.slice(CORE_DIRECTORY.length + 1);
+    const text = source.text;
     const site = (call: ts.CallExpression) => {
       const argument = call.arguments[0]?.getText(source) ?? "";
       const named: string[] = [];
@@ -792,7 +785,7 @@ const awaitedSites = (): string[] => {
 };
 
 it("has a row for every awaited host callback in the sources", () => {
-  expect(awaitedSites()).toEqual(ROWS.map((row) => row.name).sort());
+  expect(awaitedSourceSites).toEqual(ROWS.map((row) => row.name).sort());
 });
 
 for (const row of ROWS)
@@ -816,23 +809,12 @@ for (const row of ROWS)
 
 // Start from the public callback types, not from reporting helper names: aliases,
 // destructuring and forwarding to a differently typed parameter retain provenance.
-const hostInvocations = (): string[] => {
-  const directory = join(__dirname, "../../src/core");
-  const files = readdirSync(directory)
-    .filter((file) => file.endsWith(".ts"))
-    .map((file) => join(directory, file));
-  const program = ts.createProgram(files, {
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    strict: true,
-    types: [],
-    skipLibCheck: true,
-  });
-  const checker = program.getTypeChecker();
-  const sources = program
-    .getSourceFiles()
-    .filter((source) => files.includes(source.fileName));
+const hostInvocations = (
+  checker: ts.TypeChecker,
+  sources: readonly ts.SourceFile[],
+): string[] => {
+  const directory = CORE_DIRECTORY;
+  const files = sources.map((source) => source.fileName);
   const origins = new Map<ts.Node, Set<string>>();
   let revision = 0;
   const signatures = (type: ts.Type): readonly ts.Signature[] => {
@@ -894,7 +876,9 @@ const hostInvocations = (): string[] => {
         );
     }
   };
-  const client = program.getSourceFile(join(directory, "client.ts"))!;
+  const client = sources.find(
+    (source) => source.fileName === join(directory, "client.ts"),
+  )!;
   for (const node of client.statements) {
     if (!ts.isInterfaceDeclaration(node)) continue;
     if (node.name.text === "ClientConfig")
@@ -1109,9 +1093,31 @@ const UNWRAPPED_HOST_CALLS: ReadonlyArray<readonly [string, number]> = [
   ["scope.ts:onAbort:signal.removeEventListener", 1],
 ];
 it("wraps configured host callbacks or explicitly accounts for their propagation", () => {
-  expect(hostInvocations()).toEqual(
+  expect(unwrappedHostInvocations).toEqual(
     UNWRAPPED_HOST_CALLS.flatMap(([site, count]) =>
       Array<string>(count).fill(site),
     ).sort(),
   );
 });
+
+let awaitedSourceSites: string[];
+let unwrappedHostInvocations: string[];
+// Compiler loading and callback provenance are suite setup, not per-test work.
+beforeAll(() => {
+  const files = readdirSync(CORE_DIRECTORY)
+    .filter((file) => file.endsWith(".ts"))
+    .map((file) => join(CORE_DIRECTORY, file));
+  const program = ts.createProgram(files, {
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    lib: ["lib.es2022.d.ts", "lib.dom.d.ts"],
+    strict: true,
+    types: [],
+    skipLibCheck: true,
+  });
+  const checker = program.getTypeChecker();
+  const sources = files.map((file) => program.getSourceFile(file)!);
+  awaitedSourceSites = awaitedSites(sources);
+  unwrappedHostInvocations = hostInvocations(checker, sources);
+}, 30_000);

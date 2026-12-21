@@ -772,9 +772,36 @@ describe("sign-in retry during a successful read", () => {
           client!.getSnapshot().intentOverlays["plan-q"]?.lastProblem?.cause ===
           "sign-in",
       );
+      // A press that joins plan-p's retry while it is being sent is a waiter
+      // on that attempt.
+      let waiter: Promise<void> | undefined;
+      const watch = client.subscribe(() => {
+        if (
+          waiter ||
+          client!.getSnapshot().intentOverlays["plan-p"]?.delivery !== "sending"
+        )
+          return;
+        watch();
+        waiter = client!.declinePlan();
+      });
       const result = await client.refresh();
       expect(result).toMatchObject({ kind: "loaded" });
       expect(client.getSnapshot().problem?.id).not.toBe("conversation-read");
+      // The throw ends that attempt at once, as a rejection with no status
+      // does: no sending overlay is left behind and its waiter is settled.
+      await until(
+        () =>
+          client!.getSnapshot().intentOverlays["plan-p"]?.delivery !==
+          "sending",
+        1000,
+      );
+      expect(waiter).toBeDefined();
+      expect(
+        await Promise.race([
+          waiter!.then(() => "settled"),
+          new Promise((resolve) => setTimeout(() => resolve("pending"), 1000)),
+        ]),
+      ).toBe("settled");
       await until(
         () =>
           calls["plan-q"] === 2 &&
@@ -786,6 +813,62 @@ describe("sign-in retry during a successful read", () => {
         [intentFailed, refused["plan-q"]],
         [intentFailed, sync],
       ]);
+    } finally {
+      client?.dispose();
+      await h.close();
+      diagnostics.mockRestore();
+    }
+  });
+
+  it("keeps normal error propagation for a client call a subscriber makes during the retry", async () => {
+    const diagnostics = vi.spyOn(console, "error").mockImplementation(() => {});
+    const h = await protectedHost();
+    let client: Awaited<ReturnType<typeof h.open>> | undefined;
+    try {
+      let first = true;
+      const refused = Object.assign(new Error("401"), { status: 401 });
+      client = await h.open({
+        intent: async (intent) => {
+          if (first) {
+            first = false;
+            throw refused;
+          }
+          return (
+            await h.post(`/plans/${intent.planId}/safety-control`, intent)
+          ).body as never;
+        },
+      });
+      await client.declinePlan();
+      const nestedFailure = new Error("nested call subscriber");
+      let nested: Promise<unknown> | undefined;
+      let armed = false;
+      const sending = () =>
+        client!.getSnapshot().intentOverlays["plan-p"]?.delivery === "sending";
+      const caller = client.subscribe(() => {
+        if (nested || !sending()) return;
+        caller();
+        // A user's own call made from inside a subscriber; the second
+        // subscriber fails only for the publication this call makes.
+        armed = true;
+        try {
+          nested = client!.setDraft("nested").then(
+            () => "resolved",
+            (error: unknown) => error,
+          );
+        } finally {
+          armed = false;
+        }
+      });
+      client.subscribe(() => {
+        if (armed) throw nestedFailure;
+      });
+      const result = await client.refresh();
+      expect(result).toMatchObject({ kind: "loaded" });
+      expect(client.getSnapshot().problem?.id).not.toBe("conversation-read");
+      expect(await nested).toBe(nestedFailure);
+      await until(
+        () => client!.getSnapshot().intentOverlays["plan-p"] === undefined,
+      );
     } finally {
       client?.dispose();
       await h.close();

@@ -1176,11 +1176,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         attempt: object | undefined;
       }
     | undefined;
-  // The sign-in recovery a contained read triggers publishes through the
-  // intent machine while that read is still completing; those publications
-  // carry the read's containment so a throwing subscriber cannot turn the
-  // completed read into a failed one.
-  let containedRecovery = false;
   const update = (
     patch: Partial<ClientSnapshot>,
     containSubscribers = false,
@@ -1436,23 +1431,30 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         hostCallback("snapshot subscriber", fn);
       } catch (error) {
         // Host rendering must not turn a completed read into a failed read.
-        if (!containSubscribers && !containedRecovery) throw error;
+        if (!containSubscribers) throw error;
       }
     }
   };
-  const emit = (event: WaypointEvent) => {
+  const emit = (event: WaypointEvent, containSubscribers = false) => {
     for (const fn of observers) {
       try {
         hostCallback("event observer", () => fn(Object.freeze({ ...event })));
       } catch {
-        update({ observerFailures: state.observerFailures + 1 });
+        update(
+          { observerFailures: state.observerFailures + 1 },
+          containSubscribers,
+        );
       }
     }
   };
-  const report = (problem: Problem) => {
-    update({ problem, announcement: state.announcement + 1 });
-    emit({ type: "problem", problemId: problem.id });
+  const reportIn = (problem: Problem, containSubscribers = false) => {
+    update(
+      { problem, announcement: state.announcement + 1 },
+      containSubscribers,
+    );
+    emit({ type: "problem", problemId: problem.id }, containSubscribers);
   };
+  const report = (problem: Problem) => reportIn(problem, false);
   const key = (id: string) =>
     JSON.stringify(["waypoint", config.accountId, id]);
   // Saves are operations, not snapshots. Each change (set the draft, add a
@@ -3617,7 +3619,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             publish: update,
             client,
             scope: () => conversationScope.signal,
-            report,
+            report: reportIn,
             // The core's own read ownership: a newer plan read or a retired
             // scope supersedes this one, and only a live read is published.
             read(id) {
@@ -5421,14 +5423,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // A successful authenticated response lets a sign-in-blocked intent
     // be delivered once more. The recovery a contained read triggers
     // carries that containment into the machine's own publications.
-    if (containSubscribers) {
-      containedRecovery = true;
-      try {
-        machine?.authenticated(true);
-      } finally {
-        containedRecovery = false;
-      }
-    } else machine?.authenticated();
+    machine?.authenticated(containSubscribers);
     // A stalled episode ends only on an explicit refresh.
     if (bindingStalled || bound === undefined || bound !== agreement) return;
     replacementPending = false;

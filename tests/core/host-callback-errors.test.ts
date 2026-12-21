@@ -840,6 +840,66 @@ it("reports plans.heartbeat once and permits a later plan run", async () => {
   expect(error).toHaveBeenCalledOnce();
 });
 
+it("does not report a plans.request rejection caused by retiring the run", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const record = structuredClone(samples.PlanRecord) as PlanRecord;
+  const started = deferred<void>();
+  const client = create(
+    config({
+      plans: {
+        read: async () => record,
+        heartbeat: async () => {},
+        // A host that honours the run's cancellation rejects when stopped.
+        request: (_request, context) =>
+          new Promise<void>((_resolve, reject) => {
+            started.resolve();
+            context.signal?.addEventListener(
+              "abort",
+              () => reject(new DOMException("aborted", "AbortError")),
+              { once: true },
+            );
+          }),
+      },
+    }),
+  );
+  await client.ready;
+  client.setPlan(record);
+  const run = client.runPlan(record.id, "plan-digest");
+  await started.promise;
+  client.dispose();
+  await run;
+  expect(error).not.toHaveBeenCalled();
+});
+
+it("does not report a plans.heartbeat rejection that arrives after the run was retired", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const record = structuredClone(samples.PlanRecord) as PlanRecord;
+  const started = deferred<void>();
+  const beat = deferred<void>();
+  const request = vi.fn(async () => {});
+  const client = create(
+    config({
+      plans: {
+        read: async () => record,
+        request,
+        heartbeat: () => {
+          started.resolve();
+          return beat.promise;
+        },
+      },
+    }),
+  );
+  await client.ready;
+  client.setPlan(record);
+  const run = client.runPlan(record.id, "plan-digest");
+  await started.promise;
+  client.dispose();
+  beat.reject(new Error("connection closed"));
+  await run;
+  expect(request).not.toHaveBeenCalled();
+  expect(error).not.toHaveBeenCalled();
+});
+
 for (const callback of [
   "reads.request",
   "reads.planning.request",

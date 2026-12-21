@@ -277,11 +277,16 @@ export interface IntentContext {
       ids(): string;
     };
   };
-  publish(patch: {
-    intentOverlays?: Record<string, IntentOverlay>;
-    intentNotice?: IntentNotice | null;
-    intentAlert?: IntentAlert | null;
-  }): void;
+  // `contained`: a subscriber error is reported and swallowed here, so a
+  // publication made while a completed read finishes cannot fail that read.
+  publish(
+    patch: {
+      intentOverlays?: Record<string, IntentOverlay>;
+      intentNotice?: IntentNotice | null;
+      intentAlert?: IntentAlert | null;
+    },
+    contained?: boolean,
+  ): void;
   // The client, for its current capabilities and to publish a record
   // through the gate.
   client: {
@@ -290,7 +295,7 @@ export interface IntentContext {
   };
   // The current conversation scope.
   scope(): ScopeSignal;
-  report(problem: Problem): void;
+  report(problem: Problem, contained?: boolean): void;
   // A factual read of the plan under the core's read ownership: its scope,
   // the read, and whether it is still the live read when it settles.
   read(
@@ -319,6 +324,8 @@ export interface IntentMachine {
   ): Promise<void>;
   status(planId: string): Promise<void>;
   retryAt(planId: string, now: number): number | undefined;
+  // `contained`: the call runs while a completed read finishes, so nothing a
+  // subscriber or the intent adapter throws may escape into that read.
   authenticated(contained?: boolean): void;
   pending(planId: string): boolean;
   // What "Keep these changes" would confirm for an adopted record, or why
@@ -446,11 +453,11 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       }
     | undefined;
   const reads = new Map<string, () => void>();
-  const publish = () => {
+  const publish = (contained = false) => {
     const intentOverlays: Record<string, IntentOverlay> = {};
     for (const [planId, live] of lives)
       intentOverlays[planId] = { ...live.overlay };
-    context.publish({ intentOverlays });
+    context.publish({ intentOverlays }, contained);
   };
   const settleAll = (waiters: (() => void)[]) => {
     for (const waiter of waiters.splice(0)) waiter();
@@ -462,7 +469,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
   // comparison: the timer re-arms itself until the clock reaches the
   // deadline, and only then clears its handle. A Retry in flight (its
   // deadline dropped when delivery started) has finished waiting.
-  const syncAlert = (resolved = false) => {
+  const syncAlert = (resolved = false, contained = false) => {
     let latest: Live | undefined;
     let waiting = false;
     for (const live of lives.values()) {
@@ -480,9 +487,10 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     if (cause === undefined) {
       if (shown === undefined) return;
       shown = undefined;
-      context.publish({
-        intentAlert: resolved ? { serial, restoreFocus: true } : null,
-      });
+      context.publish(
+        { intentAlert: resolved ? { serial, restoreFocus: true } : null },
+        contained,
+      );
       return;
     }
     const action =
@@ -495,9 +503,10 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       shown.action === "wait" &&
       action === "retry";
     shown = { cause, action };
-    context.publish({
-      intentAlert: { serial: waitEnded ? serial : ++serial, action },
-    });
+    context.publish(
+      { intentAlert: { serial: waitEnded ? serial : ++serial, action } },
+      contained,
+    );
   };
   const retire = (planId: string, live: Live) => {
     if (live.attempt) {
@@ -565,6 +574,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     live: Live,
     failure: IntentFailure,
     delivery: IntentOverlay["delivery"],
+    contained = false,
   ) => {
     const overlay = { ...live.overlay, delivery };
     live.overlay = {
@@ -572,8 +582,8 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       lastProblem: { key: keyOf(overlay, failure), cause: failure },
     };
     live.failed = ++failures;
-    syncAlert();
-    publish();
+    syncAlert(false, contained);
+    publish(contained);
   };
   const attempt = (
     planId: string,
@@ -585,16 +595,16 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     if (live.scope.aborted) {
       settleAll(waiters);
       retire(planId, live);
-      syncAlert();
-      publish();
+      syncAlert(false, contained);
+      publish(contained);
       return;
     }
     if (live.capability && !allowed(live.capability)) {
-      context.report({ code: "unavailable", id: live.capability });
+      context.report({ code: "unavailable", id: live.capability }, contained);
       settleAll(waiters);
       retire(planId, live);
-      syncAlert();
-      publish();
+      syncAlert(false, contained);
+      publish(contained);
       return;
     }
     if (live.retryTimer !== undefined) {
@@ -608,19 +618,20 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     // A rate-limited intent being sent has finished its wait, so the shared
     // alert may now offer Retry. A replacing intent with no failure of its
     // own leaves the shown alert until it settles.
-    if (live.overlay.lastProblem?.cause === "rate-limited") syncAlert();
+    if (live.overlay.lastProblem?.cause === "rate-limited")
+      syncAlert(false, contained);
     // Proven not dispatched (offline, or the operation's budget already
     // spent): the port is not called.
     const spent = clock.now() >= deadlineAt;
     if (spent || !context.config.platform.online()) {
-      fail(live, spent ? "timeout" : "offline", "not-sent");
+      fail(live, spent ? "timeout" : "offline", "not-sent", contained);
       settleAll(waiters);
       return;
     }
     const id = ++sequence;
     const current: Attempt = { id, timer: undefined, waiters };
     live.attempt = current;
-    publish();
+    publish(contained);
     const expire = () => {
       end();
       fail(live, "timeout", "uncertain");
@@ -647,11 +658,14 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     try {
       delivery = context.config.plans!.intent!(live.overlay.request);
     } catch (error) {
-      reportHostError(callback, error);
-      // A recovery triggered by a completed read reports the failed
-      // invocation without failing that read or the other waiting intents.
-      if (contained) return;
-      throw error;
+      // A recovery triggered by a completed read must not fail that read or
+      // the other waiting intents: the throw ends this attempt through the
+      // rejection handler, as an adapter rejection with no status does.
+      if (!contained) {
+        reportHostError(callback, error);
+        throw error;
+      }
+      delivery = Promise.reject(error);
     }
     delivery.then(
       (reply) => {

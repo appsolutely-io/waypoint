@@ -1126,6 +1126,56 @@ for (const held of [true, false])
     expect(client.getSnapshot().draft).toBe("usable");
   });
 
+// Only frames that carry the host's tools or plans are held until the mode is
+// known, so every kind that can be held is released under containment.
+for (const type of [
+  "tool.call",
+  "planning-read",
+  "plan.draft",
+  "plan.final",
+  "plan.step",
+] as const)
+  it(`contains a throwing subscriber as a held ${type} frame is refused in a form-fill read`, async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const original = new Error("snapshot subscriber");
+    const gate = deferred<void>();
+    let receive!: (event: TransportEvent) => void;
+    const cfg = config();
+    cfg.transport.subscribe = (_id, listener) => {
+      receive = listener;
+      return () => {};
+    };
+    cfg.transport.read = async (id) => {
+      await gate.promise;
+      return {
+        protocol: "1.0",
+        id,
+        title: "Form",
+        messages: [],
+        mode: "form-fill",
+      } as Awaited<ReturnType<typeof cfg.transport.read>>;
+    };
+    const client = create(cfg);
+    await vi.waitFor(() => expect(receive).toBeDefined());
+    receive({
+      type: "frame",
+      frame: { type, protocol: "1.0", sequence: 1 } as never,
+    });
+    let throwOnce = true;
+    client.subscribe(() => {
+      if (!throwOnce || client.getSnapshot().problem?.id !== "form-tools")
+        return;
+      throwOnce = false;
+      throw original;
+    });
+    gate.resolve();
+    await client.ready;
+    await flush();
+    expect(client.getSnapshot().conversation?.id).toBe(cfg.conversationId);
+    expect(client.getSnapshot().problem?.id).toBe("form-tools");
+    expect(error.mock.calls).toEqual([[message("subscribe"), original]]);
+  });
+
 it("still reports conversation-read when a form-fill read really fails while a frame is held", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const gate = deferred<void>();
@@ -1186,6 +1236,21 @@ it("does not observe a rejecting thenable that is not a native Promise", async (
   );
   await client.setDraft("usable");
   expect(client.getSnapshot().draft).toBe("usable");
+});
+
+it("observes a rejecting Promise that platform.ids returns", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("ids rejection");
+  const cfg = config();
+  cfg.platform = {
+    ...cfg.platform,
+    ids: () => Promise.reject(original) as unknown as string,
+  };
+  const client = create(cfg);
+  await client.ready;
+  void client.flowRunId?.();
+  await flush();
+  expect(error.mock.calls).toEqual([[message("platform.ids"), original]]);
 });
 
 it("reports a failing platform.clock.now once and leaves the client usable", async () => {

@@ -29,18 +29,12 @@ export function reportHostError(callback: string, error: unknown): void {
   }
 }
 
-// Calls a platform method that answers synchronously and reports a throw
-// under its configuration path, so every module that reads the platform
-// directly reports a failure once and under the same name.
+// Calls a platform method under its configuration path, so every module that
+// reads the platform directly reports a failure once and under the same name,
+// whether the method throws or returns a rejecting Promise.
 export const hostRead = <T extends Record<K, () => unknown>, K extends string>(
   path: string,
   target: T,
   key: K,
-): ReturnType<T[K]> => {
-  try {
-    return target[key]() as ReturnType<T[K]>;
-  } catch (error) {
-    reportHostError(`${path}.${key}`, error);
-    throw error;
-  }
-};
+): ReturnType<T[K]> =>
+  hostCallback(`${path}.${key}`, () => target[key]() as ReturnType<T[K]>);

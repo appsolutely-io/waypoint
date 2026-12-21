@@ -592,6 +592,9 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     live: Live,
     deadlineAt: number,
     contained = false,
+    // Readings the caller already took, so a host that fails on a later
+    // call cannot leave the intent half sent.
+    taken?: { now: number; online: boolean },
   ) => {
     const waiters = live.waiting.splice(0);
     if (live.scope.aborted) {
@@ -624,8 +627,9 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       syncAlert(false, contained);
     // Proven not dispatched (offline, or the operation's budget already
     // spent): the port is not called.
-    const spent = clockNow() >= deadlineAt;
-    if (spent || !context.online()) {
+    const now = taken ? taken.now : clockNow();
+    const spent = now >= deadlineAt;
+    if (spent || !(taken ? taken.online : context.online())) {
       fail(live, spent ? "timeout" : "offline", "not-sent", contained);
       settleAll(waiters);
       return;
@@ -654,7 +658,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     };
     current.timer = clock.setTimeout(() => {
       if (live.attempt === current && lives.get(planId) === live) expire();
-    }, deadlineAt - clockNow());
+    }, deadlineAt - now);
     const callback = "plans.intent";
     let delivery: Promise<PlanIntentReply>;
     try {
@@ -936,13 +940,12 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     authenticated(contained = false) {
       for (const [planId, live] of lives)
         if (signInRetryAllowed(live)) {
-          let deadline: number;
+          let taken: { now: number; online: boolean };
           try {
-            deadline = clockNow() + INTENT_BUDGET_MS;
-            // Read before the retry changes anything: a platform that cannot
-            // answer must leave the intent waiting for the user's Retry, not
-            // half sent.
-            context.online();
+            // Read before the retry changes anything, and hand the readings
+            // on: a platform that cannot answer must leave the intent waiting
+            // for the user's Retry, not half sent.
+            taken = { now: clockNow(), online: context.online() };
           } catch (error) {
             // Already reported by the platform helper; a completed read must
             // not fail over it.
@@ -950,7 +953,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
             throw error;
           }
           live.autoRetried = true;
-          attempt(planId, live, deadline, contained);
+          attempt(planId, live, taken.now + INTENT_BUDGET_MS, contained, taken);
         }
     },
     pending: (planId) => lives.has(planId),

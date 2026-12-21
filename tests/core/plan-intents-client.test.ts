@@ -894,6 +894,71 @@ describe("sign-in retry during a successful read", () => {
       }
     });
 
+  for (const callback of ["clock.now", "online"] as const)
+    it(`keeps a successful read loaded when platform.${callback} throws only on a later call of the retry`, async () => {
+      const diagnostics = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => {});
+      const h = await protectedHost();
+      let client: Awaited<ReturnType<typeof h.open>> | undefined;
+      const limit = Error.stackTraceLimit;
+      try {
+        let intents = 0;
+        let first = true;
+        const refused = Object.assign(new Error("401"), { status: 401 });
+        client = await h.open({
+          intent: async (intent) => {
+            intents++;
+            if (first) {
+              first = false;
+              throw refused;
+            }
+            return (
+              await h.post(`/plans/${intent.planId}/safety-control`, intent)
+            ).body as never;
+          },
+        });
+        await client.declinePlan();
+        const failure = new Error(`platform ${callback}`);
+        // The retry's own readings fail after the pre-check passed; the
+        // client's publication readings are not the retry's and stay real.
+        Error.stackTraceLimit = 80;
+        const real =
+          callback === "online" ? platform.online : platform.clock.now;
+        const reading = () => {
+          const stack = new Error().stack ?? "";
+          if (/at attempt \(/.test(stack) && !/update/.test(stack))
+            throw failure;
+          return real();
+        };
+        const spy =
+          callback === "online"
+            ? vi.spyOn(platform, "online").mockImplementation(reading as never)
+            : vi
+                .spyOn(platform.clock, "now")
+                .mockImplementation(reading as never);
+        const result = await client.refresh();
+        spy.mockRestore();
+        expect(result).toMatchObject({ kind: "loaded" });
+        expect(client.getSnapshot().problem?.id).not.toBe("conversation-read");
+        // The retry used the readings it took first: it was sent and settled.
+        await until(() => intents === 2);
+        await until(
+          () => client!.getSnapshot().intentOverlays["plan-p"] === undefined,
+        );
+        expect(
+          diagnostics.mock.calls.filter(
+            (call) => call[0] === `Waypoint platform.${callback} failed`,
+          ),
+        ).toEqual([]);
+      } finally {
+        Error.stackTraceLimit = limit;
+        client?.dispose();
+        await h.close();
+        diagnostics.mockRestore();
+      }
+    });
+
   it("keeps normal error propagation for a client call a subscriber makes during the retry", async () => {
     const diagnostics = vi.spyOn(console, "error").mockImplementation(() => {});
     const h = await protectedHost();

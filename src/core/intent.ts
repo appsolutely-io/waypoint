@@ -319,7 +319,7 @@ export interface IntentMachine {
   ): Promise<void>;
   status(planId: string): Promise<void>;
   retryAt(planId: string, now: number): number | undefined;
-  authenticated(): void;
+  authenticated(contained?: boolean): void;
   pending(planId: string): boolean;
   // What "Keep these changes" would confirm for an adopted record, or why
   // not; a review is sent only as this machine issued it.
@@ -575,7 +575,12 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     syncAlert();
     publish();
   };
-  const attempt = (planId: string, live: Live, deadlineAt: number) => {
+  const attempt = (
+    planId: string,
+    live: Live,
+    deadlineAt: number,
+    contained = false,
+  ) => {
     const waiters = live.waiting.splice(0);
     if (live.scope.aborted) {
       settleAll(waiters);
@@ -643,6 +648,9 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       delivery = context.config.plans!.intent!(live.overlay.request);
     } catch (error) {
       reportHostError(callback, error);
+      // A recovery triggered by a completed read reports the failed
+      // invocation without failing that read or the other waiting intents.
+      if (contained) return;
       throw error;
     }
     delivery.then(
@@ -909,11 +917,11 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
         attempt(planId, live, clock.now() + INTENT_BUDGET_MS);
       });
     },
-    authenticated() {
+    authenticated(contained = false) {
       for (const [planId, live] of lives)
         if (signInRetryAllowed(live)) {
           live.autoRetried = true;
-          attempt(planId, live, clock.now() + INTENT_BUDGET_MS);
+          attempt(planId, live, clock.now() + INTENT_BUDGET_MS, contained);
         }
     },
     pending: (planId) => lives.has(planId),

@@ -1176,6 +1176,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         attempt: object | undefined;
       }
     | undefined;
+  // The sign-in recovery a contained read triggers publishes through the
+  // intent machine while that read is still completing; those publications
+  // carry the read's containment so a throwing subscriber cannot turn the
+  // completed read into a failed one.
+  let containedRecovery = false;
   const update = (
     patch: Partial<ClientSnapshot>,
     containSubscribers = false,
@@ -1431,7 +1436,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         hostCallback("snapshot subscriber", fn);
       } catch (error) {
         // Host rendering must not turn a completed read into a failed read.
-        if (!containSubscribers) throw error;
+        if (!containSubscribers && !containedRecovery) throw error;
       }
     }
   };
@@ -5414,8 +5419,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     containSubscribers = false,
   ) => {
     // A successful authenticated response lets a sign-in-blocked intent
-    // be delivered once more.
-    machine?.authenticated();
+    // be delivered once more. The recovery a contained read triggers
+    // carries that containment into the machine's own publications.
+    if (containSubscribers) {
+      containedRecovery = true;
+      try {
+        machine?.authenticated(true);
+      } finally {
+        containedRecovery = false;
+      }
+    } else machine?.authenticated();
     // A stalled episode ends only on an explicit refresh.
     if (bindingStalled || bound === undefined || bound !== agreement) return;
     replacementPending = false;

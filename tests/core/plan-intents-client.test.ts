@@ -615,3 +615,203 @@ describe("the safety-control route", () => {
     }
   });
 });
+
+describe("sign-in retry during a successful read", () => {
+  const subscriber = "Waypoint snapshot subscriber failed";
+  const intentFailed = "Waypoint plans.intent failed";
+  it("keeps a successful read loaded when its subscriber throws during the authenticated intent retry", async () => {
+    const diagnostics = vi.spyOn(console, "error").mockImplementation(() => {});
+    const h = await protectedHost();
+    let client: Awaited<ReturnType<typeof h.open>> | undefined;
+    try {
+      let intents = 0;
+      let first = true;
+      const refused = Object.assign(new Error("401"), { status: 401 });
+      client = await h.open({
+        intent: async (intent) => {
+          intents++;
+          if (first) {
+            first = false;
+            throw refused;
+          }
+          return (
+            await h.post(`/plans/${intent.planId}/safety-control`, intent)
+          ).body as never;
+        },
+      });
+      await client.declinePlan();
+      expect(
+        client.getSnapshot().intentOverlays["plan-p"]?.lastProblem?.cause,
+      ).toBe("sign-in");
+      expect(intents).toBe(1);
+      const original = new Error("read retry subscriber");
+      const off = client.subscribe(() => {
+        off();
+        throw original;
+      });
+      const result = await client.refresh();
+      expect(result).toMatchObject({ kind: "loaded" });
+      expect(client.getSnapshot().problem?.id).not.toBe("conversation-read");
+      await until(() => intents === 2);
+      await until(
+        () => client!.getSnapshot().intentOverlays["plan-p"] === undefined,
+      );
+      expect(diagnostics.mock.calls).toEqual([
+        [intentFailed, refused],
+        [subscriber, original],
+      ]);
+    } finally {
+      client?.dispose();
+      await h.close();
+      diagnostics.mockRestore();
+    }
+  });
+
+  it("still delivers the other waiting intent when a subscriber throws during the retry", async () => {
+    const diagnostics = vi.spyOn(console, "error").mockImplementation(() => {});
+    const h = await protectedHost();
+    let client: Awaited<ReturnType<typeof h.open>> | undefined;
+    try {
+      await h.post("/__conformance/protected", {
+        operation: "create",
+        planId: "plan-q",
+        rows: ["a"],
+        conversationId: h.conversation,
+      });
+      const calls: Record<string, number> = {};
+      const seen = new Set<string>();
+      const refused: Record<string, Error> = {};
+      client = await h.open({
+        intent: async (intent) => {
+          calls[intent.planId] = (calls[intent.planId] ?? 0) + 1;
+          if (!seen.has(intent.planId)) {
+            seen.add(intent.planId);
+            refused[intent.planId] = Object.assign(
+              new Error(`401 ${intent.planId}`),
+              { status: 401 },
+            );
+            throw refused[intent.planId];
+          }
+          return (
+            await h.post(`/plans/${intent.planId}/safety-control`, intent)
+          ).body as never;
+        },
+      });
+      await client.declinePlan();
+      client.setPlan(await h.read("plan-q"));
+      client.stopPlan();
+      await until(
+        () =>
+          client!.getSnapshot().intentOverlays["plan-q"]?.lastProblem?.cause ===
+          "sign-in",
+      );
+      const original = new Error("two intents subscriber");
+      const off = client.subscribe(() => {
+        off();
+        throw original;
+      });
+      const result = await client.refresh();
+      expect(result).toMatchObject({ kind: "loaded" });
+      expect(client.getSnapshot().problem?.id).not.toBe("conversation-read");
+      await until(
+        () =>
+          calls["plan-p"] === 2 &&
+          calls["plan-q"] === 2 &&
+          client!.getSnapshot().intentOverlays["plan-p"] === undefined &&
+          client!.getSnapshot().intentOverlays["plan-q"] === undefined,
+      );
+      expect(diagnostics.mock.calls).toEqual([
+        [intentFailed, refused["plan-p"]],
+        [intentFailed, refused["plan-q"]],
+        [subscriber, original],
+      ]);
+    } finally {
+      client?.dispose();
+      await h.close();
+      diagnostics.mockRestore();
+    }
+  });
+
+  it("keeps a successful read loaded when the retried intent adapter throws synchronously", async () => {
+    const diagnostics = vi.spyOn(console, "error").mockImplementation(() => {});
+    const h = await protectedHost();
+    let client: Awaited<ReturnType<typeof h.open>> | undefined;
+    try {
+      await h.post("/__conformance/protected", {
+        operation: "create",
+        planId: "plan-q",
+        rows: ["a"],
+        conversationId: h.conversation,
+      });
+      const calls: Record<string, number> = {};
+      const seen = new Set<string>();
+      const refused: Record<string, Error> = {};
+      const sync = new Error("synchronous intent adapter");
+      client = await h.open({
+        intent: (intent) => {
+          calls[intent.planId] = (calls[intent.planId] ?? 0) + 1;
+          if (!seen.has(intent.planId)) {
+            seen.add(intent.planId);
+            refused[intent.planId] = Object.assign(
+              new Error(`401 ${intent.planId}`),
+              { status: 401 },
+            );
+            return Promise.reject(refused[intent.planId]);
+          }
+          if (intent.planId === "plan-p") throw sync;
+          return h
+            .post(`/plans/${intent.planId}/safety-control`, intent)
+            .then((reply) => reply.body as never);
+        },
+      });
+      await client.declinePlan();
+      client.setPlan(await h.read("plan-q"));
+      client.stopPlan();
+      await until(
+        () =>
+          client!.getSnapshot().intentOverlays["plan-q"]?.lastProblem?.cause ===
+          "sign-in",
+      );
+      const result = await client.refresh();
+      expect(result).toMatchObject({ kind: "loaded" });
+      expect(client.getSnapshot().problem?.id).not.toBe("conversation-read");
+      await until(
+        () =>
+          calls["plan-q"] === 2 &&
+          client!.getSnapshot().intentOverlays["plan-q"] === undefined,
+      );
+      expect(calls["plan-p"]).toBe(2);
+      expect(diagnostics.mock.calls).toEqual([
+        [intentFailed, refused["plan-p"]],
+        [intentFailed, refused["plan-q"]],
+        [intentFailed, sync],
+      ]);
+    } finally {
+      client?.dispose();
+      await h.close();
+      diagnostics.mockRestore();
+    }
+  });
+
+  it("a subscriber error during a user's own press still propagates", async () => {
+    const diagnostics = vi.spyOn(console, "error").mockImplementation(() => {});
+    const h = await protectedHost();
+    let client: Awaited<ReturnType<typeof h.open>> | undefined;
+    try {
+      client = await h.open();
+      const original = new Error("press subscriber");
+      const off = client.subscribe(() => {
+        off();
+        throw original;
+      });
+      await expect(client.declinePlan()).rejects.toBe(original);
+      expect(diagnostics.mock.calls).toEqual([[subscriber, original]]);
+      await client.setDraft("usable");
+      expect(client.getSnapshot().draft).toBe("usable");
+    } finally {
+      client?.dispose();
+      await h.close();
+      diagnostics.mockRestore();
+    }
+  });
+});

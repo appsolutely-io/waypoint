@@ -2,7 +2,7 @@
 // needed by ordinary first renders: message versions, flow lists, favourites
 // and runs, plan resume and undo retry, and reading a plan again. Loaded
 // the first time one is used.
-import { hostId, reportHostError } from "./host-callback";
+import { reportHostError } from "./host-callback";
 import {
   asProblem,
   type ClientConfig,
@@ -98,6 +98,8 @@ export interface OnDemandContext {
   restricted(): boolean;
   formMode(): boolean;
   report(problem: Problem): void;
+  // An id from the host's platform, reported once if the host throws.
+  newId(): string;
   emit(event: WaypointEvent): void;
   refresh(selectedMessageId?: string): Promise<unknown>;
   stopped(planId: string): boolean;
@@ -217,7 +219,7 @@ export function createOnDemand(context: OnDemandContext) {
         request.messageId,
         version,
       ]);
-      const clientReplyId = replyReplay.get(key) ?? hostId(config);
+      const clientReplyId = replyReplay.get(key) ?? context.newId();
       replyReplay.set(key, clientReplyId);
       const input: ReplyRecoveryInput = {
         conversationId: state.conversationId,
@@ -294,7 +296,7 @@ export function createOnDemand(context: OnDemandContext) {
       const input = {
         conversationId: state.conversationId,
         messageId,
-        clientReplyId: hostId(config),
+        clientReplyId: context.newId(),
         rating,
       };
       const attempt = (async () => {
@@ -370,7 +372,9 @@ export function createOnDemand(context: OnDemandContext) {
       ]);
       const previous = versionAttempts.get(key);
       if (previous?.active) return previous.active;
-      const attempt = previous ?? { id: hostId(config) };
+      const attempt = previous ?? {
+        id: context.newId(),
+      };
       versionAttempts.set(key, attempt);
       const input = {
         conversationId: state.conversationId,
@@ -569,7 +573,7 @@ export function createOnDemand(context: OnDemandContext) {
         !live()
       )
         return;
-      const runId = options.runId ?? hostId(config);
+      const runId = options.runId ?? context.newId();
       const kept = prepared?.id === id && !prepared.scope.aborted;
       let loaded;
       try {

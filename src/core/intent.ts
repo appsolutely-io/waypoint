@@ -3,7 +3,7 @@
 // request from what the core captured before any await, keeps one pending
 // overlay per plan with its delivery state, delivers within the logical
 // budget, and accepts only a reply that answers this exact request.
-import { hostId, hostNow, hostOnline, reportHostError } from "./host-callback";
+import { reportHostError } from "./host-callback";
 import { acknowledgmentOf } from "./acknowledgment";
 import { readProblem } from "./client";
 import { onAbort, type ScopeSignal } from "./scope";
@@ -271,12 +271,13 @@ export interface IntentContext {
   // The client's own configuration: its intent port and platform.
   config: {
     plans?: { intent?(request: IntentRequest): Promise<PlanIntentReply> };
-    platform: {
-      clock: Clock & { now(): number };
-      online(): boolean;
-      ids(): string;
-    };
+    platform: { clock: Clock };
   };
+  // The platform's readings, through the client's reporting reads: a host
+  // callback that throws is reported once by them.
+  now(): number;
+  newId(): string;
+  online(): boolean;
   // `contained`: a subscriber error is reported and swallowed here, so a
   // publication made while a completed read finishes cannot fail that read.
   publish(
@@ -434,7 +435,7 @@ const ALERT: Record<
 
 export function createIntentMachine(context: IntentContext): IntentMachine {
   const clock = context.config.platform.clock;
-  const clockNow = () => hostNow(context.config);
+  const clockNow = context.now;
   const allowed = (capability: string) =>
     context.client.getSnapshot().capabilities.includes(capability);
   const lives = new Map<string, Live>();
@@ -624,7 +625,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     // Proven not dispatched (offline, or the operation's budget already
     // spent): the port is not called.
     const spent = clockNow() >= deadlineAt;
-    if (spent || !hostOnline(context.config)) {
+    if (spent || !context.online()) {
       fail(live, spent ? "timeout" : "offline", "not-sent", contained);
       settleAll(waiters);
       return;
@@ -879,7 +880,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
             captured: {
               record,
               kind,
-              correlation: hostId(context.config),
+              correlation: context.newId(),
             },
             cause,
             producer: cause === "user" ? "user" : "automatic",
@@ -941,7 +942,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
             // Read before the retry changes anything: a platform that cannot
             // answer must leave the intent waiting for the user's Retry, not
             // half sent.
-            hostOnline(context.config);
+            context.online();
           } catch (error) {
             // Already reported by the platform helper; a completed read must
             // not fail over it.
@@ -985,7 +986,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
         source: {
           record: record!,
           kind: "keep",
-          correlation: hostId(context.config),
+          correlation: context.newId(),
         },
         scope: context.scope(),
       });

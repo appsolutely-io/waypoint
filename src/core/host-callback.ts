@@ -1,8 +1,4 @@
 export const FORM_SESSION_RECEIVE_CALLBACK: string = "formSession.receive";
-export const PLATFORM_CLOCK_NOW_CALLBACK: string = "platform.clock.now";
-export const PLATFORM_IDS_CALLBACK: string = "platform.ids";
-export const PLATFORM_ONLINE_CALLBACK: string = "platform.online";
-export const PLATFORM_VISIBILITY_CALLBACK: string = "platform.visibility";
 export const STORAGE_GET_CALLBACK: string = "storage.get";
 export const TRANSPORT_NEGOTIATE_CALLBACK: string = "transport.negotiate";
 export const TRANSPORT_SEND_CALLBACK: string = "transport.send";
@@ -33,21 +29,18 @@ export function reportHostError(callback: string, error: unknown): void {
   }
 }
 
-// The platform callbacks every module calls directly, so a failure is
-// reported once under the same name wherever it happens.
-export const hostNow = (config: {
-  platform: { clock: { now(): number } };
-}): number =>
-  hostCallback(PLATFORM_CLOCK_NOW_CALLBACK, () => config.platform.clock.now());
-export const hostId = (config: { platform: { ids(): string } }): string =>
-  hostCallback(PLATFORM_IDS_CALLBACK, () => config.platform.ids());
-export const hostOnline = (config: {
-  platform: { online(): boolean };
-}): boolean =>
-  hostCallback(PLATFORM_ONLINE_CALLBACK, () => config.platform.online());
-export const hostVisible = (config: {
-  platform: { visibility(): boolean };
-}): boolean =>
-  hostCallback(PLATFORM_VISIBILITY_CALLBACK, () =>
-    config.platform.visibility(),
-  );
+// Calls a platform method that answers synchronously and reports a throw
+// under its configuration path, so every module that reads the platform
+// directly reports a failure once and under the same name.
+export const hostRead = <T extends Record<K, () => unknown>, K extends string>(
+  path: string,
+  target: T,
+  key: K,
+): ReturnType<T[K]> => {
+  try {
+    return target[key]() as ReturnType<T[K]>;
+  } catch (error) {
+    reportHostError(`${path}.${key}`, error);
+    throw error;
+  }
+};

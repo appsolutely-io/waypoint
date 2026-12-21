@@ -125,12 +125,11 @@ function harness(
             }),
           ),
       },
-      platform: {
-        clock,
-        online: () => online,
-        ids: () => `id-${++ids}`,
-      },
+      platform: { clock },
     },
+    now: () => clock.now(),
+    newId: () => `id-${++ids}`,
+    online: () => online,
     publish: (patch) => {
       Object.assign(snapshot, patch);
       options.onPublish?.(patch);

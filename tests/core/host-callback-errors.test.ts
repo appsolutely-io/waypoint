@@ -51,7 +51,7 @@ for (const thrown of [
     await flush();
     expect(send).toHaveBeenCalledTimes(1);
     expect(client.getSnapshot().observerFailures).toBe(1);
-    expect(error.mock.calls).toEqual([[message("event observer"), thrown]]);
+    expect(error.mock.calls).toEqual([[message("on"), thrown]]);
   });
 
 it("does not hide a later heartbeat reusing a handled synchronous error", async () => {
@@ -92,7 +92,7 @@ it("does not hide a later heartbeat reusing a handled synchronous error", async 
     await clock.advance(10000);
     expect(heartbeat).toHaveBeenCalledTimes(2);
     expect(error.mock.calls).toEqual([
-      [message("snapshot subscriber"), original],
+      [message("subscribe"), original],
       [message("plans.heartbeat"), original],
     ]);
   } finally {
@@ -132,7 +132,7 @@ for (const repeats of [1, 2])
     }
     expect(error.mock.calls).toEqual(
       Array.from({ length: repeats }, () => [
-        [message("snapshot subscriber"), original],
+        [message("subscribe"), original],
         [message("transport.subscribe"), original],
       ]).flat(),
     );
@@ -165,7 +165,7 @@ it("reports an adapter's own failure after a caught nested subscriber error", as
   });
   await client.ready;
   expect(error.mock.calls).toEqual([
-    [message("snapshot subscriber"), inner],
+    [message("subscribe"), inner],
     [message("transport.subscribe"), own],
   ]);
 });
@@ -240,7 +240,7 @@ for (const callback of [
     else await client.loadFlows().catch(() => {});
     expect(armed).toBe(false);
     expect(error.mock.calls).toEqual([
-      [message("snapshot subscriber"), original],
+      [message("subscribe"), original],
       [message(callback), original],
     ]);
     for (const [, value] of error.mock.calls) expect(value).toBe(original);
@@ -285,7 +285,7 @@ for (const mode of ["sync", "after-await", "finally"] as const)
     expect(beforeSend).toHaveBeenCalledOnce();
     expect(reentered).toBe(mode === "finally");
     expect(error.mock.calls).toEqual([
-      [message("snapshot subscriber"), original],
+      [message("subscribe"), original],
       [message("beforeSend"), original],
     ]);
     for (const [, value] of error.mock.calls) expect(value).toBe(original);
@@ -294,7 +294,7 @@ for (const mode of ["sync", "after-await", "finally"] as const)
     expect(error).toHaveBeenCalledTimes(2);
   });
 
-for (const callback of ["beforeSend", "contribution.evaluate"] as const)
+for (const callback of ["beforeSend", "contributions.evaluate"] as const)
   for (const asynchronous of [false, true])
     it(`reports ${asynchronous ? "async" : "sync"} ${callback} once and permits the next send`, async () => {
       const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -469,8 +469,8 @@ it("reports each failed subscriber invocation even when it reuses an Error", asy
   );
   off();
   expect(error.mock.calls).toEqual([
-    [message("snapshot subscriber"), original],
-    [message("snapshot subscriber"), original],
+    [message("subscribe"), original],
+    [message("subscribe"), original],
   ]);
   await client.setDraft("usable");
   expect(client.getSnapshot().draft).toBe("usable");
@@ -504,9 +504,7 @@ it("keeps a successful read loaded when its subscriber throws, but reports a lat
   expect(client.getSnapshot().conversation?.title).toBe(title);
   expect(client.getSnapshot().problem).toBeNull();
   expect(observed).toContain(title);
-  expect(error.mock.calls).toEqual([
-    [message("snapshot subscriber"), original],
-  ]);
+  expect(error.mock.calls).toEqual([[message("subscribe"), original]]);
   failRead = true;
   expect(await client.refresh()).toMatchObject({ kind: "unavailable" });
   expect(client.getSnapshot().conversation?.title).toBe(title);
@@ -515,7 +513,7 @@ it("keeps a successful read loaded when its subscriber throws, but reports a lat
     id: "conversation-read",
   });
   expect(error.mock.calls).toEqual([
-    [message("snapshot subscriber"), original],
+    [message("subscribe"), original],
     [message("transport.read"), readError],
   ]);
   failRead = false;
@@ -547,9 +545,7 @@ it("keeps a read loaded when its persistence publication subscriber throws", asy
   });
   expect(await client.refresh()).toMatchObject({ kind: "loaded" });
   expect(client.getSnapshot().problem).toBeNull();
-  expect(error.mock.calls).toEqual([
-    [message("snapshot subscriber"), original],
-  ]);
+  expect(error.mock.calls).toEqual([[message("subscribe"), original]]);
   await client.setDraft("usable");
   expect(client.getSnapshot().draft).toBe("usable");
 });

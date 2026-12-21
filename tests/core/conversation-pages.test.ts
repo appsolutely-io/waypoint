@@ -107,7 +107,7 @@ for (const older of [false, true])
         client.getSnapshot().conversation?.messages.map((item) => item.id),
       ).toEqual(older ? ["middle", "latest"] : ["latest"]);
       expect(error.mock.calls).toEqual([
-        ["Waypoint snapshot subscriber failed", original],
+        ["Waypoint subscribe failed", original],
       ]);
     } finally {
       client.dispose();

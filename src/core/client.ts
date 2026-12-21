@@ -1410,7 +1410,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       );
     for (const fn of listeners) {
       try {
-        hostCallback("snapshot subscriber", fn);
+        hostCallback("subscribe", fn);
       } catch (error) {
         // Host rendering must not turn a completed read into a failed read.
         if (!containSubscribers) throw error;
@@ -1420,7 +1420,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const emit = (event: WaypointEvent, containSubscribers = false) => {
     for (const fn of observers) {
       try {
-        hostCallback("event observer", () => fn(Object.freeze({ ...event })));
+        hostCallback("on", () => fn(Object.freeze({ ...event })));
       } catch {
         update(
           { observerFailures: state.observerFailures + 1 },
@@ -4145,7 +4145,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         const hints: string[] = [];
         let held = false;
         for (const contribution of config.contributions ?? []) {
-          const result = await hostCallback("contribution.evaluate", () =>
+          const result = await hostCallback("contributions.evaluate", () =>
             contribution.evaluate({
               draft,
               conversationId: state.conversationId,

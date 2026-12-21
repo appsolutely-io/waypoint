@@ -2492,9 +2492,9 @@ it.each([
       expect(uncaught).toEqual([]);
       expect(
         diagnostics.mock.calls.filter(
-          ([name]) => name === "Waypoint snapshot subscriber failed",
+          ([name]) => name === "Waypoint subscribe failed",
         ),
-      ).toEqual([["Waypoint snapshot subscriber failed", callbackError]]);
+      ).toEqual([["Waypoint subscribe failed", callbackError]]);
       expect(diagnostics).toHaveBeenCalledTimes(what === "accepts" ? 1 : 2);
       if (what !== "accepts")
         expect(diagnostics).toHaveBeenCalledWith(

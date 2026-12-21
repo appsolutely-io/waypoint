@@ -190,7 +190,7 @@ export async function upload(
         });
         id = typeof result.id === "string" ? result.id : "";
       } catch (error) {
-        reportHostError("upload", error);
+        reportHostError("attachments.upload", error);
         // A host's own problem travels as it is when it is one a host may
         // say about its store; a problem the host did not answer, or one
         // only the client may say, is the row's refusal. An error with no

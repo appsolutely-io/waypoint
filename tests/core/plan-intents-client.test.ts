@@ -617,7 +617,7 @@ describe("the safety-control route", () => {
 });
 
 describe("sign-in retry during a successful read", () => {
-  const subscriber = "Waypoint snapshot subscriber failed";
+  const subscriber = "Waypoint subscribe failed";
   const intentFailed = "Waypoint plans.intent failed";
   it("keeps a successful read loaded when its subscriber throws during the authenticated intent retry", async () => {
     const diagnostics = vi.spyOn(console, "error").mockImplementation(() => {});

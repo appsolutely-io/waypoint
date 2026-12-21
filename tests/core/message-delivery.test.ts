@@ -16,7 +16,7 @@ import { webLocks } from "../support/web-locks";
 import { config, createManualClock, flush } from "../support/client";
 
 const captureCallbackErrors = `console.error = (message) => process.stderr.write(message + "\\n");`;
-const subscriberDiagnostic = "Waypoint snapshot subscriber failed\n";
+const subscriberDiagnostic = "Waypoint subscribe failed\n";
 
 const clients: WaypointClient[] = [];
 afterEach(() => {
@@ -139,7 +139,7 @@ for (const source of ["transport", "storage", "upload"] as const)
           }},
           attachments: { upload: async () => {
             uploads++;
-            expectedDiagnostics.push("upload");
+            expectedDiagnostics.push("attachments.upload");
             throw { code: "rate-limited", retryAfter: 30 };
           }},
           transport: { ...base.transport, send: async reply => {
@@ -164,7 +164,7 @@ for (const source of ["transport", "storage", "upload"] as const)
         const off = client.subscribe(() => {
           if (accepted && !callbackThrown) {
             callbackThrown = true;
-            expectedDiagnostics.push("snapshot subscriber");
+            expectedDiagnostics.push("subscribe");
             throw new Error("late callback control");
           }
         });

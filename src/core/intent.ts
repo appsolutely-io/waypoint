@@ -275,9 +275,9 @@ export interface IntentContext {
   };
   // The platform's readings, through the client's reporting reads: a host
   // callback that throws is reported once by them.
-  now(): number;
-  newId(): string;
-  online(): boolean;
+  readNow(): number;
+  readId(): string;
+  readOnline(): boolean;
   // `contained`: a subscriber error is reported and swallowed here, so a
   // publication made while a completed read finishes cannot fail that read.
   publish(
@@ -435,7 +435,7 @@ const ALERT: Record<
 
 export function createIntentMachine(context: IntentContext): IntentMachine {
   const clock = context.config.platform.clock;
-  const clockNow = context.now;
+  const clockNow = context.readNow;
   const allowed = (capability: string) =>
     context.client.getSnapshot().capabilities.includes(capability);
   const lives = new Map<string, Live>();
@@ -629,7 +629,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     // spent): the port is not called.
     const now = taken ? taken.now : clockNow();
     const spent = now >= deadlineAt;
-    if (spent || !(taken ? taken.online : context.online())) {
+    if (spent || !(taken ? taken.online : context.readOnline())) {
       fail(live, spent ? "timeout" : "offline", "not-sent", contained);
       settleAll(waiters);
       return;
@@ -885,7 +885,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
             captured: {
               record,
               kind,
-              correlation: context.newId(),
+              correlation: context.readId(),
             },
             cause,
             producer: cause === "user" ? "user" : "automatic",
@@ -946,7 +946,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
             // Read before the retry changes anything, and hand the readings
             // on: a platform that cannot answer must leave the intent waiting
             // for the user's Retry, not half sent.
-            taken = { now: clockNow(), online: context.online() };
+            taken = { now: clockNow(), online: context.readOnline() };
           } catch (error) {
             // Already reported by the platform helper; a completed read must
             // not fail over it.
@@ -990,7 +990,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
         source: {
           record: record!,
           kind: "keep",
-          correlation: context.newId(),
+          correlation: context.readId(),
         },
         scope: context.scope(),
       });

@@ -2,7 +2,7 @@
 // needed by ordinary first renders: message versions, flow lists, favourites
 // and runs, plan resume and undo retry, and reading a plan again. Loaded
 // the first time one is used.
-import { reportHostError } from "./host-callback";
+import type { awaitedCallback } from "./host-callback";
 import {
   asProblem,
   type ClientConfig,
@@ -99,7 +99,11 @@ export interface OnDemandContext {
   formMode(): boolean;
   report(problem: Problem): void;
   // An id from the host's platform, reported once if the host throws.
-  newId(): string;
+  readId(): string;
+  // Calls a host callback this module awaits and reports its failure, unless
+  // the work it belongs to was cancelled. The client gives it, so this lazy
+  // code does not carry the observation itself.
+  awaited: typeof awaitedCallback;
   emit(event: WaypointEvent): void;
   refresh(selectedMessageId?: string): Promise<unknown>;
   stopped(planId: string): boolean;
@@ -219,7 +223,7 @@ export function createOnDemand(context: OnDemandContext) {
         request.messageId,
         version,
       ]);
-      const clientReplyId = replyReplay.get(key) ?? context.newId();
+      const clientReplyId = replyReplay.get(key) ?? context.readId();
       replyReplay.set(key, clientReplyId);
       const input: ReplyRecoveryInput = {
         conversationId: state.conversationId,
@@ -239,14 +243,17 @@ export function createOnDemand(context: OnDemandContext) {
       });
       hooks?.onDispatch?.();
       if (!current()) return "not-sent";
-      let received = false;
       const replies =
         request.episode !== undefined ? config.replies : undefined;
       try {
-        const result = replies
-          ? await replies.recover(input)
-          : await config.versions!.regenerate(input);
-        received = true;
+        const result = await context.awaited(
+          replies ? "replies.recover" : "versions.regenerate",
+          () =>
+            replies
+              ? replies.recover(input)
+              : config.versions!.regenerate(input),
+          () => scope.aborted,
+        );
         if (scope.aborted) return "not-sent";
         if (result && result.accepted === false) {
           replyReplay.delete(key);
@@ -264,12 +271,6 @@ export function createOnDemand(context: OnDemandContext) {
           replyReplay.delete(key);
         return "accepted";
       } catch (error) {
-        if (!received)
-          reportHostError(
-            replies ? "replies.recover" : "versions.regenerate",
-            error,
-            scope.aborted,
-          );
         if (scope.aborted) return "not-sent";
         report(asProblem(error, clientReplyId));
         return "error";
@@ -297,15 +298,18 @@ export function createOnDemand(context: OnDemandContext) {
       const input = {
         conversationId: state.conversationId,
         messageId,
-        clientReplyId: context.newId(),
+        clientReplyId: context.readId(),
         rating,
       };
       const attempt = (async () => {
         try {
-          await config.feedback!.send(input);
+          await context.awaited(
+            "feedback.send",
+            () => config.feedback!.send(input),
+            () => scope.aborted,
+          );
           return true;
         } catch (error) {
-          reportHostError("feedback.send", error, scope.aborted);
           if (!scope.aborted) report(asProblem(error, input.clientReplyId));
           return false;
         }
@@ -374,7 +378,7 @@ export function createOnDemand(context: OnDemandContext) {
       const previous = versionAttempts.get(key);
       if (previous?.active) return previous.active;
       const attempt = previous ?? {
-        id: context.newId(),
+        id: context.readId(),
       };
       versionAttempts.set(key, attempt);
       const input = {
@@ -389,25 +393,22 @@ export function createOnDemand(context: OnDemandContext) {
           conversationId: input.conversationId,
           replyId: input.clientReplyId,
         });
-        let changed = false;
         const editing = operation === "edit";
         try {
-          if (editing)
-            await config.versions!.edit({ ...input, content: content ?? "" });
-          else await config.versions!.select({ ...input, index: index! });
-          changed = true;
+          await context.awaited(
+            editing ? "versions.edit" : "versions.select",
+            () =>
+              editing
+                ? config.versions!.edit({ ...input, content: content ?? "" })
+                : config.versions!.select({ ...input, index: index! }),
+            () => scope.aborted,
+          );
           versionAttempts.delete(key);
           if (!scope.aborted)
             await context.refresh(
               operation === "select" ? messageId : undefined,
             );
         } catch (error) {
-          if (!changed)
-            reportHostError(
-              editing ? "versions.edit" : "versions.select",
-              error,
-              scope.aborted,
-            );
           if (!scope.aborted) report(asProblem(error, input.clientReplyId));
         }
       })().finally(() => {
@@ -490,10 +491,12 @@ export function createOnDemand(context: OnDemandContext) {
         report({ code: "refused", id: plan.id });
         return;
       }
-      let resumed = false;
       try {
-        const record = await config.plans.resume(plan.id);
-        resumed = true;
+        const record = await context.awaited(
+          "plans.resume",
+          () => config.plans!.resume!(plan.id),
+          () => scope.aborted || context.disposed(),
+        );
         if (scope.aborted || context.disposed()) return;
         if (record.id !== plan.id) {
           client.setPlan(
@@ -522,12 +525,6 @@ export function createOnDemand(context: OnDemandContext) {
         client.setPlan(record);
         await client.runPlan(record.id, digest);
       } catch (error) {
-        if (!resumed)
-          reportHostError(
-            "plans.resume",
-            error,
-            scope.aborted || context.disposed(),
-          );
         if (!scope.aborted && !context.disposed())
           report(asProblem(error, plan.id));
       }
@@ -580,14 +577,18 @@ export function createOnDemand(context: OnDemandContext) {
         !live()
       )
         return;
-      const runId = options.runId ?? context.newId();
+      const runId = options.runId ?? context.readId();
       const kept = prepared?.id === id && !prepared.scope.aborted;
       let loaded;
       try {
         // A kept document is not loaded again.
-        if (!kept) loaded = await config.flowSource?.load?.(id);
+        if (!kept)
+          loaded = await context.awaited(
+            "flowSource.load",
+            () => config.flowSource?.load?.(id),
+            () => !live(),
+          );
       } catch (error) {
-        reportHostError("flowSource.load", error, !live());
         // A superseded run's failure is no one's to show.
         if (!live()) return;
         throw error;
@@ -625,9 +626,12 @@ export function createOnDemand(context: OnDemandContext) {
       const copy = document && (jsonData(document) as Flow);
       let result;
       try {
-        result = await config.flowSource?.run(id, sent, copy, { runId });
+        result = await context.awaited(
+          "flowSource.run",
+          () => config.flowSource?.run(id, sent, copy, { runId }),
+          () => !live(),
+        );
       } catch (error) {
-        reportHostError("flowSource.run", error, !live());
         // A superseded run's failure is no one's to show.
         if (!live()) return;
         throw error;
@@ -686,10 +690,13 @@ export function createOnDemand(context: OnDemandContext) {
       try {
         for (const tab of tabs) {
           if (load.signal.aborted) return;
-          flows[flowTabId(tab)] = await config.flowSource!.list(tab);
+          flows[flowTabId(tab)] = await context.awaited(
+            "flowSource.list",
+            () => config.flowSource!.list(tab),
+            () => load.signal.aborted,
+          );
         }
       } catch (error) {
-        reportHostError("flowSource.list", error, load.signal.aborted);
         if (load.signal.aborted) return;
         context.update({ flowsLoad: "failed" });
         throw error;

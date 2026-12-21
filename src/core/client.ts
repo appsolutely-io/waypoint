@@ -3599,9 +3599,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         (module) => {
           machine ??= module.createIntentMachine({
             config,
-            now: readNow,
-            newId: readId,
-            online: readOnline,
+            readNow,
+            readId,
+            readOnline,
             publish: update,
             client,
             scope: () => conversationScope.signal,
@@ -3806,7 +3806,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           state: () => state,
           live: () => negotiated && !isDisposed(),
           disposed: isDisposed,
-          newId: readId,
+          readId,
+          awaited: awaitedCallback,
           restricted,
           formMode,
           report,

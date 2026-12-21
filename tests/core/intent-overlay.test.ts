@@ -127,9 +127,9 @@ function harness(
       },
       platform: { clock },
     },
-    now: () => clock.now(),
-    newId: () => `id-${++ids}`,
-    online: () => online,
+    readNow: () => clock.now(),
+    readId: () => `id-${++ids}`,
+    readOnline: () => online,
     publish: (patch) => {
       Object.assign(snapshot, patch);
       options.onPublish?.(patch);

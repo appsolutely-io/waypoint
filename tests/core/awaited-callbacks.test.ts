@@ -10,6 +10,7 @@ import {
   createMemoryStorage,
   createWaypointClient,
   type ClientConfig,
+  type StoragePort,
   type TransportEvent,
   type WaypointClient,
 } from "../../src/core/client";
@@ -19,6 +20,7 @@ import {
   TRANSPORT_SEND_CALLBACK,
 } from "../../src/core/host-callback";
 import { config, deferred, flush } from "../support/client";
+import { protectedHost, until } from "../support/protected";
 import type {
   Conversation,
   Flow,
@@ -224,6 +226,57 @@ const failedConversation = (failure: ReplyFailure): Conversation => ({
   ],
   replyStatus: "failed",
   replyFailure: failure,
+});
+
+const planRunRow = (
+  name: "plans.heartbeat" | "plans.stepUp" | "plans.request",
+): Row => ({
+  name,
+  cancellable: true,
+  run: async (h) => {
+    const record = planRecord();
+    if (name === "plans.stepUp" && record.plan.kind === "immediate")
+      record.plan.steps[0]!.stepUp = true;
+    const client = create(
+      config({
+        plans: planPorts(record, {
+          ...(name === "plans.heartbeat" && { heartbeat: () => h.pending() }),
+          ...(name === "plans.stepUp" && { stepUp: () => h.pending() }),
+          ...(name === "plans.request" && { request: () => h.pending() }),
+        }),
+      }),
+    );
+    await client.ready;
+    client.setPlan(record);
+    void tolerate(client.runPlan(record.id, "plan-digest"));
+    await h.settle(client);
+  },
+});
+// A write has no work to cancel: its failure is the host's own.
+const writeRow = (name: "storage.set" | "storage.compareAndSet"): Row => ({
+  name,
+  cancellable: false,
+  run: async (h) => {
+    const memory = createMemoryStorage();
+    let armed = false;
+    const storage: StoragePort =
+      name === "storage.set"
+        ? {
+            get: memory.get,
+            remove: memory.remove,
+            set: (key, value) => (armed ? h.pending() : memory.set(key, value)),
+          }
+        : {
+            ...memory,
+            compareAndSet: (key, expected, value) =>
+              armed ? h.pending() : memory.compareAndSet!(key, expected, value),
+          };
+    const client = create(config({ storage }));
+    await client.ready;
+    armed = true;
+    void tolerate(client.setDraft("first"));
+    await h.settle(client);
+  },
 });
 
 const ROWS: Row[] = [
@@ -546,10 +599,79 @@ const ROWS: Row[] = [
       await h.settle(client);
     },
   },
+  planRunRow("plans.heartbeat"),
+  planRunRow("plans.stepUp"),
+  planRunRow("plans.request"),
+  writeRow("storage.set"),
+  writeRow("storage.compareAndSet"),
+  {
+    name: "attachments.upload",
+    cancellable: true,
+    run: async (h) => {
+      const client = create(
+        config({ attachments: { upload: () => h.pending() } }),
+      );
+      await client.ready;
+      await client.setDraft("message");
+      void tolerate(
+        client.send([
+          {
+            name: "note.txt",
+            mediaType: "text/plain",
+            data: new TextEncoder().encode("note"),
+          },
+        ]),
+      );
+      await h.settle(client);
+    },
+  },
+  {
+    name: "plans.intent",
+    cancellable: true,
+    run: async (h) => {
+      const host = await protectedHost();
+      try {
+        const client = await host.open({ intent: () => h.pending() });
+        clients.push(client);
+        void tolerate(client.declinePlan());
+        await h.settle(client);
+      } finally {
+        await host.close();
+      }
+    },
+  },
+  {
+    // The port throws instead of rejecting, on the person's own press.
+    name: "plans.intent",
+    cancellable: false,
+    run: async (h) => {
+      const host = await protectedHost();
+      try {
+        const client = await host.open({
+          intent: () => {
+            throw h.original;
+          },
+        });
+        clients.push(client);
+        // Once the intent code has loaded, a press reaches the port at once.
+        await until(() => {
+          const review = client.keepChangesReview();
+          return !("disabled" in review) || review.disabled !== "loading";
+        });
+        await tolerate(client.declinePlan());
+        await flush();
+      } finally {
+        await host.close();
+      }
+    },
+  },
 ];
 
-// Every site that hands a host callback to the awaited-failure helper, found
-// in the sources: its first argument names the callback.
+// Every site that reports a host callback failure, found in the sources: the
+// helpers that wrap a callback, and the calls that report one by hand with
+// their own cancellation answer. The first argument names the callback; a
+// call whose first argument names nothing is listed as unnamed, so it cannot
+// pass unnoticed. The helpers' own file is where they are defined.
 const NAMED_CALLBACKS: Record<string, string> = {
   STORAGE_GET_CALLBACK,
   TRANSPORT_NEGOTIATE_CALLBACK,
@@ -558,12 +680,12 @@ const NAMED_CALLBACKS: Record<string, string> = {
 const awaitedSites = (): string[] => {
   const directory = join(__dirname, "../../src/core");
   const names: string[] = [];
-  for (const file of readdirSync(directory).filter((name) =>
-    name.endsWith(".ts"),
+  for (const file of readdirSync(directory).filter(
+    (name) => name.endsWith(".ts") && name !== "host-callback.ts",
   )) {
     const text = readFileSync(join(directory, file), "utf8");
     for (const call of text.matchAll(
-      /\b(?:awaitedCallback|context\.awaited|watch)\(\s*/g,
+      /\b(?:awaitedCallback|context\.awaited|watch|reportHostError)\(\s*/g,
     )) {
       let depth = 0;
       let at = call.index + call[0].length;
@@ -574,11 +696,29 @@ const awaitedSites = (): string[] => {
         else if (")]}".includes(char)) depth--;
         else if (char === "," && depth === 0) break;
       }
-      const argument = text.slice(start, at);
+      const argument = text.slice(start, at).trim();
+      // The read wrapper forwards its own `name`; its callers are scanned
+      // as `watch(` calls.
+      if (
+        argument === "name" &&
+        /const watch = [^;]*$/.test(
+          text.slice(Math.max(0, call.index - 120), call.index),
+        )
+      )
+        continue;
+      const named: string[] = [];
       for (const literal of argument.matchAll(/"([^"]+)"/g))
-        names.push(literal[1]!);
+        named.push(literal[1]!);
       for (const constant of argument.matchAll(/\b([A-Z][A-Z_]*_CALLBACK)\b/g))
-        names.push(NAMED_CALLBACKS[constant[1]!]!);
+        named.push(NAMED_CALLBACKS[constant[1]!]!);
+      // A local name bound to the callback's name in the same file.
+      const bound = /^[a-z]\w*$/.test(argument)
+        ? text.match(new RegExp(`const ${argument} = "([^"]+)"`))
+        : null;
+      if (bound) named.push(bound[1]!);
+      names.push(
+        ...(named.length ? named : [`unnamed in ${file}: ${argument}`]),
+      );
     }
   }
   return names.sort();

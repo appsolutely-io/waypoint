@@ -1,5 +1,5 @@
 import {
-  hostCallback,
+  awaitedCallback,
   reportHostError,
   STORAGE_GET_CALLBACK,
 } from "./host-callback";
@@ -36,7 +36,7 @@ export function commitRecord(
     revision: number,
   ) => Record<string, unknown> | null,
 ): Promise<number | undefined> {
-  const read = () => hostCallback(STORAGE_GET_CALLBACK, () => port.get(key));
+  const read = () => awaitedCallback(STORAGE_GET_CALLBACK, () => port.get(key));
   const attempt = async (verify: boolean) => {
     const raw = await read();
     const stored = parse(raw);

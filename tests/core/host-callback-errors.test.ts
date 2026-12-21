@@ -717,7 +717,7 @@ for (const callback of ["negotiate", "read", "subscribe", "send"] as const)
     });
 
 for (const callback of ["load", "run", "list"] as const)
-  it(`reports a superseded flowSource.${callback} rejection once and keeps the client usable`, async () => {
+  it(`does not report a superseded flowSource.${callback} rejection and keeps the client usable`, async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const original = new Error("superseded flow adapter");
     const pending = deferred<never>();
@@ -760,9 +760,7 @@ for (const callback of ["load", "run", "list"] as const)
     else await client.switchConversation("conversation-b");
     pending.reject(original);
     await expect(action).resolves.toBeUndefined();
-    expect(error.mock.calls).toEqual([
-      [message(`flowSource.${callback}`), original],
-    ]);
+    expect(error).not.toHaveBeenCalled();
     await client.setDraft("usable");
     expect(client.getSnapshot().draft).toBe("usable");
   });
@@ -843,6 +841,74 @@ for (const callback of ["read", "request", "stepUp", "onRecord"] as const)
     expect(client.getSnapshot().draft).toBe("usable");
     expect(error).toHaveBeenCalledTimes(1);
   });
+
+// One rule for a callback the core awaits: its failure is reported once,
+// unless the work it belongs to was already cancelled when the failure arrived.
+for (const callback of ["stepUp", "request", "heartbeat"] as const)
+  it(`does not report a plans.${callback} rejection that arrives after dispose`, async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const record = structuredClone(samples.PlanRecord) as PlanRecord;
+    if (record.plan.kind === "immediate") record.plan.steps[0]!.stepUp = true;
+    const late = deferred<never>();
+    const started = vi.fn();
+    const client = create(
+      config({
+        plans: {
+          read: async () => record,
+          request: () => {
+            if (callback !== "request") return Promise.resolve();
+            started();
+            return late.promise;
+          },
+          heartbeat: () => {
+            if (callback !== "heartbeat") return Promise.resolve();
+            started();
+            return late.promise;
+          },
+          stepUp: () => {
+            if (callback !== "stepUp") return Promise.resolve("code");
+            started();
+            return late.promise;
+          },
+        },
+      }),
+    );
+    await client.ready;
+    client.setPlan(record);
+    const run = client.runPlan(record.id, "plan-digest");
+    await vi.waitFor(() => expect(started).toHaveBeenCalled());
+    client.dispose();
+    late.reject(new Error("late"));
+    await run.catch(() => undefined);
+    await flush();
+    expect(error).not.toHaveBeenCalled();
+  });
+
+it("does not report a flowSource.run rejection that arrives after dispose", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const late = deferred<never>();
+  const started = vi.fn();
+  const client = create(
+    config({
+      flowSource: {
+        list: () => [],
+        setFavourite: () => {},
+        run: () => {
+          started();
+          return late.promise;
+        },
+      },
+    }),
+  );
+  await client.ready;
+  const run = client.runFlow("flow-a", {});
+  await vi.waitFor(() => expect(started).toHaveBeenCalled());
+  client.dispose();
+  late.reject(new Error("late"));
+  await run.catch(() => undefined);
+  await flush();
+  expect(error).not.toHaveBeenCalled();
+});
 
 it("reports plans.heartbeat once and permits a later plan run", async () => {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -1211,13 +1277,13 @@ it("still reports conversation-read when a form-fill read really fails while a f
   expect(client.getSnapshot().conversation).toBeNull();
 });
 
-it("does not observe a rejecting thenable that is not a native Promise", async () => {
+// A callback the core awaits is reported on rejection whatever kind of
+// thenable it returns; its `then` still runs once.
+it("reports a rejecting thenable that is not a native Promise from an awaited callback", async () => {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   const original = new Error("thenable adapter");
   let started = 0;
   const thenable = {
-    // A second `then` call could start the host's work again, so the core
-    // consumes the value once and does not observe it separately.
     then(_resolve: unknown, reject: (reason: unknown) => void) {
       started++;
       reject(original);
@@ -1231,11 +1297,56 @@ it("does not observe a rejecting thenable that is not a native Promise", async (
   await client.send();
   await flush();
   expect(started).toBe(1);
-  expect(error.mock.calls.map(([name]) => name)).not.toContain(
-    message("transport.send"),
-  );
+  expect(error.mock.calls).toEqual([[message("transport.send"), original]]);
   await client.setDraft("usable");
   expect(client.getSnapshot().draft).toBe("usable");
+});
+
+it("reports a rejecting thenable that plans.stepUp returns", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("thenable step-up");
+  const record = structuredClone(samples.PlanRecord) as PlanRecord;
+  if (record.plan.kind === "immediate") record.plan.steps[0]!.stepUp = true;
+  const client = create(
+    config({
+      plans: {
+        read: async () => record,
+        request: async () => {},
+        heartbeat: async () => {},
+        stepUp: (() => ({
+          then: (_resolve: unknown, reject: (reason: unknown) => void) =>
+            reject(original),
+        })) as never,
+      },
+    }),
+  );
+  await client.ready;
+  client.setPlan(record);
+  await client.runPlan(record.id, "plan-digest");
+  await flush();
+  expect(error.mock.calls).toEqual([[message("plans.stepUp"), original]]);
+});
+
+// A callback the core only calls is observed only when it returns a native
+// Promise: another thenable is left alone, so its `then` is never called.
+it("does not observe a rejecting thenable that a callback the core only calls returns", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  let started = 0;
+  const cfg = config();
+  cfg.platform = {
+    ...cfg.platform,
+    ids: (() => ({
+      then() {
+        started++;
+      },
+    })) as never,
+  };
+  const client = create(cfg);
+  await client.ready;
+  void client.flowRunId?.();
+  await flush();
+  expect(started).toBe(0);
+  expect(error).not.toHaveBeenCalled();
 });
 
 it("observes a rejecting Promise that platform.ids returns", async () => {

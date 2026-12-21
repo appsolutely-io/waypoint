@@ -5,23 +5,62 @@ export const TRANSPORT_SEND_CALLBACK: string = "transport.send";
 
 // Calls a host callback and reports whatever it throws synchronously or
 // rejects with, leaving the result and the error themselves untouched. A
-// returned Promise is observed without being replaced, so the host's own
-// consumers keep their existing reaction order; only a native Promise is
-// observed, because calling `then` on another thenable again could start its
-// work a second time.
+// callback the core only calls is observed when it returns a native Promise,
+// which is retained as it is so the host's own consumers keep their existing
+// reaction order; calling `then` on another thenable again could start its
+// work a second time. A callback the core awaits goes through
+// `awaitedCallback` instead.
 export function hostCallback<T>(callback: string, invoke: () => T): T {
+  return observed(callback, invoke, false);
+}
+
+// The same for a callback the core awaits: the core's own await is then the
+// only reaction, so a rejection is reported whatever kind of thenable the
+// host returns (another kind is replaced by one native Promise built from it,
+// which calls its `then` once). Nothing is reported when `cancelled` says the
+// work the callback belongs to was already cancelled at the moment the failure
+// is seen.
+export function awaitedCallback<T>(
+  callback: string,
+  invoke: () => T,
+  cancelled?: () => boolean,
+): T {
+  return observed(callback, invoke, true, cancelled);
+}
+
+function observed<T>(
+  callback: string,
+  invoke: () => T,
+  awaited: boolean,
+  cancelled?: () => boolean,
+): T {
+  const report = (error: unknown) =>
+    reportHostError(callback, error, cancelled?.());
   try {
-    const result = invoke();
-    if (result instanceof Promise)
-      result.catch((error: unknown) => reportHostError(callback, error));
-    return result;
+    let result: unknown = invoke();
+    if (
+      awaited &&
+      !(result instanceof Promise) &&
+      typeof (result as { then?: unknown } | null)?.then === "function"
+    )
+      result = Promise.resolve(result);
+    if (result instanceof Promise) result.catch(report);
+    return result as T;
   } catch (error) {
-    reportHostError(callback, error);
+    report(error);
     throw error;
   }
 }
 
-export function reportHostError(callback: string, error: unknown): void {
+// Reports one host failure as a console diagnostic, unless the work the
+// callback belongs to was already cancelled: that failure is cancellation the
+// core asked for, not a host failure.
+export function reportHostError(
+  callback: string,
+  error: unknown,
+  cancelled = false,
+): void {
+  if (cancelled) return;
   try {
     console.error?.(`Waypoint ${callback} failed`, error);
   } catch {

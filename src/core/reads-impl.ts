@@ -1,4 +1,3 @@
-import { hostCallback } from "./host-callback";
 import type {
   ManifestEntry,
   ToolCall,
@@ -125,18 +124,18 @@ export async function answerRead(
   send: (reply: ReplyInput) => Promise<unknown>,
 ): Promise<boolean | void> {
   const ask =
-    <C, R>(callback: string, request: (call: C) => Promise<R>) =>
+    <C, R>(request: (call: C) => Promise<R>) =>
     async (call: C): Promise<R> => {
       if (!current()) throw new Error("stale-read");
       // The host's promise is returned as it is, so cancellation keeps its
       // existing send boundary.
-      return hostCallback(callback, () => request(call));
+      return request(call);
     };
   if (frame.type === "tool.call") {
     const result = await handleToolRead(
       frame.call,
       reads.manifest,
-      ask("reads.request", (call: ToolCall) => reads.request(call)),
+      ask((call: ToolCall) => reads.request(call)),
     );
     if (!current()) return;
     const problem =
@@ -155,9 +154,9 @@ export async function answerRead(
     return !problem;
   }
   const planning = reads.planning;
-  const template: ReadTemplate | null | undefined = await hostCallback(
-    "reads.planning.template",
-    () => planning?.template(frame.planId, frame.stepId),
+  const template: ReadTemplate | null | undefined = await planning?.template(
+    frame.planId,
+    frame.stepId,
   );
   if (!current()) return;
   const result =
@@ -166,9 +165,7 @@ export async function answerRead(
     (await handlePlanningRead(
       frame.template,
       template,
-      ask("reads.planning.request", (call: ReadTemplate) =>
-        planning.request(call),
-      ),
+      ask((call: ReadTemplate) => planning.request(call)),
     ));
   if (!current()) return;
   if (!result || result.kind === "refused")

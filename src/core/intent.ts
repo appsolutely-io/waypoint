@@ -695,8 +695,9 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
         settleAll(waiters);
       },
       (error: { status?: unknown; retryAfter?: unknown }) => {
-        reportHostError(callback, error);
-        if (!isCurrent()) return;
+        const current = isCurrent();
+        reportHostError(callback, error, !current);
+        if (!current) return;
         end();
         const status =
           typeof error === "object" && error ? error.status : undefined;

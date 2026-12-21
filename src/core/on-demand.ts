@@ -268,6 +268,7 @@ export function createOnDemand(context: OnDemandContext) {
           reportHostError(
             replies ? "replies.recover" : "versions.regenerate",
             error,
+            scope.aborted,
           );
         if (scope.aborted) return "not-sent";
         report(asProblem(error, clientReplyId));
@@ -304,7 +305,7 @@ export function createOnDemand(context: OnDemandContext) {
           await config.feedback!.send(input);
           return true;
         } catch (error) {
-          reportHostError("feedback.send", error);
+          reportHostError("feedback.send", error, scope.aborted);
           if (!scope.aborted) report(asProblem(error, input.clientReplyId));
           return false;
         }
@@ -405,6 +406,7 @@ export function createOnDemand(context: OnDemandContext) {
             reportHostError(
               editing ? "versions.edit" : "versions.select",
               error,
+              scope.aborted,
             );
           if (!scope.aborted) report(asProblem(error, input.clientReplyId));
         }
@@ -520,7 +522,12 @@ export function createOnDemand(context: OnDemandContext) {
         client.setPlan(record);
         await client.runPlan(record.id, digest);
       } catch (error) {
-        if (!resumed) reportHostError("plans.resume", error);
+        if (!resumed)
+          reportHostError(
+            "plans.resume",
+            error,
+            scope.aborted || context.disposed(),
+          );
         if (!scope.aborted && !context.disposed())
           report(asProblem(error, plan.id));
       }
@@ -580,7 +587,7 @@ export function createOnDemand(context: OnDemandContext) {
         // A kept document is not loaded again.
         if (!kept) loaded = await config.flowSource?.load?.(id);
       } catch (error) {
-        reportHostError("flowSource.load", error);
+        reportHostError("flowSource.load", error, !live());
         // A superseded run's failure is no one's to show.
         if (!live()) return;
         throw error;
@@ -620,7 +627,7 @@ export function createOnDemand(context: OnDemandContext) {
       try {
         result = await config.flowSource?.run(id, sent, copy, { runId });
       } catch (error) {
-        reportHostError("flowSource.run", error);
+        reportHostError("flowSource.run", error, !live());
         // A superseded run's failure is no one's to show.
         if (!live()) return;
         throw error;
@@ -682,7 +689,7 @@ export function createOnDemand(context: OnDemandContext) {
           flows[flowTabId(tab)] = await config.flowSource!.list(tab);
         }
       } catch (error) {
-        reportHostError("flowSource.list", error);
+        reportHostError("flowSource.list", error, load.signal.aborted);
         if (load.signal.aborted) return;
         context.update({ flowsLoad: "failed" });
         throw error;

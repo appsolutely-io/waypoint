@@ -11,6 +11,7 @@ export {
   type FlowTab,
 } from "./flow-tabs";
 import {
+  awaitedCallback,
   hostCallback,
   hostRead,
   FORM_SESSION_RECEIVE_CALLBACK,
@@ -1009,7 +1010,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     (pageCode ??= import("./conversation-pages").then(
       ({ ConversationPages }) =>
         (pages ??= new ConversationPages((id, input) =>
-          hostCallback("transport.readPage", () =>
+          awaitedCallback("transport.readPage", () =>
             config.transport.readPage!(id, input),
           ),
         )),
@@ -1905,8 +1906,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   const hydrate = async (id: string, token: ScopeSignal) => {
     try {
-      const raw = await hostCallback(STORAGE_GET_CALLBACK, () =>
-        config.storage?.get(key(id)),
+      const raw = await awaitedCallback(
+        STORAGE_GET_CALLBACK,
+        () => config.storage?.get(key(id)),
+        () => token.aborted,
       );
       if (!raw || token.aborted || key(id) !== storedKey) return;
       const loaded = readOutbox(JSON.parse(raw) as StoredRecord);
@@ -2389,8 +2392,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         );
       const raw =
         candidate?.conversation ??
-        (await hostCallback("transport.read", () =>
-          config.transport.read(id, requestContext()),
+        (await awaitedCallback(
+          "transport.read",
+          () => config.transport.read(id, requestContext()),
+          () =>
+            scope.aborted ||
+            owner?.aborted === true ||
+            token !== readGeneration,
         ));
       if (raw.id !== id) throw new Error("Invalid conversation read");
       const conversation = normalizeReplyConversation({
@@ -2872,9 +2880,27 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       step("running");
       return (async () => {
         if (readFailed) throw { ...STREAM_READS_UNAVAILABLE };
-        const reads = config.reads;
-        if (!reads)
+        const ports = config.reads;
+        if (!ports)
           return report({ code: "invalid-read", id: "read-unavailable" });
+        // The host's read callbacks are awaited by the lazy code; their
+        // failures are reported here, unless the read is no longer current.
+        const watch = <T>(name: string, invoke: () => T): T =>
+          awaitedCallback(name, invoke, () => !current());
+        const reads: ReadPorts = {
+          manifest: ports.manifest,
+          request: (call) => watch("reads.request", () => ports.request(call)),
+          planning: ports.planning && {
+            template: (planId, stepId) =>
+              watch("reads.planning.template", () =>
+                ports.planning!.template(planId, stepId),
+              ),
+            request: (template) =>
+              watch("reads.planning.request", () =>
+                ports.planning!.request(template),
+              ),
+          },
+        };
         // Once loaded, the read starts in this turn, in arrival order.
         const answered = await (readCode ?? (await loadReads())).answerRead(
           frame,
@@ -3454,20 +3480,23 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       }
       const requested = requestReply();
       try {
-        await hostCallback(TRANSPORT_SEND_CALLBACK, () =>
-          config.transport.send(
-            {
-              kind: "message",
-              protocol: state.protocol!,
-              clientReplyId: id,
-              clientMessageId: id,
-              content: row.content,
-              ...(row.extensions ? { extensions: row.extensions } : {}),
-              ...(references ? { attachments: references } : {}),
-            },
-            conversationId,
-            requestContext(bound),
-          ),
+        await awaitedCallback(
+          TRANSPORT_SEND_CALLBACK,
+          () =>
+            config.transport.send(
+              {
+                kind: "message",
+                protocol: state.protocol!,
+                clientReplyId: id,
+                clientMessageId: id,
+                content: row.content,
+                ...(row.extensions ? { extensions: row.extensions } : {}),
+                ...(references ? { attachments: references } : {}),
+              },
+              conversationId,
+              requestContext(bound),
+            ),
+          () => scope.aborted || isDisposed(),
         );
       } catch (error) {
         // A host cannot know the client no longer holds its files; a code
@@ -4147,11 +4176,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         const hints: string[] = [];
         let held = false;
         for (const contribution of config.contributions ?? []) {
-          const result = await hostCallback("contributions.evaluate", () =>
-            contribution.evaluate({
-              draft,
-              conversationId: state.conversationId,
-            }),
+          const result = await awaitedCallback(
+            "contributions.evaluate",
+            () =>
+              contribution.evaluate({
+                draft,
+                conversationId: state.conversationId,
+              }),
+            () => scope.aborted,
           );
           if (result.hold) held = true;
           if (result.hint) hints.push(result.hint);
@@ -4174,8 +4206,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           clientMessageId: id,
           content: draft,
         };
-        const transformed = await hostCallback("beforeSend", () =>
-          config.beforeSend?.(outgoing),
+        const transformed = await awaitedCallback(
+          "beforeSend",
+          () => config.beforeSend?.(outgoing),
+          () => scope.aborted,
         );
         if (
           transformed === false ||
@@ -5097,13 +5131,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         dispatched = true;
         let sending: Promise<ReplyDelivery>;
         try {
-          sending = hostCallback(TRANSPORT_SEND_CALLBACK, () =>
-            config.transport.send(
-              { ...reply, protocol: state.protocol! },
-              conversationId,
-              requestContext(bound),
-              ...(held ? [scope] : []),
-            ),
+          sending = awaitedCallback(
+            TRANSPORT_SEND_CALLBACK,
+            () =>
+              config.transport.send(
+                { ...reply, protocol: state.protocol! },
+                conversationId,
+                requestContext(bound),
+                ...(held ? [scope] : []),
+              ),
+            () => !current(),
           );
         } catch (error) {
           if (reply.kind !== "stop") throw error;
@@ -5356,8 +5393,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const planRead = async (id: string, scope: ScopeSignal) => {
     const bound = agreement;
     try {
-      const record = await hostCallback("plans.read", () =>
-        config.plans!.read(id, requestContext(bound)),
+      const record = await awaitedCallback(
+        "plans.read",
+        () => config.plans!.read(id, requestContext(bound)),
+        () => scope.aborted,
       );
       if (!scope.aborted) boundResponse(bound);
       return record;
@@ -5410,8 +5449,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     let answer: Awaited<ReturnType<TransportPort["negotiate"]>>;
     try {
       const outcome = await within(
-        hostCallback(TRANSPORT_NEGOTIATE_CALLBACK, () =>
-          config.transport.negotiate(SUPPORTED_PROTOCOLS, offer),
+        awaitedCallback(
+          TRANSPORT_NEGOTIATE_CALLBACK,
+          () => config.transport.negotiate(SUPPORTED_PROTOCOLS, offer),
+          () => episode.aborted,
         ),
         STARTUP_STEP_BUDGET_MS,
       );
@@ -5605,8 +5646,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       let answer: Awaited<ReturnType<TransportPort["negotiate"]>>;
       try {
         const outcome = await within(
-          hostCallback(TRANSPORT_NEGOTIATE_CALLBACK, () =>
-            config.transport.negotiate(SUPPORTED_PROTOCOLS, offer),
+          awaitedCallback(
+            TRANSPORT_NEGOTIATE_CALLBACK,
+            () => config.transport.negotiate(SUPPORTED_PROTOCOLS, offer),
+            isDisposed,
           ),
           STARTUP_STEP_BUDGET_MS,
         );

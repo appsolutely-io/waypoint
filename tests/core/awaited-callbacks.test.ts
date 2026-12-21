@@ -712,7 +712,7 @@ const SITE_NAMES: Record<string, string> = {
 };
 // The functions that pass their own `callback` or `name` on to a helper; their
 // callers are the sites.
-const FORWARDERS = new Set(["observed", "watch"]);
+const FORWARDERS = new Set(["observed", "ask", "watch"]);
 const HELPERS = new Set(["awaitedCallback", "reportHostError"]);
 const CORE_DIRECTORY = join(__dirname, "../../src/core");
 const awaitedSites = (sources: readonly ts.SourceFile[]): string[] => {
@@ -774,7 +774,9 @@ const awaitedSites = (sources: readonly ts.SourceFile[]): string[] => {
           );
       } else if (
         ts.isCallExpression(node) &&
-        ["context.awaited", "watch"].includes(node.expression.getText(source))
+        ["context.awaited", "ask", "watch"].includes(
+          node.expression.getText(source),
+        )
       )
         site(node);
       ts.forEachChild(node, visit);
@@ -1002,6 +1004,7 @@ const hostInvocations = (
             "hostCallback",
             "awaitedCallback",
             "context.awaited",
+            "ask",
             "watch",
           ].includes(parent.expression.getText())
         );
@@ -1054,10 +1057,12 @@ const UNWRAPPED_HOST_CALLS: ReadonlyArray<readonly [string, number]> = [
   // Cleanup failures leave the core directly; no core catch consumes them.
   ["client.ts:connect:unsubscribe", 2],
   ["client.ts:createWaypointClient:unsubscribe", 1],
-  // The client supplies reporting readers, onRecord and intent delivery here.
-  ["reads-impl.ts:answerRead:planning.request", 1],
-  ["reads-impl.ts:answerRead:planning?.template", 1],
-  ["reads-impl.ts:answerRead:reads.request", 1],
+  // Readers report at the Promise reaction that adopts the raw host result.
+  ["client.ts:getPages:config.transport.readPage!", 1],
+  // The deadline consumer reports invocation throws and transport rejections.
+  ["client.ts:attemptStartup:config.transport.negotiate", 1],
+  ["client.ts:rebindIn:config.transport.negotiate", 1],
+  // The client supplies reporting onRecord and intent delivery here.
   ["retry-wait.ts:deadline:clock.now", 1],
   ["runner.ts:halt:ports.interrupted", 1],
   ["runner.ts:read:ports.onRecord", 1],

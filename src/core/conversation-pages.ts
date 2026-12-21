@@ -7,6 +7,7 @@ import type {
 import type { ConversationPageInput, ReaderRequestContext } from "./client";
 import { createScope, onAbort, type Scope, type ScopeSignal } from "./scope";
 import { normalizeSender } from "./message-sender";
+import { awaitedCallback } from "./host-callback";
 import { attachmentWellFormed, MAX_ATTACHMENTS } from "./attachment-shape";
 
 type Page = Exclude<ConversationPage, { stale: true }>;
@@ -217,18 +218,20 @@ export class ConversationPages {
     if (input.signal.aborted) throw invalid();
     const value = await new Promise<ConversationPage>((resolve, reject) => {
       const off = onAbort(input.signal, () => reject(invalid()));
-      Promise.resolve()
-        .then(() => this.read(id, input))
-        .then(
-          (page) => {
-            off();
-            resolve(page);
-          },
-          (error: unknown) => {
-            off();
-            reject(error);
-          },
-        );
+      awaitedCallback(
+        "transport.readPage",
+        () => Promise.resolve().then(() => this.read(id, input)),
+        () => input.signal.aborted,
+      ).then(
+        (page) => {
+          off();
+          resolve(page);
+        },
+        (error: unknown) => {
+          off();
+          reject(error);
+        },
+      );
     });
     if (input.signal.aborted) throw invalid();
     return validate(value, id, requested);

@@ -122,20 +122,21 @@ export async function answerRead(
   current: () => boolean,
   report: (problem: Problem) => void,
   send: (reply: ReplyInput) => Promise<unknown>,
+  watch: <T>(name: string, invoke: () => T) => Promise<Awaited<T>>,
 ): Promise<boolean | void> {
   const ask =
-    <C, R>(request: (call: C) => Promise<R>) =>
-    async (call: C): Promise<R> => {
-      if (!current()) throw new Error("stale-read");
-      // The host's promise is returned as it is, so cancellation keeps its
-      // existing send boundary.
-      return request(call);
-    };
+    <C, R>(name: string, request: (call: C) => Promise<R>) =>
+    (call: C): Promise<R> =>
+      watch(name, async () => {
+        if (!current()) throw new Error("stale-read");
+        // Observe this async boundary, so adopting the host result happens once.
+        return request(call);
+      });
   if (frame.type === "tool.call") {
     const result = await handleToolRead(
       frame.call,
       reads.manifest,
-      ask((call: ToolCall) => reads.request(call)),
+      ask("reads.request", (call: ToolCall) => reads.request(call)),
     );
     if (!current()) return;
     const problem =
@@ -154,9 +155,8 @@ export async function answerRead(
     return !problem;
   }
   const planning = reads.planning;
-  const template: ReadTemplate | null | undefined = await planning?.template(
-    frame.planId,
-    frame.stepId,
+  const template = await watch("reads.planning.template", () =>
+    planning?.template(frame.planId, frame.stepId),
   );
   if (!current()) return;
   const result =
@@ -165,7 +165,9 @@ export async function answerRead(
     (await handlePlanningRead(
       frame.template,
       template,
-      ask((call: ReadTemplate) => planning.request(call)),
+      ask("reads.planning.request", (call: ReadTemplate) =>
+        planning.request(call),
+      ),
     ));
   if (!current()) return;
   if (!result || result.kind === "refused")

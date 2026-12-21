@@ -14,6 +14,7 @@ import {
   awaitedCallback,
   hostCallback,
   hostRead,
+  reportHostError,
   FORM_SESSION_RECEIVE_CALLBACK,
   STORAGE_GET_CALLBACK,
   TRANSPORT_NEGOTIATE_CALLBACK,
@@ -1029,11 +1030,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     (pageCode ??= import("./conversation-pages").then(
       ({ ConversationPages }) =>
         (pages ??= new ConversationPages((id, input) =>
-          awaitedCallback(
-            "transport.readPage",
-            () => config.transport.readPage!(id, input),
-            () => input.signal.aborted || isDisposed(),
-          ),
+          config.transport.readPage!(id, input),
         )),
       (error: unknown) => {
         // The next read asks for the code again.
@@ -2931,27 +2928,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       step("running");
       return (async () => {
         if (readFailed) throw { ...STREAM_READS_UNAVAILABLE };
-        const ports = config.reads;
-        if (!ports)
+        const reads = config.reads;
+        if (!reads)
           return report({ code: "invalid-read", id: "read-unavailable" });
-        // The host's read callbacks are awaited by the lazy code; their
-        // failures are reported here, unless the read is no longer current.
         const watch = <T>(name: string, invoke: () => T): Promise<Awaited<T>> =>
           awaitedCallback(name, invoke, () => !current());
-        const reads: ReadPorts = {
-          manifest: ports.manifest,
-          request: (call) => watch("reads.request", () => ports.request(call)),
-          planning: ports.planning && {
-            template: (planId, stepId) =>
-              watch("reads.planning.template", () =>
-                ports.planning!.template(planId, stepId),
-              ),
-            request: (template) =>
-              watch("reads.planning.request", () =>
-                ports.planning!.request(template),
-              ),
-          },
-        };
         // Once loaded, the read starts in this turn, in arrival order.
         const answered = await (readCode ?? (await loadReads())).answerRead(
           frame,
@@ -2960,6 +2941,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           current,
           report,
           (reply) => sendReply(scope, reply),
+          watch,
         );
         step(answered === false ? "failed" : "done");
       })().catch((error: unknown) => {
@@ -5532,12 +5514,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     let answer: Awaited<ReturnType<TransportPort["negotiate"]>>;
     try {
       const outcome = await within(
-        awaitedCallback(
-          TRANSPORT_NEGOTIATE_CALLBACK,
-          () => config.transport.negotiate(SUPPORTED_PROTOCOLS, offer),
-          () => episode.aborted,
-        ),
+        () => config.transport.negotiate(SUPPORTED_PROTOCOLS, offer),
         STARTUP_STEP_BUDGET_MS,
+        undefined,
+        (error) =>
+          reportHostError(TRANSPORT_NEGOTIATE_CALLBACK, error, episode.aborted),
       );
       if (outcome === budgetExceeded) throw new Error("negotiation budget");
       answer = outcome;
@@ -5652,14 +5633,22 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // and online/visibility changes. It never resends a message or reply and
   // never confirms or runs a plan; it only negotiates and reads.
   const within = <T>(
-    work: Promise<T>,
+    work: Promise<T> | (() => Promise<T>),
     ms: number,
     signal: ScopeSignal = clientScope.signal,
-  ): Promise<T | typeof budgetExceeded> =>
-    new Promise((resolve, reject) => {
+    failed?: (error: unknown) => void,
+  ): Promise<T | typeof budgetExceeded> => {
+    let pending: Promise<T>;
+    try {
+      pending = typeof work === "function" ? work() : work;
+    } catch (error) {
+      failed?.(error);
+      throw error;
+    }
+    return new Promise((resolve, reject) => {
       // The wait ends at its budget or when its scope (the client's by
       // default) aborts; the abandoned answer is consumed and never applied.
-      work.catch(() => {});
+      pending.catch(failed ?? (() => {}));
       if (isDisposed()) {
         resolve(budgetExceeded);
         return;
@@ -5677,7 +5666,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         timerClock.clearTimeout(timer);
         resolve(budgetExceeded);
       });
-      work.then(
+      pending.then(
         (value) => {
           finish();
           resolve(value);
@@ -5688,6 +5677,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         },
       );
     });
+  };
   let startupFailure: StartupFailure | null = null;
   let firstReadSettled = false;
   let startupAttempt: Promise<ConversationReadResult | undefined> | undefined;
@@ -5725,12 +5715,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       let answer: Awaited<ReturnType<TransportPort["negotiate"]>>;
       try {
         const outcome = await within(
-          awaitedCallback(
-            TRANSPORT_NEGOTIATE_CALLBACK,
-            () => config.transport.negotiate(SUPPORTED_PROTOCOLS, offer),
-            isDisposed,
-          ),
+          () => config.transport.negotiate(SUPPORTED_PROTOCOLS, offer),
           STARTUP_STEP_BUDGET_MS,
+          undefined,
+          (error) =>
+            reportHostError(TRANSPORT_NEGOTIATE_CALLBACK, error, isDisposed()),
         );
         if (outcome === budgetExceeded) throw new Error("negotiation budget");
         answer = outcome;

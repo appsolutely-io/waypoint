@@ -1,3 +1,4 @@
+import { returnedPromise, type ReturnedKind } from "../support/promise";
 import { it, expect, vi } from "vitest";
 import {
   createWaypointClient,
@@ -14,6 +15,7 @@ import type {
 } from "../../src/protocol/generated";
 import { config, flush } from "../support/client";
 import { answerRead } from "../../src/core/reads-impl";
+import { awaitedCallback } from "../../src/core/host-callback";
 import samples from "../protocol/samples.json";
 it("answers tool and planning frames through trusted read handlers", async () => {
   const base = config();
@@ -290,6 +292,7 @@ for (const kind of ["tool", "planning"] as const) {
       () => current,
       report,
       send,
+      (name, invoke) => awaitedCallback(name, invoke, () => !current),
     );
     await flush();
     expect(
@@ -301,3 +304,225 @@ for (const kind of ["tool", "planning"] as const) {
     expect(report).not.toHaveBeenCalled();
   });
 }
+
+type ReadSite = "tool" | "planning" | "template";
+const readFrame = (
+  site: ReadSite,
+): Extract<Frame, { type: "tool.call" | "planning-read" }> =>
+  site === "tool"
+    ? {
+        type: "tool.call",
+        protocol: "1.0",
+        sequence: 1,
+        call: samples.ToolCall as ToolCall,
+      }
+    : {
+        type: "planning-read",
+        protocol: "1.0",
+        sequence: 1,
+        planId: "plan-a",
+        stepId: "step-a",
+        template: samples.ReadTemplate as ReadTemplate,
+      };
+const readOrder = async (
+  site: ReadSite,
+  kind: ReturnedKind,
+  cancelAt: number,
+  failure: "none" | "reject" | "throw" = "none",
+) => {
+  const cfg = config();
+  const original = new Error("host read failed");
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  let tick = 0;
+  let receive!: (event: TransportEvent) => void;
+  const sends: number[] = [];
+  const receivers: boolean[] = [];
+  const advance = (): void => {
+    if (++tick === cancelAt) client.dispose();
+    if (tick < 16) queueMicrotask(advance);
+  };
+  const result = <T>(value: T): Promise<T> => {
+    queueMicrotask(advance);
+    if (failure === "throw") throw original;
+    return failure === "reject"
+      ? (returnedPromise(kind, original, true) as Promise<T>)
+      : returnedPromise(kind, value, false);
+  };
+  const values = { rows: { a: { title: "Safe" } }, versions: { a: "v1" } };
+  const reads: ReadPorts = {
+    manifest: [samples.ManifestEntry as ManifestEntry],
+    request() {
+      if (site === "tool") receivers.push(this === reads);
+      return site === "tool" ? result({ title: "Safe" }) : Promise.resolve({});
+    },
+    planning: {
+      template() {
+        if (site === "template") receivers.push(this === reads.planning);
+        return site === "template"
+          ? result(samples.ReadTemplate as ReadTemplate)
+          : (samples.ReadTemplate as ReadTemplate);
+      },
+      request() {
+        if (site === "planning") receivers.push(this === reads.planning);
+        return site === "planning" ? result(values) : Promise.resolve(values);
+      },
+    },
+  };
+  cfg.reads = reads;
+  cfg.transport.subscribe = (_id, listener) => {
+    receive = listener;
+    return () => {};
+  };
+  cfg.transport.send = (reply) => {
+    sends.push(tick);
+    return Promise.resolve({ id: reply.clientReplyId });
+  };
+  const client = createWaypointClient(cfg);
+  try {
+    await client.ready;
+    receive({ type: "frame", frame: readFrame(site) });
+    await vi.waitFor(() => expect(receivers).toHaveLength(1));
+    await flush(2);
+    return {
+      sends,
+      receivers,
+      reports: [...diagnostic.mock.calls],
+      original,
+      problem: client.getSnapshot().problem,
+    };
+  } finally {
+    client.dispose();
+    diagnostic.mockRestore();
+  }
+};
+
+// Measured through the public client before callback observation was added.
+const READ_COMPLETION: Record<ReadSite, Record<ReturnedKind, number>> = {
+  tool: { native: 5, foreign: 5, subclass: 5, thenable: 4 },
+  planning: { native: 5, foreign: 5, subclass: 5, thenable: 4 },
+  template: { native: 6, foreign: 8, subclass: 8, thenable: 7 },
+};
+for (const site of ["tool", "planning", "template"] as const) {
+  const name =
+    site === "tool"
+      ? "reads.request"
+      : site === "planning"
+        ? "reads.planning.request"
+        : "reads.planning.template";
+  for (const kind of ["native", "foreign", "subclass", "thenable"] as const) {
+    for (const cancellation of ["none", "before", "after"] as const)
+      it(`preserves public ${site} ${kind} completion with ${cancellation} cancellation`, async () => {
+        const tick = READ_COMPLETION[site][kind];
+        const observed = await readOrder(
+          site,
+          kind,
+          cancellation === "none"
+            ? Infinity
+            : tick + (cancellation === "after" ? 1 : 0),
+        );
+        expect(observed.receivers).toEqual([true]);
+        expect(observed.reports).toEqual([]);
+        expect(observed.sends).toEqual(cancellation === "before" ? [] : [tick]);
+      });
+    for (const cancelled of [false, true])
+      it(`reports public ${site} ${kind} rejection ${cancelled ? "zero times after cancellation" : "once"}`, async () => {
+        const observed = await readOrder(
+          site,
+          kind,
+          cancelled ? 1 : Infinity,
+          "reject",
+        );
+        expect(observed.receivers).toEqual([true]);
+        expect(observed.sends).toEqual([]);
+        expect(observed.reports).toEqual(
+          cancelled ? [] : [[`Waypoint ${name} failed`, observed.original]],
+        );
+        if (!cancelled) expect(observed.problem?.id).toBe("read-failed");
+      });
+  }
+  it(`reports a synchronous ${site} throw once`, async () => {
+    const observed = await readOrder(site, "native", Infinity, "throw");
+    expect(observed.reports).toEqual([
+      [`Waypoint ${name} failed`, observed.original],
+    ]);
+    expect(observed.sends).toEqual([]);
+  });
+}
+
+it("does not report stale-read when cancellation precedes the request guard", async () => {
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const request = vi.fn(async () => ({ title: "Safe" }));
+  const cfg = config();
+  let active = false;
+  let cancelled = false;
+  let receive!: (event: TransportEvent) => void;
+  cfg.reads = {
+    manifest: [
+      {
+        ...(samples.ManifestEntry as ManifestEntry),
+        get path() {
+          if (active) {
+            cancelled = true;
+            client.dispose();
+          }
+          return samples.ManifestEntry.path;
+        },
+      },
+    ],
+    request,
+  };
+  cfg.transport.subscribe = (_id, listener) => {
+    receive = listener;
+    return () => {};
+  };
+  const send = vi.fn(cfg.transport.send);
+  cfg.transport.send = send;
+  const client = createWaypointClient(cfg);
+  try {
+    await client.ready;
+    active = true;
+    receive({ type: "frame", frame: readFrame("tool") });
+    await flush(2);
+    expect(cancelled).toBe(true);
+    expect(request).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(diagnostic).not.toHaveBeenCalled();
+  } finally {
+    client.dispose();
+    diagnostic.mockRestore();
+  }
+});
+
+it("does not report a stale request after a planning template cancels the read", async () => {
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const request = vi.fn(async () => ({ rows: {}, versions: {} }));
+  const cfg = config({
+    reads: {
+      manifest: [],
+      request: async () => ({}),
+      planning: {
+        template: () => {
+          queueMicrotask(() => client.dispose());
+          return samples.ReadTemplate as ReadTemplate;
+        },
+        request,
+      },
+    },
+  });
+  let receive!: (event: TransportEvent) => void;
+  cfg.transport.subscribe = (_id, listener) => {
+    receive = listener;
+    return () => {};
+  };
+  const client = createWaypointClient(cfg);
+  try {
+    await client.ready;
+    receive({ type: "frame", frame: readFrame("planning") });
+    await flush(2);
+    expect(request).not.toHaveBeenCalled();
+    expect(diagnostic).not.toHaveBeenCalled();
+  } finally {
+    client.dispose();
+    diagnostic.mockRestore();
+  }
+});

@@ -559,6 +559,26 @@ const ROWS: Row[] = [
       await h.settle(client);
     },
   },
+  {
+    name: "flowSource.load (prepare)",
+    callback: "flowSource.load",
+    cancellable: true,
+    run: async (h) => {
+      const client = create(
+        config({
+          flowSource: {
+            load: () => h.pending(),
+            list: () => [],
+            run: () => ({ conversationId: "conversation-a" }),
+            setFavourite: () => {},
+          },
+        }),
+      );
+      await client.ready;
+      void tolerate(client.prepareFlow("flow-a"));
+      await h.settle(client);
+    },
+  },
   ...(["load", "run", "list"] as const).map((callback): Row => ({
     name: `flowSource.${callback}`,
     cancellable: true,
@@ -687,6 +707,8 @@ const NAMED_CALLBACKS: Record<string, string> = {
 // answer they give, so a row is bound to the site it tests.
 const SITE_NAMES: Record<string, string> = {
   "plans.intent|NOT_CANCELLED": "plans.intent (call throws)",
+  "flowSource.load|() => scope.aborted || ticket !== preparation":
+    "flowSource.load (prepare)",
 };
 // The functions that pass their own `callback` or `name` on to a helper; their
 // callers are the sites.

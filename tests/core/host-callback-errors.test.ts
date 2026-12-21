@@ -1484,6 +1484,69 @@ it("observes a rejecting Promise that platform.ids returns", async () => {
   expect(error.mock.calls).toEqual([[message("platform.ids"), original]]);
 });
 
+it("reports a timer failure contained while hydration starts", async () => {
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("timer unavailable");
+  const cfg = config();
+  const clock = createManualClock();
+  const schedule = vi.fn(clock.clock.setTimeout).mockImplementationOnce(() => {
+    throw original;
+  });
+  cfg.platform = {
+    ...cfg.platform,
+    clock: { ...clock.clock, setTimeout: schedule },
+  };
+  const client = create(cfg);
+  await client.ready;
+  expect(client.getSnapshot().conversation?.id).toBe("conversation-a");
+  expect(diagnostic.mock.calls).toEqual([
+    [message("platform.clock.setTimeout"), original],
+  ]);
+  await client.setDraft("usable");
+  expect(client.getSnapshot().draft).toBe("usable");
+});
+
+for (const callback of ["setTimeout", "clearTimeout"] as const)
+  it(`reports platform.clock.${callback} without replacing its error`, async () => {
+    const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+    const original = new Error("timer failure");
+    const cfg = config();
+    const clock = createManualClock();
+    cfg.platform = { ...cfg.platform, clock: clock.clock };
+    cfg.transport.negotiate = async () => ({
+      protocol: "1.0",
+      capabilities: ["client-message-ids"],
+    });
+    cfg.transport.read = async (id) => ({
+      protocol: "1.0",
+      id,
+      title: "Chat",
+      messages: [],
+      replyStatus: "expected",
+      replyExpectedId: "episode-a",
+      replyOverdueFor: "episode-a",
+      replyOverdueAt: 10000,
+    });
+    const client = create(cfg);
+    await client.ready;
+    expect(clock.pending()).toBeGreaterThan(0);
+    const method = vi
+      .spyOn(clock.clock, callback)
+      .mockImplementationOnce(() => {
+        throw original;
+      });
+    expect(() => client.report({ code: "refused", id: "timer" })).toThrow(
+      original,
+    );
+    method.mockRestore();
+    expect(diagnostic.mock.calls).toEqual([
+      [message(`platform.clock.${callback}`), original],
+    ]);
+    expect(client.clock).toBe(clock.clock);
+    await client.setDraft("usable");
+    expect(client.getSnapshot().draft).toBe("usable");
+  });
+
 it("reports a failing platform.clock.now once and leaves the client usable", async () => {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   const original = new Error("clock failure");

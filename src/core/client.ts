@@ -918,6 +918,17 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const readId = () => hostRead("platform", config.platform, "ids");
   const readOnline = () => hostRead("platform", config.platform, "online");
   const readVisible = () => hostRead("platform", config.platform, "visibility");
+  const timerClock: PlatformPorts["clock"] = {
+    now: readNow,
+    setTimeout: (fn, ms) =>
+      hostCallback("platform.clock.setTimeout", () =>
+        config.platform.clock.setTimeout(fn, ms),
+      ),
+    clearTimeout: (handle) =>
+      hostCallback("platform.clock.clearTimeout", () =>
+        config.platform.clock.clearTimeout(handle),
+      ),
+  };
   // The files a message will carry, until the host has stored them. Kept
   // here, not in the chunk, so they belong to this client alone and go when
   // it goes.
@@ -1281,7 +1292,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       ? activeFailure?.status
       : state.conversation?.replyStatus;
     if (replyTimer !== undefined) {
-      config.platform.clock.clearTimeout(replyTimer);
+      timerClock.clearTimeout(replyTimer);
       replyTimer = undefined;
     }
     const now = readNow();
@@ -1400,7 +1411,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       ...awaited.map((item) => item.at),
     ].filter((at): at is number => at !== undefined && at > now);
     if (due.length)
-      replyTimer = config.platform.clock.setTimeout(
+      replyTimer = timerClock.setTimeout(
         () => {
           replyTimer = undefined;
           update({}, UNCONTAINED);
@@ -3256,12 +3267,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               if (state.problem?.id === "stream")
                 update({ problem: null }, UNCONTAINED);
               // Only a continuously healthy open ends the failure episode.
-              const timer = config.platform.clock.setTimeout(() => {
+              const timer = timerClock.setTimeout(() => {
                 if (!connection.signal.aborted) current.failures = 0;
               }, STREAM_HEALTHY_MS);
-              onAbort(connection.signal, () =>
-                config.platform.clock.clearTimeout(timer),
-              );
+              onAbort(connection.signal, () => timerClock.clearTimeout(timer));
             }
             update({ status: event.status }, UNCONTAINED);
             emit({
@@ -3355,10 +3364,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     early?: (go: () => void) => void,
   ) =>
     new Promise<void>((resolve) => {
-      const timer = config.platform.clock.setTimeout(resolve, ms);
+      const timer = timerClock.setTimeout(resolve, ms);
       early?.(resolve);
       onAbort(signal, () => {
-        config.platform.clock.clearTimeout(timer);
+        timerClock.clearTimeout(timer);
         resolve();
       });
     });
@@ -3678,7 +3687,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       .then(
         (module) => {
           machine ??= module.createIntentMachine({
-            config,
+            config: { plans: config.plans, platform: { clock: timerClock } },
             readNow,
             readId,
             readOnline,
@@ -3789,7 +3798,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               },
             );
           },
-          clock: config.platform.clock,
+          clock: timerClock,
           // An interruption of a protected run submits the automatic Stop
           // with its cause before the runner reads every step.
           // It belongs to the interrupted plan, from that plan's last
@@ -5022,8 +5031,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       confirmations.clear();
       confirmedDigests.clear();
       runner?.dispose();
-      if (replyTimer !== undefined)
-        config.platform.clock.clearTimeout(replyTimer);
+      if (replyTimer !== undefined) timerClock.clearTimeout(replyTimer);
       failureMemory.clear();
       replySteps.clear();
       actionCode?.dispose();
@@ -5657,16 +5665,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         return;
       }
       let release = () => {};
-      const timer = config.platform.clock.setTimeout(() => {
+      const timer = timerClock.setTimeout(() => {
         release();
         resolve(budgetExceeded);
       }, ms);
       const finish = () => {
-        config.platform.clock.clearTimeout(timer);
+        timerClock.clearTimeout(timer);
         release();
       };
       release = onAbort(signal, () => {
-        config.platform.clock.clearTimeout(timer);
+        timerClock.clearTimeout(timer);
         resolve(budgetExceeded);
       });
       work.then(
@@ -5703,7 +5711,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       return;
     const delay = retryDelay;
     retryDelay = Math.min(retryDelay * 2, STARTUP_RETRY_MAX_MS);
-    retryTimer = config.platform.clock.setTimeout(() => {
+    retryTimer = timerClock.setTimeout(() => {
       retryTimer = undefined;
       if (!awaitingStartup()) return;
       if (readOnline() && readVisible()) void startup();
@@ -5788,7 +5796,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const startup = (): Promise<ConversationReadResult | undefined> => {
     if (startupAttempt) return startupAttempt;
     if (retryTimer !== undefined) {
-      config.platform.clock.clearTimeout(retryTimer);
+      timerClock.clearTimeout(retryTimer);
       retryTimer = undefined;
     }
     const attempt = attemptStartup()
@@ -5834,8 +5842,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         // A host that cannot notify keeps the timer fallback.
       }
   onAbort(clientScope.signal, () => {
-    if (retryTimer !== undefined)
-      config.platform.clock.clearTimeout(retryTimer);
+    if (retryTimer !== undefined) timerClock.clearTimeout(retryTimer);
     retryTimer = undefined;
     for (const unsubscribe of platformSubscriptions) unsubscribe();
     platformSubscriptions = [];

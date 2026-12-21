@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createWaypointClient } from "../../src/core/client";
 import type { Flow } from "../../src/protocol/generated";
-import { config } from "../support/client";
+import { config, deferred } from "../support/client";
 
 const document: Flow = {
   format: "1.0",
@@ -38,6 +38,44 @@ function setup(options: { load?: boolean } = {}) {
 }
 
 describe("preparing a flow", () => {
+  for (const state of ["live", "disposed", "forgotten", "superseded"] as const)
+    it(`reports a failed preparation loader only while ${state}`, async () => {
+      const h = setup();
+      const diagnostic = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => {});
+      const pending = deferred<Flow>();
+      const started = deferred<void>();
+      const original = new Error("loader unavailable");
+      h.load.mockImplementationOnce(() => {
+        started.resolve();
+        return pending.promise;
+      });
+      try {
+        await h.client.ready;
+        const preparing = h.client.prepareFlow("flow-a");
+        const rejected = expect(preparing).rejects.toBe(original);
+        await started.promise;
+        if (state === "disposed") h.client.dispose();
+        if (state === "forgotten") await h.client.prepareFlow();
+        if (state === "superseded") await h.client.prepareFlow("flow-b");
+        pending.reject(original);
+        await rejected;
+        expect(diagnostic.mock.calls).toEqual(
+          state === "live"
+            ? [["Waypoint flowSource.load failed", original]]
+            : [],
+        );
+        if (state !== "disposed") {
+          const prepared = await h.client.prepareFlow("flow-b");
+          expect(prepared?.id).toBe("flow-b");
+        }
+      } finally {
+        h.client.dispose();
+        diagnostic.mockRestore();
+      }
+    });
+
   it("loads and validates the document once; the run uses it", async () => {
     const h = setup();
     await h.client.ready;

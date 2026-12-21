@@ -676,7 +676,14 @@ export function createOnDemand(context: OnDemandContext) {
       const load = config.flowSource?.load;
       if (!id || !load) return;
       await context.ready;
-      const taken = takeFlow(await load(id), config.flowOperations ?? []);
+      const taken = takeFlow(
+        await context.awaited(
+          "flowSource.load",
+          () => load(id),
+          () => scope.aborted || ticket !== preparation,
+        ),
+        config.flowOperations ?? [],
+      );
       // A document for a conversation no longer shown, or one a later
       // preparation (or forgetting) superseded, is kept by no one.
       if (scope.aborted || ticket !== preparation)

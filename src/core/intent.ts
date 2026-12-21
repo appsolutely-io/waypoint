@@ -327,7 +327,7 @@ export interface IntentMachine {
   retryAt(planId: string, now: number): number | undefined;
   // `contained`: the call runs while a completed read finishes, so nothing a
   // subscriber or the intent adapter throws may escape into that read.
-  authenticated(contained?: boolean): void;
+  authenticated(contained: boolean): void;
   pending(planId: string): boolean;
   // What "Keep these changes" would confirm for an adopted record, or why
   // not; a review is sent only as this machine issued it.
@@ -942,7 +942,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
         attempt(planId, live, clockNow() + INTENT_BUDGET_MS);
       });
     },
-    authenticated(contained = false) {
+    authenticated(contained: boolean) {
       for (const [planId, live] of lives)
         if (signInRetryAllowed(live)) {
           let taken: { now: number; online: boolean };

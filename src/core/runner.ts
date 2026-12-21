@@ -165,9 +165,9 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
       try {
         await ports.heartbeat(id, invocation.acceptance);
       } catch (error) {
-        reportHostError("plans.heartbeat", error, invocation.signal.aborted);
         // An aborted invocation is cancellation the core asked for, not a
         // host failure.
+        reportHostError("plans.heartbeat", error, invocation.signal.aborted);
         if (!invocation.signal.aborted) heartbeatFailed = true;
       }
       if (!finished && !invocation.signal.aborted && ports.clock)

@@ -16,6 +16,7 @@ import type {
   PlanRecord,
 } from "../../src/protocol/generated";
 import { createManualClock, flush } from "../support/client";
+import { UNCONTAINED } from "../../src/core/host-callback";
 import { semanticKey, type CoreIntentKind } from "../../src/core/same-intent";
 
 type Problem = { code: string; id: string; retryAfter?: number };
@@ -676,7 +677,7 @@ describe("transitions", () => {
     const pressed = h.press("leave");
     h.calls[0]!.reject(status(401));
     await pressed.done;
-    h.machine.authenticated();
+    h.machine.authenticated(UNCONTAINED);
     h.calls[1]!.reject(status(401));
     await flush();
     void h.machine.status("p");
@@ -1298,8 +1299,8 @@ describe("transitions", () => {
     const pressed = h.press("leave");
     h.calls[0]!.reject(status(401));
     await pressed.done;
-    h.machine.authenticated();
-    h.machine.authenticated();
+    h.machine.authenticated(UNCONTAINED);
+    h.machine.authenticated(UNCONTAINED);
     expect(h.calls).toHaveLength(2);
     expect(h.calls[1]!.request).toEqual(h.calls[0]!.request);
   });
@@ -1311,7 +1312,7 @@ describe("transitions", () => {
     });
     h.calls[0]!.reject(status(401));
     await pressed.done;
-    h.machine.authenticated();
+    h.machine.authenticated(UNCONTAINED);
     expect(h.calls[1]!.request.cause).toBe("step-up-failed");
   });
   it("no automatic retry when the overlay or scope changed before sign-in", async () => {
@@ -1320,7 +1321,7 @@ describe("transitions", () => {
     h.calls[0]!.reject(status(401));
     await pressed.done;
     h.navigate();
-    h.machine.authenticated();
+    h.machine.authenticated(UNCONTAINED);
     expect(h.calls).toHaveLength(1);
   });
   it("a second 401 stops automatic retries", async () => {
@@ -1328,25 +1329,25 @@ describe("transitions", () => {
     const pressed = h.press("leave");
     h.calls[0]!.reject(status(401));
     await pressed.done;
-    h.machine.authenticated();
+    h.machine.authenticated(UNCONTAINED);
     h.calls[1]!.reject(status(401));
     await flush();
-    h.machine.authenticated();
+    h.machine.authenticated(UNCONTAINED);
     expect(h.calls).toHaveLength(2);
   });
   it("an authenticated read while sending, uncertain or rate-limited changes nothing", async () => {
     const h = harness();
     h.press("stop");
-    h.machine.authenticated();
+    h.machine.authenticated(UNCONTAINED);
     expect(h.calls).toHaveLength(1);
     await h.manual.advance(10_000);
-    h.machine.authenticated();
+    h.machine.authenticated(UNCONTAINED);
     expect(h.calls).toHaveLength(1);
     const rated = harness();
     const pressed = rated.press("leave");
     rated.calls[0]!.reject(status(429, 9));
     await pressed.done;
-    rated.machine.authenticated();
+    rated.machine.authenticated(UNCONTAINED);
     expect(rated.calls).toHaveLength(1);
   });
   it("a late success of a timed-out attempt changes nothing", async () => {

@@ -5537,7 +5537,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     }
     update({ capabilities }, UNCONTAINED);
     // A successful authenticated negotiation counts as signed in.
-    machine?.authenticated();
+    machine?.authenticated(UNCONTAINED);
     // Listeners and a synchronous subscribe may dispose the client.
     if (episode.aborted) return undefined;
     connect();

@@ -6,4 +6,4 @@ Report application callback failures through guarded `console.error` as `Waypoin
 
 ### Upgrading
 
-Expect console diagnostics for callback failures that were previously silent, and fix the named application callback. A rejecting Promise that a callback returns now counts as handled, so it no longer raises an unhandled-rejection event.
+Expect console diagnostics for callback failures that were previously silent, and fix the named application callback. A rejecting native Promise that the core observes now counts as handled, so it no longer raises an unhandled-rejection event.

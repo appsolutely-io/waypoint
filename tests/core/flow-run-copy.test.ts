@@ -1,7 +1,7 @@
 // The copy of a flow document that the host's run receives is made by the
 // core, not by a host callback: a failure to copy ends the run like any other
 // step before the host is called. A current run rejects with it; a run that
-// was superseded meanwhile returns, as it does for every other failure.
+// was superseded meanwhile returns.
 import { afterEach, expect, it, vi } from "vitest";
 import {
   createWaypointClient,

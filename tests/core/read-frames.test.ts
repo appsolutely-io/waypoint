@@ -219,6 +219,11 @@ for (const kind of ["tool", "planning"] as const) {
       const tick = (number: number): void => {
         queueMicrotask(() => {
           order.push(`tick-${number}`);
+          // Tick 5 is the last microtask before the reply is adopted for
+          // sending: disposing there must stop the send, while without
+          // disposal the send lands right after tick 5. A wrapper that adds
+          // or removes a microtask hop between the host's promise and the
+          // client moves that boundary and fails these cases.
           if (cancel && number === 5) client.dispose();
           if (number < 8) tick(number + 1);
         });

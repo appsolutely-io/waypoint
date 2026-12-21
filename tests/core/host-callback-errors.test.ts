@@ -630,6 +630,43 @@ for (const unavailable of [
     expect(client.getSnapshot().draft).toBe("usable");
   });
 
+it("stays usable and raises no unhandled rejection when console.error throws while an asynchronous failure is reported", async () => {
+  const unhandled: unknown[] = [];
+  const collect = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", collect);
+  const sink = vi.spyOn(console, "error").mockImplementation(() => {
+    throw new Error("console failed");
+  });
+  const original = new Error("transport adapter");
+  const base = config();
+  let armed = false;
+  const client = create({
+    ...base,
+    transport: {
+      ...base.transport,
+      send: (...args: Parameters<typeof base.transport.send>) => {
+        if (!armed) return base.transport.send(...args);
+        armed = false;
+        return Promise.reject(original);
+      },
+    },
+  });
+  try {
+    await client.ready;
+    armed = true;
+    await client.setDraft("message");
+    await client.send();
+    await flush();
+    expect(sink).toHaveBeenCalledOnce();
+    await client.setDraft("usable");
+    expect(client.getSnapshot().draft).toBe("usable");
+    await flush();
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", collect);
+  }
+});
+
 for (const callback of ["negotiate", "read", "subscribe", "send"] as const)
   for (const asynchronous of callback === "subscribe" ? [false] : [false, true])
     it(`reports ${asynchronous ? "async" : "sync"} transport.${callback} once and permits recovery`, async () => {

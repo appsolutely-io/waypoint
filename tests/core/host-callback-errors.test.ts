@@ -54,43 +54,6 @@ for (const thrown of [
     expect(error.mock.calls).toEqual([[message("event observer"), thrown]]);
   });
 
-it("reports two sibling inner failures with the same Error only twice", async () => {
-  const error = vi.spyOn(console, "error").mockImplementation(() => {});
-  const original = new Error("shared sibling failure");
-  let notifying = false;
-  const cfg = config();
-  cfg.beforeSend = () => {
-    for (let index = 0; index < 2; index++) {
-      notifying = true;
-      try {
-        client.report({ code: "refused", id: "sibling-publication" });
-      } catch (caught) {
-        expect(caught).toBe(original);
-      } finally {
-        notifying = false;
-      }
-    }
-    throw original;
-  };
-  const client = create(cfg);
-  await client.ready;
-  await client.setDraft("send");
-  const off = client.subscribe(() => {
-    if (notifying) throw original;
-  });
-  try {
-    expect(await client.send()).toBe(false);
-    expect(error.mock.calls).toEqual([
-      [message("snapshot subscriber"), original],
-      [message("snapshot subscriber"), original],
-    ]);
-  } finally {
-    off();
-  }
-  await client.setDraft("usable");
-  expect(client.getSnapshot().draft).toBe("usable");
-});
-
 it("does not hide a later heartbeat reusing a handled synchronous error", async () => {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   const original = new Error("shared later failure");
@@ -169,10 +132,11 @@ for (const repeats of [1, 2])
     }
     expect(error.mock.calls).toEqual(
       Array.from({ length: repeats }, () => [
-        message("snapshot subscriber"),
-        original,
-      ]),
+        [message("snapshot subscriber"), original],
+        [message("transport.subscribe"), original],
+      ]).flat(),
     );
+    for (const [, value] of error.mock.calls) expect(value).toBe(original);
   });
 
 it("reports an adapter's own failure after a caught nested subscriber error", async () => {
@@ -212,7 +176,7 @@ for (const callback of [
   "storage.get",
   "flowSource.list",
 ] as const)
-  it(`does not relabel a nested subscriber error as ${callback}`, async () => {
+  it(`reports each failed ${callback} invocation when a subscriber error propagates`, async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const original = new Error("nested subscriber");
     let armed = false;
@@ -277,9 +241,57 @@ for (const callback of [
     expect(armed).toBe(false);
     expect(error.mock.calls).toEqual([
       [message("snapshot subscriber"), original],
+      [message(callback), original],
     ]);
+    for (const [, value] of error.mock.calls) expect(value).toBe(original);
     await client.setDraft("usable");
     expect(client.getSnapshot().draft).toBe("usable");
+  });
+
+for (const mode of ["sync", "after-await", "finally"] as const)
+  it(`reports both failed invocations when beforeSend propagates a subscriber error (${mode})`, async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const original = new Error("propagated subscriber failure");
+    const problemId = "propagating-publication";
+    let reentered = false;
+    const nested = () => client.report({ code: "refused", id: problemId });
+    const beforeSend = vi.fn(
+      mode === "after-await"
+        ? async () => {
+            await Promise.resolve();
+            nested();
+          }
+        : () => {
+            try {
+              nested();
+            } finally {
+              if (mode === "finally") {
+                client.flowRunId();
+                reentered = true;
+              }
+            }
+          },
+    );
+    const client = create(config({ beforeSend }));
+    await client.ready;
+    await client.setDraft("send");
+    const off = client.subscribe(() => {
+      if (client.getSnapshot().problem?.id !== problemId) return;
+      off();
+      throw original;
+    });
+    expect(await client.send()).toBe(false);
+    await flush();
+    expect(beforeSend).toHaveBeenCalledOnce();
+    expect(reentered).toBe(mode === "finally");
+    expect(error.mock.calls).toEqual([
+      [message("snapshot subscriber"), original],
+      [message("beforeSend"), original],
+    ]);
+    for (const [, value] of error.mock.calls) expect(value).toBe(original);
+    await client.setDraft("usable");
+    expect(client.getSnapshot().draft).toBe("usable");
+    expect(error).toHaveBeenCalledTimes(2);
   });
 
 for (const callback of ["beforeSend", "contribution.evaluate"] as const)

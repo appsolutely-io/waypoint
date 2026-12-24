@@ -201,24 +201,42 @@ const reducedMotion = () =>
 // words per animation frame, and is the whole text once the reply ends or
 // under reduced motion.
 function useReveal(text: string, live: boolean, lang?: string) {
-  // Kept as the words on screen, not as a count: a replacement's first step
-  // can be as long as the count the earlier text reached, and state that
-  // does not change is not rendered again.
-  const [shown, setShown] = useState(() =>
-    text.slice(0, live ? nextReveal(text, 0, lang) : text.length),
-  );
-  // Text that no longer continues what was shown starts again.
-  const at = !live ? text.length : text.startsWith(shown) ? shown.length : 0;
+  // The words a frame or the hold has ready next, with the screen they were
+  // cut from. Words and not a count: the same count covers other words in a
+  // replacement, and state that does not change is not rendered again.
+  const [step, setStep] = useState(() => {
+    const words = text.slice(0, live ? nextReveal(text, 0, lang) : text.length);
+    return { from: { words }, words };
+  });
+  // What the last commit put on screen, the whole text while not live. Only
+  // the effect below replaces it, after a commit: a render never changes
+  // what the next one reads.
+  const screen = useRef(step.from);
+  // A step counts only while the screen it was cut from is still on screen
+  // and the text goes on from its words. Otherwise the text is compared with
+  // what is on screen: writing that resumes on text continuing it keeps all
+  // of it, and text that does not continue it starts again.
+  const onScreen = screen.current.words;
+  const at = !live
+    ? text.length
+    : step.from === screen.current && text.startsWith(step.words)
+      ? step.words.length
+      : text.startsWith(onScreen)
+        ? onScreen.length
+        : 0;
   useEffect(() => {
+    const from = (screen.current = { words: text.slice(0, at) });
     if (!live || at >= text.length) return;
     const next = nextReveal(text, at, lang);
     // Only a last word that may still be arriving is left: it shows once
     // no more text has come for a moment, so a stalled reply hides none.
     if (next === at) {
-      const wait = setTimeout(() => setShown(text), HOLD_MS);
+      const wait = setTimeout(() => setStep({ from, words: text }), HOLD_MS);
       return () => clearTimeout(wait);
     }
-    const frame = requestAnimationFrame(() => setShown(text.slice(0, next)));
+    const frame = requestAnimationFrame(() =>
+      setStep({ from, words: text.slice(0, next) }),
+    );
     return () => cancelAnimationFrame(frame);
   }, [live, at, text, lang]);
   return text.slice(0, at);

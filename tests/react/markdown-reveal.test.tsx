@@ -4,9 +4,9 @@
 // motion, appears whole.
 import { it, expect, afterEach, vi } from "vitest";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { Profiler, StrictMode } from "react";
 import Markdown, { nextReveal } from "../../src/react/markdown";
 import { installBrowserClock } from "../support/browser-clock";
+import { frame, hold, mountReply } from "../support/reply-reveal";
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
@@ -62,15 +62,18 @@ it("types a reply being written out over frames", async () => {
 
 it.each([false, true])(
   "reveals replacement text after an equal-length first step, initially writing %s",
-  async (writing) => {
-    const { container, rerender } = render(
-      <Markdown text="Partial" writing={writing} />,
-    );
-    await waitFor(() => expect(container.textContent).toBe("Partial"));
-    rerender(<Markdown text="Version 1" writing />);
-    await waitFor(() => expect(container.textContent).toBe("Version 1"));
-    rerender(<Markdown text="Partial" writing />);
-    await waitFor(() => expect(container.textContent).toBe("Partial"));
+  (writing) => {
+    installBrowserClock();
+    const view = render(<Markdown text="Partial" writing={writing} />);
+    hold();
+    expect(view.container.textContent).toBe("Partial");
+    view.rerender(<Markdown text="Version 1" writing />);
+    frame();
+    hold();
+    expect(view.container.textContent).toBe("Version 1");
+    view.rerender(<Markdown text="Partial" writing />);
+    hold();
+    expect(view.container.textContent).toBe("Partial");
   },
 );
 
@@ -99,108 +102,122 @@ it("shows the text whole at once with reduced motion", () => {
 it.each([false, true])(
   "keeps shown words on every render when only the unseen tail changes, strict %s",
   (strict) => {
-    const frames = new Map<number, FrameRequestCallback>();
-    let id = 0;
-    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-      frames.set(++id, callback);
-      return id;
-    });
-    vi.stubGlobal("cancelAnimationFrame", (handle: number) =>
-      frames.delete(handle),
-    );
-    const container = document.createElement("div");
-    const committed: string[] = [];
-    const draw = (text: string) => {
-      const body = (
-        <Profiler
-          id="reveal"
-          onRender={() => {
-            committed.push(container.textContent ?? "");
-          }}
-        >
-          <Markdown text={text} writing />
-        </Profiler>
-      );
-      return strict ? <StrictMode>{body}</StrictMode> : body;
-    };
-    const view = render(draw("The first old tail"), { container });
-    act(() => {
-      const pending = [...frames.values()];
-      frames.clear();
-      for (const callback of pending) callback(16);
-    });
-    expect(container.textContent).toBe("The first");
-    committed.length = 0;
-    view.rerender(draw("The first corrected ending"));
-    for (let step = 0; step < 3; step++)
-      act(() => {
-        const pending = [...frames.values()];
-        frames.clear();
-        for (const callback of pending) callback(16 * (step + 2));
-      });
-    expect(committed.length).toBeGreaterThan(1);
+    installBrowserClock();
+    const view = mountReply(strict, "The first old tail", true);
+    frame();
+    expect(view.container.textContent).toBe("The first");
+    view.committed.length = 0;
+    view.draw("The first corrected ending", true);
+    for (let step = 0; step < 3; step++) frame();
+    expect(view.committed.length).toBeGreaterThan(1);
     expect(
-      committed.every((text) => text.startsWith("The first")),
+      view.committed.every((text) => text.startsWith("The first")),
       "Every committed render keeps the shown prefix",
     ).toBe(true);
   },
 );
 
 it.each([false, true])(
-  "handles identical, appended, shorter, empty and finished text, strict %s",
+  "keeps a finished reply on screen when the same text is written again, strict %s",
   (strict) => {
-    const frames = new Map<number, FrameRequestCallback>();
-    let id = 0;
-    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-      frames.set(++id, callback);
-      return id;
-    });
-    vi.stubGlobal("cancelAnimationFrame", (handle: number) =>
-      frames.delete(handle),
-    );
-    const tick = () =>
-      act(() => {
-        const pending = [...frames.values()];
-        frames.clear();
-        for (const callback of pending) callback(16);
-      });
-    const draw = (text: string, writing: boolean) => {
-      const body = <Markdown text={text} writing={writing} />;
-      return strict ? <StrictMode>{body}</StrictMode> : body;
-    };
-    const view = render(draw("Alpha Beta", false));
-    view.rerender(draw("Alpha Beta", true));
+    installBrowserClock();
+    const view = mountReply(strict, "Alpha Beta", false);
+    view.draw("Alpha Beta", true);
     expect(
       view.container.textContent,
       "Already displayed finished words stay visible",
     ).toBe("Alpha Beta");
-    view.rerender(draw("Alpha Beta added tail", true));
+  },
+);
+
+it.each([false, true])(
+  "keeps shown words when text is appended to a reply being written, strict %s",
+  (strict) => {
+    installBrowserClock();
+    const view = mountReply(strict, "Alpha Beta", true);
+    frame();
+    hold();
+    expect(view.container.textContent).toBe("Alpha Beta");
+    view.draw("Alpha Beta added tail", true);
     expect(
       view.container.textContent,
       "An append retains the displayed prefix",
     ).toBe("Alpha Beta");
-    tick();
+    frame();
     expect(view.container.textContent).toBe("Alpha Beta added");
-    view.rerender(draw("Alpha now", true));
-    tick();
+  },
+);
+
+it.each([false, true])(
+  "keeps the words shown when a reply being written is drawn again with the same text, strict %s",
+  (strict) => {
+    installBrowserClock();
+    const view = mountReply(strict, "Alpha Beta Gamma", true);
+    frame();
+    expect(view.container.textContent).toBe("Alpha Beta");
+    view.draw("Alpha Beta Gamma", true);
+    expect(view.container.textContent).toBe("Alpha Beta");
+    hold();
+    expect(view.container.textContent).toBe("Alpha Beta Gamma");
+  },
+);
+
+it.each([false, true])(
+  "starts a shorter replacement from its first word, strict %s",
+  (strict) => {
+    installBrowserClock();
+    const view = mountReply(strict, "Alpha Beta added tail", true);
+    frame();
+    frame();
+    expect(view.container.textContent).toBe("Alpha Beta added");
+    view.draw("Alpha now", true);
+    expect(view.container.textContent).toBe("");
+    frame();
     expect(
       view.container.textContent,
       "A shorter replacement resets revealed progress",
     ).toBe("Alpha");
-    view.rerender(draw("Alpha now", true));
+  },
+);
+
+it.each([false, true])(
+  "shows nothing while the text is empty, strict %s",
+  (strict) => {
+    installBrowserClock();
+    const view = mountReply(strict, "Alpha now", true);
     expect(view.container.textContent).toBe("Alpha");
-    view.rerender(draw("", true));
+    view.draw("", true);
     expect(view.container.textContent).toBe("");
-    view.rerender(draw("Omega words", true));
+  },
+);
+
+it.each([false, true])(
+  "starts a different reply at its own first word, strict %s",
+  (strict) => {
+    installBrowserClock();
+    const view = mountReply(strict, "Alpha now", true);
+    expect(view.container.textContent).toBe("Alpha");
+    view.draw("Omega words", true);
     expect(
       view.container.textContent,
       "A different reply starts at its own beginning",
     ).toBe("");
-    tick();
+    frame();
     expect(view.container.textContent).toBe("Omega");
-    view.rerender(draw("Omega words", false));
+  },
+);
+
+it.each([false, true])(
+  "shows a reply whole as soon as it is finished, with nothing left to reveal, strict %s",
+  (strict) => {
+    installBrowserClock();
+    const view = mountReply(strict, "Omega words", true);
+    expect(view.container.textContent).toBe("Omega");
+    // Its last word is still waiting for quiet time.
+    expect(vi.getTimerCount()).toBe(1);
+    view.draw("Omega words", false);
     expect(view.container.textContent).toBe("Omega words");
-    expect(frames.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
   },
 );
 
@@ -220,50 +237,22 @@ it("holds an unfinished last word and reveals it after quiet time", () => {
   expect(view.container.textContent).toBe("One last word");
 });
 
-// One animation frame, and the quiet time after which a last word shows.
-const frame = () =>
-  act(() => {
-    vi.advanceTimersToNextFrame();
-  });
-const hold = () =>
-  act(() => {
-    vi.advanceTimersByTime(400);
-  });
-// A reply as the chat draws it, with StrictMode's double render or without.
-const drawn = (strict: boolean, text: string, writing?: boolean) => {
-  const body = <Markdown text={text} writing={writing} />;
-  return strict ? <StrictMode>{body}</StrictMode> : body;
-};
-
 it.each([false, true])(
   "keeps a finished reply whole and types only what is new when writing goes on, strict %s",
   (strict) => {
     installBrowserClock();
-    const container = document.createElement("div");
-    const committed: string[] = [];
-    const draw = (text: string, writing?: boolean) => {
-      const body = (
-        <Profiler
-          id="reveal"
-          onRender={() => {
-            committed.push(container.textContent ?? "");
-          }}
-        >
-          <Markdown text={text} writing={writing} />
-        </Profiler>
-      );
-      return strict ? <StrictMode>{body}</StrictMode> : body;
-    };
     // It ends before its last words are typed out, then it goes on.
-    const view = render(draw("Alpha Beta Gamma Delta", true), { container });
-    view.rerender(draw("Alpha Beta Gamma Delta"));
-    view.rerender(draw("Alpha Beta Gamma Delta epsilon zeta", true));
-    expect(container.textContent).toBe("Alpha Beta Gamma Delta");
+    const view = mountReply(strict, "Alpha Beta Gamma Delta", true);
+    view.draw("Alpha Beta Gamma Delta", false);
+    view.draw("Alpha Beta Gamma Delta epsilon zeta", true);
+    expect(view.container.textContent).toBe("Alpha Beta Gamma Delta");
     frame();
-    expect(container.textContent).toBe("Alpha Beta Gamma Delta epsilon");
+    expect(view.container.textContent).toBe("Alpha Beta Gamma Delta epsilon");
     hold();
-    expect(container.textContent).toBe("Alpha Beta Gamma Delta epsilon zeta");
-    expect(committed).toEqual([
+    expect(view.container.textContent).toBe(
+      "Alpha Beta Gamma Delta epsilon zeta",
+    );
+    expect(view.committed).toEqual([
       "Alpha",
       "Alpha Beta Gamma Delta",
       "Alpha Beta Gamma Delta",
@@ -287,12 +276,12 @@ it.each([false, true])(
         }) as unknown as MediaQueryList,
     );
     installBrowserClock();
-    const view = render(drawn(strict, "Alpha Beta", true));
-    view.rerender(drawn(strict, "Alpha Beta Gamma Delta", true));
+    const view = mountReply(strict, "Alpha Beta", true);
+    view.draw("Alpha Beta Gamma Delta", true);
     expect(view.container.textContent).toBe("Alpha Beta Gamma Delta");
     // Motion turns on while the reply is still being written.
     reduce = false;
-    view.rerender(drawn(strict, "Alpha Beta Gamma Delta epsilon zeta", true));
+    view.draw("Alpha Beta Gamma Delta epsilon zeta", true);
     expect(view.container.textContent).toBe("Alpha Beta Gamma Delta");
     frame();
     expect(view.container.textContent).toBe("Alpha Beta Gamma Delta epsilon");
@@ -303,45 +292,47 @@ it.each([false, true])(
   },
 );
 
-it.each([false, true])(
-  "starts another reply at its own beginning after a finished one, however far that one was typed, strict %s",
-  (strict) => {
-    installBrowserClock();
-    const typed: [string, () => void, string][] = [
-      ["its first step", () => {}, "The"],
-      ["one frame", frame, "The first"],
-      [
-        "two frames",
-        () => {
-          frame();
-          frame();
-        },
-        "The first old",
-      ],
-      [
-        "all of it",
-        () => {
-          frame();
-          frame();
-          hold();
-        },
-        "The first old reply",
-      ],
-    ];
-    for (const [reached, show, shown] of typed) {
-      const view = render(drawn(strict, "The first old reply", true));
-      show();
-      expect(view.container.textContent, `typed ${reached}`).toBe(shown);
-      view.rerender(drawn(strict, "The first old reply"));
-      view.rerender(drawn(strict, "The first new reply", true));
-      expect(
-        view.container.textContent,
-        `another reply after ${reached} was typed`,
-      ).toBe("");
+// How far a reply was typed before it finished, and what it showed by then.
+const typedUpTo = [
+  { typed: "its first word", show: () => {}, shown: "The" },
+  { typed: "two words", show: frame, shown: "The first" },
+  {
+    typed: "three words",
+    show: () => {
       frame();
-      expect(view.container.textContent).toBe("The");
-      view.unmount();
-    }
+      frame();
+    },
+    shown: "The first old",
+  },
+  {
+    typed: "the whole reply",
+    show: () => {
+      frame();
+      frame();
+      hold();
+    },
+    shown: "The first old reply",
+  },
+];
+it.each(
+  typedUpTo.flatMap((row) =>
+    [false, true].map((strict) => ({ ...row, strict })),
+  ),
+)(
+  "starts another reply at its own beginning after a finished one typed $typed, strict $strict",
+  ({ show, shown, typed, strict }) => {
+    installBrowserClock();
+    const view = mountReply(strict, "The first old reply", true);
+    show();
+    expect(view.container.textContent, `typed ${typed}`).toBe(shown);
+    view.draw("The first old reply", false);
+    view.draw("The first new reply", true);
+    expect(
+      view.container.textContent,
+      `another reply after it typed ${typed}`,
+    ).toBe("");
+    frame();
+    expect(view.container.textContent).toBe("The");
   },
 );
 
@@ -349,11 +340,11 @@ it.each([false, true])(
   "starts a replaced reply again when it returns before its next frame, strict %s",
   (strict) => {
     installBrowserClock();
-    const view = render(drawn(strict, "Alpha Beta Gamma", true));
+    const view = mountReply(strict, "Alpha Beta Gamma", true);
     frame();
     expect(view.container.textContent).toBe("Alpha Beta");
-    view.rerender(drawn(strict, "Delta epsilon", true));
-    view.rerender(drawn(strict, "Alpha Beta Gamma", true));
+    view.draw("Delta epsilon", true);
+    view.draw("Alpha Beta Gamma", true);
     expect(view.container.textContent).toBe("");
     frame();
     expect(view.container.textContent).toBe("Alpha");

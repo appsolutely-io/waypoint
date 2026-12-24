@@ -1,0 +1,44 @@
+// A reply as the chat draws it, and the frames and quiet time that reveal its
+// text. They run on the browser clock: installBrowserClock first.
+import { act, render } from "@testing-library/react";
+import { Profiler, StrictMode } from "react";
+import { vi } from "vitest";
+import Markdown from "../../src/react/markdown";
+
+// The next animation frame.
+export const frame = () =>
+  act(() => {
+    vi.advanceTimersToNextFrame();
+  });
+// The quiet time after which a last word shows.
+export const hold = () =>
+  act(() => {
+    vi.advanceTimersByTime(400);
+  });
+
+// Draws a reply, with StrictMode's double render or without. `committed` lists
+// the text on screen after each of its commits; `draw` replaces its text.
+export function mountReply(strict: boolean, text: string, writing?: boolean) {
+  const container = document.createElement("div");
+  const committed: string[] = [];
+  const reply = (next: string, isWriting?: boolean) => {
+    const drawn = (
+      <Profiler
+        id="reveal"
+        onRender={() => {
+          committed.push(container.textContent ?? "");
+        }}
+      >
+        <Markdown text={next} writing={isWriting} />
+      </Profiler>
+    );
+    return strict ? <StrictMode>{drawn}</StrictMode> : drawn;
+  };
+  const view = render(reply(text, writing), { container });
+  return {
+    ...view,
+    committed,
+    draw: (next: string, isWriting?: boolean) =>
+      view.rerender(reply(next, isWriting)),
+  };
+}

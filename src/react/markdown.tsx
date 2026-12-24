@@ -193,7 +193,7 @@ export function nextReveal(text: string, from: number, lang?: string): number {
   return at;
 }
 // How long a last word waits for the rest of it.
-const HOLD_MS = 400;
+export const HOLD_MS = 400;
 const reducedMotion = () =>
   typeof matchMedia === "function" &&
   matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -201,30 +201,45 @@ const reducedMotion = () =>
 // words per animation frame, and is the whole text once the reply ends or
 // under reduced motion.
 function useReveal(text: string, live: boolean, lang?: string) {
-  const [count, setCount] = useState(() =>
-    live ? nextReveal(text, 0, lang) : text.length,
-  );
-  const shown = useRef("");
-  // Text that no longer continues what was shown starts again.
+  // The words a frame or the hold has ready next, with the screen they were
+  // cut from. Words and not a count: the same count covers other words in a
+  // replacement, and state that does not change is not rendered again.
+  const [step, setStep] = useState(() => {
+    const words = text.slice(0, live ? nextReveal(text, 0, lang) : text.length);
+    return { origin: { words }, words };
+  });
+  // What the last commit put on screen, the whole text while not live. Only
+  // the effect below replaces it, after a commit: a render never changes
+  // what the next one reads.
+  const screen = useRef(step.origin);
+  // A step counts only while the screen it was cut from is still on screen
+  // and the text goes on from its words. Otherwise the text is compared with
+  // what is on screen: writing that resumes on text continuing it keeps all
+  // of it, and text that does not continue it starts again.
+  const onScreen = screen.current.words;
   const at = !live
     ? text.length
-    : text.startsWith(shown.current)
-      ? Math.min(count, text.length)
-      : 0;
-  shown.current = text.slice(0, at);
+    : step.origin === screen.current && text.startsWith(step.words)
+      ? step.words.length
+      : text.startsWith(onScreen)
+        ? onScreen.length
+        : 0;
   useEffect(() => {
+    const origin = (screen.current = { words: text.slice(0, at) });
     if (!live || at >= text.length) return;
     const next = nextReveal(text, at, lang);
     // Only a last word that may still be arriving is left: it shows once
     // no more text has come for a moment, so a stalled reply hides none.
     if (next === at) {
-      const wait = setTimeout(() => setCount(text.length), HOLD_MS);
+      const wait = setTimeout(() => setStep({ origin, words: text }), HOLD_MS);
       return () => clearTimeout(wait);
     }
-    const frame = requestAnimationFrame(() => setCount(next));
+    const frame = requestAnimationFrame(() =>
+      setStep({ origin, words: text.slice(0, next) }),
+    );
     return () => cancelAnimationFrame(frame);
   }, [live, at, text, lang]);
-  return shown.current;
+  return text.slice(0, at);
 }
 // The property that marks a citation link; raw HTML is skipped, so only
 // the plugin below can set it.

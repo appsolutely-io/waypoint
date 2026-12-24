@@ -1,5 +1,6 @@
-// A reply as the chat draws it, and the frames and quiet time that reveal its
-// text. They run on the browser clock: installBrowserClock first.
+// A reply as the chat draws it, for tests of how its text is revealed, and the
+// animation frame and quiet time that reveal it. `frame` and `hold` step the
+// browser clock: installBrowserClock before them.
 import { act, render } from "@testing-library/react";
 import { Profiler, StrictMode } from "react";
 import { vi } from "vitest";

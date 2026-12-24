@@ -4,7 +4,7 @@
 import { act, render } from "@testing-library/react";
 import { Profiler, StrictMode } from "react";
 import { vi } from "vitest";
-import Markdown from "../../src/react/markdown";
+import Markdown, { HOLD_MS } from "../../src/react/markdown";
 
 // The next animation frame.
 export const frame = () =>
@@ -14,7 +14,7 @@ export const frame = () =>
 // The quiet time after which a last word shows.
 export const hold = () =>
   act(() => {
-    vi.advanceTimersByTime(400);
+    vi.advanceTimersByTime(HOLD_MS);
   });
 
 // Draws a reply, with StrictMode's double render or without. `committed` lists

@@ -193,7 +193,7 @@ export function nextReveal(text: string, from: number, lang?: string): number {
   return at;
 }
 // How long a last word waits for the rest of it.
-const HOLD_MS = 400;
+export const HOLD_MS = 400;
 const reducedMotion = () =>
   typeof matchMedia === "function" &&
   matchMedia("(prefers-reduced-motion: reduce)").matches;

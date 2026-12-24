@@ -206,12 +206,12 @@ function useReveal(text: string, live: boolean, lang?: string) {
   // replacement, and state that does not change is not rendered again.
   const [step, setStep] = useState(() => {
     const words = text.slice(0, live ? nextReveal(text, 0, lang) : text.length);
-    return { from: { words }, words };
+    return { origin: { words }, words };
   });
   // What the last commit put on screen, the whole text while not live. Only
   // the effect below replaces it, after a commit: a render never changes
   // what the next one reads.
-  const screen = useRef(step.from);
+  const screen = useRef(step.origin);
   // A step counts only while the screen it was cut from is still on screen
   // and the text goes on from its words. Otherwise the text is compared with
   // what is on screen: writing that resumes on text continuing it keeps all
@@ -219,23 +219,23 @@ function useReveal(text: string, live: boolean, lang?: string) {
   const onScreen = screen.current.words;
   const at = !live
     ? text.length
-    : step.from === screen.current && text.startsWith(step.words)
+    : step.origin === screen.current && text.startsWith(step.words)
       ? step.words.length
       : text.startsWith(onScreen)
         ? onScreen.length
         : 0;
   useEffect(() => {
-    const from = (screen.current = { words: text.slice(0, at) });
+    const origin = (screen.current = { words: text.slice(0, at) });
     if (!live || at >= text.length) return;
     const next = nextReveal(text, at, lang);
     // Only a last word that may still be arriving is left: it shows once
     // no more text has come for a moment, so a stalled reply hides none.
     if (next === at) {
-      const wait = setTimeout(() => setStep({ from, words: text }), HOLD_MS);
+      const wait = setTimeout(() => setStep({ origin, words: text }), HOLD_MS);
       return () => clearTimeout(wait);
     }
     const frame = requestAnimationFrame(() =>
-      setStep({ from, words: text.slice(0, next) }),
+      setStep({ origin, words: text.slice(0, next) }),
     );
     return () => cancelAnimationFrame(frame);
   }, [live, at, text, lang]);

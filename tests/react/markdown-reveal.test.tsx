@@ -69,6 +69,7 @@ it.each([false, true])(
     expect(view.container.textContent).toBe("Partial");
     view.rerender(<Markdown text="Version 1" writing />);
     frame();
+    expect(view.container.textContent).toBe("Version");
     hold();
     expect(view.container.textContent).toBe("Version 1");
     view.rerender(<Markdown text="Partial" writing />);
@@ -135,7 +136,8 @@ it.each([false, true])(
   (strict) => {
     installBrowserClock();
     const view = mountReply(strict, "Alpha Beta", true);
-    frame();
+    // The last word waits for quiet time; no frame is pending.
+    expect(view.container.textContent).toBe("Alpha");
     hold();
     expect(view.container.textContent).toBe("Alpha Beta");
     view.draw("Alpha Beta added tail", true);
@@ -292,26 +294,22 @@ it.each([false, true])(
   },
 );
 
-// How far a reply was typed before it finished, and what it showed by then.
-const typedUpTo = [
-  { typed: "its first word", show: () => {}, shown: "The" },
-  { typed: "two words", show: frame, shown: "The first" },
-  {
-    typed: "three words",
-    show: () => {
-      frame();
-      frame();
-    },
-    shown: "The first old",
-  },
+// How far a reply was typed before it finished: the frames it was given and
+// what they showed. Its last word shows only after quiet time.
+const typedUpTo: {
+  typed: string;
+  frames: number;
+  shown: string;
+  afterQuiet?: string;
+}[] = [
+  { typed: "its first word", frames: 0, shown: "The" },
+  { typed: "two words", frames: 1, shown: "The first" },
+  { typed: "three words", frames: 2, shown: "The first old" },
   {
     typed: "the whole reply",
-    show: () => {
-      frame();
-      frame();
-      hold();
-    },
-    shown: "The first old reply",
+    frames: 2,
+    shown: "The first old",
+    afterQuiet: "The first old reply",
   },
 ];
 it.each(
@@ -320,11 +318,15 @@ it.each(
   ),
 )(
   "starts another reply at its own beginning after a finished one typed $typed, strict $strict",
-  ({ show, shown, typed, strict }) => {
+  ({ afterQuiet, frames, shown, typed, strict }) => {
     installBrowserClock();
     const view = mountReply(strict, "The first old reply", true);
-    show();
+    for (let count = 0; count < frames; count++) frame();
     expect(view.container.textContent, `typed ${typed}`).toBe(shown);
+    if (afterQuiet) {
+      hold();
+      expect(view.container.textContent, `typed ${typed}`).toBe(afterQuiet);
+    }
     view.draw("The first old reply", false);
     view.draw("The first new reply", true);
     expect(

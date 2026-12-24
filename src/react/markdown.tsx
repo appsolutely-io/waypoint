@@ -201,30 +201,27 @@ const reducedMotion = () =>
 // words per animation frame, and is the whole text once the reply ends or
 // under reduced motion.
 function useReveal(text: string, live: boolean, lang?: string) {
-  const [count, setCount] = useState(() =>
-    live ? nextReveal(text, 0, lang) : text.length,
+  // Kept as the words on screen, not as a count: a replacement's first step
+  // can be as long as the count the earlier text reached, and state that
+  // does not change is not rendered again.
+  const [shown, setShown] = useState(() =>
+    text.slice(0, live ? nextReveal(text, 0, lang) : text.length),
   );
-  const shown = useRef("");
   // Text that no longer continues what was shown starts again.
-  const at = !live
-    ? text.length
-    : text.startsWith(shown.current)
-      ? Math.min(count, text.length)
-      : 0;
-  shown.current = text.slice(0, at);
+  const at = !live ? text.length : text.startsWith(shown) ? shown.length : 0;
   useEffect(() => {
     if (!live || at >= text.length) return;
     const next = nextReveal(text, at, lang);
     // Only a last word that may still be arriving is left: it shows once
     // no more text has come for a moment, so a stalled reply hides none.
     if (next === at) {
-      const wait = setTimeout(() => setCount(text.length), HOLD_MS);
+      const wait = setTimeout(() => setShown(text), HOLD_MS);
       return () => clearTimeout(wait);
     }
-    const frame = requestAnimationFrame(() => setCount(next));
+    const frame = requestAnimationFrame(() => setShown(text.slice(0, next)));
     return () => cancelAnimationFrame(frame);
   }, [live, at, text, lang]);
-  return shown.current;
+  return text.slice(0, at);
 }
 // The property that marks a citation link; raw HTML is skipped, so only
 // the plugin below can set it.

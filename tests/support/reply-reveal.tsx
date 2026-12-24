@@ -20,7 +20,9 @@ export const hold = () =>
 // Draws a reply, with StrictMode's double render or without. `committed` lists
 // the text on screen after each of its commits; `draw` replaces its text.
 export function mountReply(strict: boolean, text: string, writing?: boolean) {
-  const container = document.createElement("div");
+  // In the document, like the container Testing Library makes itself; its
+  // cleanup removes it.
+  const container = document.body.appendChild(document.createElement("div"));
   const committed: string[] = [];
   const reply = (next: string, isWriting?: boolean) => {
     const drawn = (

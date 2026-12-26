@@ -14,6 +14,7 @@ import {
   within,
 } from "@testing-library/react";
 import { WaypointChat } from "../../src/react/index";
+import { antdSkin } from "../../src/skin-antd/index";
 import {
   ConversationReadError,
   createWaypointClient,
@@ -1197,6 +1198,178 @@ it("says the conversation is unavailable once", async () => {
   ).toContain("This conversation is unavailable");
   client.dispose();
 });
+
+for (const [skinName, skin] of [
+  ["default", {}],
+  ["antd", antdSkin],
+] as const) {
+  for (const scenario of [
+    {
+      name: "uncertain unavailable stored files",
+      code: "in-doubt",
+      unavailable: true,
+      stored: true,
+      files: true,
+      sentence: "Files unavailable.",
+    },
+    {
+      name: "lost stored files",
+      code: "attachments-lost",
+      unavailable: true,
+      stored: true,
+      files: true,
+      sentence: "Files not kept. Withdraw, then pick them again.",
+    },
+    {
+      name: "lost named files",
+      code: "attachments-lost",
+      unavailable: true,
+      stored: false,
+      files: true,
+      sentence: "Files not kept. Withdraw, then pick report.txt again.",
+    },
+    {
+      name: "uncertain unavailable named files",
+      code: "in-doubt",
+      unavailable: true,
+      stored: false,
+      files: true,
+      sentence: "Files unavailable.",
+    },
+    {
+      name: "text-only failure",
+      code: "unavailable",
+      unavailable: false,
+      stored: false,
+      files: false,
+      sentence: null,
+    },
+    {
+      name: "available stored files",
+      code: "unavailable",
+      unavailable: false,
+      stored: true,
+      files: true,
+      sentence: null,
+    },
+  ] as const)
+    it(`${skinName} describes ${scenario.name} once on every pending control`, async () => {
+      const client = createWaypointClient({
+        ...config(),
+        storage: seededStorage({
+          revision: 1,
+          draft: "",
+          pending: [
+            {
+              id: "m1",
+              content: "Here is the report",
+              failure: { code: scenario.code, id: "m1" },
+              attachmentsUnavailable: scenario.unavailable,
+              open: [],
+              ...(scenario.files && {
+                attachments: [
+                  {
+                    ...(scenario.stored && { id: "file-1" }),
+                    name: "report.txt",
+                    mediaType: "text/plain",
+                    size: 5,
+                  },
+                ],
+              }),
+            },
+          ],
+        }),
+        attachments: port(),
+      });
+      try {
+        await client.ready;
+        render(
+          <WaypointChat
+            client={client}
+            {...skin}
+            parts={{
+              failedSendControls: ({ children, data }) => (
+                <div data-host-description={data?.describedBy}>{children}</div>
+              ),
+            }}
+          />,
+        );
+        const row = await screen.findByRole("article", { name: "You" });
+        const status = row.querySelector("[data-pending-status]")!;
+        const files = row.querySelector(".wp-attachment-line");
+        if (scenario.sentence) {
+          expect(files?.textContent).toContain(scenario.sentence);
+          expect(row.querySelectorAll(".wp-attachment-line")).toHaveLength(1);
+        } else expect(files).toBeNull();
+        const expectedIds = [status.id, ...(files ? [files.id] : [])];
+        const buttons = within(row).getAllByRole("button");
+        expect(buttons.length).toBeGreaterThan(0);
+        for (const button of buttons) {
+          const ids = button.getAttribute("aria-describedby")?.split(" ");
+          expect(ids).toEqual(expectedIds);
+          expect(new Set(ids).size).toBe(expectedIds.length);
+          for (const id of ids ?? [])
+            expect(document.getElementById(id)).not.toBeNull();
+          expect(describedBy(button)).toBe(
+            [status.textContent, files?.textContent].filter(Boolean).join(" "),
+          );
+        }
+        expect(
+          row
+            .querySelector("[data-host-description]")
+            ?.getAttribute("data-host-description"),
+        ).toBe(expectedIds.join(" "));
+        expect(within(row).queryByRole("alert")).toBeNull();
+      } finally {
+        client.dispose();
+      }
+    });
+
+  it(`${skinName} describes the existing alert after restored file text changes`, async () => {
+    const client = createWaypointClient({
+      ...config(),
+      storage: seededStorage({
+        revision: 1,
+        draft: "",
+        pending: [
+          {
+            id: "m1",
+            content: "Here is the report",
+            failure: { code: "unavailable", id: "m1" },
+            open: [],
+            attachments: [
+              { name: "report.txt", mediaType: "text/plain", size: 5 },
+            ],
+          },
+        ],
+      }),
+      attachments: port(),
+    });
+    try {
+      await client.ready;
+      render(<WaypointChat client={client} {...skin} />);
+      const row = await screen.findByRole("article", { name: "You" });
+      expect(within(row).queryByRole("alert")).toBeNull();
+      await act(async () => {
+        await client.retry("m1");
+      });
+      const alert = within(row).getByRole("alert");
+      expect(alert.textContent).toBe(
+        "Files not kept. Withdraw, then pick report.txt again.",
+      );
+      expect(row.querySelectorAll(".wp-attachment-line")).toHaveLength(1);
+      const status = row.querySelector("[data-pending-status]")!;
+      for (const button of within(row).getAllByRole("button")) {
+        const ids = button.getAttribute("aria-describedby")!.split(" ");
+        expect(ids).toEqual([status.id, alert.id]);
+        for (const id of ids)
+          expect(document.getElementById(id)).not.toBeNull();
+      }
+    } finally {
+      client.dispose();
+    }
+  });
+}
 
 it("offers no retry for a row whose files are no longer held", async () => {
   const base = config();

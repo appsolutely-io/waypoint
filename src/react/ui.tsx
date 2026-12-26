@@ -4188,7 +4188,7 @@ function ChatBody({
                               false);
                           // The row's buttons name the status line, and the
                           // files line when it is there.
-                          const describedBy = unstored
+                          const describedBy = filesLine
                             ? `${pendingId}-${pending.id} ${pendingId}-${pending.id}-files`
                             : `${pendingId}-${pending.id}`;
                           // A row whose files are gone for good says it once:

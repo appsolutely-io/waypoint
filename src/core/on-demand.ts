@@ -3,19 +3,18 @@
 // and runs, plan resume and undo retry, and reading a plan again. Loaded
 // the first time one is used.
 import type { awaitedCallback } from "./host-callback";
-import {
-  asProblem,
-  type ClientConfig,
-  type ClientSnapshot,
-  type ConversationReadResult,
-  type ReplyDelivery,
-  type ReplyInput,
-  type ReplyRecoveryInput,
-  DEFAULT_FLOW_TABS,
-  flowTabId,
-  type WaypointClient,
-  type WaypointEvent,
+import type {
+  ClientConfig,
+  ClientSnapshot,
+  ConversationReadResult,
+  ReplyDelivery,
+  ReplyInput,
+  ReplyRecoveryInput,
+  WaypointClient,
+  WaypointEvent,
 } from "./client";
+import { asProblem } from "./problem";
+import { DEFAULT_FLOW_TABS, flowTabId } from "./flow-tabs";
 import { flowValues, jsonData, reviewedText, takeFlow } from "./flows";
 import type { ExecutionAcceptance, Flow, Problem } from "../protocol/generated";
 import type { Scope, ScopeSignal } from "./scope";

@@ -1,0 +1,136 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join, normalize } from "node:path";
+import ts from "typescript";
+import { expect, it } from "vitest";
+
+function cycles(files: ReadonlyMap<string, string>): string[][] {
+  const edges = new Map<string, string[]>();
+  const loads: [string, string][] = [];
+  const target = (file: string, specifier: string): string | undefined => {
+    if (!specifier.startsWith(".")) return;
+    const base = normalize(join(dirname(file), specifier));
+    const found = [
+      base,
+      `${base}.ts`,
+      `${base}.tsx`,
+      join(base, "index.ts"),
+    ].find((candidate) => files.has(candidate));
+    if (!found)
+      throw new Error(`Unresolved source import: ${file}: ${specifier}`);
+    return found;
+  };
+  for (const [file, text] of files) {
+    const imports: string[] = [];
+    edges.set(file, imports);
+    const source = ts.createSourceFile(
+      file,
+      text,
+      ts.ScriptTarget.Latest,
+      true,
+    );
+    const visit = (node: ts.Node): void => {
+      if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+        const specifier = node.moduleSpecifier;
+        const clause = ts.isImportDeclaration(node)
+          ? node.importClause
+          : undefined;
+        const bindings = clause?.namedBindings;
+        const exported = ts.isExportDeclaration(node)
+          ? node.exportClause
+          : undefined;
+        const typeOnly =
+          clause?.isTypeOnly ||
+          (ts.isExportDeclaration(node) && node.isTypeOnly) ||
+          (!clause?.name &&
+            bindings &&
+            ts.isNamedImports(bindings) &&
+            bindings.elements.length > 0 &&
+            bindings.elements.every((entry) => entry.isTypeOnly)) ||
+          (exported &&
+            ts.isNamedExports(exported) &&
+            exported.elements.length > 0 &&
+            exported.elements.every((entry) => entry.isTypeOnly));
+        if (!typeOnly && specifier && ts.isStringLiteral(specifier)) {
+          const resolved = target(file, specifier.text);
+          if (resolved) imports.push(resolved);
+        }
+      }
+      if (
+        file.startsWith(`core/`) &&
+        ts.isCallExpression(node) &&
+        node.expression.kind === ts.SyntaxKind.ImportKeyword
+      ) {
+        const specifier = node.arguments[0];
+        if (specifier && ts.isStringLiteralLike(specifier)) {
+          const resolved = target(file, specifier.text);
+          if (resolved) loads.push([file, resolved]);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  const found: string[][] = [];
+  for (const [loader, loaded] of loads) {
+    const visited = new Set<string>();
+    const walk = (file: string, path: string[]): void => {
+      if (file === loader) {
+        found.push([loader, ...path, file]);
+        return;
+      }
+      if (visited.has(file)) return;
+      visited.add(file);
+      for (const next of edges.get(file) ?? []) walk(next, [...path, file]);
+    };
+    walk(loaded, []);
+  }
+  return found;
+}
+
+it("core lazy modules cannot statically import their loaders", () => {
+  const root = new URL("../../src/", import.meta.url);
+  const files = new Map(
+    readdirSync(root, { recursive: true, encoding: "utf8" })
+      .filter((file) => /\.tsx?$/.test(file))
+      .map((file) => [file, readFileSync(new URL(file, root), "utf8")]),
+  );
+  expect(cycles(files)).toEqual([]);
+});
+
+it.each([
+  'import { value } from "./client";',
+  'import value from "./client";',
+  'import * as value from "./client";',
+  'import "./client";',
+  'export { value } from "./client";',
+  'export * from "./client";',
+  'export * as value from "./client";',
+])("detects an indirect runtime cycle through %s", (edge) => {
+  expect(
+    cycles(
+      new Map([
+        ["core/client.ts", 'import("./lazy");'],
+        ["core/lazy.ts", 'import { value } from "../shared";'],
+        ["shared.ts", edge.replaceAll("./client", "./core/client")],
+      ]),
+    ),
+  ).toEqual([
+    ["core/client.ts", "core/lazy.ts", "shared.ts", "core/client.ts"],
+  ]);
+});
+
+it.each([
+  'import type { Value } from "./client";',
+  'import { type Value } from "./client";',
+  'export type { Value } from "./client";',
+  'export { type Value } from "./client";',
+])("ignores erased dependencies: %s", (edge) => {
+  expect(
+    cycles(
+      new Map([
+        ["core/client.ts", 'import("./lazy");'],
+        ["core/lazy.ts", edge],
+      ]),
+    ),
+  ).toEqual([]);
+});

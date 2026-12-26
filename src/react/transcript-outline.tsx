@@ -6,7 +6,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { Message, OutlineMessage } from "../protocol/generated";
-import { context } from "./ui";
+import { context } from "./provider-context";
 import { useOwnedValue } from "./headless";
 import { senderName } from "./sender";
 import { foldForSearch, SearchIndex } from "./outline-search";

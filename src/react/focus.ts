@@ -428,3 +428,21 @@ export function useHandoff(
     last.current = { element: event.target as Element, scope };
   };
 }
+
+export function visible(element: Element): boolean {
+  for (let node: Element | null = element; node; node = node.parentElement) {
+    const style = node.ownerDocument.defaultView?.getComputedStyle(node);
+    if (
+      node.matches('[hidden], [inert], [aria-hidden="true"]') ||
+      style?.opacity === "0" ||
+      style?.display === "none" ||
+      style?.visibility === "hidden" ||
+      style?.visibility === "collapse"
+    )
+      return false;
+  }
+  return (
+    typeof element.checkVisibility !== "function" ||
+    element.checkVisibility({ visibilityProperty: true })
+  );
+}

@@ -368,8 +368,14 @@ it("keeps a drawer control's popup inside the modal and preserves the host conta
       ) : null}
     </ConfigProvider>
   );
-  const view = render(tree(true));
+  // Unrelated antd sheets make jsdom's selector matching dominate this portal test.
+  const styles = [
+    ...document.head.querySelectorAll("style[data-css-hash]"),
+  ].map((style) => ({ style, css: style.textContent }));
+  let view: ReturnType<typeof render> | undefined;
   try {
+    for (const { style } of styles) style.textContent = "";
+    view = render(tree(true));
     fireEvent.mouseDown(
       screen.getByRole("combobox", { name: "Inside choice" }),
     );
@@ -388,7 +394,8 @@ it("keeps a drawer control's popup inside the modal and preserves the host conta
       expect(host.querySelector(".ant-select-dropdown")).not.toBeNull(),
     );
   } finally {
-    view.unmount();
+    view?.unmount();
     host.remove();
+    for (const { style, css } of styles) style.textContent = css;
   }
 });

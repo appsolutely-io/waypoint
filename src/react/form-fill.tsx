@@ -14,6 +14,7 @@ import { context, useColorScheme } from "./provider-context";
 import { type Slots } from "./ui";
 import { lazyChunk, notLoaded, useChunk } from "./chunks";
 import { FieldAdornment } from "./field-adornment";
+import { NumberInput } from "./number-input";
 import { createPopupMaterial } from "./form-material";
 import { usePopupGeneration } from "./form-generation";
 import { deepActiveElement, FOCUSABLE, moveFocus, useHandoff } from "./focus";
@@ -180,9 +181,10 @@ export function FormFillFields({
                   onChange={(next) => session.edit(name, next)}
                 />
               ) : typeof value === "number" ? (
-                <Input
+                <NumberInput
                   {...common}
-                  type="number"
+                  as={Input}
+                  owner={session}
                   value={draft.localText ?? String(value)}
                   onChange={(text) => {
                     const next = asNumber(text);

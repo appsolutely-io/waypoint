@@ -9,7 +9,9 @@ import { useHandoff } from "./focus";
 import { Submit } from "./submit";
 import { blockEnglish, blockSimplifiedChinese } from "./block-messages";
 import { addMessages } from "./i18n";
-import { context, LoadFailure, useWaypointSnapshot } from "./ui";
+import { context } from "./provider-context";
+import { LoadFailure } from "./ui-parts";
+import { useWaypointSnapshot } from "./headless";
 import { isReplaced, useOwnedState } from "./headless";
 // The form words (required, Run) are the blocks' own.
 addMessages(blockEnglish, blockSimplifiedChinese);

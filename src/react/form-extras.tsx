@@ -20,7 +20,8 @@ import { useHandoff } from "./focus";
 import type { Period } from "./headless";
 import { Value } from "./value";
 import { blockEnglish, blockSimplifiedChinese } from "./block-messages";
-import { context, type ButtonProps, type PrimitiveComponents } from "./ui";
+import { context } from "./provider-context";
+import { type ButtonProps, type PrimitiveComponents } from "./ui";
 import type { PrivateAttachmentPort } from "./form-fill";
 import {
   removeImages,

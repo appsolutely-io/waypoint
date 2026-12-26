@@ -6,7 +6,7 @@ import type {
 } from "../core/form-fill";
 import { focusFor, ownerKey, useChatFocus } from "./chat-focus";
 import { deepTarget, FOCUSABLE, useHandoff } from "./focus";
-import { context } from "./ui";
+import { context } from "./provider-context";
 import { isReplaced } from "./headless";
 import { isSafeUrl } from "./urls";
 export interface ConversationRailProps {

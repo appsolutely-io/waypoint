@@ -15,7 +15,8 @@ import {
 import { addMessages, catalogueFor, type MessageKey } from "./i18n";
 import { intlLocale } from "./intl-locale";
 import type { ActionEntry } from "./plan-view";
-import { ActionButton, context, useRefresh } from "./ui";
+import { ActionButton, useRefresh } from "./ui-parts";
+import { context } from "./provider-context";
 import { focusFor, useChatFocus } from "./chat-focus";
 
 addMessages(confirmationEnglish, confirmationSimplifiedChinese);

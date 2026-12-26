@@ -1,3 +1,25 @@
+import {
+  Context,
+  context,
+  useProvider,
+  replyInFlight,
+} from "./provider-context";
+export { context, useColorScheme, replyInFlight } from "./provider-context";
+import {
+  ActionButton,
+  useRefresh,
+  LoadFailure,
+  ChunkFailure,
+  Part,
+} from "./ui-parts";
+export {
+  ActionButton,
+  useRefresh,
+  LoadFailure,
+  ChunkFailure,
+  Part,
+  fileSize,
+} from "./ui-parts";
 import { MODAL_SELECTOR } from "./dialog-selectors";
 import type { ConfirmationRecord, Step } from "../protocol/generated";
 import { ConversationRail } from "./conversation-rail";
@@ -70,7 +92,6 @@ import type {
   WaypointClient,
   AttachmentUpload,
   AwaitedReply,
-  ClientSnapshot,
   PendingAttachment,
   PendingSend,
 } from "../core/client";
@@ -676,7 +697,6 @@ export interface ContextValue extends Omit<WaypointProviderProps, "children"> {
   /** The provider's period of its client, as `usePeriod()` reads it. */
   period: Period;
 }
-const Context = createContext<ContextValue | null>(null);
 
 const LOADING_ANNOUNCEMENT_DELAY = 500;
 function createLoadingStatus() {
@@ -1046,22 +1066,6 @@ function ThemedProvider({
     content
   );
 }
-/** The scheme the chat draws in, for controls rendered outside its root. */
-export function useColorScheme(): "light" | "dark" {
-  return useContext(Context)?.colorScheme ?? "light";
-}
-/** A send, or a request the reply gate holds, is in flight: Send waits. */
-export const replyInFlight = (
-  snapshot: Pick<ClientSnapshot, "sending" | "replying">,
-) => snapshot.sending || !!snapshot.replying;
-function useProvider() {
-  const value = useContext(Context);
-  if (!value) throw new Error("WaypointProvider is required");
-  return value;
-}
-export function context() {
-  return useProvider();
-}
 export function useWaypointClient(): WaypointClient {
   return useProvider().client;
 }
@@ -1165,65 +1169,6 @@ export const partNames: readonly PartName[] = [
   "recoveryActions",
   "writingIndicator",
 ];
-/** One action as a button; an unavailable one is described and inert. */
-export function ActionButton({
-  action,
-  onPress,
-  label,
-}: {
-  action: ActionEntry;
-  onPress(id: ActionId): void;
-  // A host-supplied name, shown verbatim instead of the catalogue label.
-  label?: string;
-}) {
-  const { format: t, primitives } = context();
-  const B = primitives.button;
-  const reason = useId();
-  return (
-    <>
-      <B
-        data-action={action.id}
-        aria-disabled={action.available ? undefined : true}
-        aria-describedby={action.reasonKey ? reason : undefined}
-        aria-busy={action.busy ? true : undefined}
-        onPress={action.available ? () => onPress(action.id) : undefined}
-      >
-        {label ??
-          (action.countedLabelKey && action.labelValues
-            ? t(action.countedLabelKey, action.labelValues)
-            : t(action.labelKey))}
-      </B>
-      {action.reasonKey ? (
-        <span id={reason} data-reason={action.id}>
-          {t(action.reasonKey, action.reasonValues)}
-        </span>
-      ) : null}
-    </>
-  );
-}
-
-/**
- * One refresh at a time: reserved at the press, busy until it settles,
- * released on every outcome.
- */
-export function useRefresh(run: () => Promise<unknown>) {
-  const { client, period } = useProvider();
-  // The clients refreshing: still one at a time for a client shown again
-  // after another replaced it.
-  const [running] = useState(() => new Set<WaypointClient>());
-  const [, settle] = useState(0);
-  const done = () => {
-    running.delete(client);
-    settle((count) => count + 1);
-  };
-  const press = () => {
-    if (running.has(client) || isReplaced(period)) return;
-    running.add(client);
-    settle((count) => count + 1);
-    void run().then(done, done);
-  };
-  return { busy: running.has(client), press };
-}
 /** The one action of a default problem text. */
 function ProblemAction({
   problem,
@@ -1274,79 +1219,6 @@ function ProblemDetails({ problem }: { problem: Problem }) {
       <p>{t("chat.problem.code", { code: problem.code })}</p>
       <p>{t("chat.problem.reference", { id: problem.id })}</p>
     </details>
-  );
-}
-/**
- * A load that failed, and its Retry. While the new attempt runs the Retry
- * stays, busy, so focus is never dropped; it goes only when the attempt
- * succeeds, and the caller's handoff then moves focus on.
- */
-export function LoadFailure(props: {
-  retrying?: boolean;
-  // A Retry has failed: the page may need a reload.
-  again?: boolean;
-  onRetry(): void;
-  onFocus?(event: { target: EventTarget }): void;
-  unavailable?: boolean;
-  message?: MessageKey;
-}) {
-  const { format: t, primitives } = context();
-  const busy = props.retrying || undefined;
-  const reasonId = useId();
-  // An unavailable conversation blocks Retry as a busy one does, and says why
-  // inside the dialog the alert is read in.
-  const blocked = busy || props.unavailable;
-  // The busy status is its own region beside the alert: a live region
-  // inside another may be read twice.
-  return (
-    <>
-      <p role="alert" onFocus={props.onFocus}>
-        {t(props.message ?? "chat.failure")}{" "}
-        <primitives.button
-          aria-disabled={blocked || undefined}
-          aria-busy={busy}
-          aria-describedby={props.unavailable ? reasonId : undefined}
-          onPress={() => {
-            // Enter and Space activate a button through this click.
-            if (!blocked) props.onRetry();
-          }}
-        >
-          {t("chat.retry")}
-        </primitives.button>
-      </p>
-      {props.unavailable ? (
-        <span id={reasonId}>{t("chat.conversationUnavailable")}</span>
-      ) : null}
-      <span role="status">
-        {busy || props.again
-          ? t(busy ? "chat.loading" : "chat.reloadPage")
-          : ""}
-      </span>
-    </>
-  );
-}
-/** That a part's code did not load, and the Retry that asks for it again. */
-export function ChunkFailure({
-  chunk,
-  ...props
-}: {
-  chunk: Chunk<unknown>;
-  // Renders the part again, if its code loaded and did not render.
-  onRetry?(): void;
-  onFocus?(event: { target: EventTarget }): void;
-  message?: MessageKey;
-}) {
-  const load = useChunk(chunk);
-  return (
-    <LoadFailure
-      {...props}
-      retrying={retryingLoad(load)}
-      again={failedAgain(load)}
-      onRetry={() => {
-        chunk.retry();
-        props.onRetry?.();
-      }}
-    />
   );
 }
 /**
@@ -1503,26 +1375,6 @@ function PendingProblemText({
     </p>
   );
 }
-export function Part<N extends PartName>({
-  name,
-  slots,
-  children,
-  ...props
-}: { name: N; slots?: Slots } & PartProps<N>) {
-  const provider = useContext(Context);
-  const Replacement = provider?.parts?.[name] as
-    ComponentType<PartProps<N>> | undefined;
-  const slot = slots?.[name] as
-    ((props: PartProps<N>) => ReactNode) | undefined;
-  const content = slot ? (
-    slot({ ...props, children } as PartProps<N>)
-  ) : Replacement ? (
-    <Replacement {...props}>{children}</Replacement>
-  ) : (
-    children
-  );
-  return <div data-part={name}>{content}</div>;
-}
 class RenderBoundary extends Component<
   { resetKey: string; fallback: ReactNode; children?: ReactNode },
   { failedKey?: string }
@@ -1629,17 +1481,6 @@ function Markdown(props: {
   );
 }
 export { problemAction };
-/**
- * A file's size, as a person reads it. The composer's picker shows it
- * beside each file, and takes the formatter from here so its lazy chunk
- * stays small.
- */
-export function fileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const kilobytes = Math.round(bytes / 1024);
-  if (kilobytes < 1024) return `${kilobytes} kB`;
-  return `${Math.round((bytes / 1024 / 1024) * 10) / 10} MB`;
-}
 
 /**
  * The words a row's files line follows its failure code with, one message

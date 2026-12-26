@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Part, useColorScheme, type Slots } from "./ui";
+import { Part } from "./ui-parts";
+import { useColorScheme } from "./provider-context";
+import { type Slots } from "./ui";
 import { recordFieldPress } from "./chat-focus";
 import { composedContains } from "./focus";
 export interface FieldAdornmentProps {

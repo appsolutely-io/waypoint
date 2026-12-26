@@ -9,7 +9,7 @@ import { versionWalk, type WaypointClient } from "../core/client";
 import { rateable } from "../core/reply-recovery";
 import { addMessages } from "./i18n";
 import { replyEnglish, replySimplifiedChinese } from "./reply-messages";
-import { context } from "./ui";
+import { context } from "./provider-context";
 import { isReplaced, useWaypointSelector } from "./headless";
 
 addMessages(replyEnglish, replySimplifiedChinese);

@@ -9,7 +9,9 @@ import {
   type ReactNode,
 } from "react";
 import type { ConversationSource, FormSession } from "../core/form-fill";
-import { ChunkFailure, context, useColorScheme, type Slots } from "./ui";
+import { ChunkFailure } from "./ui-parts";
+import { context, useColorScheme } from "./provider-context";
+import { type Slots } from "./ui";
 import { lazyChunk, notLoaded, useChunk } from "./chunks";
 import { FieldAdornment } from "./field-adornment";
 import { createPopupMaterial } from "./form-material";

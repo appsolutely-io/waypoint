@@ -56,7 +56,6 @@ function cycles(files: ReadonlyMap<string, string>): string[][] {
         }
       }
       if (
-        file.startsWith(`core/`) &&
         ts.isCallExpression(node) &&
         node.expression.kind === ts.SyntaxKind.ImportKeyword
       ) {
@@ -72,23 +71,26 @@ function cycles(files: ReadonlyMap<string, string>): string[][] {
   }
   const found: string[][] = [];
   for (const [loader, loaded] of loads) {
-    const visited = new Set<string>();
-    const walk = (file: string, path: string[]): void => {
+    const visited = new Set<string>([loaded]);
+    const paths = [[loaded]];
+    for (const path of paths) {
+      const file = path[path.length - 1];
       if (file === loader) {
-        found.push([loader, ...path, file]);
-        return;
+        found.push([loader, ...path]);
+        break;
       }
-      if (visited.has(file)) return;
-      visited.add(file);
-      for (const next of edges.get(file) ?? []) walk(next, [...path, file]);
-    };
-    walk(loaded, []);
+      for (const next of edges.get(file) ?? []) {
+        if (visited.has(next)) continue;
+        visited.add(next);
+        paths.push([...path, next]);
+      }
+    }
   }
   return found;
 }
 
-it("core lazy modules cannot statically import their loaders", () => {
-  const root = new URL("../../src/", import.meta.url);
+it("lazy modules cannot statically import their loaders", () => {
+  const root = new URL("../src/", import.meta.url);
   const files = new Map(
     readdirSync(root, { recursive: true, encoding: "utf8" })
       .filter((file) => /\.tsx?$/.test(file))
@@ -133,4 +135,19 @@ it.each([
       ]),
     ),
   ).toEqual([]);
+});
+
+it("reports the shortest React cycle once per loaded module", () => {
+  expect(
+    cycles(
+      new Map([
+        ["react/ui.tsx", 'import("./panel");'],
+        [
+          "react/panel.tsx",
+          'import "./shared"; import { context } from "./ui";',
+        ],
+        ["react/shared.ts", 'export { context } from "./ui";'],
+      ]),
+    ),
+  ).toEqual([["react/ui.tsx", "react/panel.tsx", "react/ui.tsx"]]);
 });

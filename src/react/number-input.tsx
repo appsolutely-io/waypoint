@@ -1,12 +1,26 @@
 import { useState, type ComponentType, type ReactElement } from "react";
 import type { InputProps } from "./ui";
 
-const sameNumber = (text: string, value: string): boolean =>
-  text === value ||
-  (text.trim() !== "" &&
-    value.trim() !== "" &&
-    Number.isFinite(Number(text)) &&
-    Number(text) === Number(value));
+const decimal = (text: string): string | undefined => {
+  if (!Number.isFinite(Number(text))) return undefined;
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(text.trim());
+  if (!match || !(match[2] || match[3])) return undefined;
+  const fraction = match[3] ?? "";
+  const digits = (match[2]! + fraction).replace(/^0+/, "");
+  if (digits === "") return "0";
+  const significant = digits.replace(/0+$/, "");
+  const exponent =
+    BigInt(match[4] ?? "0") -
+    BigInt(fraction.length) +
+    BigInt(digits.length - significant.length);
+  return `${match[1] === "-" ? "-" : ""}${significant}e${exponent}`;
+};
+
+const sameNumber = (text: string, value: string): boolean => {
+  if (text === value) return true;
+  const normalized = decimal(text);
+  return normalized !== undefined && normalized === decimal(value);
+};
 
 export function NumberInput({
   as: Input,
@@ -20,7 +34,7 @@ export function NumberInput({
 }): ReactElement {
   const [entry, setEntry] = useState({ text: value, owner });
   let text = entry.text;
-  // External values replace spelling only when it no longer represents them.
+  // Rounding must not hide a difference between displayed and stored decimals.
   if (entry.owner !== owner || !sameNumber(text, value)) {
     text = value;
     setEntry({ text, owner });

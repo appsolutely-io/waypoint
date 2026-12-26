@@ -12,7 +12,7 @@ import { WaypointProvider } from "../../src/react/ui";
 import { createFormSession } from "../../src/core/form-session";
 import { createWaypointClient } from "../../src/core/client";
 import { config } from "../support/client";
-import { useState } from "react";
+import { StrictMode, useState } from "react";
 import { NumberInput } from "../../src/react/number-input";
 import type { InputProps } from "../../src/react/ui";
 
@@ -63,11 +63,65 @@ it("keeps numeric spelling and forwards the host primitive props", () => {
   });
 });
 
+it.each([
+  ["1.0", "1", "1.0"],
+  ["1.10", "1.1", "1.10"],
+  ["0.05", "0.05", "0.05"],
+  ["007", "7", "007"],
+  ["1e3", "1000", "1e3"],
+  ["1.5e-7", "1.5e-7", "1.5e-7"],
+  ["-0", "0", "-0"],
+  ["-0.0", "0", "-0.0"],
+  ["+0.00e-999999999999999999999", "0", "+0.00e-999999999999999999999"],
+  ["9007199254740993", "9007199254740992", "9007199254740992"],
+  ["0.1000000000000000055", "0.1", "0.1"],
+  ["1e-400", "0", "0"],
+  ["1e-999999999999999999999", "0", "0"],
+  ["1e400", "", ""],
+  ["0x10", "16", "16"],
+])(
+  "shows %s only when its exact decimal value is stored in StrictMode",
+  (typed, stored, shown) => {
+    function Field() {
+      const [value, setValue] = useState("2");
+      return (
+        <>
+          <NumberInput
+            as={Input}
+            label="Count"
+            value={value}
+            onChange={(text) => {
+              const next = Number(text);
+              setValue(
+                text.trim() && Number.isFinite(next) ? String(next) : "",
+              );
+            }}
+          />
+          <output aria-label="Stored number">{value}</output>
+        </>
+      );
+    }
+    render(
+      <StrictMode>
+        <Field />
+      </StrictMode>,
+    );
+    const input = screen.getByRole("textbox") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: typed } });
+    expect(input.value).toBe(shown);
+    expect(
+      screen.getByRole("status", { name: "Stored number" }).textContent,
+    ).toBe(stored);
+  },
+);
+
 it("replaces text when an external value changes, including a round trip", () => {
   const props = { as: Input, label: "Count", onChange: () => {} };
   const view = render(<NumberInput {...props} value="10" />);
   const input = screen.getByRole("textbox") as HTMLInputElement;
   fireEvent.change(input, { target: { value: "10.0" } });
+  expect(input.value).toBe("10.0");
+  view.rerender(<NumberInput {...props} value="10" />);
   expect(input.value).toBe("10.0");
   view.rerender(<NumberInput {...props} value="7" />);
   expect(input.value).toBe("7");
@@ -89,9 +143,15 @@ it("uses authoritative invalid text without treating an empty entry as zero", ()
   const props = { as: Input, label: "Count", onChange: () => {} };
   const view = render(<NumberInput {...props} value="0" />);
   const input = screen.getByRole("textbox") as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "0.0" } });
+  expect(input.value).toBe("0.0");
   view.rerender(<NumberInput {...props} value="" />);
   expect(input.value).toBe("");
+  fireEvent.change(input, { target: { value: "0" } });
+  expect(input.value).toBe("");
   view.rerender(<NumberInput {...props} value="1e" />);
+  expect(input.value).toBe("1e");
+  fireEvent.change(input, { target: { value: "1e3" } });
   expect(input.value).toBe("1e");
   view.rerender(<NumberInput {...props} value="3" />);
   expect(input.value).toBe("3");

@@ -2,4 +2,4 @@
 "@appsolutely-io/waypoint": patch
 ---
 
-Keep the digits you type in number fields for saved requests and form drafts. Decimal zeroes, negative fractions and exponent notation now stay visible and send the number you entered, in both skins.
+Number fields for saved requests and form drafts keep decimal zeroes, negative fractions and exponent notation when they mean exactly the same decimal number as the stored value, in both skins. If rounding or underflow changes the value, the field shows the stored number so the displayed and submitted values agree.

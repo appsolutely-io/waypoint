@@ -7,6 +7,7 @@ import type { Flow, FlowParameter } from "../protocol/generated";
 import { ModalDrawer, useDrawerFocus, useRetiredOnSwitch } from "./chat-focus";
 import { useHandoff } from "./focus";
 import { Submit } from "./submit";
+import { NumberInput } from "./number-input";
 import { blockEnglish, blockSimplifiedChinese } from "./block-messages";
 import { addMessages } from "./i18n";
 import { context, LoadFailure, useWaypointSnapshot } from "./ui";
@@ -477,24 +478,31 @@ function FlowForm({
             checked={value === true}
             onChange={(checked) => set(parameter.name, checked)}
           />
-        ) : (
-          <ui.input
+        ) : parameter.type === "number" ? (
+          <NumberInput
             key={parameter.name}
+            as={ui.input}
             label={label}
-            type={parameter.type === "number" ? "number" : "text"}
             required={parameter.required}
             value={value === undefined ? "" : String(value)}
             onChange={(text) =>
               set(
                 parameter.name,
-                parameter.type === "number"
-                  ? text.trim() === "" || !Number.isFinite(Number(text))
-                    ? undefined
-                    : Number(text)
-                  : text === ""
-                    ? undefined
-                    : text,
+                text.trim() === "" || !Number.isFinite(Number(text))
+                  ? undefined
+                  : Number(text),
               )
+            }
+          />
+        ) : (
+          <ui.input
+            key={parameter.name}
+            label={label}
+            type="text"
+            required={parameter.required}
+            value={value === undefined ? "" : String(value)}
+            onChange={(text) =>
+              set(parameter.name, text === "" ? undefined : text)
             }
           />
         );

@@ -198,12 +198,30 @@ function App() {
 }
 function Result() {
   const state = useFormFill(session);
+  const [submitted, setSubmitted] = useState("");
   return (
-    <p role="status" aria-label="Result">
-      {state.fields.title?.value === "Generated complete title"
-        ? "Draft ready"
-        : "Waiting"}
-    </p>
+    <>
+      <p role="status" aria-label="Result">
+        {state.fields.title?.value === "Generated complete title"
+          ? "Draft ready"
+          : "Waiting"}
+      </p>
+      {params.get("fields") === "all" ? (
+        <>
+          <button
+            disabled={Object.values(state.fields).some(
+              (field) => field.localInvalid,
+            )}
+            onClick={() =>
+              setSubmitted(JSON.stringify(state.fields.count!.value))
+            }
+          >
+            Submit values
+          </button>
+          <output aria-label="Submitted number">{submitted}</output>
+        </>
+      ) : null}
+    </>
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);

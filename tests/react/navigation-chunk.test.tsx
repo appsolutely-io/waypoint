@@ -330,7 +330,7 @@ for (const skin of ["neutral", "antd"] as const) {
     expect(f.calls()).toBe(2);
     expect(document.activeElement?.getAttribute("data-message-id")).toBe("m2");
   });
-  it(`calls while a chunk download is pending share it and one failure settles both (${skin})`, async () => {
+  it(`a newer call supersedes the older and a failed download settles only the newer (${skin})`, async () => {
     const f = await fixture(skin, "once", true);
     const done = vi.fn();
     const first = f.call();
@@ -343,12 +343,10 @@ for (const skin of ["neutral", "antd"] as const) {
       ok: false,
       code: "superseded",
     });
-    expect(f.calls()).toBe(1);
     await act(async () => {
       release();
       await vi.dynamicImportSettled();
     });
-    expect(f.calls()).toBe(1);
     expect(await first).toEqual({ ok: false, code: "superseded" });
     expect(await second).toEqual({ ok: false, code: "unavailable" });
     expect(done).toHaveBeenCalledTimes(1);

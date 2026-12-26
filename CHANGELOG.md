@@ -21,7 +21,7 @@ A pre-release, published under the `next` dist-tag.
 - Hosts may let readers explicitly retry `navigateToMessage` after a failed code load instead of offering only reload. Keep reload available for browsers that retain the failed module download, and continue deploying `dist/message-navigation-*.js` alongside the other build outputs; navigation does not retry automatically.
 - Custom failed-send controls should use the supplied `data.describedBy` on their buttons to include the visible file guidance. Hosts already forwarding it receive the corrected descriptions without code changes.
 - Tests that count `role="status"` elements should allow for the added initially empty loading status in each mounted chat. Custom message catalogues need no new key: it uses the existing `chat.loading` text.
-- The confirmation-card documentation clarifies existing behavior: while the card says that the confirmation changed, it draws no action, not even one returned by `problemText`. Put a control outside the card if one is needed in that state; this release does not change that rendering behavior.
+- The confirmation-card documentation clarifies existing behavior: when `problemText` is provided, a card saying that the confirmation changed draws no action, including one returned by that callback. Hosts using `problemText` that need a control in that state should put it outside the card; without that callback, the stock Refresh remains available.
 
 ## 0.2.0-next.3 - 2026-12-26
 

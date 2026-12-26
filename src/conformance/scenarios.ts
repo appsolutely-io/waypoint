@@ -23,6 +23,7 @@ export const FORM_SCENARIOS = {
   general: "form refuses general replies",
 } as const;
 export const REPLY_STOP_SCENARIO = "reply stop";
+export const DROP_STREAM_SCENARIO = "drop then refetch stream";
 /**
  * Given a stream, also the id on each user `message.start` the host
  * streams for the message; without one, the reads only.

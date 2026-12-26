@@ -94,6 +94,10 @@ export async function runPlanSuite(
           .status !== 409
       )
         throw new Error("Confirmation token used twice");
+      const refusedSteps = new Set<string>();
+      const stepIds = new Map(
+        plan.steps.map((step, index) => [`${plan.id}.${index}`, step.id]),
+      );
       const runner = createPlanRunner({
         read,
         heartbeat: async (id) => {
@@ -105,30 +109,49 @@ export async function runPlanSuite(
             headers: { ...headers, ...context.headers },
             body: canonical.body,
           });
+          if (result.status >= 400 && result.status < 500) {
+            const stepId = stepIds.get(context.headers["Waypoint-Step"]!);
+            if (stepId !== undefined) refusedSteps.add(stepId);
+          }
           if (result.status >= 400) throw new Error("Step refused");
         },
       });
-      await runner.run("plan-a", plan.digest);
-      const result = await read("plan-a");
-      if (mode === "run" && result.state !== "completed")
-        throw new Error("Not completed");
-      // A refused step stops the run; nothing asks the host for an undo.
-      if (
-        mode === "refuse" &&
-        (result.state === "undoing" || result.undoPlanId !== undefined)
-      )
-        throw new Error("Undo requested automatically");
-      if (mode === "run") {
-        await post("/plans/plan-a/stop", {});
-        await runner.run(
-          "undo-a",
-          ((await read("undo-a")).plan as ImmediatePlan).digest,
-        );
-        const restored = await request("/items/a", { headers });
-        if (JSON.stringify(restored.body).includes("After"))
-          throw new Error("Not restored");
+      try {
+        await runner.run("plan-a", plan.digest);
+        const result = await read("plan-a");
+        if (mode === "run" && result.state !== "completed")
+          throw new Error("Not completed");
+        if (
+          mode === "refuse" &&
+          (refusedSteps.size === 0 ||
+            result.state === "completed" ||
+            result.outcomes.some(
+              (outcome) =>
+                refusedSteps.has(outcome.stepId) &&
+                outcome.status >= 200 &&
+                outcome.status < 300,
+            ))
+        )
+          throw new Error("Refused step recorded as done");
+        // A refused step stops the run; nothing asks the host for an undo.
+        if (
+          mode === "refuse" &&
+          (result.state === "undoing" || result.undoPlanId !== undefined)
+        )
+          throw new Error("Undo requested automatically");
+        if (mode === "run") {
+          await post("/plans/plan-a/stop", {});
+          await runner.run(
+            "undo-a",
+            ((await read("undo-a")).plan as ImmediatePlan).digest,
+          );
+          const restored = await request("/items/a", { headers });
+          if (JSON.stringify(restored.body).includes("After"))
+            throw new Error("Not restored");
+        }
+      } finally {
+        runner.dispose();
       }
-      runner.dispose();
     } catch (error) {
       failures.push(name);
       noteRefusedId(error, failures);

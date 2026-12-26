@@ -3,7 +3,10 @@ import { createServer, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createFixtureServer } from "../../fixtures/server/index";
 import { runConformance } from "../../src/conformance/index";
-import { sameOriginRequest } from "../../src/conformance/http";
+import {
+  sameOriginRequest,
+  sameOriginStream,
+} from "../../src/conformance/http";
 import {
   conversationPath,
   isStreamPath,
@@ -324,3 +327,37 @@ it("runs the whole suite against a host whose conversation ids hold a slash and 
   }
   // Runs the whole conformance suite.
 }, 20000);
+
+for (const prefix of ["", "/api"])
+  it(`uses the same HTTP and stream paths with a trailing slash on base ${prefix || "/"}`, async () => {
+    const seen: string[] = [];
+    const host = await serve((request, response) => {
+      seen.push(request.url ?? "");
+      response.setHeader("Content-Type", "application/json");
+      response.end(JSON.stringify({ ok: true }));
+    });
+    try {
+      for (const trailing of ["", "/"]) {
+        const base = host.url + prefix + trailing;
+        expect(await sameOriginRequest(base)("/conversations/a")).toEqual({
+          status: 200,
+          body: { ok: true },
+        });
+        const controller = new AbortController();
+        const stream = await sameOriginStream(base)("/conversations/a/stream", {
+          headers: {},
+          signal: controller.signal,
+        });
+        for await (const chunk of stream) expect(chunk).toBe('{"ok":true}');
+        controller.abort();
+      }
+      expect(seen).toEqual([
+        `${prefix}/conversations/a`,
+        `${prefix}/conversations/a/stream`,
+        `${prefix}/conversations/a`,
+        `${prefix}/conversations/a/stream`,
+      ]);
+    } finally {
+      await host.close();
+    }
+  });

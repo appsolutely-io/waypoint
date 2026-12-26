@@ -1,7 +1,15 @@
 import { it, expect } from "vitest";
 import { createFixtureServer } from "../../fixtures/server/index";
 import { runConformance } from "../../src/conformance/index";
-import type { Conversation } from "../../src/protocol/generated";
+import type { Conversation, Reply } from "../../src/protocol/generated";
+import type {
+  ConformanceStream,
+  HttpRequest,
+} from "../../src/conformance/index";
+import { runFormFillConformance } from "../../src/conformance/form-fill";
+import { runPlanConformance } from "../../src/conformance/plans";
+import Ajv2020 from "ajv/dist/2020.js";
+import schema from "../../src/protocol/schema.json";
 for (const fault of [
   undefined,
   "version",
@@ -309,3 +317,204 @@ it("a host that answers a changed reply body with 422, as the Idempotency-Key dr
     await host.close();
   }
 }, 20000);
+
+for (const entry of ["negotiated", "forms", "plans"] as const)
+  it(`sends schema-valid replies through the ${entry} entry point`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    const ajv = new Ajv2020({ strict: false, logger: false });
+    ajv.addSchema(schema);
+    const valid = ajv.getSchema(
+      "https://waypoint.example/schema#/$defs/Reply",
+    )!;
+    const invalid: string[] = [];
+    const sent: Reply[] = [];
+    const compatibility: { protocol: string; agreement?: string }[] = [];
+    const request: HttpRequest = async (path, init) => {
+      if (init?.body && /\/(messages|replies)$/.test(path)) {
+        const body = JSON.parse(init.body) as Reply;
+        const negativeProbe =
+          (body.kind === "confirm" && body.clientReplyId === "no-token") ||
+          (body.kind === "form-fill" && body.clientReplyId === "forbidden");
+        if (valid(body) === negativeProbe)
+          invalid.push(
+            `${body.kind ?? "missing kind"}:${body.clientReplyId ?? "missing id"}`,
+          );
+        sent.push(body);
+        if (
+          body.kind === "message" &&
+          body.clientMessageId === "compatibility-a"
+        )
+          compatibility.push({
+            protocol: body.protocol,
+            agreement: init.headers?.["Waypoint-Agreement"],
+          });
+        if (path.endsWith("/messages") && !valid(body))
+          return { status: 400, body: { code: "refused" } };
+      }
+      const response = await fetch(host.url + path, init);
+      return { status: response.status, body: await response.json() };
+    };
+    try {
+      const result =
+        entry === "forms"
+          ? await runFormFillConformance(request)
+          : entry === "plans"
+            ? await runPlanConformance(request)
+            : await runConformance({
+                baseUrl: host.url,
+                request,
+                attachmentReference: () => ({
+                  id: "file-a",
+                  name: "a.txt",
+                  mediaType: "text/plain",
+                  size: 1,
+                }),
+              });
+      expect(invalid).toEqual([]);
+      expect(sent.length).toBeGreaterThan(0);
+      expect(result.failures).toEqual([]);
+      if (entry === "negotiated") {
+        expect(compatibility).toEqual([
+          { protocol: "1.0", agreement: undefined },
+          { protocol: "1.0", agreement: undefined },
+        ]);
+        expect(new Set(sent.map((reply) => reply.kind))).toEqual(
+          new Set([
+            "message",
+            "action",
+            "stop",
+            "form-fill",
+            "plan.values",
+            "confirm",
+          ]),
+        );
+        expect(
+          sent.some(
+            (reply) =>
+              reply.kind === "message" &&
+              reply.content === "" &&
+              reply.attachments?.length,
+          ),
+        ).toBe(true);
+      }
+      const messages = sent.filter((reply) => reply.kind === "message");
+      const owners = new Map<string, string>();
+      const ids = new Map<string, string>();
+      for (const message of messages) {
+        expect(
+          owners.get(message.clientReplyId) ?? message.clientMessageId,
+        ).toBe(message.clientMessageId);
+        expect(ids.get(message.clientMessageId) ?? message.clientReplyId).toBe(
+          message.clientReplyId,
+        );
+        owners.set(message.clientReplyId, message.clientMessageId);
+        ids.set(message.clientMessageId, message.clientReplyId);
+      }
+    } finally {
+      await host.close();
+    }
+  }, 20000);
+
+for (const [clientMessageId, scenario] of [
+  ["replay-a", "optimistic replay"],
+  ["compatibility-a", "unbound 1.0 compatibility"],
+] as const)
+  for (const fault of [
+    "duplicate",
+    "first-error",
+    "second-error",
+    "missing-id",
+    "number-id",
+  ] as const)
+    it(`${scenario} detects ${fault} even when both receipts have equal ids`, async () => {
+      const host = await createFixtureServer({ testMode: true });
+      let posts = 0;
+      try {
+        const result = await runConformance({
+          baseUrl: host.url,
+          profile: "app-host",
+          request: async (path, init) => {
+            const response = await fetch(host.url + path, init);
+            const body = await response.json();
+            const sent = init?.body ? JSON.parse(init.body) : undefined;
+            if (
+              path.endsWith("/messages") &&
+              sent?.clientMessageId === clientMessageId
+            ) {
+              posts++;
+              if (
+                (fault === "first-error" && posts === 1) ||
+                (fault === "second-error" && posts === 2)
+              )
+                return { status: 500, body };
+              if (fault === "missing-id")
+                return { status: response.status, body: {} };
+              if (fault === "number-id")
+                return { status: response.status, body: { id: 1 } };
+            }
+            if (
+              fault === "duplicate" &&
+              init?.method !== "POST" &&
+              Array.isArray(body?.messages)
+            ) {
+              const copy = body.messages.find(
+                (message: Conversation["messages"][number]) =>
+                  message.clientMessageId === clientMessageId,
+              );
+              if (copy)
+                body.messages.splice(body.messages.indexOf(copy) + 1, 0, {
+                  ...copy,
+                  id: copy.id + "-duplicate",
+                });
+            }
+            return { status: response.status, body };
+          },
+        });
+        expect(result.failures).toContain(scenario);
+      } finally {
+        await host.close();
+      }
+    }, 20000);
+
+for (const mode of ["missing", "rejects", "held", "opens"] as const)
+  it(`reports the drop stream check when its stream ${mode}`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    const signals: AbortSignal[] = [];
+    const stream: ConformanceStream = async (_path, init) => {
+      const signal = init.signal as AbortSignal;
+      signals.push(signal);
+      if (mode === "rejects") throw new Error("not open");
+      if (mode === "held")
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener(
+            "abort",
+            () => reject(new Error("cancelled")),
+            { once: true },
+          );
+        });
+      return (async function* () {
+        yield ": open\n\n";
+      })();
+    };
+    try {
+      const result = await runConformance({
+        baseUrl: host.url,
+        profile: "app-host",
+        clientIdDeadlineMs: 100,
+        clientIdPollMs: 10,
+        ...(mode !== "missing" && { stream }),
+        request: async (path, init) => {
+          const response = await fetch(host.url + path, init);
+          return { status: response.status, body: await response.json() };
+        },
+      });
+      expect(result.failures).toEqual([]);
+      expect(result.scenarios).toContain("drop then refetch");
+      expect(result.skipped?.includes("drop then refetch stream")).toBe(
+        mode !== "opens",
+      );
+      expect(signals.every((signal) => signal.aborted)).toBe(true);
+    } finally {
+      await host.close();
+    }
+  }, 20000);

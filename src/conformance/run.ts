@@ -2,6 +2,7 @@ import { runFormFillConformance, runFormFillSuite } from "./form-fill";
 import { supportsFormFill } from "../protocol/version";
 import { runPlanConformance, runPlanSuite } from "./plans";
 import { namesAppliedAnswer } from "./card-answer";
+import { messageReply } from "./message";
 import {
   CONVERSATION_ID_FAILURE,
   conversationPath,
@@ -31,6 +32,7 @@ import {
   CLIENT_ID_SCENARIO,
   CONFORMANCE_CAPABILITIES,
   REPLY_STOP_SCENARIO,
+  DROP_STREAM_SCENARIO,
 } from "./scenarios";
 // The runner's timers; the core libraries it is checked against name no
 // host timers.
@@ -185,7 +187,43 @@ async function runSuite(
       headers: bound,
       body: JSON.stringify({ protocol, ...(value as object) }),
     });
+  const postMessage = (
+    path: string,
+    value: Parameters<typeof messageReply>[1],
+  ) => post(path, messageReply(protocol, value));
   const readBound = (path: string) => request(path, { headers: bound });
+  const replayedOnce = async (
+    conversationId: string,
+    value: ReturnType<typeof messageReply>,
+    send: typeof control,
+    read: typeof readBound,
+  ) => {
+    const path = conversationPath(conversationId, "messages");
+    const first = await send(path, value);
+    const next = await send(path, value);
+    const firstId = (first.body as { id?: unknown } | null)?.id;
+    const nextId = (next.body as { id?: unknown } | null)?.id;
+    if (
+      first.status < 200 ||
+      first.status >= 300 ||
+      next.status < 200 ||
+      next.status >= 300 ||
+      typeof firstId !== "string" ||
+      typeof nextId !== "string" ||
+      firstId !== nextId
+    )
+      return false;
+    const stored = await read(conversationPath(conversationId));
+    const messages = (stored.body as Partial<Conversation> | null)?.messages;
+    return (
+      stored.status >= 200 &&
+      stored.status < 300 &&
+      Array.isArray(messages) &&
+      messages.filter(
+        (message) => message?.clientMessageId === value.clientMessageId,
+      ).length === 1
+    );
+  };
   const check = async (name: string, run: () => Promise<boolean>) => {
     scenarios.push(name);
     try {
@@ -204,21 +242,14 @@ async function runSuite(
     const conversationId = (created.body as { id?: unknown } | null)?.id;
     if (created.status < 200 || created.status >= 300) return false;
     if (typeof conversationId !== "string") return false;
-    const value = { clientMessageId: "compatibility-a", content: "Request" };
-    const path = conversationPath(conversationId, "messages");
-    const first = await control(path, value);
-    const next = await control(path, value);
-    const stored = await request(conversationPath(conversationId), {
-      headers,
-    });
-    return (
-      first.status >= 200 &&
-      first.status < 300 &&
-      (first.body as { id: string }).id === (next.body as { id: string }).id &&
-      stored.status === 200 &&
-      (stored.body as Conversation).messages.some(
-        (message) => message.clientMessageId === "compatibility-a",
-      )
+    return replayedOnce(
+      conversationId,
+      messageReply("1.0", {
+        clientMessageId: "compatibility-a",
+        content: "Request",
+      }),
+      control,
+      (path) => request(path, { headers }),
     );
   });
   let peer: Peer | undefined;
@@ -267,11 +298,14 @@ async function runSuite(
     };
   const id = (created.body as { id: string }).id;
   await check("optimistic replay", async () => {
-    const value = { clientMessageId: "replay-a", content: "Request" };
-    const first = await post(conversationPath(id, "messages"), value);
-    const next = await post(conversationPath(id, "messages"), value);
-    return (
-      (first.body as { id: string }).id === (next.body as { id: string }).id
+    return replayedOnce(
+      id,
+      messageReply(protocol, {
+        clientMessageId: "replay-a",
+        content: "Request",
+      }),
+      post,
+      readBound,
     );
   });
   await check("closed failures", async () => {
@@ -288,7 +322,7 @@ async function runSuite(
       await control("/__conformance/script", {
         turns: [{ problem: { id: "failure-a", code } }],
       });
-      const r = await post(conversationPath(id, "messages"), {
+      const r = await postMessage(conversationPath(id, "messages"), {
         clientMessageId: `failure-${code}`,
         content: "Request",
       });
@@ -319,7 +353,7 @@ async function runSuite(
       body: bodyFor(type),
     }));
     await control("/__conformance/script", { turns: [{ blocks }] });
-    await post(conversationPath(id, "messages"), {
+    await postMessage(conversationPath(id, "messages"), {
       clientMessageId: "blocks-a",
       content: "Request",
     });
@@ -337,7 +371,7 @@ async function runSuite(
     await control("/__conformance/script", {
       turns: [{ content: "Authoritative after drop" }],
     });
-    await post(conversationPath(id, "messages"), {
+    await postMessage(conversationPath(id, "messages"), {
       clientMessageId: "drop-a",
       content: "Request",
     });
@@ -350,21 +384,27 @@ async function runSuite(
       const stop = () => controller.abort();
       runSignal.addEventListener("abort", stop, { once: true });
       let timer: unknown;
-      await Promise.race([
-        config
-          .stream(streamPath(id, agreementId), {
-            headers,
-            signal: controller.signal,
-          })
-          .catch(() => undefined),
-        new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, deadline);
+      const opened = await Promise.race([
+        Promise.resolve()
+          .then(() =>
+            config.stream!(streamPath(id, agreementId), {
+              headers,
+              signal: controller.signal,
+            }),
+          )
+          .then(
+            () => true,
+            () => false,
+          ),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), deadline);
         }),
       ]);
+      if (!opened) skipped.push(DROP_STREAM_SCENARIO);
       clearTimeout(timer);
       runSignal.removeEventListener("abort", stop);
       controller.abort();
-    }
+    } else skipped.push(DROP_STREAM_SCENARIO);
     const read = await readBound(conversationPath(id));
     return (read.body as Conversation).messages.some(
       (message) => message.content === "Authoritative after drop",
@@ -453,7 +493,7 @@ async function runSuite(
     await check(ATTACHMENT_ONLY_SCENARIO, async () => {
       const reference = await supply();
       const clientMessageId = `attachment-only-${Math.random().toString(36).slice(2)}`;
-      const sent = await post(conversationPath(id, "messages"), {
+      const sent = await postMessage(conversationPath(id, "messages"), {
         clientMessageId,
         content: "",
         attachments: [reference],
@@ -499,7 +539,7 @@ async function runSuite(
     clientMessageId: string,
     starts: Awaited<ReturnType<typeof userStarts>>,
   ) {
-    await post(conversationPath(id, "messages"), {
+    await postMessage(conversationPath(id, "messages"), {
       clientMessageId,
       content: CLIENT_ID_CHECK_CONTENT,
     });
@@ -569,7 +609,7 @@ async function runSuite(
         },
       ],
     });
-    await post(conversationPath(id, "messages"), {
+    await postMessage(conversationPath(id, "messages"), {
       clientMessageId: "card-answer",
       content: "Request",
     });
@@ -623,11 +663,12 @@ async function runSuite(
     const refused = await request(conversationPath(id, "messages"), {
       method: "POST",
       headers: unknown,
-      body: JSON.stringify({
-        protocol,
-        clientMessageId: "binding-a",
-        content: "Request",
-      }),
+      body: JSON.stringify(
+        messageReply(protocol, {
+          clientMessageId: "binding-a",
+          content: "Request",
+        }),
+      ),
     });
     const after = await readBound(conversationPath(id));
     const valid = await request(conversationPath(id), {
@@ -662,11 +703,12 @@ async function runSuite(
     const sendRefused = await request(conversationPath(id, "messages"), {
       method: "POST",
       headers: presenting(MALFORMED_AGREEMENT),
-      body: JSON.stringify({
-        protocol,
-        clientMessageId: "malformed-a",
-        content: "Request",
-      }),
+      body: JSON.stringify(
+        messageReply(protocol, {
+          clientMessageId: "malformed-a",
+          content: "Request",
+        }),
+      ),
     });
     const after = await readBound(conversationPath(id));
     return (
@@ -751,7 +793,7 @@ async function runSuite(
       await control("/__conformance/script", {
         turns: [{ chunks: ["Partial answer"], interval: 0, ending: "held" }],
       });
-      await post(conversationPath(id, "messages"), {
+      await postMessage(conversationPath(id, "messages"), {
         clientMessageId: "stop-a",
         content: "Request",
       });

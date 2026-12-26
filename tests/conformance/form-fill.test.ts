@@ -68,3 +68,94 @@ it("requires a typed form refusal rather than an unrelated server error", async 
     await host.close();
   }
 });
+
+for (const scenario of ["sensitive", "subject", "general"] as const)
+  for (const fault of ["server-error", "stored"] as const)
+    it(`rejects a ${scenario} refusal with ${fault}`, async () => {
+      const host = await createFixtureServer({ testMode: true });
+      let attempted = false;
+      let requestId = "";
+      let messageId = "";
+      const scenarioName = {
+        sensitive: "form rejects non-low input",
+        subject: "form rejects wrong-subject child",
+        general: "form refuses general replies",
+      }[scenario];
+      try {
+        const result = await runFormFillConformance(async (path, init) => {
+          const sent = init?.body ? JSON.parse(init.body) : undefined;
+          const target =
+            scenario === "sensitive"
+              ? sent?.request?.fields?.some(
+                  (field: { tier: string }) => field.tier === "sensitive",
+                )
+              : scenario === "subject"
+                ? sent?.parentConversationId && sent?.subject?.key === "another"
+                : path.includes("/form-") && path.endsWith("/messages");
+          if (target) {
+            attempted = true;
+            requestId = sent?.request?.requestId ?? "";
+            messageId = sent?.clientMessageId ?? "";
+          }
+          const response = await fetch(host.url + path, init);
+          const body = await response.json();
+          if (target && fault === "server-error") return { status: 500, body };
+          if (fault === "stored" && attempted && init?.method !== "POST") {
+            if (scenario === "subject" && Array.isArray(body))
+              body.push({
+                id: "forbidden-child",
+                mode: "form-fill",
+                subject: { key: "form-fixture-a" },
+                parentConversationId: "form-1",
+                field: "title",
+                messages: [],
+              });
+            if (scenario === "sensitive" && Array.isArray(body?.messages))
+              body.messages.push({
+                id: "forbidden-result",
+                role: "assistant",
+                content: "",
+                blocks: [
+                  { type: "form.fill", body: { requestId, values: {} } },
+                ],
+                createdAt: 0,
+              });
+            if (scenario === "general" && Array.isArray(body?.messages))
+              body.messages.push({
+                id: "forbidden-message",
+                role: "user",
+                clientMessageId: messageId,
+                content: sent?.content ?? "An ordinary message",
+                blocks: [],
+                createdAt: 0,
+              });
+          }
+          return { status: response.status, body };
+        });
+        expect(attempted).toBe(true);
+        expect(result.failures).toContain(scenarioName);
+      } finally {
+        await host.close();
+      }
+    });
+
+for (const status of [400, 403, 409, 422, 499])
+  it(`accepts deliberate form refusals with HTTP ${status}`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    try {
+      const result = await runFormFillConformance(async (path, init) => {
+        const response = await fetch(host.url + path, init);
+        const body = await response.json();
+        return {
+          status:
+            response.status >= 400 && response.status < 500
+              ? status
+              : response.status,
+          body,
+        };
+      });
+      expect(result.failures).toEqual([]);
+    } finally {
+      await host.close();
+    }
+  });

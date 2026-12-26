@@ -38,6 +38,7 @@ const modules = [
   "confirmation-view",
   "recovery-panel",
   "markdown",
+  "transcript-outline",
 ] as const;
 type Module = (typeof modules)[number];
 const clients: WaypointClient[] = [];
@@ -113,7 +114,14 @@ async function page(
                   id: "message",
                   role: "assistant",
                   content: "A **message**",
-                  blocks: [],
+                  blocks: [
+                    {
+                      type: "markdown",
+                      id: "message-block",
+                      fallback: "Block fallback",
+                      body: { text: "Block content" },
+                    },
+                  ],
                   createdAt: 1,
                 },
               ]
@@ -453,19 +461,40 @@ it("two_chats_isolate_waits; disabled_flows_chat_stays_silent", async () => {
 });
 
 it("excluded_code_waits_stay_silent", async () => {
-  const p = await page(["markdown"]);
+  const p = await page(["markdown", "blocks", "transcript-outline"]);
   const client = await p.make(false, true);
   await clock();
   render(<p.Chat client={client} features={[]} />);
-  expect(document.querySelector("[data-message-id] p")).not.toBeNull();
+  const article = document.querySelector<HTMLElement>(
+    '[data-message-id="message"]',
+  )!;
+  const pending = within(article).getAllByText(/^Loading(?: message…)?$/);
+  expect(pending).toHaveLength(2);
+  expect(
+    pending.filter((node) => node.closest('[data-part="widgetFrame"]')),
+  ).toHaveLength(1);
+  for (const paragraph of pending)
+    expect(paragraph.closest("[hidden]")).toBeNull();
   const node = status();
   const words = watch(node);
   fireEvent.click(
     within(document.body).getByRole("button", { name: "Message outline" }),
   );
+  await advance(0);
+  const outline = document.querySelector<HTMLElement>("[data-outline]")!;
+  expect(
+    within(outline).getByRole("button").getAttribute("aria-expanded"),
+  ).toBe("true");
+  expect(within(outline).getByRole("status").textContent).toBe("Loading");
+  expect(within(outline).getByRole("status").closest("[hidden]")).toBeNull();
   await advance(1000);
-  expect(node.textContent).toBe("");
-  expect(words).toEqual([]);
+  expect(
+    node.textContent,
+    "excluded loading code cannot fill the chat status",
+  ).toBe("");
+  expect(words, "excluded loading code cannot fill the chat status").toEqual(
+    [],
+  );
 });
 
 it.each(["steps", "recovery"] as const)(
@@ -677,13 +706,17 @@ it("async_removal_cancels_before_old_deadline", async () => {
   roots.push(root);
   let remove!: () => void;
   let blocked = false;
+  let blockedFrom = 0;
+  let blockedUntil = 0;
   function Slot({ children }: { children?: ReactNode }) {
     useLayoutEffect(() => {
-      if (blocked) {
-        const end = performance.now() + 550;
+      if (blocked && blockedFrom === 0) {
+        blockedFrom = performance.now();
+        const end = blockedFrom + 550;
         while (performance.now() < end) {
           /* The host's commit crosses the timeout. */
         }
+        blockedUntil = performance.now();
       }
     });
     return <>{children}</>;
@@ -699,16 +732,34 @@ it("async_removal_cancels_before_old_deadline", async () => {
     );
   }
   flushSync(() => root.render(<Host />));
+  await Promise.resolve();
+  const deadline = performance.now() + 500;
   const node = status(box);
   const words = watch(node);
   await new Promise<void>((resolve) => setTimeout(resolve, 30));
+  expect(
+    node.textContent,
+    "removal precondition: the loading deadline has not published",
+  ).toBe("");
   remove();
   await new Promise<void>((resolve) => setTimeout(resolve, 650));
+  expect(
+    blockedFrom,
+    "the blocking layout effect ran before the deadline",
+  ).toBeGreaterThan(0);
+  expect(blockedFrom).toBeLessThan(deadline);
+  expect(
+    blockedUntil,
+    "the blocking layout effect crossed the deadline",
+  ).toBeGreaterThan(deadline);
+  expect(blockedUntil - blockedFrom).toBeGreaterThanOrEqual(550);
   expect(
     node.textContent,
     "layout cleanup must beat the elapsed loading timeout",
   ).toBe("");
-  expect(words).toEqual([]);
+  expect(words, "layout cleanup must beat the elapsed loading timeout").toEqual(
+    [],
+  );
 });
 
 it("pre_hydration_time_does_not_count", async () => {

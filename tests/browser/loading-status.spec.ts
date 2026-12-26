@@ -4,6 +4,9 @@ for (const slow of [false, true])
   test(`initial chat code loading: ${slow ? "slow announces once" : "fast stays silent"}`, async ({
     page,
   }) => {
+    const start = Date.now();
+    await page.clock.install({ time: start });
+    await page.clock.pauseAt(start + 1000);
     let release!: () => void;
     const held = new Promise<void>((resolve) => {
       release = resolve;
@@ -13,16 +16,13 @@ for (const slow of [false, true])
       await route.continue();
     });
     await page.addInitScript(() => {
-      const publications: { text: string; elapsed: number }[] = [];
-      let mounted: number | undefined;
+      const publications: string[] = [];
       let previous = "";
       const observer = new MutationObserver(() => {
         const status = document.querySelector("[data-loading-status]");
         if (!status) return;
-        mounted ??= performance.now();
         const text = status.textContent ?? "";
-        if (text && previous !== text)
-          publications.push({ text, elapsed: performance.now() - mounted });
+        if (text && previous !== text) publications.push(text);
         previous = text;
       });
       observer.observe(document, {
@@ -38,39 +38,34 @@ for (const slow of [false, true])
       waitUntil: "domcontentloaded",
     });
     const status = page.locator("[data-loading-status]");
+    const paragraph = page
+      .locator('nav[aria-label="Saved requests"] p')
+      .filter({ hasText: /^Loading$/ });
     try {
+      await expect(paragraph).toBeVisible();
       await expect(status).toHaveCount(1);
       await expect(status).toHaveText("");
       if (slow) {
+        await page.clock.runFor(499);
+        await expect(status).toHaveText("");
+        await page.clock.runFor(1);
         await expect(status).toHaveText("Loading");
-        const publications = await page.evaluate(
-          () =>
-            Reflect.get(window, "loadingPublications") as {
-              text: string;
-              elapsed: number;
-            }[],
-        );
-        expect(publications).toHaveLength(1);
-        expect(publications[0]!.elapsed).toBeGreaterThanOrEqual(450);
+        expect(
+          await page.evaluate(
+            () => Reflect.get(window, "loadingPublications") as string[],
+          ),
+        ).toEqual(["Loading"]);
       }
       release();
-      await expect(
-        page
-          .locator('nav[aria-label="Saved requests"] > div')
-          .filter({ hasText: "Loading" }),
-      ).toHaveCount(0);
+      await expect(paragraph).toHaveCount(0);
       await expect(status).toHaveText("");
-      await page.waitForTimeout(650);
-      const publications = await page.evaluate(
-        () =>
-          Reflect.get(window, "loadingPublications") as {
-            text: string;
-            elapsed: number;
-          }[],
-      );
-      expect(publications.map((entry) => entry.text)).toEqual(
-        slow ? ["Loading"] : [],
-      );
+      await page.clock.runFor(1000);
+      await expect(status).toHaveText("");
+      expect(
+        await page.evaluate(
+          () => Reflect.get(window, "loadingPublications") as string[],
+        ),
+      ).toEqual(slow ? ["Loading"] : []);
       await page.screenshot({
         path: test.info().outputPath("loading-status.png"),
       });

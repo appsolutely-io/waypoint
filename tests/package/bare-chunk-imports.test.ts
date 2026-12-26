@@ -6,10 +6,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, posix } from "node:path";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
-import ts from "typescript";
 
 const require = createRequire(import.meta.url);
 const { removeBareChunkImports } =
@@ -85,6 +84,11 @@ it("removes only real bare imports and keeps metadata and coverage honest", () =
       writeFileSync(join(root, file), code);
     const metafile = join(root, "dist/metafile-esm.json");
     writeFileSync(metafile, JSON.stringify(metadata));
+    const allOutputs = [{ name: "all outputs", path: "dist/*.js" }];
+    const options = { root, dist: "dist", shared: [] };
+    expect(() => withSharedChunks(allOutputs, options)).toThrow(
+      "Bare chunk imports remain: dist/index.js",
+    );
     removeBareChunkImports(root);
     const expected = `\n${retained}`
       .replace('import "./chunk-BBBBBBBB.js";', "")
@@ -117,43 +121,8 @@ it("removes only real bare imports and keeps metadata and coverage honest", () =
     removeBareChunkImports(root);
     expect(readFileSync(join(root, "dist/index.js"), "utf8")).toBe(expected);
     expect(JSON.parse(readFileSync(metafile, "utf8"))).toEqual(updated);
+    expect(() => withSharedChunks(allOutputs, options)).not.toThrow();
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
-
-it("the ESM build has no bare imports of its own chunks", () => {
-  const { outputs } = JSON.parse(
-    readFileSync("dist/metafile-esm.json", "utf8"),
-  ) as { outputs: Record<string, object> };
-  const imports: string[] = [];
-  for (const file of Object.keys(outputs).filter((file) =>
-    file.endsWith(".js"),
-  )) {
-    const source = ts.createSourceFile(
-      file,
-      readFileSync(file, "utf8"),
-      ts.ScriptTarget.Latest,
-      true,
-      ts.ScriptKind.JS,
-    );
-    for (const statement of source.statements) {
-      if (
-        ts.isImportDeclaration(statement) &&
-        !statement.importClause &&
-        ts.isStringLiteral(statement.moduleSpecifier)
-      ) {
-        const target = posix.normalize(
-          posix.join(dirname(file), statement.moduleSpecifier.text),
-        );
-        if (
-          Object.hasOwn(outputs, target) &&
-          /^chunk-[A-Z0-9]+\.js$/.test(posix.basename(target))
-        ) {
-          imports.push(`${file}: ${statement.getText(source)}`);
-        }
-      }
-    }
-  }
-  expect(imports, imports.join("\n")).toEqual([]);
 });

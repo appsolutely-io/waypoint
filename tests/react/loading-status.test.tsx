@@ -50,7 +50,25 @@ const pendingTimers = new Map<
 >();
 let antDesignSkin: typeof import("../../src/skin-antd").antdSkin;
 beforeAll(async () => {
-  antDesignSkin = (await import("../../src/skin-antd")).antdSkin;
+  const previous = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "ResizeObserver",
+  );
+  // The polyfill's timers outlive a test and enter the next test's fake clock.
+  Object.defineProperty(globalThis, "ResizeObserver", {
+    configurable: true,
+    value: class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  });
+  try {
+    antDesignSkin = (await import("../../src/skin-antd")).antdSkin;
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "ResizeObserver", previous);
+    else Reflect.deleteProperty(globalThis, "ResizeObserver");
+  }
 }, 60000);
 afterEach(async () => {
   await act(async () => {

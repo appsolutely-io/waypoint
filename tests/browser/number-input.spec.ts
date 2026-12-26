@@ -36,7 +36,16 @@ for (const skin of ["neutral", "antd"]) {
     await expect(input).toHaveValue("2");
   });
   for (const place of ["flow", "form"]) {
-    for (const text of ["1.05", "0.05", "-0.5", "10.0", "1e3", ""]) {
+    for (const text of [
+      "1.05",
+      "0.05",
+      "-0.5",
+      "-0.05",
+      "10.0",
+      "1e3",
+      "9007199254740993",
+      "",
+    ]) {
       test(`${place} number keeps typed ${JSON.stringify(text)}: ${skin}`, async ({
         page,
       }) => {
@@ -59,7 +68,8 @@ for (const skin of ["neutral", "antd"]) {
         });
         await input.fill("");
         await input.pressSequentially(text);
-        await expect.soft(input).toHaveValue(text, { timeout: 1000 });
+        const shown = text === "9007199254740993" ? "9007199254740992" : text;
+        await expect.soft(input).toHaveValue(shown, { timeout: 1000 });
         if (place === "flow") {
           await page.getByRole("button", { name: "Run", exact: true }).click();
           await expect

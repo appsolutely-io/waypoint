@@ -308,7 +308,7 @@ The **initial core** has a 28.8 KB gzip limit in `.size-limit.cjs`, checked by `
 
 ### Upgrading
 
-The current package prerelease is `0.2.0-next.3`. For the changes and required actions from `0.2.0-next.2`, see [CHANGELOG Upgrading](CHANGELOG.md#upgrading); older upgrade instructions remain under their release headings.
+The current package prerelease is `0.2.0-next.4`. For the changes and required actions from `0.2.0-next.3`, see [CHANGELOG Upgrading](CHANGELOG.md#upgrading); older upgrade instructions remain under their release headings.
 
 **`WaypointChat` needs a client (breaking).** Without a `client` prop and outside a `WaypointProvider`, `WaypointChat` now throws `A client is required: pass the client prop or render inside WaypointProvider` instead of the empty-conversation text. The headless hooks throw `A client is required`. If the client is created after mount or only in the browser, render the chat once it exists.
 

@@ -25,6 +25,11 @@ let navigationModule: NavigationModule | undefined;
 const loadNavigation = () =>
   (navigationCode ??= import("./message-navigation").then(
     (module) => (navigationModule = module),
+    (error: unknown) => {
+      // The next navigation asks for the code again.
+      navigationCode = undefined;
+      throw error;
+    },
   ));
 
 export interface MessageDestination {

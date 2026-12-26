@@ -40,7 +40,11 @@ afterEach(async () => {
   vi.doUnmock("../../src/react/message-navigation");
   vi.resetModules();
 });
-async function fixture(skin: "neutral" | "antd", fails = false, held = false) {
+async function fixture(
+  skin: "neutral" | "antd",
+  fails: boolean | "once" = false,
+  held = false,
+) {
   let calls = 0;
   const gate = held
     ? new Promise<void>((resolve) => {
@@ -50,7 +54,8 @@ async function fixture(skin: "neutral" | "antd", fails = false, held = false) {
   vi.doMock("../../src/react/message-navigation", async (original) => {
     calls++;
     await gate;
-    if (fails) throw new Error("Private chunk download detail");
+    if (fails === true || (fails === "once" && calls === 1))
+      throw new Error("Private chunk download detail");
     return original();
   });
   restores.push(installBrowserClock(), installResizeObserver());
@@ -307,6 +312,47 @@ for (const skin of ["neutral", "antd"] as const) {
     expect(
       f.view.container.querySelector("[data-navigation-status]")?.textContent,
     ).toBe("Message could not be shown.");
+  });
+  it(`a later navigation asks for the chunk again after a failed download (${skin})`, async () => {
+    const f = await fixture(skin, "once");
+    const first = f.call();
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    expect(await first).toEqual({ ok: false, code: "unavailable" });
+    expect(f.calls()).toBe(1);
+    expect(document.activeElement).toBe(f.host);
+    const second = f.call();
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    expect(await second).toEqual({ ok: true, focus: "message" });
+    expect(f.calls()).toBe(2);
+    expect(document.activeElement?.getAttribute("data-message-id")).toBe("m2");
+  });
+  it(`calls while a chunk download is pending share it and one failure settles both (${skin})`, async () => {
+    const f = await fixture(skin, "once", true);
+    const done = vi.fn();
+    const first = f.call();
+    void first.then(done);
+    const second = f.call(undefined, "m3");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(done).toHaveBeenCalledExactlyOnceWith({
+      ok: false,
+      code: "superseded",
+    });
+    expect(f.calls()).toBe(1);
+    await act(async () => {
+      release();
+      await vi.dynamicImportSettled();
+    });
+    expect(f.calls()).toBe(1);
+    expect(await first).toEqual({ ok: false, code: "superseded" });
+    expect(await second).toEqual({ ok: false, code: "unavailable" });
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(f.host);
   });
   it(`a cold navigation keeps its mount owner while the chunk loads (${skin})`, async () => {
     const f = await fixture(skin, false, true);

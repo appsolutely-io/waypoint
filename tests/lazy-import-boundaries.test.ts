@@ -74,7 +74,7 @@ function cycles(files: ReadonlyMap<string, string>): string[][] {
     const visited = new Set<string>([loaded]);
     const paths = [[loaded]];
     for (const path of paths) {
-      const file = path[path.length - 1];
+      const file = path[path.length - 1]!;
       if (file === loader) {
         found.push([loader, ...path]);
         break;

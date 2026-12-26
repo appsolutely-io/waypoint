@@ -116,10 +116,10 @@ async function page(
                   content: "A **message**",
                   blocks: [
                     {
-                      type: "markdown",
+                      type: "table",
                       id: "message-block",
                       fallback: "Block fallback",
-                      body: { text: "Block content" },
+                      body: { columns: ["Name"], rows: [["Table content"]] },
                     },
                   ],
                   createdAt: 1,
@@ -472,6 +472,11 @@ it("excluded_code_waits_stay_silent", async () => {
   expect(pending).toHaveLength(2);
   expect(
     pending.filter((node) => node.closest('[data-part="widgetFrame"]')),
+    "the table block waits inside its widget frame",
+  ).toHaveLength(1);
+  expect(
+    pending.filter((node) => !node.closest('[data-part="widgetFrame"]')),
+    "the message markdown waits outside the widget frame",
   ).toHaveLength(1);
   for (const paragraph of pending)
     expect(paragraph.closest("[hidden]")).toBeNull();

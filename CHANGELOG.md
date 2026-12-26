@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.2.0-next.4 - 2026-12-27
+
+A pre-release, published under the `next` dist-tag.
+
+### Fixed
+
+- Failed message buttons include the visible unavailable-file or lost-file sentence in their accessible descriptions, even when every attachment already has an id. Custom `failedSendControls` receive the same corrected `data.describedBy`; existing live announcements and public API types are unchanged.
+- After a message-navigation code download fails, a later admitted `navigateToMessage` call asks for the code again instead of retaining the rejected download for the page's lifetime. Calls made while a download is pending still share it, and subsequent calls reuse a successful download. Some browsers retain a failed module download themselves, so another call may still return `unavailable` without a new download and a page reload is then needed.
+
+### Added
+
+- Each mounted chat keeps an initially empty polite status for initial recovery, plan steps, confirmation and saved-request code loads. When at least one ordinary Loading paragraph remains continuously for 500 ms from the first one appearing, it announces Loading once for the whole wait; overlapping or replacement paragraphs share the deadline, fast loads stay silent, and the status clears when the last paragraph leaves. A later wait can announce again, and changing locale updates displayed status text.
+- Hiding the chat with Activity or Suspense ends the loading wait; showing it again while code still loads can announce Loading again after a new 500 ms wait. A hide and reveal within the same task clears the text without repeating an announcement already made.
+- The ordinary Loading text stays readable, and standalone components, outline, Retry, reply announcements and focus keep their existing behavior. CSS-hidden parts may still count toward the wait; a hidden or inert chat or a host modal may make the status inaudible, and ordinary reveal does not repeat it. Screen-reader audio has not been verified.
+
+### Upgrading
+
+- No required host code, public API, message catalogue or server changes accompany the move from `0.2.0-next.3`; there is no new protocol version, capability or wire field.
+- Hosts may let readers explicitly retry `navigateToMessage` after a failed code load instead of offering only reload. Keep reload available for browsers that retain the failed module download, and continue deploying `dist/message-navigation-*.js` alongside the other build outputs; navigation does not retry automatically.
+- Custom failed-send controls should use the supplied `data.describedBy` on their buttons to include the visible file guidance. Hosts already forwarding it receive the corrected descriptions without code changes.
+- Tests that count `role="status"` elements should allow for the added initially empty loading status in each mounted chat. Custom message catalogues need no new key: it uses the existing `chat.loading` text.
+- The confirmation-card documentation clarifies existing behavior: for a refusal of the confirmation being shown, including `stale`, the card displays the text and `action` returned by `problemText`; returning `undefined` for `stale` keeps the stock confirmation-changed sentence (`chat.confirmation.changed`) without an action. A replacement, or a change with no refusal shown, uses that stock sentence and draws neither text nor action returned by `problemText`. Without `problemText`, the stock Refresh accompanies that sentence only while a confirmation record is still shown, not after it was removed.
+
 ## 0.2.0-next.3 - 2026-12-26
 
 A pre-release, published under the `next` dist-tag.

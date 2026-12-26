@@ -603,9 +603,8 @@ export interface WaypointProviderProps {
    * `undefined` to keep the stock one. The default Refresh action is not
    * drawn anywhere, including the confirmation card, when `problemText` is
    * provided, even when it returns `undefined`; a host that wants Refresh
-   * returns it as `action`. The confirmation card draws that action only for
-   * a refusal of the confirmation it shows, not when the confirmation was
-   * replaced with no refusal shown.
+   * returns it as `action`. While the confirmation card says that the
+   * confirmation changed, it draws no action, not even one returned here.
    */
   problemText?: (
     problem: Problem,

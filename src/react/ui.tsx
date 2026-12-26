@@ -677,6 +677,76 @@ export interface ContextValue extends Omit<WaypointProviderProps, "children"> {
   period: Period;
 }
 const Context = createContext<ContextValue | null>(null);
+
+const LOADING_ANNOUNCEMENT_DELAY = 500;
+function createLoadingStatus() {
+  let count = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let queued = false;
+  const status: {
+    publish?: (shown: boolean) => void;
+    register(): () => void;
+  } = {
+    register() {
+      count++;
+      schedule();
+      return () => {
+        count--;
+        schedule();
+      };
+    },
+  };
+  function schedule() {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      if (count === 0) {
+        clearTimeout(timer);
+        timer = undefined;
+        status.publish?.(false);
+      } else if (timer === undefined) {
+        status.publish?.(false);
+        timer = setTimeout(
+          () => status.publish?.(true),
+          LOADING_ANNOUNCEMENT_DELAY,
+        );
+      }
+    });
+  }
+  return status;
+}
+const LoadingStatusContext = createContext<ReturnType<
+  typeof createLoadingStatus
+> | null>(null);
+function LoadingParagraph() {
+  const { format: t } = context();
+  const status = useContext(LoadingStatusContext);
+  useLayoutEffect(() => status?.register(), [status]);
+  return <p>{t("chat.loading")}</p>;
+}
+function LoadingStatus() {
+  const { format: t } = context();
+  const status = useContext(LoadingStatusContext)!;
+  const [shown, publish] = useState(false);
+  useLayoutEffect(() => {
+    status.publish = publish;
+    return () => {
+      status.publish?.(false);
+      status.publish = undefined;
+    };
+  }, [status]);
+  return (
+    <div
+      className="wp-sr"
+      role="status"
+      aria-relevant="additions text"
+      data-loading-status=""
+    >
+      {shown ? t("chat.loading") : ""}
+    </div>
+  );
+}
 function Button({
   children,
   onPress,
@@ -1322,7 +1392,7 @@ export function RecoveryPanel(props: {
   sheet?: KeepSheet | null;
   hide?: readonly ActionId[];
 }) {
-  const { client, format: t } = context();
+  const { client } = context();
   const load = useChunk(recoveryChunk);
   useEffect(() => recoveryChunk.request(), []);
   // A Retry that goes hands focus to the heading of the panel it loaded.
@@ -1336,7 +1406,7 @@ export function RecoveryPanel(props: {
       ) : notLoaded(load) ? (
         <ChunkFailure chunk={recoveryChunk} onFocus={handoff} />
       ) : (
-        <p>{t("chat.loading")}</p>
+        <LoadingParagraph />
       )}
     </div>
   );
@@ -1720,7 +1790,7 @@ function PlanChunk<Module>({
   resetKey: string;
   children(module: Module): ReactNode;
 }) {
-  const { client, format: t } = context();
+  const { client } = context();
   const load = useChunk(chunk);
   useEffect(() => chunk.request(), [chunk]);
   const [attempt, retry] = useState(0);
@@ -1750,7 +1820,7 @@ function PlanChunk<Module>({
       ) : notLoaded(load) ? (
         unavailable
       ) : (
-        <p>{t("chat.loading")}</p>
+        <LoadingParagraph />
       )}
     </div>
   );
@@ -2310,6 +2380,7 @@ function ChatBody({
   // reach are not rendered again.
   const slots = useStable(givenSlots);
   const instanceId = useId();
+  const [loadingStatus] = useState(createLoadingStatus);
   const provider = context();
   const { client, format: t, tokens, period } = provider;
   const state = useWaypointSnapshot();
@@ -3828,7 +3899,7 @@ function ChatBody({
     : announced && state.replyBusy
       ? hostBusyId
       : undefined;
-  return (
+  const chatView = (
     <ChatFocusContext.Provider value={chatFocus.value}>
       <section
         className="waypoint"
@@ -4588,7 +4659,7 @@ function ChatBody({
                       {notLoaded(flowsPanel) ? (
                         <ChunkFailure chunk={flowsChunk} />
                       ) : (
-                        <p>{t("chat.loading")}</p>
+                        <LoadingParagraph />
                       )}
                     </div>
                   )}
@@ -4781,6 +4852,7 @@ function ChatBody({
             <Part name="quotaStrip" slots={slots}>
               {quota}
             </Part>
+            <LoadingStatus />
             <div
               ref={liveRegion}
               className="wp-sr"
@@ -4847,6 +4919,11 @@ function ChatBody({
         </div>
       </section>
     </ChatFocusContext.Provider>
+  );
+  return (
+    <LoadingStatusContext.Provider value={loadingStatus}>
+      {chatView}
+    </LoadingStatusContext.Provider>
   );
 }
 

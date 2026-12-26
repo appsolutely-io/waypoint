@@ -5,7 +5,7 @@
 // budget, and accepts only a reply that answers this exact request.
 import { NOT_CANCELLED, reportHostError, UNCONTAINED } from "./host-callback";
 import { acknowledgmentOf } from "./acknowledgment";
-import { readProblem } from "./client";
+import { readProblem } from "./problem";
 import { onAbort, type ScopeSignal } from "./scope";
 import { createRetryWait, MAX_TIMEOUT_MS, type RetryWait } from "./retry-wait";
 import {

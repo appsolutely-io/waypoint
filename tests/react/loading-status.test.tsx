@@ -17,7 +17,7 @@ import {
   render,
   within,
 } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { config } from "../support/client";
 import { presentationRecord } from "../support/plan-presentation";
 import type { WaypointClient } from "../../src/core/client";
@@ -44,6 +44,14 @@ type Module = (typeof modules)[number];
 const clients: WaypointClient[] = [];
 const releases: (() => void)[] = [];
 const roots: Root[] = [];
+const pendingTimers = new Map<
+  ReturnType<typeof setTimeout>,
+  { delay: number; origin: string }
+>();
+let antDesignSkin: typeof import("../../src/skin-antd").antdSkin;
+beforeAll(async () => {
+  antDesignSkin = (await import("../../src/skin-antd")).antdSkin;
+}, 60000);
 afterEach(async () => {
   await act(async () => {
     roots.splice(0).forEach((root) => root.unmount());
@@ -54,8 +62,9 @@ afterEach(async () => {
   });
   clients.splice(0).forEach((client) => client.dispose());
   for (const module of modules) vi.doUnmock(`../../src/react/${module}`);
-  vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.useRealTimers();
+  pendingTimers.clear();
   vi.unstubAllGlobals();
 });
 
@@ -94,7 +103,7 @@ async function page(
   const skinProps =
     skin === "antd"
       ? {
-          ...(await import("../../src/skin-antd")).antdSkin,
+          ...antDesignSkin,
           theme: (await import("../../src/tokens")).lightTheme,
         }
       : {};
@@ -150,9 +159,41 @@ async function page(
 }
 async function clock() {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const schedule = globalThis.setTimeout;
+  const cancel = globalThis.clearTimeout;
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(
+    (callback, delay, ...args) => {
+      const origin =
+        new Error().stack?.split("\n").slice(2, 10).join("\n") ??
+        "origin unavailable";
+      const timer = schedule(
+        (...values: unknown[]) => {
+          pendingTimers.delete(timer);
+          Reflect.apply(callback, globalThis, values);
+        },
+        delay,
+        ...args,
+      );
+      pendingTimers.set(timer, { delay: delay ?? 0, origin });
+      return timer;
+    },
+  );
+  vi.spyOn(globalThis, "clearTimeout").mockImplementation((timer) => {
+    pendingTimers.delete(timer as ReturnType<typeof setTimeout>);
+    cancel(timer);
+  });
   await act(async () => {
     await Promise.resolve();
   });
+}
+function expectNoTimers(reason: string): void {
+  const count = vi.getTimerCount();
+  const records = [...pendingTimers.values()];
+  const details = records
+    .map(({ delay, origin }) => `${delay} ms\n${origin}`)
+    .join("\n");
+  const message = `${reason}\nPending fake timers: ${count}; recorded: ${records.length}; unrecorded: ${Math.max(0, count - records.length)}\n${details || "No recorded origins"}`;
+  expect(count, message).toBe(0);
 }
 async function advance(ms: number) {
   await act(async () => {
@@ -396,7 +437,7 @@ it("strict_effect_replay_preserves_count", async () => {
   view.rerender(tree(false));
   await advance(0);
   expect(node.textContent).toBe("");
-  expect(vi.getTimerCount()).toBe(0);
+  expectNoTimers("no fake timers may remain");
   view.rerender(tree(true));
   await advance(500);
   expect(words).toEqual(["Loading", "Loading"]);
@@ -513,10 +554,7 @@ it.each(["steps", "recovery"] as const)(
     render(<fixture.Part client={fixture.first} />);
     expect(within(document.body).getByText("Loading").tagName).toBe("P");
     await advance(0);
-    expect(
-      vi.getTimerCount(),
-      "a standalone paragraph cannot start a chat timer",
-    ).toBe(0);
+    expectNoTimers("a standalone paragraph cannot start a chat timer");
     await advance(1000);
     expect(document.querySelector(loadingStatus)).toBeNull();
   },
@@ -556,10 +594,9 @@ it("chat_unmount_cancels_publication", async () => {
   await act(async () => {
     await Promise.resolve();
   });
-  expect(
-    vi.getTimerCount(),
+  expectNoTimers(
     "unmount must cancel the loading timeout after reconciliation",
-  ).toBe(0);
+  );
 });
 
 const Activity = React.Activity;
@@ -593,7 +630,7 @@ for (const ready of [false, true]) {
       expect(node.textContent).toBe("");
       await advance(1);
       expect(node.textContent).toBe(ready ? "" : "Loading");
-      if (ready) expect(vi.getTimerCount()).toBe(0);
+      if (ready) expectNoTimers("a revealed ready chat cannot retain a timer");
     },
   );
 }
@@ -776,7 +813,7 @@ it("pre_hydration_time_does_not_count", async () => {
   document.body.append(box);
   releases.push(() => box.remove());
   expect(status(box).textContent).toBe("");
-  expect(vi.getTimerCount()).toBe(0);
+  expectNoTimers("no fake timers may remain");
   await advance(2000);
   expect(status(box).textContent).toBe("");
   await act(async () => {

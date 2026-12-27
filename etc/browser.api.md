@@ -14,7 +14,6 @@ export interface BrowserHttp {
 
 // @public (undocumented)
 export interface BrowserStorage extends StoragePort {
-    // (undocumented)
     clear(): Promise<void>;
     // (undocumented)
     compareAndSet(key: string, expected: string | null, value: string): Promise<boolean>;
@@ -28,7 +27,6 @@ export interface BrowserStorage extends StoragePort {
 
 // @public (undocumented)
 export interface BrowserStorageOptions {
-    // (undocumented)
     readonly scope: string;
 }
 
@@ -38,7 +36,7 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp;
 // @public (undocumented)
 export function createBrowserPlatform(): PlatformPorts;
 
-// @public (undocumented)
+// @public
 export function createBrowserStorage(input: BrowserStorageOptions): BrowserStorage;
 
 // @public (undocumented)

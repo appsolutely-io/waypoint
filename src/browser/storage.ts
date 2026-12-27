@@ -10,6 +10,7 @@ let cached: IDBDatabase | undefined;
 let opening: Promise<IDBDatabase> | undefined;
 
 export interface BrowserStorageOptions {
+  /** Stable server identity plus signed-in account identity; never credentials. */
   readonly scope: string;
 }
 export interface BrowserStorage extends StoragePort {
@@ -21,6 +22,11 @@ export interface BrowserStorage extends StoragePort {
     expected: string | null,
     value: string,
   ): Promise<boolean>;
+  /**
+   * Erases this scope and immediately revokes this handle.
+   * Stop scoped clients in every tab first, then clear before changing credentials.
+   * Do not replay an old sign-out clear after another session starts.
+   */
   clear(): Promise<void>;
 }
 
@@ -86,6 +92,13 @@ function connect(): Promise<IDBDatabase> {
   return pending;
 }
 
+/**
+ * Creates a lazy IndexedDB store isolated by server and account scope.
+ * Construction is safe in Node and during server rendering; operations can reject.
+ * Browsers may evict this data, so it is not an authoritative record or credential store.
+ *
+ * @param options - The stable server/account scope for this handle.
+ */
 export function createBrowserStorage({
   scope,
 }: BrowserStorageOptions): BrowserStorage {

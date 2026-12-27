@@ -1,7 +1,14 @@
 // The default actions under each message: copy, regenerate, edit and
 // resend, and feedback. A lazy chunk, loaded with the first message; a
 // host's `messageActions` part replaces it.
-import { useContext, useEffect, useId, useRef, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import type { FocusOrigin } from "./focus";
 import { ChatFocusContext, focusFor } from "./chat-focus";
 import type { Message, Problem } from "../protocol/generated";
@@ -11,7 +18,7 @@ import { versionWalk, type WaypointClient } from "../core/client";
 import { rateable } from "../core/reply-recovery";
 import { addMessages } from "./i18n";
 import { replyEnglish, replySimplifiedChinese } from "./reply-messages";
-import { context } from "./provider-context";
+import { context, EditProblemContext } from "./provider-context";
 import { isReplaced, useWaypointSelector } from "./headless";
 
 addMessages(replyEnglish, replySimplifiedChinese);
@@ -36,6 +43,10 @@ export function MessageActions({
   const [copied, setCopied] = useState<"copied" | "copyFailed">();
   const [editing, setEditing] = useState<string>();
   const [editFailure, setEditFailure] = useState<Problem>();
+  const showProblem = useContext(EditProblemContext);
+  useLayoutEffect(() => {
+    if (editFailure) return showProblem?.(editFailure);
+  }, [editFailure, showProblem]);
   const currentEdit = useRef(editing);
   currentEdit.current = editing;
   const editor = useRef(0);
@@ -145,12 +156,12 @@ export function MessageActions({
             setEditing(text);
           }}
         />
-        {editFailure ? (
-          <p id={`${id}-edit-reason`} role="status">
-            {problemText?.(editFailure)?.text ??
-              t(problemView(editFailure).key)}
-          </p>
-        ) : null}
+        <p id={`${id}-edit-reason`} role="status">
+          {editFailure
+            ? (problemText?.(editFailure)?.text ??
+              t(problemView(editFailure).key))
+            : ""}
+        </p>
         <button type="submit" aria-disabled={busy || !editing.trim()}>
           {t("chat.message.resend")}
         </button>

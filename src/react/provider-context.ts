@@ -1,6 +1,11 @@
 import { createContext, useContext } from "react";
 import type { ClientSnapshot } from "../core/client";
 import type { ContextValue } from "./ui";
+import type { Problem } from "../protocol/generated";
+
+export const EditProblemContext = createContext<
+  ((problem: Problem) => () => void) | null
+>(null);
 
 export const Context = createContext<ContextValue | null>(null);
 

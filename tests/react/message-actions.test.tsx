@@ -152,6 +152,8 @@ it("keeps a failed edit and its reason, then replays its original request id", a
   try {
     const own = within(actionsOf("u1"));
     fireEvent.click(own.getByRole("button", { name: "Edit" }));
+    const status = own.getByRole("status");
+    expect(status.textContent).toBe("");
     fireEvent.change(own.getByRole("textbox", { name: "Edit message" }), {
       target: { value: "Keep my edit" },
     });
@@ -166,7 +168,13 @@ it("keeps a failed edit and its reason, then replays its original request id", a
       "value",
       "Keep my edit",
     );
-    expect(own.getByRole("status").textContent).toContain("refused");
+    expect(own.getByRole("status")).toBe(status);
+    expect(status.textContent).toContain("refused");
+    expect(
+      screen
+        .queryAllByRole("alert")
+        .some((alert) => alert.textContent?.includes("refused")),
+    ).toBe(false);
     fireEvent.click(own.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(edit).toHaveBeenCalledTimes(2));
     expect(edit.mock.calls[1]![0].clientReplyId).toBe(

@@ -2,7 +2,7 @@
 "@appsolutely-io/waypoint": patch
 ---
 
-Suggestions append to existing text or fill an empty composer, preserve attachments and move the caret to the end. While sending with nonempty input, they remain focusable but unavailable with a sending reason. Submitted text stays until acceptance. After leaving and returning during a send, suggestions append normally and the modified draft stays after acceptance or refusal. A double click inserts once.
+Suggestions append to existing text or fill an empty composer, preserve attachments and move the caret to the end. While sending with nonempty input, they remain focusable but unavailable with a sending reason. Submitted text stays until acceptance. After leaving and returning during a send, suggestions append normally and the modified draft stays after acceptance or refusal. A successful click series inserts once. Holding Enter after a suggestion neither types nor sends until release; a separate press behaves normally.
 
 Drafts, unwritten messages and restored-file requirements survive conversation changes when storage fails or is absent, for the client's lifetime. Returning retries storage writes without resending messages. Each write stays with its conversation. Acceptance clears only unchanged submitted input, including forms accepted after navigation; newer input stays. Restored text appends once to the current stored draft. Ordinary writes already handed to storage keep later-commit-wins, even with a following send. Failed or unstarted draft/restored-text writes replayed with a send can still replace another tab's draft; restored text added during the send check can retain accepted text. Dispose releases retained state; reloads need working storage.
 

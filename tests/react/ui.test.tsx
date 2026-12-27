@@ -1459,3 +1459,117 @@ it("a retained host answer stays usable while its client and renderer stay mount
     underlying.dispose();
   }
 });
+
+it.each(["keyup", "window blur", "outside focus", "fresh press"])(
+  "suppresses suggestion-origin Enter repeats until %s with a different send shortcut",
+  async (release) => {
+    const base = config();
+    const send = vi.fn(base.transport.send);
+    const client = createWaypointClient({
+      ...base,
+      transport: { ...base.transport, send },
+    });
+    try {
+      await client.ready;
+      render(
+        <>
+          <input aria-label="Outside" />
+          <WaypointChat
+            client={client}
+            suggestions={["Suggested"]}
+            shortcuts={{ send: "Mod+Enter" }}
+          />
+        </>,
+      );
+      const button = screen.getByRole("button", { name: "Suggested" });
+      const field = screen.getByRole("textbox", { name: "Message" });
+      button.focus();
+      fireEvent.keyDown(button, { key: "Enter" });
+      fireEvent.click(button);
+      expect(document.activeElement).toBe(field);
+      expect(fireEvent.keyDown(field, { key: "Enter", repeat: true })).toBe(
+        false,
+      );
+      expect(
+        fireEvent.keyDown(field, {
+          key: "Enter",
+          repeat: true,
+          isComposing: true,
+        }),
+      ).toBe(true);
+      if (release === "keyup") fireEvent.keyUp(document, { key: "Enter" });
+      else if (release === "window blur") fireEvent(window, new Event("blur"));
+      else if (release === "outside focus") {
+        screen.getByRole("textbox", { name: "Outside" }).focus();
+        field.focus();
+      } else fireEvent.keyDown(field, { key: "Enter", repeat: false });
+      expect(fireEvent.keyDown(field, { key: "Enter", repeat: true })).toBe(
+        true,
+      );
+      expect(client.getSnapshot().draft).toBe("Suggested");
+      await flush();
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      client.dispose();
+    }
+  },
+);
+
+it("lets an available second click insert when the first click was refused", async () => {
+  const checking = deferred<void>();
+  const beforeSend = vi.fn(() => checking.promise);
+  const client = createWaypointClient(config({ beforeSend }));
+  try {
+    await client.ready;
+    await client.setDraft("Captured");
+    render(<WaypointChat client={client} suggestions={["Suggested"]} />);
+    const sending = client.send();
+    await waitFor(() => expect(beforeSend).toHaveBeenCalledOnce());
+    const button = screen.getByRole("button", { name: "Suggested" });
+    button.focus();
+    fireEvent.click(button, { detail: 1 });
+    expect(client.getSnapshot().draft).toBe("Captured");
+    await act(async () => {
+      checking.resolve();
+      await sending;
+    });
+    await waitFor(() => expect(client.getSnapshot().sending).toBe(false));
+    button.focus();
+    fireEvent.click(button, { detail: 2 });
+    expect(client.getSnapshot().draft).toBe("Suggested");
+    expect(document.activeElement).toBe(
+      screen.getByRole("textbox", { name: "Message" }),
+    );
+  } finally {
+    checking.resolve();
+    client.dispose();
+  }
+});
+
+it.each([false, true])(
+  "hands a suggestion focus from body but never an outside control (%s)",
+  async (outside) => {
+    const client = createWaypointClient(config());
+    try {
+      await client.ready;
+      render(
+        <>
+          <input aria-label="Outside" />
+          <WaypointChat client={client} suggestions={["Suggested"]} />
+        </>,
+      );
+      const external = screen.getByRole("textbox", { name: "Outside" });
+      if (outside) external.focus();
+      fireEvent.click(screen.getByRole("button", { name: "Suggested" }));
+      expect(client.getSnapshot().draft).toBe("Suggested");
+      const field = screen.getByRole("textbox", {
+        name: "Message",
+      }) as HTMLTextAreaElement;
+      expect(document.activeElement).toBe(outside ? external : field);
+      if (!outside)
+        expect([field.selectionStart, field.selectionEnd]).toEqual([9, 9]);
+    } finally {
+      client.dispose();
+    }
+  },
+);

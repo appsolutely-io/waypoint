@@ -8,10 +8,15 @@ import "../../src/react/styles.css";
 
 const params = new URLSearchParams(location.search);
 let sends = 0;
+let accept!: () => void;
+const checking = new Promise<void>((resolve) => {
+  accept = resolve;
+});
 const client = createWaypointClient({
   accountId: "suggestions",
   conversationId: "conversation",
   platform: createTestPlatform(),
+  ...(params.has("slow") ? { beforeSend: () => checking } : {}),
   transport: {
     negotiate: async () => ({ protocol: "1.0", capabilities: [] }),
     read: async (id) => ({ protocol: "1.0", id, title: "Chat", messages: [] }),
@@ -29,21 +34,29 @@ declare global {
   interface Window {
     suggestionFixture: {
       state(): { draft: string; sends: number };
+      accept(): void;
     };
   }
 }
 window.suggestionFixture = {
+  accept,
   state: () => ({ draft: client.getSnapshot().draft, sends }),
 };
 await client.ready;
 createRoot(document.getElementById("root")!).render(
-  <WaypointChat
-    client={client}
-    suggestions={["Suggested"]}
-    {...(params.get("skin") === "antd" ? antdSkin : {})}
-    primitives={{
-      ...(params.get("skin") === "antd" ? antdSkin.primitives : {}),
-      ...(params.has("unfocusable") ? { textarea: UnfocusableComposer } : {}),
-    }}
-  />,
+  <>
+    <input aria-label="Outside" />
+    <WaypointChat
+      client={client}
+      suggestions={["Suggested"]}
+      {...(params.get("keys")
+        ? { shortcuts: { send: params.get("keys")! } }
+        : {})}
+      {...(params.get("skin") === "antd" ? antdSkin : {})}
+      primitives={{
+        ...(params.get("skin") === "antd" ? antdSkin.primitives : {}),
+        ...(params.has("unfocusable") ? { textarea: UnfocusableComposer } : {}),
+      }}
+    />
+  </>,
 );

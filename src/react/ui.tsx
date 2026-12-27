@@ -120,6 +120,7 @@ import {
   deepTarget,
   FOCUSABLE,
   focusable,
+  moveFocus,
   retireOrigin,
   useHandoff,
 } from "./focus";
@@ -2254,6 +2255,38 @@ function ChatBody({
   const root = useRef<HTMLElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const suggestionFocus = useRef<(() => void) | undefined>(undefined);
+  const suggestionEnter = useRef(false);
+  const insertedSuggestion = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    suggestionEnter.current = false;
+    insertedSuggestion.current = undefined;
+    const document = root.current?.ownerDocument;
+    if (!document) return;
+    const clear = () => {
+      suggestionEnter.current = false;
+    };
+    const keyup = (event: KeyboardEvent) => {
+      if (event.key === "Enter") clear();
+    };
+    const focusout = (event: FocusEvent) => {
+      if (
+        !root.current ||
+        !composedContains(root.current, event.relatedTarget as Node | null)
+      )
+        clear();
+    };
+    document.addEventListener("keyup", keyup);
+    document.addEventListener("focusout", focusout);
+    document.addEventListener("visibilitychange", clear);
+    document.defaultView?.addEventListener("blur", clear);
+    return () => {
+      clear();
+      document.removeEventListener("keyup", keyup);
+      document.removeEventListener("focusout", focusout);
+      document.removeEventListener("visibilitychange", clear);
+      document.defaultView?.removeEventListener("blur", clear);
+    };
+  }, [client, state.conversationId]);
   const edits = messageEdits(client);
   const editProblem = useSyncExternalStore(
     edits.subscribe,
@@ -2493,16 +2526,33 @@ function ChatBody({
     const owner = chatFocus.value.owner();
     const origin = chatFocus.value.originFor("suggestion");
     return () => {
+      const chat = chatFocus.value.root();
+      const document = chat?.ownerDocument;
+      const active = document && deepActiveElement(document);
+      const nowhere = document && (!active || active === document.body);
+      const guard = {
+        origin,
+        owner,
+        stillCurrent: () =>
+          !isReplaced(period) && chatFocus.value.owner() === owner,
+      };
       if (
         client.getSnapshot().draft === draft &&
-        focusFor(chatFocus.value, field.current, {
-          origin,
-          owner,
-          stillCurrent: () =>
-            !isReplaced(period) && chatFocus.value.owner() === owner,
-        })
+        (nowhere && origin && chat
+          ? moveFocus(field.current, {
+              ...guard,
+              root: chat,
+              preventScroll: true,
+              authorize: () =>
+                origin.valid &&
+                origin.owner === owner &&
+                (!deepActiveElement(document) ||
+                  deepActiveElement(document) === document.body),
+            })
+          : focusFor(chatFocus.value, field.current, guard))
       )
         field.current?.setSelectionRange(draft.length, draft.length);
+      if (nowhere) retireOrigin(origin);
     };
   };
   // Notices can disappear and a composer can become disabled after a handoff.
@@ -4659,6 +4709,19 @@ function ChatBody({
                   ].join(" ") || undefined
                 }
                 onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.nativeEvent.repeat)
+                    suggestionEnter.current = false;
+                  if (
+                    event.key === "Enter" &&
+                    event.nativeEvent.repeat &&
+                    suggestionEnter.current &&
+                    !event.shiftKey &&
+                    !event.nativeEvent.isComposing &&
+                    event.keyCode !== 229
+                  ) {
+                    event.preventDefault();
+                    return;
+                  }
                   const chat = root.current;
                   if (
                     chat &&
@@ -4727,6 +4790,14 @@ function ChatBody({
                   onKeyDownCapture={(event) => {
                     if (
                       event.key === "Enter" &&
+                      !event.repeat &&
+                      !event.shiftKey &&
+                      !event.nativeEvent.isComposing &&
+                      event.keyCode !== 229
+                    )
+                      suggestionEnter.current = true;
+                    if (
+                      event.key === "Enter" &&
                       event.repeat &&
                       !event.shiftKey &&
                       !event.nativeEvent.isComposing &&
@@ -4735,7 +4806,13 @@ function ChatBody({
                       event.preventDefault();
                   }}
                   onClickCapture={(event) => {
-                    if (event.detail <= 1) return;
+                    if (event.detail <= 1)
+                      insertedSuggestion.current = undefined;
+                    if (
+                      event.detail <= 1 ||
+                      insertedSuggestion.current !== suggestion
+                    )
+                      return;
                     event.stopPropagation();
                     const now = client.getSnapshot();
                     if (
@@ -4763,6 +4840,8 @@ function ChatBody({
                       const next = appendComposerText(now.draft, suggestion);
                       suggestionFocus.current = focusSuggestion(next);
                       void client.setDraft(next);
+                      if (client.getSnapshot().draft === next)
+                        insertedSuggestion.current = suggestion;
                     }}
                   >
                     {suggestion}

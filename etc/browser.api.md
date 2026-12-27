@@ -13,10 +13,33 @@ export interface BrowserHttp {
 }
 
 // @public (undocumented)
+export interface BrowserStorage extends StoragePort {
+    // (undocumented)
+    clear(): Promise<void>;
+    // (undocumented)
+    compareAndSet(key: string, expected: string | null, value: string): Promise<boolean>;
+    // (undocumented)
+    get(key: string): Promise<string | null>;
+    // (undocumented)
+    remove(key: string): Promise<void>;
+    // (undocumented)
+    set(key: string, value: string): Promise<void>;
+}
+
+// @public (undocumented)
+export interface BrowserStorageOptions {
+    // (undocumented)
+    readonly scope: string;
+}
+
+// @public (undocumented)
 export function createBrowserHttp(baseUrl: string): BrowserHttp;
 
 // @public (undocumented)
 export function createBrowserPlatform(): PlatformPorts;
+
+// @public (undocumented)
+export function createBrowserStorage(input: BrowserStorageOptions): BrowserStorage;
 
 // @public (undocumented)
 export interface HttpInit {
@@ -43,6 +66,9 @@ export interface HttpResult {
     // (undocumented)
     status: number;
 }
+
+// @public (undocumented)
+export type MaybePromise<T> = T | Promise<T>;
 
 // @public (undocumented)
 export interface PlatformPorts {
@@ -72,6 +98,17 @@ export interface ScopeSignal {
     }): void;
     // (undocumented)
     removeEventListener(type: "abort", listener: () => void): void;
+}
+
+// @public (undocumented)
+export interface StoragePort {
+    compareAndSet?(key: string, expected: string | null, value: string): MaybePromise<boolean>;
+    // (undocumented)
+    get(key: string): MaybePromise<string | null>;
+    // (undocumented)
+    remove(key: string): MaybePromise<void>;
+    // (undocumented)
+    set(key: string, value: string): MaybePromise<void>;
 }
 
 // @public (undocumented)

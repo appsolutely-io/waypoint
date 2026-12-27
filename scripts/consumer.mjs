@@ -129,7 +129,7 @@ import {createHash} from 'node:crypto';import {SUPPORTED_PROTOCOLS} from '${name
     run("node", [
       ...(format === "esm" ? ["--input-type=module"] : []),
       "-e",
-      `const api=${load};const platform=api.createBrowserPlatform();if(!Number.isFinite(platform.clock.now()))throw new Error('Invalid clock');api.createBrowserHttp('/api');`,
+      `const api=${load};const platform=api.createBrowserPlatform();if(!Number.isFinite(platform.clock.now()))throw new Error('Invalid clock');api.createBrowserHttp('/api');const storage=api.createBrowserStorage({scope:'consumer'});if(typeof storage.clear!=='function')throw new Error('Invalid storage');`,
     ]);
   }
   // A native host's text, with no UI peer installed: the formatter and the

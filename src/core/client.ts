@@ -2812,15 +2812,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         };
         if (readsLoaded && state.problem?.id === STREAM_READS_UNAVAILABLE.id)
           attempt(() => update({ problem: null }));
-        for (const entry of gatedFrames.splice(0))
+        while (gatedFrames.length) {
+          const entry = gatedFrames[0]!;
           attempt(
-            () => processFrame(entry.frame, entry.scope, !readsLoaded),
+            () => handleFrame(entry.frame, entry.scope, !readsLoaded),
             entry.scope,
           );
+          gatedFrames.shift();
+        }
         if (failed && !failed.aborted && !isDisposed()) {
           const binding = stream;
           if (binding) gap(binding);
-          const recover = agreement !== undefined && binding;
+          const recover = agreement !== undefined && binding && !binding.gaveUp;
           attempt(() => {
             if (recover) close();
             update({ status: recover ? "reconnecting" : "unavailable" });
@@ -2832,7 +2835,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           if (recover)
             void Promise.resolve()
               .then(() => streamFailed(binding))
-              .catch(() => {});
+              .catch(() => {
+                if (
+                  binding === stream &&
+                  !binding.scope.signal.aborted &&
+                  !isDisposed()
+                ) {
+                  attempt(() => update({ status: "unavailable" }));
+                  attempt(() => report({ code: "unavailable", id: "stream" }));
+                }
+              });
         }
       };
       void loadReadHandlers().then(open, () => open(false));
@@ -3198,7 +3210,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
                 type: "transport.status",
                 conversationId: state.conversationId,
               });
-              return streamFailed(current);
+              void streamFailed(current);
+              return;
             }
             if (event.status === "open" || event.status === "reconnecting") {
               sequence = -1;

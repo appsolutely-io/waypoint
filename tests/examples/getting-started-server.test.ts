@@ -26,10 +26,75 @@ import {
   sameOriginStream,
 } from "../../src/conformance/http";
 
+import Ajv2020 from "ajv/dist/2020.js";
+import schema from "../../src/protocol/schema.json";
+
+const validator = new Ajv2020({ strict: false, allErrors: true });
+validator.addSchema(schema);
+const wireErrors: string[] = [];
+function checkWire(
+  name: "Problem" | "Conversation" | "Frame",
+  value: unknown,
+): void {
+  const valid = validator.getSchema(
+    `https://waypoint.example/schema#/$defs/${name}`,
+  )!;
+  if (!valid(value))
+    wireErrors.push(`${name}: ${JSON.stringify(valid.errors)}`);
+}
+function observeWire(req: IncomingMessage, res: ServerResponse): void {
+  let body = "";
+  const streaming = (): boolean =>
+    req.url?.endsWith("/stream") === true && res.statusCode === 200;
+  const inspect = (chunk: unknown): void => {
+    if (chunk === undefined || chunk === null || typeof chunk === "function")
+      return;
+    body += Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk);
+    if (!streaming()) return;
+    let end: number;
+    while ((end = body.indexOf("\n\n")) >= 0) {
+      const packet = body.slice(0, end);
+      body = body.slice(end + 2);
+      const data = packet
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trimStart())
+        .join("\n");
+      if (data) checkWire("Frame", JSON.parse(data));
+    }
+  };
+  const write = res.write;
+  vi.spyOn(res, "write").mockImplementation(
+    (chunk: unknown, ...args: unknown[]) => {
+      inspect(chunk);
+      return Reflect.apply(write, res, [chunk, ...args]) as boolean;
+    },
+  );
+  const end = res.end;
+  vi.spyOn(res, "end").mockImplementation(
+    (chunk: unknown, ...args: unknown[]) => {
+      inspect(chunk);
+      if (!streaming() && body) {
+        const value = JSON.parse(body) as unknown;
+        if (res.statusCode >= 400) checkWire("Problem", value);
+        else if (
+          (req.method === "GET" &&
+            /^\/conversations\/[^/]+$/.test(req.url ?? "")) ||
+          (req.method === "POST" && req.url === "/conversations")
+        )
+          checkWire("Conversation", value);
+      }
+      return Reflect.apply(end, res, [chunk, ...args]) as ServerResponse;
+    },
+  );
+}
+
 type Turn = { content?: string; blocks?: Block[]; problem?: Problem };
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of cleanups.splice(0)) await close();
+  vi.restoreAllMocks();
+  expect(wireErrors.splice(0)).toEqual([]);
 });
 
 async function start(
@@ -39,14 +104,18 @@ async function start(
   ) => Turn | AsyncIterable<string> | Promise<Turn | AsyncIterable<string>>,
   scripted = false,
   allowedHosts: readonly string[] = [],
+  allowedOrigins: readonly string[] = [],
+  port = 0,
 ) {
   let turns: Turn[] = [];
   const service = createChatHandler({
     allowedHosts,
+    allowedOrigins,
     reply: reply ?? (() => turns.shift() ?? { content: "Reply" }),
   });
   const streams = new Set<ServerResponse>();
   const server: Server = createServer((req, res) => {
+    observeWire(req, res);
     if (req.url?.endsWith("/stream")) {
       streams.add(res);
       res.once("close", () => streams.delete(res));
@@ -69,20 +138,21 @@ async function start(
       res.end();
     });
   });
-  server.listen(0, "127.0.0.1");
+  server.listen(port, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
   if (!address || typeof address === "string")
     throw new Error("No server address");
   cleanups.push(async () => {
     await service.close();
+    if (!server.listening) return;
     const closed = new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve())),
     );
     server.closeAllConnections();
     await closed;
   });
-  return { url: `http://127.0.0.1:${address.port}`, streams, service };
+  return { url: `http://127.0.0.1:${address.port}`, streams, service, server };
 }
 
 it("has a fixed conversation and stores a complete reply before acknowledging", async () => {
@@ -166,10 +236,13 @@ it("streams separate assistant pieces and retains their final text for reads", a
       buffer += chunk;
       let end: number;
       while ((end = buffer.indexOf("\n\n")) >= 0) {
-        const frame = JSON.parse(
-          buffer.slice(0, end).replace(/^data: /, ""),
-        ) as Record<string, unknown>;
+        const packet = buffer.slice(0, end);
         buffer = buffer.slice(end + 2);
+        if (packet.startsWith(":")) continue;
+        const frame = JSON.parse(packet.replace(/^data: /, "")) as Record<
+          string,
+          unknown
+        >;
         frames.push(frame);
         if (frame.text === "First ") first();
         if (frame.role === "assistant" || frame.type === "message.end") {
@@ -573,7 +646,10 @@ it.each([{ supported: [] }, { supported: ["unknown"] }])(
       JSON.stringify({ protocol: "1.0", supported }),
     );
     expect(result.status).toBe(409);
-    expect(result.body).toEqual({ code: "update-required" });
+    expect(result.body).toEqual({
+      code: "update-required",
+      id: expect.any(String),
+    });
   },
 );
 
@@ -586,7 +662,10 @@ it.each([
 ])("rejects a malformed request target %s", async (path) => {
   const host = await start();
   const result = await raw(host, path, {});
-  expect(result).toEqual({ status: 400, body: { code: "refused" } });
+  expect(result).toEqual({
+    status: 400,
+    body: { code: "refused", id: expect.any(String) },
+  });
 });
 
 it("bounds conversations and titles without changing existing data", async () => {
@@ -687,12 +766,18 @@ it("locks protocol for stored and pending messages and lets an empty conversatio
     await vi.waitFor(() => expect(held).toBe(true));
     expect(
       await raw(host, messagePath, jsonHeaders, input("different")),
-    ).toEqual({ status: 409, body: { code: "update-required" } });
+    ).toEqual({
+      status: 409,
+      body: { code: "update-required", id: expect.any(String) },
+    });
     release({ content: "First" });
     expect((await first).status).toBe(200);
     expect(
       await raw(host, messagePath, jsonHeaders, input("different")),
-    ).toEqual({ status: 409, body: { code: "update-required" } });
+    ).toEqual({
+      status: 409,
+      body: { code: "update-required", id: expect.any(String) },
+    });
     expect(
       (await raw(host, `/conversations/${CONVERSATION_ID}`, {})).body,
     ).toMatchObject({ protocol: "1.0" });
@@ -702,39 +787,23 @@ it("locks protocol for stored and pending messages and lets an empty conversatio
   }
 });
 
-it("bounds streams and closes a stalled reader while keeping authoritative messages", async () => {
-  const host = await start(() => ({ content: "x".repeat(1000000) }));
-  const aborts: AbortController[] = [];
+it("bounds simultaneous streams", async () => {
+  const host = await start();
   const responses: Response[] = [];
   try {
     for (let index = 0; index < 4; index++) {
-      const controller = new AbortController();
-      aborts.push(controller);
-      responses.push(
-        await fetch(`${host.url}/conversations/${CONVERSATION_ID}/stream`, {
-          signal: controller.signal,
-        }),
+      const response = await fetch(
+        `${host.url}/conversations/${CONVERSATION_ID}/stream`,
       );
+      expect(response.status).toBe(200);
+      responses.push(response);
     }
     expect(
       (await fetch(`${host.url}/conversations/${CONVERSATION_ID}/stream`))
         .status,
     ).toBe(429);
-    const streams = [...host.streams];
-    expect(
-      (await raw(host, messagePath, jsonHeaders, input("large"))).status,
-    ).toBe(200);
-    await vi.waitFor(() =>
-      expect(streams.every((res) => res.destroyed)).toBe(true),
-    );
-    expect(
-      (await raw(host, `/conversations/${CONVERSATION_ID}`, {})).body,
-    ).toMatchObject({ messages: [{}, { content: "x".repeat(1000000) }] });
   } finally {
-    for (const controller of aborts) controller.abort();
-    await Promise.all(
-      responses.map((response) => response.body?.cancel().catch(() => {})),
-    );
+    await Promise.all(responses.map((response) => response.body?.cancel()));
   }
 });
 
@@ -796,7 +865,7 @@ it("uses one abort listener through stream pieces and removes it on completion",
   expect(getEventListeners(signal!, "abort")).toHaveLength(0);
 });
 
-it("admits Vite's default proxy with the page Host and Origin", async () => {
+it("admits Vite's object proxy without changeOrigin", async () => {
   const host = await start();
   const vite = await createViteServer({
     configFile: false,
@@ -849,34 +918,66 @@ it("maps a foreign request-stream exception to unavailable", async () => {
       headersSent: false,
     } as unknown as ServerResponse);
     expect(writeHead).toHaveBeenCalledWith(503, expect.any(Object));
-    expect(end).toHaveBeenCalledWith(JSON.stringify({ code: "unavailable" }));
+    expect(JSON.parse(end.mock.calls[0]![0] as string)).toEqual({
+      code: "unavailable",
+      id: expect.any(String),
+    });
   } finally {
     await service.close();
   }
 });
 
-it("closes a non-reading stream without discarding its stored reply", async () => {
-  const host = await start(() => ({ content: "x".repeat(1000000) }));
-  const controller = new AbortController();
-  const response = await fetch(
+it("closes a backlogged reader within the backlog-plus-frame bound and preserves messages", async () => {
+  const reply = "x".repeat(262144);
+  const host = await start(() => ({ content: reply }));
+  const req = httpRequest(
     `${host.url}/conversations/${CONVERSATION_ID}/stream`,
-    { signal: controller.signal },
   );
-  const streams = [...host.streams];
+  const response = new Promise<IncomingMessage>((resolve) =>
+    req.on("response", (res) => {
+      res.pause();
+      resolve(res);
+    }),
+  );
+  req.on("error", () => {});
+  req.end();
+  const paused = await response;
+  expect(host.streams.size).toBe(1);
+  const stream = [...host.streams][0]!;
+  const write = vi.mocked(stream.write).getMockImplementation()!;
+  let peak = 0;
+  let largestFrame = 0;
+  vi.spyOn(stream, "write").mockImplementation(
+    (chunk: unknown, ...args: unknown[]) => {
+      largestFrame = Math.max(
+        largestFrame,
+        Buffer.byteLength(Buffer.isBuffer(chunk) ? chunk : String(chunk)),
+      );
+      const result = Reflect.apply(write, stream, [chunk, ...args]) as boolean;
+      peak = Math.max(peak, stream.writableLength);
+      return result;
+    },
+  );
   try {
+    for (let index = 0; index < 32 && !stream.destroyed; index++) {
+      expect(
+        (await raw(host, messagePath, jsonHeaders, input(`stalled-${index}`)))
+          .status,
+      ).toBe(200);
+    }
+    await vi.waitFor(() => expect(stream.destroyed).toBe(true));
+    expect(peak).toBeGreaterThan(65536);
+    expect(peak).toBeLessThanOrEqual(65536 + largestFrame);
     expect(
-      (await raw(host, messagePath, jsonHeaders, input("stalled"))).status,
-    ).toBe(200);
-    await vi.waitFor(() =>
-      expect(streams.every((res) => res.destroyed)).toBe(true),
-    );
-    const result = await raw(host, `/conversations/${CONVERSATION_ID}`, {});
-    expect(
-      (result.body as { messages: Message[] }).messages.at(-1)?.content.length,
-    ).toBe(1000000);
+      (await raw(host, `/conversations/${CONVERSATION_ID}`, {})).body,
+    ).toMatchObject({
+      messages: expect.arrayContaining([
+        expect.objectContaining({ role: "assistant", content: reply }),
+      ]),
+    });
   } finally {
-    controller.abort();
-    await response.body?.cancel().catch(() => {});
+    paused.destroy();
+    req.destroy();
   }
 });
 
@@ -906,4 +1007,363 @@ it("closes while a reply iterator hangs", async () => {
   ).toBe(200);
   await host.service.close();
   expect(getEventListeners(signal!, "abort")).toHaveLength(0);
+});
+
+async function proxy(host: { url: string }, short = false) {
+  const reservation = createServer();
+  await new Promise<void>((resolve) =>
+    reservation.listen(0, "127.0.0.1", resolve),
+  );
+  const address = reservation.address();
+  if (!address || typeof address === "string") throw new Error("No proxy port");
+  await new Promise<void>((resolve) => reservation.close(() => resolve()));
+  const vite = await createViteServer({
+    configFile: false,
+    envFile: false,
+    root: process.cwd(),
+    cacheDir: ".api-temp/getting-started-proxy",
+    logLevel: "silent",
+    optimizeDeps: { noDiscovery: true, include: [] },
+    server: {
+      host: "127.0.0.1",
+      port: address.port,
+      strictPort: true,
+      proxy: short
+        ? { "/conversations": host.url }
+        : { "/api": { target: host.url, rewrite: (path) => path.slice(4) } },
+    },
+  });
+  await vite.listen();
+  cleanups.push(async () => {
+    await vite.close();
+  });
+  const base = vite.resolvedUrls?.local[0];
+  if (!base) throw new Error("No proxy address");
+  return new URL(base).origin;
+}
+
+it("opens an idle stream through a real proxy before and after server restart", async () => {
+  const host = await start();
+  const origin = await proxy(host);
+  const read = async () => {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 700);
+    try {
+      const response = await fetch(
+        `${origin}/api/conversations/${CONVERSATION_ID}/stream`,
+        { signal: abort.signal },
+      );
+      expect(response.status).toBe(200);
+      const reader = response.body!.getReader();
+      expect(new TextDecoder().decode((await reader.read()).value)).toContain(
+        ": open\n\n",
+      );
+      await reader.cancel();
+      reader.releaseLock();
+    } finally {
+      clearTimeout(timer);
+      abort.abort();
+    }
+  };
+  await read();
+  await host.service.close();
+  host.server.closeAllConnections();
+  await new Promise<void>((resolve) => host.server.close(() => resolve()));
+  await start(undefined, false, [], [], Number(new URL(host.url).port));
+  await read();
+});
+
+it("refuses the short string proxy with one origin hint and admits its exact allowedOrigin", async () => {
+  const hints = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const host = await start();
+  const origin = await proxy(host, true);
+  const post = () =>
+    fetch(origin + messagePath, {
+      method: "POST",
+      headers: { ...jsonHeaders, Origin: origin },
+      body: input("string-proxy"),
+    });
+  expect((await post()).status).toBe(403);
+  expect((await post()).status).toBe(403);
+  const originHints = hints.mock.calls.filter(
+    ([value]) => typeof value === "string" && value.includes("allowedOrigins"),
+  );
+  expect(originHints).toHaveLength(1);
+  const hint = originHints[0]![0] as string;
+  expect(hint).toContain(JSON.stringify(origin));
+  expect(hint).toContain(JSON.stringify(new URL(host.url).host));
+  expect(hint).toMatch(/object.*changeOrigin/);
+  expect(hint).toContain("allowedOrigins");
+  await host.service.close();
+  host.server.closeAllConnections();
+  await new Promise<void>((resolve) => host.server.close(() => resolve()));
+  const allowed = await start(
+    undefined,
+    false,
+    [],
+    [origin],
+    Number(new URL(host.url).port),
+  );
+  expect((await post()).status).toBe(200);
+  expect(
+    (
+      await raw(
+        allowed,
+        messagePath,
+        { ...jsonHeaders, Origin: "http://localhost:9" },
+        input("other-origin"),
+      )
+    ).status,
+  ).toBe(403);
+});
+
+it("bounds remembered origin hints without trusting other loopback origins", async () => {
+  const hints = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const host = await start(undefined, false, [], ["https://page.test"]);
+  for (let index = 0; index < 40; index++) {
+    expect(
+      (
+        await raw(
+          host,
+          messagePath,
+          { ...jsonHeaders, Origin: `http://localhost:${10000 + index}` },
+          input("origin"),
+        )
+      ).status,
+    ).toBe(403);
+  }
+  expect(hints).toHaveBeenCalledTimes(32);
+  await raw(
+    host,
+    messagePath,
+    { ...jsonHeaders, Origin: "http://localhost:10000" },
+    input("again"),
+  );
+  expect(hints).toHaveBeenCalledTimes(32);
+  expect(
+    (
+      await raw(
+        host,
+        messagePath,
+        { ...jsonHeaders, Origin: "https://page.test" },
+        input("allowed"),
+      )
+    ).status,
+  ).toBe(200);
+});
+
+it("writes millisecond createdAt on both schema-valid messages", async () => {
+  const host = await start();
+  const before = Date.now();
+  expect(
+    (await raw(host, messagePath, jsonHeaders, input("timestamps"))).status,
+  ).toBe(200);
+  const read = await raw(host, `/conversations/${CONVERSATION_ID}`, {});
+  const messages = (read.body as { messages: Message[] }).messages;
+  expect(messages).toHaveLength(2);
+  for (const message of messages) {
+    expect(message.createdAt).toBeGreaterThanOrEqual(before);
+    expect(message.createdAt).toBeLessThanOrEqual(Date.now());
+  }
+});
+
+it.each([
+  "largest input",
+  "large reply",
+  "same-tick frames",
+  "concurrent replies",
+])("keeps a reading stream for %s", async (kind) => {
+  const overhead = Buffer.byteLength(
+    JSON.stringify({ protocol: "1.2", clientMessageId: "large", content: "" }),
+  );
+  const content =
+    kind === "largest input" ? "x".repeat(65536 - overhead) : "hello";
+  const replyText =
+    kind === "concurrent replies"
+      ? "y".repeat(1000000)
+      : kind === "large reply"
+        ? "y".repeat(70000)
+        : "y".repeat(40000);
+  const host = await start(() => ({
+    content: replyText,
+    blocks:
+      kind === "same-tick frames"
+        ? Array.from({ length: 4 }, (_, index) => ({
+            type: "markdown",
+            id: String(index),
+            fallback: "x".repeat(20000),
+            body: { text: "x".repeat(20000) },
+          }))
+        : [],
+  }));
+  const abort = new AbortController();
+  const response = await fetch(
+    `${host.url}/conversations/${CONVERSATION_ID}/stream`,
+    { signal: abort.signal },
+  );
+  let text = "";
+  let buffer = "";
+  let ended = 0;
+  const expectedReplies = kind === "concurrent replies" ? 3 : 1;
+  let blocks = 0;
+  const roles = new Map<string, string>();
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  const reading = (async () => {
+    try {
+      for (;;) {
+        const part = await reader.read();
+        if (part.done) return;
+        const chunk = decoder.decode(part.value, { stream: true });
+        text += chunk;
+        buffer += chunk;
+        let end: number;
+        while ((end = buffer.indexOf("\n\n")) >= 0) {
+          const packet = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          if (packet.startsWith(":")) continue;
+          const frame = JSON.parse(packet.replace(/^data: /, "")) as {
+            type: string;
+            messageId: string;
+            role?: string;
+          };
+          if (frame.role) roles.set(frame.messageId, frame.role);
+          if (frame.type === "block") blocks++;
+          if (
+            frame.type === "message.end" &&
+            roles.get(frame.messageId) === "assistant"
+          ) {
+            if (++ended === expectedReplies) return;
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  })();
+  reading.catch(() => {});
+  try {
+    const body = JSON.stringify({
+      protocol: "1.2",
+      clientMessageId: "large",
+      content,
+    });
+    expect(Buffer.byteLength(body)).toBeLessThanOrEqual(65536);
+    if (kind === "concurrent replies") {
+      const results = await Promise.all(
+        Array.from({ length: expectedReplies }, (_, index) =>
+          raw(
+            host,
+            messagePath,
+            jsonHeaders,
+            JSON.stringify({
+              protocol: "1.2",
+              clientMessageId: `concurrent-${index}`,
+              content,
+            }),
+          ),
+        ),
+      );
+      expect(results.map((result) => result.status)).toEqual([200, 200, 200]);
+    } else
+      expect((await raw(host, messagePath, jsonHeaders, body)).status).toBe(
+        200,
+      );
+    await vi.waitFor(() => expect(ended).toBe(expectedReplies));
+    expect(text).toContain(replyText);
+    expect(blocks).toBe(kind === "same-tick frames" ? 4 : 0);
+    if (kind === "largest input") expect(Buffer.byteLength(body)).toBe(65536);
+  } finally {
+    abort.abort();
+    await reading.catch(() => {});
+  }
+});
+
+it("returns schema-valid full capacity and method/path problems", async () => {
+  const host = await start();
+  expect((await raw(host, "/missing", {})).status).toBe(404);
+  expect((await raw(host, messagePath, {})).status).toBe(405);
+  for (let index = 0; index < 32; index++)
+    await raw(host, messagePath, jsonHeaders, input(String(index)));
+  expect(
+    (await raw(host, messagePath, jsonHeaders, input("full"))).body,
+  ).toMatchObject({ code: "full", id: expect.any(String) });
+});
+
+it("returns 413 and closes a finite oversized upload reliably", async () => {
+  const host = await start();
+  for (const size of [70000, 3000000]) {
+    const response = await fetch(host.url + messagePath, {
+      method: "POST",
+      headers: jsonHeaders,
+      body: "x".repeat(size),
+    });
+    expect(response.status).toBe(413);
+    expect(response.headers.get("connection")).toBe("close");
+    checkWire("Problem", await response.json());
+  }
+});
+
+it("returns 413 within a bounded drain time when an oversized sender never finishes", async () => {
+  const host = await start();
+  const req = httpRequest(host.url, {
+    path: messagePath,
+    method: "POST",
+    headers: jsonHeaders,
+  });
+  req.on("error", () => {});
+  const response = new Promise<IncomingMessage>((resolve) =>
+    req.on("response", resolve),
+  );
+  req.write("x".repeat(70000));
+  const began = Date.now();
+  try {
+    const result = await response;
+    expect(result.statusCode).toBe(413);
+    expect(Date.now() - began).toBeLessThan(1500);
+    let body = "";
+    for await (const chunk of result) body += String(chunk);
+    checkWire("Problem", JSON.parse(body));
+    expect(result.headers.connection).toBe("close");
+  } finally {
+    req.destroy();
+  }
+});
+
+it("returns the stream place when four subscriptions close", async () => {
+  const host = await start();
+  for (let index = 0; index < 4; index++) {
+    const response = await fetch(
+      `${host.url}/conversations/${CONVERSATION_ID}/stream`,
+    );
+    expect(response.status).toBe(200);
+    await response.body?.cancel();
+  }
+  await vi.waitFor(() => expect(host.streams.size).toBe(0));
+  const fifth = await fetch(
+    `${host.url}/conversations/${CONVERSATION_ID}/stream`,
+  );
+  try {
+    expect(fifth.status).toBe(200);
+  } finally {
+    await fifth.body?.cancel();
+  }
+});
+
+it("returns the reply iterator so the generator finally runs on close", async () => {
+  let finalized = false;
+  const host = await start(() =>
+    (async function* () {
+      try {
+        for (;;) yield "piece";
+      } finally {
+        finalized = true;
+      }
+    })(),
+  );
+  expect(
+    (await raw(host, messagePath, jsonHeaders, input("return"))).status,
+  ).toBe(200);
+  await host.service.close();
+  await vi.waitFor(() => expect(finalized).toBe(true));
 });

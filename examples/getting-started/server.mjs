@@ -1,13 +1,22 @@
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { setTimeout as pause } from "node:timers/promises";
+import {
+  setTimeout as pause,
+  setImmediate as flush,
+} from "node:timers/promises";
+import {
+  createRequestChecks,
+  readBody,
+  json,
+  Refusal,
+  replyWait,
+} from "./request.mjs";
 import { pathToFileURL } from "node:url";
 
 export const CONVERSATION_ID = "getting-started";
 const PROTOCOLS = ["1.2", "1.1", "1.0"];
 const CLIENT_IDS = "client-message-ids";
-const MAX_BODY_BYTES = 65536;
 const PIECE_PAUSE_MS = 40;
 const MAX_CONVERSATIONS = 16;
 const MAX_TITLE_LENGTH = 120;
@@ -16,139 +25,22 @@ const MESSAGES_PER_TURN = 2;
 const CAPACITY_STATUS = 429;
 const MALFORMED_STATUS = 400;
 const POST_METHOD = "POST";
-const JSON_MEDIA_TYPE = "application/json";
-const ABORT_EVENT = "abort";
-const LOOPBACK_ADDRESS = "127.0.0.1";
 const MAX_RECEIPTS = MAX_MESSAGES;
 const MAX_STREAMS = 4;
-const MAX_WRITABLE_BYTES = MAX_BODY_BYTES;
-const LOOPBACK_HOSTS = ["localhost", LOOPBACK_ADDRESS, "[::1]"];
-
-class Refusal extends Error {
-  constructor(status, code = "refused") {
-    super(code);
-    this.status = status;
-    this.code = code;
-  }
-}
-
-function requestUrl(req, allowedHosts) {
-  // A real server also needs sign-in and a conversation ownership check.
-  let base;
-  try {
-    const authority = req.headers.host;
-    if (!authority || /[/\\?#@\s]/.test(authority)) throw new Error();
-    base = new URL(`http://${authority}`);
-    if (
-      !LOOPBACK_HOSTS.includes(base.hostname) &&
-      !allowedHosts.has(base.hostname) &&
-      !allowedHosts.has(authority.toLowerCase())
-    )
-      throw new Error();
-    if (req.headers.origin !== undefined) {
-      const origin = new URL(req.headers.origin);
-      if (
-        !["http:", "https:"].includes(origin.protocol) ||
-        origin.host !== new URL(`${origin.protocol}//${authority}`).host ||
-        origin.href !== origin.origin + "/"
-      )
-        throw new Error();
-    }
-  } catch {
-    throw new Refusal(403);
-  }
-  if (
-    req.method === POST_METHOD &&
-    req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !==
-      JSON_MEDIA_TYPE
-  )
-    throw new Refusal(415);
-  try {
-    const target = req.url;
-    if (
-      !target?.startsWith("/") ||
-      target.startsWith("//") ||
-      /[\\#\s]/.test(target)
-    )
-      throw new Error();
-    decodeURI(target);
-    const url = new URL(target, base);
-    if (url.pathname !== target.split("?")[0]) throw new Error();
-    return url;
-  } catch {
-    throw new Refusal(MALFORMED_STATUS);
-  }
-}
-
-function replyWait(signal) {
-  let cancel;
-  const stop = () => cancel?.();
-  signal.addEventListener(ABORT_EVENT, stop, { once: true });
-  return {
-    wait(work) {
-      return new Promise((resolve, reject) => {
-        const abort = () => reject(signal.reason);
-        cancel = abort;
-        const finish = (settle, value) => {
-          if (cancel === abort) cancel = undefined;
-          settle(value);
-        };
-        Promise.resolve()
-          .then(() => {
-            if (signal.aborted) throw signal.reason;
-            return work();
-          })
-          .then(
-            (value) => finish(resolve, value),
-            (error) => finish(reject, error),
-          );
-      });
-    },
-    close() {
-      signal.removeEventListener(ABORT_EVENT, stop);
-      cancel = undefined;
-    },
-  };
-}
+const MAX_WRITABLE_BYTES = 65536;
 
 /** @param {import('@appsolutely-io/waypoint').Message} message */
 async function* echo(message) {
   yield* `Echo: ${message.content}`.split(/(?<=\s)/);
 }
 
-/** @param {import('node:http').ServerResponse} res
- * @param {number} status
- * @param {unknown} value */
-function json(res, status, value) {
-  res.writeHead(status, {
-    "Content-Type": JSON_MEDIA_TYPE,
-    "Cache-Control": "no-store",
-  });
-  res.end(JSON.stringify(value));
-}
-
-/** @param {import('node:http').IncomingMessage} req */
-async function readBody(req) {
-  let size = 0;
-  const chunks = [];
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > MAX_BODY_BYTES) throw new Refusal(413);
-    chunks.push(chunk);
-  }
-  try {
-    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    if (!body || typeof body !== "object" || Array.isArray(body))
-      throw new Error();
-    return body;
-  } catch {
-    throw new Refusal(MALFORMED_STATUS);
-  }
-}
-
-/** @param {{ allowedHosts?: readonly string[], reply?: (message: import('@appsolutely-io/waypoint').Message, context: { signal: AbortSignal }) => unknown }} options */
-export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
-  const hosts = new Set(allowedHosts.map((host) => host.toLowerCase()));
+/** @param {{ allowedHosts?: readonly string[], allowedOrigins?: readonly string[], reply?: (message: import('@appsolutely-io/waypoint').Message, context: { signal: AbortSignal }) => unknown }} options */
+export function createChatHandler({
+  reply = echo,
+  allowedHosts = [],
+  allowedOrigins = [],
+} = {}) {
+  const requestUrl = createRequestChecks(allowedHosts, allowedOrigins);
   // Messages and receipts belong in a database on a real server.
   const conversations = new Map();
   const shutdown = new AbortController();
@@ -177,16 +69,22 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
     return item;
   };
   make(CONVERSATION_ID);
+  let emission = Promise.resolve();
   const emit = (conversation, frame) => {
     const data = `data: ${JSON.stringify({ protocol: conversation.protocol, sequence: ++conversation.sequence, ...frame })}\n\n`;
-    for (const res of conversation.listeners) {
-      if (res.writableLength + Buffer.byteLength(data) > MAX_WRITABLE_BYTES)
-        res.destroy();
-      else if (!res.destroyed && !res.writableEnded) res.write(data);
-    }
+    const sent = emission.then(async () => {
+      for (const res of conversation.listeners) {
+        if (res.writableLength > MAX_WRITABLE_BYTES) res.destroy();
+        else if (!res.destroyed && !res.writableEnded) res.write(data);
+      }
+      // All producers yield I/O between frames, bounding a reader to backlog plus the current frame.
+      await flush();
+    });
+    emission = sent.catch(() => {});
+    return sent;
   };
   const start = (conversation, message) => {
-    emit(conversation, {
+    return emit(conversation, {
       type: "message.start",
       messageId: message.id,
       role: message.role,
@@ -197,7 +95,11 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
   };
   const piece = (conversation, message, text) => {
     message.content += text;
-    emit(conversation, { type: "text.delta", messageId: message.id, text });
+    return emit(conversation, {
+      type: "text.delta",
+      messageId: message.id,
+      text,
+    });
   };
   const end = (conversation, message) =>
     emit(conversation, {
@@ -210,6 +112,7 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
       id: randomUUID(),
       clientMessageId: body.clientMessageId,
       role: "user",
+      createdAt: Date.now(),
       content: body.content,
       blocks: [],
       status: "completed",
@@ -232,18 +135,19 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
       return { status: 409, body: turn.problem };
     }
     conversation.messages.push(user);
-    start(conversation, user);
-    piece(conversation, { ...user, content: "" }, user.content);
-    end(conversation, user);
+    await start(conversation, user);
+    await piece(conversation, { ...user, content: "" }, user.content);
+    await end(conversation, user);
     const assistant = {
       id: randomUUID(),
       role: "assistant",
+      createdAt: Date.now(),
       content: "",
       blocks: [],
       status: "writing",
     };
     conversation.messages.push(assistant);
-    start(conversation, assistant);
+    await start(conversation, assistant);
     const streaming = typeof turn?.[Symbol.asyncIterator] === "function";
     const write = async () => {
       try {
@@ -258,16 +162,16 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
               await active.wait(() =>
                 pause(PIECE_PAUSE_MS, undefined, { ref: false }),
               );
-              piece(conversation, assistant, part.value);
+              await piece(conversation, assistant, part.value);
             }
           } finally {
             void iterator.return?.().catch(() => {});
           }
         } else {
-          piece(conversation, assistant, turn?.content ?? "");
+          await piece(conversation, assistant, turn?.content ?? "");
           assistant.blocks = structuredClone(turn?.blocks ?? []);
           for (const block of assistant.blocks)
-            emit(conversation, {
+            await emit(conversation, {
               type: "block",
               messageId: assistant.id,
               block,
@@ -279,7 +183,7 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
       } finally {
         active.close();
       }
-      if (!shutdown.signal.aborted) end(conversation, assistant);
+      if (!shutdown.signal.aborted) await end(conversation, assistant);
     };
     if (streaming) {
       track(write());
@@ -288,7 +192,7 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
   };
 
   // The first answer owns its entire card, including answers addressed to nested blocks.
-  const answerCard = (conversation, body) => {
+  const answerCard = async (conversation, body) => {
     if (
       typeof body.clientReplyId !== "string" ||
       !body.clientReplyId ||
@@ -318,7 +222,7 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
     if (!card || card.answered || !action)
       return { status: 409, body: { code: "refused" } };
     if (conversation.answers.size >= MAX_RECEIPTS)
-      return { status: CAPACITY_STATUS, body: { code: "refused" } };
+      return { status: CAPACITY_STATUS, body: { code: "full" } };
     card.answered = true;
     card.answer = {
       kind: "action",
@@ -328,7 +232,7 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
     };
     const result = { status: 200, body: { id: randomUUID() } };
     conversation.answers.set(body.clientReplyId, { request: body, result });
-    emit(conversation, { type: "stale", reads: ["conversation"] });
+    await emit(conversation, { type: "stale", reads: ["conversation"] });
     return result;
   };
   return {
@@ -336,7 +240,7 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
       try {
         if (shutdown.signal.aborted)
           return json(res, 503, { code: "unavailable" });
-        const url = requestUrl(req, hosts);
+        const url = requestUrl(req);
         if (req.method === POST_METHOD && url.pathname === "/negotiate") {
           const body = await readBody(req);
           const strings = (value) =>
@@ -371,7 +275,7 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
           )
             throw new Refusal(MALFORMED_STATUS);
           if (conversations.size >= MAX_CONVERSATIONS)
-            throw new Refusal(CAPACITY_STATUS);
+            throw new Refusal(CAPACITY_STATUS, "full");
           const conversation = make(
             randomUUID(),
             body.protocol,
@@ -397,12 +301,13 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
         }
         if (req.method === "GET" && route[2] === "stream") {
           if (conversation.listeners.size >= MAX_STREAMS)
-            throw new Refusal(CAPACITY_STATUS);
+            throw new Refusal(CAPACITY_STATUS, "full");
           res.writeHead(200, {
             "Content-Type": "text/event-stream",
             "Cache-Control": "no-store",
           });
           res.flushHeaders();
+          res.write(": open\n\n");
           conversation.listeners.add(res);
           res.on("close", () => conversation.listeners.delete(res));
           return;
@@ -429,6 +334,7 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
           if (previous && !isDeepStrictEqual(previous.request, body))
             return json(res, 409, { code: "refused" });
           if (!previous) {
+            // Start another conversation, or restart the demo to clear its in-memory space.
             if (
               conversation.receipts.size >= MAX_RECEIPTS ||
               conversation.messages.length +
@@ -436,7 +342,7 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
                 MESSAGES_PER_TURN >
                 MAX_MESSAGES
             )
-              throw new Refusal(CAPACITY_STATUS);
+              throw new Refusal(CAPACITY_STATUS, "full");
             conversation.protocol = body.protocol;
             conversation.reserved += MESSAGES_PER_TURN;
             conversation.receipts.set(body.clientMessageId, {
@@ -458,7 +364,7 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
           return json(res, result.status, result.body);
         }
         if (route[2] === "replies") {
-          const result = answerCard(conversation, body);
+          const result = await answerCard(conversation, body);
           return json(res, result.status, result.body);
         }
         return json(res, 404, { code: "refused" });
@@ -494,7 +400,7 @@ if (
   };
   process.once("SIGINT", close);
   process.once("SIGTERM", close);
-  server.listen(3001, LOOPBACK_ADDRESS, () =>
+  server.listen(3001, "127.0.0.1", () =>
     console.log("Chat server: http://127.0.0.1:3001"),
   );
 }

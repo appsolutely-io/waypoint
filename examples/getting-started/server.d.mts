@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Message, Block, Problem } from "../../src/protocol/generated";
+import type { Message, Block, Problem } from "@appsolutely-io/waypoint";
 
 export const CONVERSATION_ID: string;
 export interface ReplyTurn {
@@ -9,6 +9,7 @@ export interface ReplyTurn {
 }
 export function createChatHandler(options?: {
   allowedHosts?: readonly string[];
+  allowedOrigins?: readonly string[];
   reply?: (
     message: Message,
     context: { signal: AbortSignal },

@@ -458,6 +458,7 @@ it("a concurrent config edit is retained when write mode refuses to overwrite it
   expect(readFileSync(configPath, "utf8")).toBe(otherEdit);
 });
 
+// The remeasurement CLI and its measurement command run in child processes.
 it.each(["missing build", "non-JSON output", "config mismatch"])(
   "%s exits 3 instead of reporting a budget overrun",
   (failure) => {
@@ -487,6 +488,7 @@ it.each(["missing build", "non-JSON output", "config mismatch"])(
           : "Config budget missing",
     );
   },
+  15_000,
 );
 
 it("write mode leaves a sufficient limit untouched", () => {

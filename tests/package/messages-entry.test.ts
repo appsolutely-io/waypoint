@@ -10,9 +10,14 @@ const smoke = (entry: string, ...flags: string[]) =>
 it("the formatter and each locale are their own public entries", () => {
   for (const entry of ["messages", "messages/en", "messages/zh-Hans"])
     expect(pkg.exports).toHaveProperty(`./${entry}`, {
-      types: `./dist/${entry}/index.d.ts`,
-      import: `./dist/${entry}/index.js`,
-      require: `./dist/${entry}/index.cjs`,
+      import: {
+        types: `./dist/${entry}/index.d.ts`,
+        default: `./dist/${entry}/index.js`,
+      },
+      require: {
+        types: `./dist/${entry}/index.d.cts`,
+        default: `./dist/${entry}/index.cjs`,
+      },
     });
 });
 

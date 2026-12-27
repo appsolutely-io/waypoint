@@ -1,5 +1,3 @@
-import { visible } from "./focus";
-export { visible } from "./focus";
 import {
   useImperativeHandle,
   useLayoutEffect,
@@ -12,7 +10,7 @@ import {
 import type { WaypointClient } from "../core/client";
 import { clientVisit } from "../core/client-visit";
 import type { ScopeSignal } from "../core/scope";
-import { deepActiveElement, deepTarget } from "./focus";
+import { deepActiveElement, deepTarget, visible } from "./focus";
 import { MODAL_DIALOG_SELECTOR } from "./dialog-selectors";
 import { createNavigationRequests } from "./navigation-requests";
 import type { TranscriptPosition } from "./transcript";

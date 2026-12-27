@@ -4,21 +4,14 @@ import {
   useProvider,
   replyInFlight,
 } from "./provider-context";
-export { context, useColorScheme, replyInFlight } from "./provider-context";
+export { context, useColorScheme } from "./provider-context";
+export { useRefresh } from "./ui-parts";
 import {
   ActionButton,
   useRefresh,
   LoadFailure,
   ChunkFailure,
   Part,
-} from "./ui-parts";
-export {
-  ActionButton,
-  useRefresh,
-  LoadFailure,
-  ChunkFailure,
-  Part,
-  fileSize,
 } from "./ui-parts";
 import { MODAL_SELECTOR } from "./dialog-selectors";
 import type { ConfirmationRecord, Step } from "../protocol/generated";

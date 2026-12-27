@@ -57,7 +57,7 @@ import "@appsolutely-io/waypoint/styles.css";
 />;
 ```
 
-Suggestion buttons fill an empty or whitespace-only composer. When text is already present, they append the suggestion with one separating space unless the text already ends in whitespace, then focus the composer with its caret at the end. They preserve selected attachments and never send a message. If a pending send is refused or fails after a suggestion replaced its captured text, that text returns before the suggestion and later typing in its original conversation. An explicit clear retires the captured input.
+Suggestion buttons fill an empty or whitespace-only composer. When text is already present, they append the suggestion with one separating space unless the text already ends in whitespace, then focus the composer with its caret at the end. They preserve selected attachments and never send a message. Submitted text stays until the send is accepted. While sending with nonempty input, suggestions stay focusable but unavailable, with the sending reason. An empty composer can still be filled. After navigating away and returning during a send, a suggestion appends normally and the modified draft stays even if the send is accepted.
 
 Omit the skin for neutral controls. `@appsolutely-io/waypoint/skin-default` exports the neutral token values. Importing core requires no UI peer. `/testing` additionally needs React, React DOM and Testing Library; install those only when using that helper.
 

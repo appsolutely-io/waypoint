@@ -84,6 +84,98 @@ it.each(
     }
   },
 );
+it.each(
+  [false, true].flatMap((saved) =>
+    [false, true].flatMap((reverse) =>
+      [false, true].map((firstAccepted) => ({ saved, reverse, firstAccepted })),
+    ),
+  ),
+)(
+  "settles two form sends after returning (storage=$saved, reverse=$reverse, firstAccepted=$firstAccepted)",
+  async ({ saved, reverse, firstAccepted }) => {
+    const { createFormSession } = await import("../../src/core/form-session");
+    let id = 0;
+    const storage = saved ? createMemoryStorage() : undefined;
+    const first = deferred<{ id: string }>(),
+      second = deferred<{ id: string }>();
+    const send = vi
+      .fn()
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise);
+    const base = config({
+      storage,
+      formSession: createFormSession({
+        fields: [{ name: "title", label: "Title", tier: "low", value: "" }],
+        ids: () => `request-${++id}`,
+      }),
+    });
+    const client = createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        send,
+        negotiate: async () => ({
+          protocol: "1.1",
+          capabilities: ["form-fill"],
+        }),
+        read: async (at) => ({
+          protocol: "1.1",
+          id: at,
+          title: "Form",
+          mode: "form-fill",
+          messages: [],
+        }),
+      },
+    });
+    try {
+      await client.ready;
+      await client.setDraft("First");
+      const pending = client.send();
+      await flush();
+      expect(send).toHaveBeenCalledTimes(1);
+      await client.switchConversation("other");
+      await client.switchConversation("conversation-a");
+      await client.setDraft("First Suggested");
+      const later = client.send();
+      await flush();
+      expect(send).toHaveBeenCalledTimes(2);
+      const settleFirst = async () => {
+        if (firstAccepted) first.resolve({ id: "accepted-first" });
+        else first.reject({ code: "refused" });
+        await flush();
+      };
+      const settleSecond = async () => {
+        second.resolve({ id: "accepted-second" });
+        await flush();
+      };
+      if (reverse) {
+        await settleSecond();
+        expect(client.getSnapshot().draft).toBe("");
+        await settleFirst();
+      } else {
+        await settleFirst();
+        expect(client.getSnapshot().draft).toBe("First Suggested");
+        await settleSecond();
+      }
+      await Promise.all([pending, later]);
+      expect(client.getSnapshot().draft).toBe("");
+      await client.switchConversation("other");
+      await client.switchConversation("conversation-a");
+      expect(client.getSnapshot().draft).toBe("");
+      if (storage) {
+        const reload = createWaypointClient(config({ storage }));
+        await reload.ready;
+        expect(reload.getSnapshot().draft).toBe("");
+        reload.dispose();
+      }
+    } finally {
+      first.resolve({ id: "cleanup-first" });
+      second.resolve({ id: "cleanup-second" });
+      client.dispose();
+    }
+  },
+);
+
 it("reopened form mode refuses reads, plans and flows at core entry points", async () => {
   const cfg = config();
   let deliver: (e: TransportEvent) => void = () => {};

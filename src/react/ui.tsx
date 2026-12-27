@@ -87,10 +87,7 @@ import {
 import { createPopupGenerations, PopupGenerations } from "./form-generation";
 import { confirmationOf } from "../core/confirmation";
 import { flowTabId } from "../core/flow-tabs";
-import {
-  appendComposerText,
-  markComposerReplacement,
-} from "../core/composer-text";
+import { appendComposerText } from "../core/composer-text";
 import type {
   ReplyState,
   ReplyFailureRecord,
@@ -2273,18 +2270,11 @@ function ChatBody({
       previous === state.problem ? previous : undefined,
     );
   }, [state.problem, setEditProblem]);
-  const suggestionInput = useRef<
-    | {
-        client: WaypointClient;
-        conversation: string;
-        text: string;
-      }
-    | undefined
-  >(undefined);
   const changeDraft = (value: string) => {
-    suggestionInput.current = undefined;
     void client.setDraft(value);
   };
+  const suggestionUnavailable =
+    state.conversationUnavailable || (state.sending && !!state.draft.trim());
   useLayoutEffect(() => {
     const move = suggestionFocus.current;
     suggestionFocus.current = undefined;
@@ -2389,19 +2379,8 @@ function ChatBody({
   const send = () => {
     if (!hasMessage || replyInFlight(state) || reading || filesRequired) return;
     setFormDropped(false);
-    const captured = {
-      client,
-      conversation: state.conversationId,
-      text: client.getSnapshot().draft,
-    };
-    suggestionInput.current = captured;
     const chosen = ownFiles;
     const request = client.send(formMode ? undefined : chosen);
-    const settled = () => {
-      if (suggestionInput.current === captured)
-        suggestionInput.current = undefined;
-    };
-    void request.then(settled, settled);
     if (formMode) return;
     void request.then((queued) => {
       if (!queued) return;
@@ -4728,9 +4707,13 @@ function ChatBody({
               ))}
             </Part>
             <Part name="actionBar" slots={slots}>
-              {state.conversationUnavailable && suggestions.length ? (
+              {suggestionUnavailable && suggestions.length ? (
                 <span id={suggestionReasonId} className="wp-sr">
-                  {t("chat.conversationUnavailable")}
+                  {t(
+                    state.conversationUnavailable
+                      ? "chat.conversationUnavailable"
+                      : "chat.sending",
+                  )}
                 </span>
               ) : null}
               {suggestions.map((suggestion) => (
@@ -4741,25 +4724,20 @@ function ChatBody({
                   }}
                 >
                   <B
-                    aria-disabled={state.conversationUnavailable || undefined}
+                    aria-disabled={suggestionUnavailable || undefined}
                     aria-describedby={
-                      state.conversationUnavailable
-                        ? suggestionReasonId
-                        : undefined
+                      suggestionUnavailable ? suggestionReasonId : undefined
                     }
                     onPress={() => {
                       // Enter and Space activate a button through this click.
                       const now = client.getSnapshot();
-                      if (now.conversationUnavailable || isReplaced(period))
+                      if (
+                        now.conversationUnavailable ||
+                        (now.sending && !!now.draft.trim()) ||
+                        isReplaced(period)
+                      )
                         return;
-                      const captured = suggestionInput.current;
-                      const replacing =
-                        captured?.client === client &&
-                        captured.conversation === now.conversationId &&
-                        captured.text === now.draft;
-                      const draft = replacing ? "" : now.draft;
-                      const next = appendComposerText(draft, suggestion);
-                      suggestionInput.current = undefined;
+                      const next = appendComposerText(now.draft, suggestion);
                       const owner = chatFocus.value.owner();
                       const origin = chatFocus.value.originFor("suggestion");
                       suggestionFocus.current = () => {
@@ -4778,7 +4756,6 @@ function ChatBody({
                             next.length,
                           );
                       };
-                      if (replacing) markComposerReplacement(client.setDraft);
                       void client.setDraft(next);
                     }}
                   >

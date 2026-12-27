@@ -2734,6 +2734,59 @@ for (const disposed of [false, true]) {
   });
 }
 
+it("a send takes only its files out of a draft another tab replaced during the check", async () => {
+  const memory = createMemoryStorage();
+  const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+  await memory.set(
+    key,
+    JSON.stringify({
+      revision: 1,
+      draft: "Report",
+      draftRevision: 3,
+      draftWriter: "seed",
+      pending: [],
+      restored: [
+        { id: "sent", content: "Report", files: ["report.txt"] },
+        { id: "spare", content: "Spare" },
+      ],
+      draftAttachmentSources: ["sent"],
+    }),
+  );
+  const checking = deferred<void>();
+  const beforeSend = vi.fn(() => checking.promise);
+  const h = harness({ storage: memory, beforeSend });
+  const other = createWaypointClient(config({ storage: memory }));
+  try {
+    await Promise.all([h.client.ready, other.ready]);
+    const sending = h.client.send([file("report.txt", "hello")]);
+    await vi.waitFor(() => expect(beforeSend).toHaveBeenCalledOnce());
+    await other.setDraft("Foreign");
+    const foreign = JSON.parse((await memory.get(key))!);
+    expect(foreign.draftAttachmentSources).toEqual(["sent"]);
+    // The write of the discard brings the other tab's draft in.
+    await h.client.discardRestored("spare");
+    expect(h.client.getSnapshot().draft).toBe("Foreign");
+    checking.resolve();
+    expect(await sending).toBe(true);
+    await flush(20);
+    const saved = JSON.parse((await memory.get(key))!);
+    expect(saved).toMatchObject({
+      draft: "Foreign",
+      draftRevision: foreign.draftRevision,
+      draftWriter: foreign.draftWriter,
+      draftAttachmentSources: [],
+    });
+    expect(h.client.getSnapshot()).toMatchObject({
+      draft: "Foreign",
+      draftAttachmentsUnavailable: false,
+    });
+  } finally {
+    checking.resolve();
+    h.client.dispose();
+    other.dispose();
+  }
+});
+
 it("releases sent sources after a failed send write, navigation and a foreign draft", async () => {
   const memory = createMemoryStorage();
   const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);

@@ -1385,22 +1385,26 @@ describe("restored text whose item another tab removed before its write", () => 
 
 describe("an unwritten restored edit whose stored draft was replaced", () => {
   const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
-  async function fixture(firstSendOpen: boolean) {
+  async function fixture(
+    firstSendOpen: boolean,
+    seed: { draft?: string; restored?: string } = {},
+  ) {
     const memory = createMemoryStorage();
     await memory.set(
       key,
       JSON.stringify({
         revision: 1,
-        draft: "Typed",
+        draft: seed.draft ?? "Typed",
         draftRevision: 3,
         draftWriter: "seed",
         pending: [],
-        restored: [{ id: "restored", content: "Recovered" }],
+        restored: [{ id: "restored", content: seed.restored ?? "Recovered" }],
       }),
     );
     const first = deferred<{ id: string }>();
     const sent: string[] = [];
     let broken = false;
+    let check: Promise<void> | undefined;
     let pause: Promise<void> | undefined;
     let paused: (() => void) | undefined;
     const wait = async () => {
@@ -1423,6 +1427,7 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
     });
     const client = createWaypointClient({
       ...base,
+      beforeSend: () => check,
       transport: {
         ...base.transport,
         send: async (reply) => {
@@ -1447,6 +1452,15 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
       acceptUnseen: () => first.resolve({ id: "accepted" }),
       fail: (value: boolean) => {
         broken = value;
+      },
+      // Holds the check before a send until the returned function is called.
+      checking: () => {
+        const gate = deferred<void>();
+        check = gate.promise;
+        return () => {
+          check = undefined;
+          gate.resolve();
+        };
       },
       // Holds every read of the record until the returned function is called.
       hold: () => {
@@ -1551,6 +1565,65 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
       }
     });
   }
+  for (const removed of [false, true])
+    it(`does not bring back the sent text when another draft arrives during the check (item removed elsewhere=${removed})`, async () => {
+      const f = await fixture(true);
+      try {
+        await f.client.send();
+        await flush(20);
+        await f.reopen(f.client);
+        await f.client.setDraft("Mine");
+        f.fail(true);
+        await f.client.editRestored("restored");
+        f.fail(false);
+        await f.reopen(f.other);
+        await f.other.setDraft("Typed elsewhere");
+        const checked = f.checking();
+        const sending = f.client.send();
+        await flush(20);
+        await f.accept();
+        if (removed) await f.other.discardRestored("restored");
+        checked();
+        expect(await sending).toBe(true);
+        await vi.waitFor(() =>
+          expect(f.client.getSnapshot().sending).toBe(false),
+        );
+        await flush(20);
+        const kept = removed
+          ? "Typed elsewhere"
+          : "Typed elsewhere\n\nRecovered";
+        expect((await f.saved()).draft).toBe(kept);
+        expect(f.client.getSnapshot().draft).toBe(kept);
+        expect(await f.client.send()).toBe(true);
+        await flush(20);
+        expect(f.sent).toEqual(["Typed", "Mine\n\nRecovered", kept]);
+      } finally {
+        f.end();
+      }
+    });
+  it("a send whose composer was emptied during the check keeps another tab's draft", async () => {
+    const f = await fixture(false, { restored: "" });
+    try {
+      const checked = f.checking();
+      const sending = f.client.send();
+      await flush(20);
+      await f.client.setDraft("");
+      f.fail(true);
+      await f.client.editRestored("restored");
+      f.fail(false);
+      await f.reopen(f.other);
+      await f.other.setDraft("Typed elsewhere");
+      expect(f.client.getSnapshot().draft).toBe("");
+      checked();
+      expect(await sending).toBe(true);
+      await flush(20);
+      expect(f.sent).toEqual(["Typed"]);
+      expect((await f.saved()).draft).toBe("Typed elsewhere");
+      expect(f.client.getSnapshot().draft).toBe("Typed elsewhere");
+    } finally {
+      f.end();
+    }
+  });
   it("a disposed client's text does not replace a draft it never saw, and its accepted message is removed", async () => {
     const f = await fixture(true);
     try {

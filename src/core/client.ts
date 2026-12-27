@@ -1458,7 +1458,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   type Operation =
     | {
         kind: "draft";
-        value: string;
+        /** Absent: the text stays, and only sent files leave the draft. */
+        value?: string;
         seen: string;
         unchanged?: boolean;
         /** The version directly below the first unwritten restored edit. */
@@ -1521,10 +1522,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       );
       const version = draftVersion(record);
       if (
-        version === operation.seen ||
-        version === operation.base ||
-        record.draftWriter === writer ||
-        !(operation.unchanged || isDisposed())
+        operation.value !== undefined &&
+        (version === operation.seen ||
+          version === operation.base ||
+          record.draftWriter === writer ||
+          !(operation.unchanged || isDisposed()))
       )
         return draftWith(record, operation.value, sources);
       // Sent files stop binding the draft even when another writer kept its text.
@@ -4539,7 +4541,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         });
         record({
           kind: "draft",
-          value: ownsDraft() ? "" : state.draft,
+          value: ownsDraft() ? "" : undefined,
           // Locally edited text may still need the captured files.
           clearSources:
             owner.draftEdits === capturedEdits || !draft.trim() ? sources : [],

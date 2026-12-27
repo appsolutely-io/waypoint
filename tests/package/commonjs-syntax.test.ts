@@ -28,6 +28,39 @@ function check(root: string): SpawnSyncReturns<string> {
   );
 }
 
+it.each(["exports", "require", "module", "__filename", "__dirname"])(
+  "rejects lexical redeclaration of CommonJS parameter %s",
+  (parameter) => {
+    const root = fixture();
+    try {
+      writeFileSync(`${root}/entry.cjs`, `const ${parameter} = 1;`);
+      const result = check(root);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("entry.cjs");
+      expect(result.stderr).toContain(
+        `Identifier '${parameter}' has already been declared`,
+      );
+    } finally {
+      rmSync(root, { recursive: true });
+    }
+  },
+);
+
+it.each([
+  "return;",
+  "return [exports, require, module, __filename, __dirname];",
+])("accepts CommonJS function body %s without executing it", (code) => {
+  const root = fixture();
+  try {
+    writeFileSync(`${root}/entry.cjs`, code);
+    const result = check(root);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("1 CommonJS files parsed");
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+});
+
 it("parses nested CommonJS entries and lazy chunks without executing them", () => {
   const root = fixture();
   try {

@@ -59,6 +59,14 @@ for (const manager of ["npm", "pnpm"]) {
   );
   for (const format of ["esm", "cjs"]) {
     process.stdout.write(run("node", ["probe.mjs", format, name]));
+    process.stdout.write(
+      run(process.execPath, [
+        resolve("scripts/consumer-lazy-probe.mjs"),
+        join(installedRoot, "dist"),
+        format,
+        "core",
+      ]),
+    );
   }
   process.stdout.write(
     execFileSync(

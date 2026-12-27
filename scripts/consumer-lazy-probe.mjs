@@ -24,18 +24,30 @@ const entries = new Set([
     )
     .map((file) => file.replace(/\.d\.ts$/, extension)),
 ]);
-const dom = new JSDOM("<!doctype html><html><body></body></html>");
-Object.assign(globalThis, {
-  window: dom.window,
-  document: dom.window.document,
-});
-try {
-  for (const entry of entries) {
-    const path = join(root, entry);
-    if (format === "esm") await import(pathToFileURL(path).href);
-    else require(path);
+const load = async (entry) => {
+  const path = join(root, entry);
+  if (format === "esm") await import(pathToFileURL(path).href);
+  else require(path);
+};
+if (process.argv[4] === "core") {
+  const core = [...entries].filter(
+    (entry) =>
+      !entry.includes("/") && files.includes(entry.replace(/\.c?js$/, ".d.ts")),
+  );
+  for (const entry of core) await load(entry);
+  console.log(
+    `${format}: ${core.length} core runtime files loaded without DOM`,
+  );
+} else {
+  const dom = new JSDOM("<!doctype html><html><body></body></html>");
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+  });
+  try {
+    for (const entry of entries) await load(entry);
+    console.log(`${format}: ${entries.size} packed runtime files loaded`);
+  } finally {
+    dom.window.close();
   }
-  console.log(`${format}: ${entries.size} packed runtime files loaded`);
-} finally {
-  dom.window.close();
 }

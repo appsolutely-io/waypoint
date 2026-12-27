@@ -194,6 +194,59 @@ it("keeps a failed edit and its reason, then replays its original request id", a
     error.mockRestore();
   }
 });
+it("keeps an already announced edit problem suppressed through retry and Cancel", async () => {
+  let rejectRetry!: (reason: unknown) => void;
+  const edit = vi
+    .fn()
+    .mockRejectedValueOnce({ code: "refused" })
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectRetry = reject;
+        }),
+    );
+  const client = await chat({
+    versions: { edit, select: async () => {}, regenerate: async () => {} },
+  });
+  try {
+    const own = within(actionsOf("u1"));
+    fireEvent.click(own.getByRole("button", { name: "Edit" }));
+    fireEvent.click(own.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(own.getByRole("status").textContent).toContain("refused"),
+    );
+    const problem = client.getSnapshot().problem;
+    fireEvent.click(own.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(edit).toHaveBeenCalledTimes(2));
+    expect(client.getSnapshot().problem).toBe(problem);
+    expect(
+      screen
+        .queryAllByRole("alert")
+        .some((alert) => alert.textContent?.includes("refused")),
+    ).toBe(false);
+    fireEvent.click(own.getByRole("button", { name: "Cancel" }));
+    expect(own.queryByRole("textbox")).toBeNull();
+    expect(client.getSnapshot().problem).toBe(problem);
+    expect(
+      screen
+        .queryAllByRole("alert")
+        .some((alert) => alert.textContent?.includes("refused")),
+    ).toBe(false);
+    act(() => {
+      client.report({ code: "rate-limited", id: "unrelated" });
+    });
+    expect(
+      screen
+        .queryAllByRole("alert")
+        .some((alert) => alert.textContent?.includes("too many requests")),
+    ).toBe(true);
+  } finally {
+    rejectRetry?.({ code: "refused" });
+    await act(async () => {});
+    client.dispose();
+  }
+});
+
 it.each([false, true, undefined] as const)(
   "honors a custom client's edit result %s",
   async (result) => {

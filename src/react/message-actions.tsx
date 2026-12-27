@@ -59,7 +59,7 @@ export function MessageActions({
   const editFailure = draft?.failure;
   const showProblem = useContext(EditProblemContext);
   useLayoutEffect(() => {
-    if (editFailure) return showProblem?.(editFailure);
+    if (editFailure) showProblem?.(editFailure);
   }, [editFailure, showProblem]);
   const editor = useRef(0);
   const running = useRef(false);

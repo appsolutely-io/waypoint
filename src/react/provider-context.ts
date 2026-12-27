@@ -4,7 +4,7 @@ import type { ContextValue } from "./ui";
 import type { Problem } from "../protocol/generated";
 
 export const EditProblemContext = createContext<
-  ((problem: Problem) => () => void) | null
+  ((problem: Problem) => void) | null
 >(null);
 
 export const Context = createContext<ContextValue | null>(null);

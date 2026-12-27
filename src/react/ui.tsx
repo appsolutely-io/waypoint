@@ -197,7 +197,7 @@ const RenderFailures = createContext<{
   report(id: string, failed: boolean): void;
   lose(chunk: Chunk<unknown>): void;
   retry: number;
-  editProblem(problem: Problem): () => void;
+  editProblem(problem: Problem): void;
 } | null>(null);
 // The message a body belongs to, so a chat can tell which messages show
 // nothing.
@@ -2258,22 +2258,16 @@ function ChatBody({
   const root = useRef<HTMLElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const suggestionFocus = useRef<(() => void) | undefined>(undefined);
-  const [editProblems, setEditProblems] = useOwnedState<ReadonlySet<Problem>>(
-    period,
-    () => new Set(),
-  );
+  const [editProblem, setEditProblem] = useOwnedState<Problem>(period);
   const showEditProblem = useMemo(
-    () => (problem: Problem) => {
-      setEditProblems((old) => new Set(old).add(problem));
-      return () =>
-        setEditProblems((old) => {
-          const next = new Set(old);
-          next.delete(problem);
-          return next;
-        });
-    },
-    [setEditProblems],
+    () => (problem: Problem) => setEditProblem(problem),
+    [setEditProblem],
   );
+  useLayoutEffect(() => {
+    setEditProblem((previous) =>
+      previous === state.problem ? previous : undefined,
+    );
+  }, [state.problem, setEditProblem]);
   const suggestionInput = useRef<
     | {
         client: WaypointClient;
@@ -3582,7 +3576,7 @@ function ChatBody({
       ? shownProblem
       : undefined;
   const conversationProblem =
-    messageProblem || (shownProblem && editProblems.has(shownProblem))
+    messageProblem || (shownProblem && editProblem === shownProblem)
       ? undefined
       : shownProblem;
   const problemFocus = useRef<{ element: Element; owner: string } | null>(null);

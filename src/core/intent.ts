@@ -305,11 +305,7 @@ export interface IntentContext {
 export interface IntentMachine {
   // A deferred press (made while the chunk loaded) is decided now and
   // delivered with the rest of its batch.
-  press(
-    press: IntentPress,
-    deferred?: boolean,
-    recoverHostFailure?: boolean,
-  ): void;
+  press(press: IntentPress, deferred?: boolean): void;
   // The core's entry point: the same press, positional, settled when its
   // delivery settles. Only the runner's automatic Stop has a cause other
   // than the user, and only Leave needs a capability beyond plan recovery.
@@ -321,7 +317,6 @@ export interface IntentMachine {
     // The press time of a press made while the chunk loaded: it is
     // delivered with the rest of its batch, within its own budget.
     pressedAt?: number,
-    recoverHostFailure?: boolean,
   ): Promise<void>;
   status(planId: string): Promise<void>;
   retryAt(planId: string, now: number): number | undefined;
@@ -802,17 +797,12 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
           planId,
           live,
           deadlines.get(planId) ?? clockNow() + INTENT_BUDGET_MS,
-          true,
         );
     }
     deferredPlans.clear();
     deadlines.clear();
   };
-  const press = (
-    item: IntentPress,
-    deferred = false,
-    recoverHostFailure = false,
-  ) => {
+  const press = (item: IntentPress, deferred = false) => {
     const planId = item.captured.record.id;
     if (item.scope.aborted) return item.done();
     if (item.capability && !allowed(item.capability)) {
@@ -862,13 +852,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       deferredPlans.add(planId);
       deadlines.set(planId, item.startedAt + INTENT_BUDGET_MS);
       publish();
-    } else
-      attempt(
-        planId,
-        next,
-        item.startedAt + INTENT_BUDGET_MS,
-        recoverHostFailure,
-      );
+    } else attempt(planId, next, item.startedAt + INTENT_BUDGET_MS);
   };
   const onScopeEnd = (planId: string, live: Live) => {
     live.scope.addEventListener(
@@ -884,14 +868,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
   };
   return {
     press,
-    submit: (
-      record,
-      kind,
-      cause,
-      ownRun,
-      pressedAt,
-      recoverHostFailure = false,
-    ) =>
+    submit: (record, kind, cause, ownRun, pressedAt) =>
       new Promise<void>((done) =>
         press(
           {
@@ -909,7 +886,6 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
             done,
           },
           pressedAt !== undefined,
-          recoverHostFailure,
         ),
       ),
     retryAt(planId, now) {

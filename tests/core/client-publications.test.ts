@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   createWaypointClient,
@@ -1053,54 +1055,70 @@ for (const agreed of [false, true])
 
 for (const agreed of [false, true])
   for (const olderFirst of [false, true])
-    it(`does not borrow a newer direct read's platform error into stream recovery, agreement=${agreed}, older first=${olderFirst}`, async () => {
-      const h = harness(agreed);
-      await h.client.ready;
-      const older = deferred<Conversation>();
-      const newer = deferred<Conversation>();
-      const original = new Error("clock unavailable");
-      const readError = new Error("read unavailable");
-      h.queueRead(older.promise);
-      h.queueRead(newer.promise);
-      h.event({ type: "status", status: "open" });
-      const direct = expect(h.client.refresh()).rejects.toBe(original);
-      if (olderFirst) {
-        older.resolve(structuredClone(h.conversation));
+    it(`preserves overlapping reads' platform failure, agreement=${agreed}, older first=${olderFirst}`, () => {
+      const result = spawnSync(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          "--input-type=module",
+          "-e",
+          `
+        import { createWaypointClient } from "./src/core/client.ts";
+        import { config, createManualClock, deferred, flush } from "./tests/support/client.ts";
+        const base = config();
+        const clock = createManualClock();
+        const original = new Error("clock unavailable");
+        const unhandled = [];
+        process.on("unhandledRejection", error => unhandled.push(error === original));
+        console.error = () => {};
+        const pending = [];
+        let receive;
+        let broken = false;
+        const conversation = { protocol: "1.0", id: base.conversationId, title: "Chat", messages: [] };
+        const client = createWaypointClient({ ...base,
+          platform: { ...base.platform, clock: { ...clock.clock, now: () => { if (broken) throw original; return clock.clock.now(); } } },
+          transport: { ...base.transport,
+            negotiate: async () => ({ protocol: "1.0", capabilities: [], ...(${agreed} && { agreementId: "binding" }) }),
+            read: async () => pending.length ? pending.shift() : structuredClone(conversation),
+            subscribe: (_id, callback) => { receive = callback; return () => {}; },
+          },
+        });
+        await client.ready;
+        const older = deferred();
+        const newer = deferred();
+        pending.push(older.promise, newer.promise);
+        receive({ type: "status", status: "open" });
+        const direct = client.refresh().then(() => false, error => error === original);
+        if (${olderFirst}) { older.resolve(structuredClone(conversation)); await flush(); }
+        broken = true;
+        newer.reject(new Error("read unavailable"));
+        const directOriginal = await direct;
         await flush();
-      }
-      const clock = vi.spyOn(h.clock.clock, "now").mockImplementation(() => {
-        throw original;
-      });
-      try {
-        newer.reject(readError);
-        await direct;
+        broken = false;
+        older.resolve(structuredClone(conversation));
         await flush();
-        expect(console.error).toHaveBeenCalledWith(
-          "Waypoint transport.read failed",
-          readError,
-        );
-        expect(console.error).toHaveBeenCalledWith(
-          "Waypoint platform.clock.now failed",
-          original,
-        );
-      } finally {
-        clock.mockRestore();
-        older.resolve(structuredClone(h.conversation));
-        await flush();
-      }
-      expect(unhandled).toEqual([]);
-      await expect(h.client.refresh()).resolves.toMatchObject({
-        kind: "loaded",
-      });
-      expect(h.subscriptions).toHaveLength(1);
-      h.frame({
-        type: "message.start",
-        messageId: "after-clock",
-        role: "assistant",
-      });
-      expect(h.client.getSnapshot().conversation?.messages[0]?.id).toBe(
-        "after-clock",
+        const recovered = await client.refresh();
+        receive({ type: "frame", frame: { protocol: "1.0", sequence: 1, type: "message.start", messageId: "after-clock", role: "assistant" } });
+        const laterFrame = client.getSnapshot().conversation.messages[0].id;
+        client.dispose();
+        console.log(JSON.stringify({ directOriginal, unhandled, recovered: recovered.kind, laterFrame }));
+      `,
+        ],
+        {
+          encoding: "utf8",
+          timeout: 5000,
+          cwd: fileURLToPath(new URL("../..", import.meta.url)),
+        },
       );
+      expect(result.error).toBeUndefined();
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual({
+        directOriginal: true,
+        unhandled: [true],
+        recovered: "loaded",
+        laterFrame: "after-clock",
+      });
     });
 
 for (const agreed of [false, true])

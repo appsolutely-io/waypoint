@@ -1,3 +1,4 @@
+import { FAST, useFastConformance } from "../support/conformance";
 import { it, expect } from "vitest";
 import { createFixtureServer } from "../../fixtures/server/index";
 import { runConformance } from "../../src/conformance/index";
@@ -32,6 +33,7 @@ for (const fault of [
     const host = await createFixtureServer({ testMode: true, fault });
     try {
       const result = await runConformance({
+        ...FAST,
         baseUrl: host.url,
         request: async (path, init) => {
           const response = await fetch(host.url + path, init);
@@ -51,6 +53,7 @@ for (const fault of ["reordered-answer", "extended-answer"] as const)
     const host = await createFixtureServer({ testMode: true, fault });
     try {
       const result = await runConformance({
+        ...FAST,
         baseUrl: host.url,
         profile: "admin-host",
         request: async (path, init) => {
@@ -68,6 +71,7 @@ it("uses the negotiated 1.2 protocol for the form-fill suite", async () => {
   const protocols: unknown[] = [];
   try {
     const result = await runConformance({
+      ...FAST,
       baseUrl: host.url,
       profile: "app-host",
       request: async (path, init) => {
@@ -105,6 +109,7 @@ it("keeps the complete ordinary protocol suite working with a 1.0-only peer", as
   const host = await createFixtureServer({ testMode: true, protocol: "1.0" });
   try {
     const result = await runConformance({
+      ...FAST,
       baseUrl: host.url,
       profile: "admin-host",
       request: async (path, init) => {
@@ -309,6 +314,7 @@ it("a host that answers a changed reply body with 422, as the Idempotency-Key dr
   });
   try {
     const result = await runConformance({
+      ...FAST,
       baseUrl: host.url,
       profile: "admin-host",
       request: async (path, init) => {
@@ -367,6 +373,7 @@ for (const entry of ["negotiated", "forms", "plans"] as const)
           : entry === "plans"
             ? await runPlanConformance(request)
             : await runConformance({
+                ...FAST,
                 baseUrl: host.url,
                 request,
                 attachmentReference: () => ({
@@ -438,6 +445,7 @@ for (const [clientMessageId, scenario] of [
       let actualId = "";
       try {
         const result = await runConformance({
+          ...FAST,
           baseUrl: host.url,
           profile: "app-host",
           request: async (path, init) => {
@@ -506,6 +514,7 @@ for (const mode of ["missing", "rejects", "held", "opens"] as const)
     };
     try {
       const result = await runConformance({
+        ...FAST,
         baseUrl: host.url,
         profile: "app-host",
         clientIdDeadlineMs: 100,
@@ -554,6 +563,7 @@ for (const [clientMessageId, scenario] of [
       const sentContent = new Map<string, string>();
       try {
         const result = await runConformance({
+          ...FAST,
           baseUrl: host.url,
           profile: "app-host",
           clientIdDeadlineMs: deadline,
@@ -665,6 +675,7 @@ it("passes twice against one persistent host with store-wide reply deduplication
       let token = "";
       runIds.push(ids);
       const result = await runConformance({
+        ...FAST,
         baseUrl: host.url,
         clientIdPollMs: 10,
         clientIdDeadlineMs: 500,
@@ -721,6 +732,7 @@ it("passes a repaired host without inheriting a forbidden message from its previ
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
       const result = await runConformance({
+        ...FAST,
         baseUrl: host.url,
         profile: "app-host",
         clientIdPollMs: 10,
@@ -766,6 +778,7 @@ for (const [probe, failure] of [
     const saved = new Map<string, Conversation["messages"][number]>();
     try {
       const result = await runConformance({
+        ...FAST,
         baseUrl: host.url,
         profile: "app-host",
         clientIdPollMs: 10,
@@ -806,6 +819,7 @@ it("retries a transient 503 on the replay verification read", async () => {
   let reads = 0;
   try {
     const result = await runConformance({
+      ...FAST,
       baseUrl: host.url,
       profile: "app-host",
       clientIdPollMs: 10,
@@ -851,6 +865,7 @@ for (const scenario of [
       }[scenario];
       try {
         const result = await runConformance({
+          ...FAST,
           baseUrl: host.url,
           profile: "app-host",
           clientIdPollMs: 60,
@@ -920,6 +935,7 @@ it("spaces replay retries after a late first copy", async () => {
   const times: number[] = [];
   try {
     const result = await runConformance({
+      ...FAST,
       baseUrl: host.url,
       clientIdPollMs: 20,
       clientIdDeadlineMs: 400,
@@ -959,6 +975,7 @@ for (const scenario of ["card", "stop"] as const)
     let validStop = false;
     try {
       const result = await runConformance({
+        ...FAST,
         baseUrl: host.url,
         clientIdPollMs: 60,
         clientIdDeadlineMs: 300,
@@ -1014,6 +1031,7 @@ for (const scenario of ["agreement binding", "agreement malformed id"] as const)
       let parent = "";
       try {
         const result = await runConformance({
+          ...FAST,
           baseUrl: host.url,
           clientIdPollMs: 5,
           clientIdDeadlineMs: 100,
@@ -1062,3 +1080,5 @@ for (const scenario of ["agreement binding", "agreement malformed id"] as const)
         await host.close();
       }
     });
+
+useFastConformance();

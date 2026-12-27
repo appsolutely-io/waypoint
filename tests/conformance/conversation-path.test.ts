@@ -1,3 +1,4 @@
+import { FAST } from "../support/conformance";
 import { expect, it } from "vitest";
 import { createServer, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -219,6 +220,7 @@ it("a stream redirected to the base path itself fails the stream check, not the 
   });
   try {
     const result = await runConformance({
+      ...FAST,
       baseUrl: proxy.url + "/api",
       profile: "app-host",
       requestTimeoutMs: 3000,
@@ -237,6 +239,7 @@ it("a host that names a conversation .. fails conversation id without asking ano
   const sent: string[] = [];
   try {
     const result = await runConformance({
+      ...FAST,
       baseUrl: host.url,
       profile: "admin-host",
       request: async (path, init) => {
@@ -316,6 +319,7 @@ it("runs the whole suite against a host whose conversation ids hold a slash and 
   });
   try {
     const result = await runConformance({
+      ...FAST,
       baseUrl: proxy.url,
       profile: "admin-host",
       request: sameOriginRequest(proxy.url),
@@ -389,6 +393,7 @@ for (const mediaType of [
     });
     try {
       const result = await runConformance({
+        ...FAST,
         baseUrl: host.url,
         profile: "app-host",
         clientIdDeadlineMs: 500,

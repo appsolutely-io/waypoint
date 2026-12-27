@@ -1,3 +1,4 @@
+import { FAST } from "../support/conformance";
 import { expect, it } from "vitest";
 import {
   createFixtureServer,
@@ -71,7 +72,7 @@ async function run(options: Selection = {}) {
         return (options.stream ?? sameOriginStream(host.url))(path, init);
       },
     };
-    const result = await runConformance(config);
+    const result = await runConformance({ ...FAST, ...config });
     return { result, offers, planRequests, formRequests, streams };
   } finally {
     await host.close();
@@ -212,8 +213,6 @@ it("legacy default fixture runs all its existing scenarios", async () => {
   expect(h.result.skipped).toEqual([]);
 });
 const CLIENT_ID_SCENARIO = "client message ids";
-// A short bound keeps each run inside the default test timeout.
-const FAST = { clientIdDeadlineMs: 300, clientIdPollMs: 25 };
 const isCheckPost = (path: string, init: HttpInit | undefined) =>
   path.endsWith("/messages") &&
   init?.method === "POST" &&

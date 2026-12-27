@@ -1,3 +1,4 @@
+import { FAST, useFastConformance } from "../support/conformance";
 import { expect, it, vi } from "vitest";
 import { createFixtureServer } from "../../fixtures/server/index";
 import {
@@ -22,6 +23,7 @@ const runners: [
     "main",
     (request, options) =>
       runConformance({
+        ...FAST,
         baseUrl: "https://example.test",
         request,
         clientIdPollMs: 10,
@@ -227,6 +229,7 @@ it("conformance auth reads only own data properties without invoking accessors",
     body: session,
   }));
   const result = await runConformance({
+    ...FAST,
     baseUrl: "https://example.test",
     request,
   });
@@ -240,6 +243,7 @@ it("conformance auth reads only own data properties without invoking accessors",
 it("invalid bootstrap headers fail before any request", async () => {
   const request = vi.fn<HttpRequest>();
   const result = await runConformance({
+    ...FAST,
     baseUrl: "https://example.test",
     request,
     headers: { "Bad Header": BOOTSTRAP },
@@ -251,6 +255,7 @@ it("a rejected authentication callback produces a safe setup failure", async () 
   const marker = "synthetic-callback-credential";
   const request = vi.fn<HttpRequest>(async () => ({ status: 200, body: {} }));
   const result = await runConformance({
+    ...FAST,
     baseUrl: "https://example.test",
     request,
     authenticate: async () => {
@@ -325,6 +330,7 @@ it("secondary negotiation adapter failures return a safe conformance result", as
       let result: ConformanceResult | undefined;
       try {
         result = await runConformance({
+          ...FAST,
           baseUrl: "https://example.test",
           request: guarded,
         });
@@ -341,3 +347,5 @@ it("secondary negotiation adapter failures return a safe conformance result", as
     },
   );
 });
+
+useFastConformance();

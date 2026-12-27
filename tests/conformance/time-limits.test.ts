@@ -1,3 +1,4 @@
+import { FAST } from "../support/conformance";
 import { expect, it, vi } from "vitest";
 import { runConformance as runLoadedConformance } from "../../src/conformance/run";
 import { createServer, type ServerResponse } from "node:http";
@@ -24,6 +25,7 @@ it("ends a request the host never answers at the request limit, aborting it", as
   try {
     // Long enough for the fixture's answers on a loaded machine.
     const result = await runConformance({
+      ...FAST,
       baseUrl: host.url,
       profile: "app-host",
       requestTimeoutMs: 2000,
@@ -53,9 +55,10 @@ it("ends the run at the run limit with what it found so far", async () => {
   const inFlight: (HttpRequestOptions["signal"] | undefined)[] = [];
   try {
     const result = await runConformance({
+      ...FAST,
       baseUrl: host.url,
       profile: "app-host",
-      runTimeoutMs: 3000,
+      runTimeoutMs: FAST.clientIdDeadlineMs,
       requestTimeoutMs: 60000,
       request: async (path, init, options) => {
         if (path !== "/negotiate") return request(path, init);
@@ -85,6 +88,7 @@ it.each([
   async (limits) => {
     let requests = 0;
     const result = await runConformance({
+      ...FAST,
       baseUrl: "http://127.0.0.1:9",
       request: async () => {
         requests++;
@@ -128,6 +132,7 @@ it("opens a conversation stream that never ends without waiting for its body", a
   const host = await createFixtureServer({ testMode: true });
   try {
     const result = await runConformance({
+      ...FAST,
       baseUrl: host.url,
       profile: "app-host",
       requestTimeoutMs: 3000,
@@ -162,6 +167,7 @@ for (const phase of ["first create", "negotiate", "stop"] as const)
     let blocked = false;
     try {
       const result = await runConformance({
+        ...FAST,
         baseUrl: host.url,
         profile: "app-host",
         runTimeoutMs: 1500,

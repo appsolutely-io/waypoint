@@ -1,3 +1,4 @@
+import { FAST } from "../support/conformance";
 import { expect, it, vi } from "vitest";
 import {
   readAvailable,
@@ -61,6 +62,7 @@ for (const phase of ["poll", "stream"] as const)
     const limit = phase === "poll" ? 50 : 1000;
     try {
       const pending = runLoadedConformance({
+        ...FAST,
         baseUrl: "https://example.test",
         profile: "app-host",
         runTimeoutMs: limit,
@@ -215,6 +217,7 @@ it("clears the run timer and aborts its scope when the suite rejects", async () 
   try {
     await expect(
       runLoadedConformance({
+        ...FAST,
         baseUrl: "https://example.test",
         profile: "app-host",
         request: async (path) => {
@@ -369,6 +372,7 @@ it("cleans a synchronous request throw before the run ends", async () => {
   vi.useFakeTimers();
   const paths: string[] = [];
   const pending = runLoadedConformance({
+    ...FAST,
     baseUrl: "https://example.test",
     profile: "app-host",
     runTimeoutMs: 50,
@@ -406,6 +410,7 @@ for (const requestLimit of [30, 1000])
   it(`preserves an earlier request limit when the run ends with request limit ${requestLimit}`, async () => {
     vi.useFakeTimers();
     const pending = runLoadedConformance({
+      ...FAST,
       baseUrl: "https://example.test",
       profile: "app-host",
       runTimeoutMs: 50,

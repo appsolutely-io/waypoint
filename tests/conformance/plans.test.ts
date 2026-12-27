@@ -1,3 +1,4 @@
+import { FAST, useFastConformance } from "../support/conformance";
 import { it, expect } from "vitest";
 import { createFixtureServer } from "../../fixtures/server/index";
 import { runPlanConformance, runPlanSuite } from "../../src/conformance/plans";
@@ -106,7 +107,7 @@ for (const fault of [
           fault === "confirmation" &&
           String(sent?.clientReplyId).startsWith("no-token-")
         ) {
-          visibleAt = Date.now() + 30;
+          visibleAt = Date.now() + FAST.clientIdPollMs / 2;
           waiting = true;
         }
         if (
@@ -118,7 +119,7 @@ for (const fault of [
           fault === "reused-token" &&
           String(sent?.clientReplyId).startsWith("confirm-b-")
         ) {
-          visibleAt = Date.now() + 30;
+          visibleAt = Date.now() + FAST.clientIdPollMs / 2;
           waiting = true;
         }
         if (
@@ -126,7 +127,7 @@ for (const fault of [
           path === "/items/a" &&
           init?.method === "PATCH"
         ) {
-          visibleAt = Date.now() + 30;
+          visibleAt = Date.now() + FAST.clientIdPollMs / 2;
           waiting = true;
         }
         const response = await fetch(host.url + path, init);
@@ -648,6 +649,7 @@ it("joins partial plan item coverage into the normal runner result", async () =>
   try {
     const { runConformance } = await import("../../src/conformance/run");
     const result = await runConformance({
+      ...FAST,
       baseUrl: host.url,
       clientIdPollMs: 10,
       clientIdDeadlineMs: 200,
@@ -1022,6 +1024,7 @@ it("keeps HTTP request calls sequential throughout a complete run", async () => 
   let maximum = 0;
   try {
     const result = await runConformance({
+      ...FAST,
       baseUrl: host.url,
       request: async (...args) => {
         open++;
@@ -1396,3 +1399,5 @@ for (const reply of [500, "reject"] as const)
       await host.close();
     }
   });
+
+useFastConformance();

@@ -1,3 +1,4 @@
+import { FAST, useFastConformance } from "../support/conformance";
 import { it, expect } from "vitest";
 import { createFixtureServer } from "../../fixtures/server/index";
 import {
@@ -249,22 +250,31 @@ it("detects a refused child that becomes visible after 30 ms", async () => {
   let childId = "";
   let visibleAt = 0;
   try {
-    const result = await runFormFillConformance(async (path, init) => {
-      const sent = init?.body ? JSON.parse(init.body) : undefined;
-      const response = await fetch(host.url + path, init);
-      let body = await response.json();
-      if (
-        sent?.parentConversationId &&
-        String(sent?.clientCreationId).startsWith("form-child-wrong")
-      ) {
-        childId = body.id;
-        visibleAt = Date.now() + 30;
-        return { status: 400, body: {} };
-      }
-      if (Array.isArray(body) && Date.now() < visibleAt)
-        body = body.filter((item: { id: string }) => item.id !== childId);
-      return { status: response.status, body };
-    });
+    const result = await runFormFillSuite(
+      async (path, init) => {
+        const sent = init?.body ? JSON.parse(init.body) : undefined;
+        const response = await fetch(host.url + path, init);
+        let body = await response.json();
+        if (
+          sent?.parentConversationId &&
+          String(sent?.clientCreationId).startsWith("form-child-wrong")
+        ) {
+          childId = body.id;
+          visibleAt = Date.now() + 30;
+          return { status: 400, body: {} };
+        }
+        if (Array.isArray(body) && Date.now() < visibleAt)
+          body = body.filter((item: { id: string }) => item.id !== childId);
+        return { status: response.status, body };
+      },
+      undefined,
+      "1.1",
+      undefined,
+      createConformanceRun({
+        deadlineMs: FAST.clientIdDeadlineMs,
+        pollMs: FAST.clientIdPollMs * 2,
+      }),
+    );
     expect(childId).not.toBe("");
     expect(result.failures).toEqual(["form rejects wrong-subject child"]);
   } finally {
@@ -315,7 +325,7 @@ for (const transient of [false, true])
         const body = await response.json();
         if (String(sent?.clientCreationId).startsWith("form-child-a-")) {
           childId = body.id;
-          visibleAt = Date.now() + 30;
+          visibleAt = Date.now() + FAST.clientIdPollMs / 2;
         }
         if (Array.isArray(body) && path.startsWith("/conversations?subject=")) {
           if (attempted && transient && !failedOnce) {
@@ -542,3 +552,5 @@ for (const storage of ["changed", "empty", "without-id"] as const)
       await host.close();
     }
   });
+
+useFastConformance();

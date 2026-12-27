@@ -1,6 +1,7 @@
 import { build } from "tsup";
 import { copyFile, mkdir, access } from "node:fs/promises";
 import { removeBareChunkImports } from "./bare-chunk-imports.cjs";
+import { preserveTypeOnlyExports } from "./declaration-exports.mjs";
 const entry = {
   index: "src/index.ts",
   "flow-parser": "src/core/flow-parser.ts",
@@ -48,6 +49,7 @@ await build({
   outDir: "dist",
   target: "es2022",
 });
+preserveTypeOnlyExports(entry);
 removeBareChunkImports();
 await build({
   entry: { cli: "src/cli.ts" },

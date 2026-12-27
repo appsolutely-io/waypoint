@@ -1,14 +1,14 @@
 import { expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import buildEntries from "../../scripts/build-entries.json";
 
 it.each(["esm", "cjs"])(
   "checks %s core lazy entries without a DOM or loading UI files",
   (format) => {
-    mkdirSync(".api-temp", { recursive: true });
-    const root = mkdtempSync(".api-temp/core-probe-");
+    const root = mkdtempSync(join(tmpdir(), "core-consumer-probe-"));
     const extension = format === "esm" ? "js" : "cjs";
     const run = () =>
       spawnSync(
@@ -37,6 +37,28 @@ it.each(["esm", "cjs"])(
       const clean = run();
       expect(clean.status, clean.stderr).toBe(0);
       expect(clean.stdout).toContain("core runtime files loaded without DOM");
+      writeFileSync(
+        `${root}/form-session.${extension}`,
+        format === "esm" ? 'import "ajv";' : 'require("ajv");',
+      );
+      const undeclared = run();
+      expect(undeclared.status).toBe(1);
+      expect(undeclared.stderr).toContain("ajv");
+      mkdirSync(`${root}/node_modules/ajv`, { recursive: true });
+      writeFileSync(
+        `${root}/package.json`,
+        JSON.stringify({ type: "module", dependencies: { ajv: "1.0.0" } }),
+      );
+      writeFileSync(
+        `${root}/node_modules/ajv/package.json`,
+        '{"name":"ajv","main":"index.cjs"}',
+      );
+      writeFileSync(
+        `${root}/node_modules/ajv/index.cjs`,
+        "module.exports = {};",
+      );
+      const declared = run();
+      expect(declared.status, declared.stderr).toBe(0);
       const declaration = `${root}/form-session.d.${format === "esm" ? "ts" : "cts"}`;
       rmSync(declaration);
       const missing = run();

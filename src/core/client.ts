@@ -303,6 +303,7 @@ export interface MessageVersionPort {
 }
 /** The user's rating of a reply, with the reply it rates. */
 export interface FeedbackInput extends MessageVersionInput {
+  /** Identifies the displayed answer version so feedback targets its history. */
   versionIndex?: number;
   /** Good response (`positive`) or Bad response (`negative`). */
   rating: "positive" | "negative";

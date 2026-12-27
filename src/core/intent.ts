@@ -575,7 +575,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       lastProblem: { key: keyOf(overlay, failure), cause: failure },
     };
     live.failed = ++failures;
-    syncAlert(false);
+    syncAlert();
     publish();
   };
   const attempt = (
@@ -591,7 +591,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     if (live.scope.aborted) {
       settleAll(waiters);
       retire(planId, live);
-      syncAlert(false);
+      syncAlert();
       publish();
       return;
     }
@@ -599,7 +599,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       context.report({ code: "unavailable", id: live.capability });
       settleAll(waiters);
       retire(planId, live);
-      syncAlert(false);
+      syncAlert();
       publish();
       return;
     }
@@ -614,7 +614,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     // A rate-limited intent being sent has finished its wait, so the shared
     // alert may now offer Retry. A replacing intent with no failure of its
     // own leaves the shown alert until it settles.
-    if (live.overlay.lastProblem?.cause === "rate-limited") syncAlert(false);
+    if (live.overlay.lastProblem?.cause === "rate-limited") syncAlert();
     // Proven not dispatched (offline, or the operation's budget already
     // spent): the port is not called.
     const now = taken ? taken.now : clockNow();
@@ -746,7 +746,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
                   return;
                 }
                 notified = true;
-                syncAlert(false);
+                syncAlert();
               };
               live.retryTimer = clock.setTimeout(
                 notify,

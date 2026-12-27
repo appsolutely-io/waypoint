@@ -1938,7 +1938,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     ].includes(frame.type);
   const startFrame = async (frame: Frame, scope: ScopeSignal) => {
     try {
-      await processFrame(frame, scope, false);
+      await processFrame(frame, scope);
     } catch {
       if (!isDisposed() && !scope.aborted)
         report({ code: "unavailable", id: "frame-dispatch" });
@@ -1953,7 +1953,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       // connection's sequence alone.
       if (origin.aborted) continue;
       sequence = Math.max(sequence, frame.sequence);
-      if (formMode()) processFrame(frame, origin, false);
+      if (formMode()) processFrame(frame, origin);
       else startFrame(frame, origin);
     }
   };
@@ -2617,7 +2617,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     owner?: ScopeSignal,
     selectedMessageId?: string,
   ): Promise<ConversationReadResult> => {
-    retryKeptReads(false);
+    retryKeptReads();
     const scope = conversationScope.signal;
     const id = state.conversationId;
     const previousApplied = appliedRead;
@@ -3256,10 +3256,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
                   });
                 }
               }
-            } else if (formMode())
-              processFrame(frame, connection.signal, false);
+            } else if (formMode()) processFrame(frame, connection.signal);
             else startFrame(frame, connection.signal);
-          } else processFrame(frame, connection.signal, false);
+          } else processFrame(frame, connection.signal);
         },
         requestContext(),
       ),
@@ -3633,9 +3632,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             publish: update,
             client: {
               getSnapshot: client.getSnapshot,
-              setPlan: (record) => {
-                adoptPlan(record);
-              },
+              setPlan: adoptPlan,
             },
             scope: () => conversationScope.signal,
             report: publishProblem,
@@ -3871,8 +3868,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           finishPlanRead,
           showPlan,
           switchTo,
-          // The plan actions never run under a completed read.
-          update: (patch) => update(patch),
+          update,
           tabSelected: () => tabSelected,
           sendReply,
           confirmed: (planId, digest) =>

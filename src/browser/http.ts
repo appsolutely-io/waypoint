@@ -59,6 +59,7 @@ export interface BrowserHttp {
 
 export function createBrowserHttp(baseUrl: string): BrowserHttp {
   let requestsStarted = 0;
+  let lastSuccess = 0;
   const successes = new Set<(started: number) => void>();
   const resolve = (path: string): URL => {
     const refuse = (): never => {
@@ -100,7 +101,10 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
         credentials: COOKIE_CREDENTIALS,
         redirect: "error",
       });
-      if (response.ok) for (const recover of successes) recover(started);
+      if (response.ok) {
+        lastSuccess = Math.max(lastSuccess, started);
+        for (const recover of successes) recover(started);
+      }
       if (eventStream(response) || (response.ok && isStreamPath(path))) {
         await response.body?.cancel();
         return { status: response.status, body: null };
@@ -159,6 +163,7 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
           clearTimeout(timer);
           timer = undefined;
           refusedAt = undefined;
+          const sentAt = requestsStarted;
           const attempt = new AbortController();
           controller = attempt;
           let retry: number | undefined;
@@ -186,7 +191,7 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
                   (response.status >= 300 && response.status < 400) ||
                   response.type === "opaqueredirect"
                 )
-                  refusedAt = requestsStarted;
+                  refusedAt = sentAt;
                 if (!recovering) onStatus("unavailable");
                 return;
               }
@@ -230,6 +235,8 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
             reader = undefined;
             attempt.abort();
             running = false;
+            if (refusedAt !== undefined && lastSuccess > refusedAt)
+              void connect(true);
           }
           if (stopped) return;
           const delay = Math.max(

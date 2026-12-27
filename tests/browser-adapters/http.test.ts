@@ -943,9 +943,16 @@ it("keeps a real unbound client stopped when stream auth is repeatedly refused",
   }
 });
 
-it.each(["refused", "retryable", "network"] as const)(
-  "bounds shared-adapter recovery for two real clients after %s answers",
-  async (mode) => {
+it.each(
+  [2, 3].flatMap((count) =>
+    (["refused", "retryable", "network"] as const).map((mode) => ({
+      count,
+      mode,
+    })),
+  ),
+)(
+  "bounds shared-adapter recovery for $count real clients after $mode answers",
+  async ({ count, mode }) => {
     const { createChatHandler } =
       await import("../../examples/getting-started/server.mjs");
     let signedIn = false;
@@ -989,13 +996,21 @@ it.each(["refused", "retryable", "network"] as const)(
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("No address");
     const http = createBrowserHttp(`http://127.0.0.1:${address.port}`);
-    const clients = ["first", "second"].map((accountId) =>
+    let successfulRequests = 0;
+    const request: typeof http.request = async (...args) => {
+      const result = await http.request(...args);
+      if (result.status >= 200 && result.status < 300) successfulRequests++;
+      return result;
+    };
+    const clients = Array.from({ length: count }, (_, index) =>
+      String(index),
+    ).map((accountId) =>
       createWaypointClient({
         accountId,
         conversationId: "getting-started",
         platform: createBrowserPlatform(),
         storage: createMemoryStorage(),
-        transport: createSseTransport(http.request, http.stream),
+        transport: createSseTransport(request, http.stream),
       }),
     );
     const wait = (ms: number): Promise<void> =>
@@ -1003,26 +1018,28 @@ it.each(["refused", "retryable", "network"] as const)(
     try {
       await Promise.all(clients.map((client) => client.ready));
       await vi.waitFor(() =>
-        expect(clients.map((client) => client.getSnapshot().status)).toEqual([
-          "unavailable",
-          "unavailable",
-        ]),
+        expect(clients.map((client) => client.getSnapshot().status)).toEqual(
+          Array(count).fill("unavailable"),
+        ),
       );
       await wait(100);
       const initial = attempts;
       transient = mode !== "refused";
       await clients[0]!.switchConversation("getting-started");
       await wait(1100);
-      expect(attempts - initial).toBeLessThanOrEqual(8);
+      expect(attempts - initial).toBeLessThanOrEqual(count * 4);
       let before = attempts;
       await clients[0]!.refresh();
       await wait(200);
-      expect(attempts - before).toBeLessThanOrEqual(2);
+      expect(attempts - before).toBeLessThanOrEqual(count);
       before = attempts;
+      const successesBeforeSend = successfulRequests;
       await clients[0]!.setDraft("While signed out");
       expect(await clients[0]!.send()).toBe(true);
       await wait(200);
-      expect(attempts - before).toBeLessThanOrEqual(2);
+      expect(attempts - before).toBeLessThanOrEqual(
+        count * (successfulRequests - successesBeforeSend),
+      );
       before = attempts;
       const readsBefore = reads;
       await wait(200);
@@ -1031,10 +1048,9 @@ it.each(["refused", "retryable", "network"] as const)(
       signedIn = true;
       await clients[0]!.refresh();
       await vi.waitFor(() =>
-        expect(clients.map((client) => client.getSnapshot().status)).toEqual([
-          "open",
-          "open",
-        ]),
+        expect(clients.map((client) => client.getSnapshot().status)).toEqual(
+          Array(count).fill("open"),
+        ),
       );
       await vi.waitFor(() =>
         expect(clients[0]!.getSnapshot().sending).toBe(false),
@@ -1359,6 +1375,120 @@ it.each([0, 1, 60])(
         vi.useRealTimers();
         vi.restoreAllMocks();
       }
+    }
+  },
+);
+
+it.each([1, 2])(
+  "remembers %s successful reads before an unanswered attempt refuses",
+  async (count) => {
+    let refuse!: () => void;
+    let attempts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: URL) => {
+        if (url.pathname !== "/stream") return new Response("{}");
+        if (++attempts === 1)
+          await new Promise<void>((resolve) => {
+            refuse = resolve;
+          });
+        return new Response("", { status: 403 });
+      }),
+    );
+    const http = createBrowserHttp("https://example.test");
+    const status = vi.fn();
+    const stop = http.stream.subscribe("/stream", vi.fn(), status);
+    try {
+      await Promise.all(
+        Array.from({ length: count }, () => http.request("/signin")),
+      );
+      expect(attempts).toBe(1);
+      refuse();
+      await vi.waitFor(() => expect(attempts).toBe(2));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(attempts).toBe(2);
+      expect(status.mock.calls.map(([value]) => value)).toEqual([
+        "connecting",
+        "unavailable",
+      ]);
+    } finally {
+      refuse();
+      stop();
+    }
+  },
+);
+
+it.each([2, 3])(
+  "recovers %s real clients when sign-in precedes pending refusals",
+  async (count) => {
+    const { createChatHandler } =
+      await import("../../examples/getting-started/server.mjs");
+    const service = createChatHandler({
+      reply: (message) => ({ content: `Pending recovery: ${message.content}` }),
+    });
+    let signedIn = false;
+    let attempts = 0;
+    const held: import("node:http").ServerResponse[] = [];
+    const server = createServer((req, res) => {
+      if (req.url?.endsWith("/stream")) {
+        attempts++;
+        if (!signedIn) {
+          held.push(res);
+          return;
+        }
+      }
+      void service.handle(req, res);
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("No address");
+    const http = createBrowserHttp(`http://127.0.0.1:${address.port}`);
+    const clients = Array.from({ length: count }, (_, index) =>
+      createWaypointClient({
+        accountId: String(index),
+        conversationId: "getting-started",
+        platform: createBrowserPlatform(),
+        storage: createMemoryStorage(),
+        transport: createSseTransport(http.request, http.stream),
+      }),
+    );
+    try {
+      await Promise.all(clients.map((client) => client.ready));
+      await vi.waitFor(() => expect(held).toHaveLength(count));
+      signedIn = true;
+      await http.request("/conversations/getting-started");
+      for (const res of held) {
+        res.writeHead(403);
+        res.end();
+      }
+      await vi.waitFor(() =>
+        expect(clients.map((client) => client.getSnapshot().status)).toEqual(
+          Array(count).fill("open"),
+        ),
+      );
+      expect(attempts).toBe(count * 2);
+      await clients[0]!.setDraft("After pending sign-in");
+      expect(await clients[0]!.send()).toBe(true);
+      await vi.waitFor(() => {
+        for (const client of clients)
+          expect(client.getSnapshot().conversation?.messages).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                role: "assistant",
+                content: "Pending recovery: After pending sign-in",
+                status: "completed",
+              }),
+            ]),
+          );
+      });
+      expect(attempts).toBe(count * 2);
+    } finally {
+      clients.forEach((client) => client.dispose());
+      await service.close();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   },
 );

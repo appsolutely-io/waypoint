@@ -614,3 +614,308 @@ it("observe-only listeners cannot veto a send by throwing", async () => {
   expect(client.getSnapshot().draft).toBe("");
   client.dispose();
 });
+
+describe("conversation-owned outbox writes", () => {
+  function fixture() {
+    const memory = createMemoryStorage();
+    const pauses = new Map<
+      number,
+      {
+        entered: ReturnType<typeof deferred<void>>;
+        release: ReturnType<typeof deferred<void>>;
+        fail: boolean;
+      }
+    >();
+    let writes = 0;
+    let broken = false;
+    let latePause:
+      (typeof pauses extends Map<number, infer P> ? P : never) | undefined;
+    const storage = {
+      ...memory,
+      get: async (key: string) => {
+        if (
+          latePause &&
+          key === JSON.stringify(["waypoint", "account-a", "A"]) &&
+          client.getSnapshot().conversationId === "B"
+        ) {
+          const pause = latePause;
+          latePause = undefined;
+          pause.entered.resolve();
+          await pause.release.promise;
+          if (pause.fail) throw new Error("Synthetic late write failure");
+        }
+        return memory.get(key);
+      },
+      compareAndSet: async (
+        key: string,
+        expected: string | null,
+        value: string,
+      ) => {
+        const pause = pauses.get(++writes);
+        if (pause) {
+          pause.entered.resolve();
+          await pause.release.promise;
+        }
+        if (broken || pause?.fail) throw new Error("Synthetic write failure");
+        return memory.compareAndSet!(key, expected, value);
+      },
+    };
+    const base = config({ conversationId: "A", storage });
+    const send = vi.fn(async () => {
+      throw { code: "refused" };
+    });
+    const client = createWaypointClient({
+      ...base,
+      transport: { ...base.transport, send },
+    });
+    const stored = async (id: string) => {
+      const raw = await memory.get(
+        JSON.stringify(["waypoint", "account-a", id]),
+      );
+      return raw
+        ? (JSON.parse(raw) as { draft: string; pending: { content: string }[] })
+        : { draft: "", pending: [] };
+    };
+    return {
+      client,
+      send,
+      stored,
+      fail(value: boolean) {
+        broken = value;
+      },
+      pauseAfterSwitch() {
+        latePause = {
+          entered: deferred<void>(),
+          release: deferred<void>(),
+          fail: false,
+        };
+        return latePause;
+      },
+      pause(after: number) {
+        const pause = {
+          entered: deferred<void>(),
+          release: deferred<void>(),
+          fail: false,
+        };
+        pauses.set(writes + after, pause);
+        return pause;
+      },
+      async expectRecords(
+        expected: Record<string, string>,
+        pending: Record<string, string[]> = {},
+      ) {
+        for (const [id, draft] of Object.entries(expected)) {
+          expect((await stored(id)).draft, `stored draft of ${id}`).toBe(draft);
+          expect(
+            (await stored(id)).pending.map((row) => row.content),
+            `stored rows of ${id}`,
+          ).toEqual(pending[id] ?? []);
+        }
+        for (const [id, draft] of Object.entries(expected)) {
+          await client.switchConversation(id);
+          expect(client.getSnapshot().draft, `displayed draft of ${id}`).toBe(
+            draft,
+          );
+          expect(
+            client.getSnapshot().pending.map((row) => row.content),
+            `displayed rows of ${id}`,
+          ).toEqual(pending[id] ?? []);
+          expect(
+            (await stored(id)).draft,
+            `stored draft after returning to ${id}`,
+          ).toBe(draft);
+        }
+      },
+      close() {
+        for (const pause of pauses.values()) pause.release.resolve();
+        client.dispose();
+      },
+    };
+  }
+
+  it("keeps healthy records separate through two switches without waiting", async () => {
+    const f = fixture();
+    try {
+      await f.client.ready;
+      await f.client.setDraft("A saved");
+      await f.client.switchConversation("B");
+      await f.client.setDraft("B saved");
+      for (let revision = 0; revision < 5; revision++)
+        await f.client.setDraft("B newer");
+      await f.client.switchConversation("A");
+      await Promise.all([
+        f.client.switchConversation("B"),
+        f.client.switchConversation("C"),
+      ]);
+      expect(f.client.getSnapshot().conversationId).toBe("C");
+      expect(f.client.getSnapshot().draft).toBe("");
+      await f.expectRecords({ A: "A saved", B: "B newer", C: "" });
+    } finally {
+      f.close();
+    }
+  });
+
+  it("keeps typing in the origin while a slow switch is waiting", async () => {
+    const f = fixture();
+    try {
+      await f.client.ready;
+      await f.client.setDraft("A saved");
+      await f.client.switchConversation("B");
+      await f.client.setDraft("B saved");
+      for (let revision = 0; revision < 5; revision++)
+        await f.client.setDraft("B newer");
+      await f.client.switchConversation("A");
+      const pause = f.pause(1);
+      const first = f.client.setDraft("A first");
+      await pause.entered.promise;
+      const switching = f.client.switchConversation("B");
+      const last = f.client.setDraft("A last");
+      await flush();
+      pause.release.resolve();
+      await Promise.all([first, switching, last]);
+      expect(f.client.getSnapshot().draft).toBe("B newer");
+      await f.expectRecords({ A: "A last", B: "B newer", C: "" });
+    } finally {
+      f.close();
+    }
+  });
+
+  it("returns to the origin through overlapping switches without reapplying settled input", async () => {
+    const f = fixture();
+    try {
+      await f.client.ready;
+      await f.client.setDraft("A saved");
+      await f.client.switchConversation("B");
+      await f.client.setDraft("B saved");
+      for (let revision = 0; revision < 5; revision++)
+        await f.client.setDraft("B saved");
+      await f.client.switchConversation("A");
+      await Promise.all([
+        f.client.switchConversation("B"),
+        f.client.switchConversation("A"),
+      ]);
+      expect(f.client.getSnapshot().draft).toBe("A saved");
+      await f.expectRecords({ A: "A saved", B: "B saved", C: "" });
+    } finally {
+      f.close();
+    }
+  });
+
+  for (const outcome of ["success", "failure"] as const) {
+    it(`settles an origin write after switching with ${outcome} without changing the next screen`, async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const f = fixture();
+      try {
+        await f.client.ready;
+        await f.client.setDraft("A saved");
+        await f.client.switchConversation("B");
+        await f.client.setDraft("B saved");
+        for (let revision = 0; revision < 5; revision++)
+          await f.client.setDraft("B newer");
+        await f.client.switchConversation("A");
+        const firstPause = f.pause(1);
+        const latePause = f.pauseAfterSwitch();
+        latePause.fail = outcome === "failure";
+        const first = f.client.setDraft("A first");
+        await firstPause.entered.promise;
+        const switching = f.client.switchConversation("B");
+        const last = f.client.setDraft("A last");
+        await flush();
+        firstPause.release.resolve();
+        await latePause.entered.promise;
+        expect(f.client.getSnapshot().draft).toBe("B newer");
+        latePause.release.resolve();
+        await Promise.all([first, switching, last]);
+        expect(f.client.getSnapshot().draft).toBe("B newer");
+        expect(f.client.getSnapshot().problem).toBeNull();
+        if (outcome === "failure") {
+          expect((await f.stored("A")).draft).toBe("A last");
+          await f.client.switchConversation("A");
+        }
+        await f.expectRecords({ A: "A last", B: "B newer", C: "" });
+      } finally {
+        f.close();
+        error.mockRestore();
+      }
+    });
+  }
+
+  it("recovers unwritten rows without mixing records or retry destinations through quick switches", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const f = fixture();
+    try {
+      await f.client.ready;
+      await f.client.setDraft("A message");
+      await f.client.send();
+      await flush();
+      await f.client.setDraft("A draft");
+      await f.client.switchConversation("B");
+      f.fail(true);
+      await f.client.setDraft("B message");
+      await f.client.send();
+      await flush();
+      await f.client.setDraft("B draft");
+      await f.client.switchConversation("A");
+      f.fail(false);
+      await Promise.all([
+        f.client.switchConversation("B"),
+        f.client.switchConversation("C"),
+      ]);
+      expect(f.client.getSnapshot().draft).toBe("");
+      await f.client.switchConversation("A");
+      expect(f.client.getSnapshot().pending.map((row) => row.content)).toEqual([
+        "A message",
+      ]);
+      const calls = f.send.mock.calls.length;
+      await f.client.retry(f.client.getSnapshot().pending[0]!.id);
+      await flush();
+      expect(f.send.mock.calls.slice(calls)).toEqual([
+        [expect.objectContaining({ content: "A message" }), "A", undefined],
+      ]);
+      await f.expectRecords(
+        { A: "A draft", B: "B draft", C: "" },
+        { A: ["A message"], B: ["B message"] },
+      );
+    } finally {
+      f.close();
+      error.mockRestore();
+    }
+  });
+
+  it.each([1, 2, 7])(
+    "isolates overlapping draft and navigation operations with seed %s",
+    async (seed) => {
+      const f = fixture();
+      const waiting: Promise<unknown>[] = [];
+      const expected: Record<string, string> = { A: "", B: "", C: "" };
+      let random = seed;
+      const next = () => {
+        random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
+        return random;
+      };
+      try {
+        await f.client.ready;
+        for (let index = 0; index < 18; index++) {
+          const id = f.client.getSnapshot().conversationId;
+          if (next() % 3 !== 0) {
+            const text = `${id} input ${seed}:${index}`;
+            expected[id] = text;
+            waiting.push(f.client.setDraft(text));
+          } else
+            waiting.push(
+              f.client.switchConversation(["A", "B", "C"][next() % 3]!),
+            );
+          if (next() % 2) await flush(1);
+        }
+        await Promise.all(waiting);
+        await flush();
+        expect(f.client.getSnapshot().draft).toBe(
+          expected[f.client.getSnapshot().conversationId],
+        );
+        await f.expectRecords(expected);
+      } finally {
+        f.close();
+      }
+    },
+  );
+});

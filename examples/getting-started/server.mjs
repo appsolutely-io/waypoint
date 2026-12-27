@@ -69,14 +69,33 @@ export function createChatHandler({
     return item;
   };
   make(CONVERSATION_ID);
+  const readerRoom = (res) =>
+    new Promise((resolve) => {
+      const finish = () => {
+        clearTimeout(timer);
+        res.off("drain", finish);
+        res.off("close", finish);
+        resolve();
+      };
+      // A blocked socket gets one second to drain without retaining another frame.
+      const timer = setTimeout(() => {
+        res.destroy();
+        finish();
+      }, 1000);
+      res.once("drain", finish);
+      res.once("close", finish);
+    });
   let emission = Promise.resolve();
   const emit = (conversation, frame) => {
     const data = `data: ${JSON.stringify({ protocol: conversation.protocol, sequence: ++conversation.sequence, ...frame })}\n\n`;
     const sent = emission.then(async () => {
-      for (const res of conversation.listeners) {
-        if (res.writableLength > MAX_WRITABLE_BYTES) res.destroy();
-        else if (!res.destroyed && !res.writableEnded) res.write(data);
-      }
+      await Promise.all(
+        [...conversation.listeners].map(async (res) => {
+          if (res.destroyed || res.writableEnded) return;
+          if (res.writableLength > MAX_WRITABLE_BYTES) await readerRoom(res);
+          if (!res.destroyed && !res.writableEnded) res.write(data);
+        }),
+      );
       // All producers yield I/O between frames, bounding a reader to backlog plus the current frame.
       await flush();
     });

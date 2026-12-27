@@ -1492,3 +1492,63 @@ it.each([2, 3])(
     }
   },
 );
+
+it("cancels an old backoff timer before a browser wake starts a server wait", async () => {
+  retryClock();
+  const target = new EventTarget();
+  vi.stubGlobal("window", target);
+  const fetcher = vi.fn(
+    async () =>
+      new Response("", {
+        status: 503,
+        headers: fetcher.mock.calls.length > 1 ? { "Retry-After": "60" } : {},
+      }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  const stop = createBrowserHttp("https://example.test").stream.subscribe(
+    "/stream",
+    vi.fn(),
+    vi.fn(),
+  );
+  try {
+    await vi.advanceTimersByTimeAsync(100);
+    target.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(400);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(59599);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  } finally {
+    stop();
+  }
+});
+
+it("unregisters the exact request-recovery callback on unsubscribe", async () => {
+  const add = vi.spyOn(Set.prototype, "add");
+  const remove = vi.spyOn(Set.prototype, "delete");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("", { status: 403 })),
+  );
+  const stop = createBrowserHttp("https://example.test").stream.subscribe(
+    "/stream",
+    vi.fn(),
+    vi.fn(),
+  );
+  const index = add.mock.calls.findIndex(
+    ([value]) => typeof value === "function" && value.name === "recover",
+  );
+  expect(index).toBeGreaterThanOrEqual(0);
+  const callback = add.mock.calls[index]![0];
+  const registrations = add.mock.contexts[index];
+  stop();
+  expect(
+    remove.mock.calls.some(
+      ([value], call) =>
+        value === callback && remove.mock.contexts[call] === registrations,
+    ),
+  ).toBe(true);
+  if (!(registrations instanceof Set)) throw new Error("Missing recovery set");
+  expect(registrations.has(callback)).toBe(false);
+});

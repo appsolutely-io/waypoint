@@ -2252,6 +2252,18 @@ function ChatBody({
   const root = useRef<HTMLElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const suggestionFocus = useRef<(() => void) | undefined>(undefined);
+  const suggestionInput = useRef<
+    | {
+        client: WaypointClient;
+        conversation: string;
+        text: string;
+      }
+    | undefined
+  >(undefined);
+  const changeDraft = (value: string) => {
+    suggestionInput.current = undefined;
+    void client.setDraft(value);
+  };
   useLayoutEffect(() => {
     const move = suggestionFocus.current;
     suggestionFocus.current = undefined;
@@ -2356,12 +2368,21 @@ function ChatBody({
   const send = () => {
     if (!hasMessage || replyInFlight(state) || reading || filesRequired) return;
     setFormDropped(false);
-    if (formMode) {
-      void client.send();
-      return;
-    }
+    const captured = {
+      client,
+      conversation: state.conversationId,
+      text: client.getSnapshot().draft,
+    };
+    suggestionInput.current = captured;
     const chosen = ownFiles;
-    void client.send(chosen).then((queued) => {
+    const request = client.send(formMode ? undefined : chosen);
+    const settled = () => {
+      if (suggestionInput.current === captured)
+        suggestionInput.current = undefined;
+    };
+    void request.then(settled, settled);
+    if (formMode) return;
+    void request.then((queued) => {
       if (!queued) return;
       // Only the files this message took leave: ones picked while it was
       // on its way stay for the next message.
@@ -4578,9 +4599,7 @@ function ChatBody({
               data={{ sending: state.sending }}
               disabled={state.conversationUnavailable}
               value={state.draft}
-              onChange={(value) => {
-                void client.setDraft(value);
-              }}
+              onChange={changeDraft}
             >
               {state.attachmentPolicy &&
               state.conversation?.mode !== "form-fill" ? (
@@ -4622,9 +4641,7 @@ function ChatBody({
                 inputRef={field}
                 disabled={state.conversationUnavailable}
                 value={state.draft}
-                onChange={(value) => {
-                  void client.setDraft(value);
-                }}
+                onChange={changeDraft}
                 label={t("chat.message")}
                 describedBy={
                   [
@@ -4710,9 +4727,17 @@ function ChatBody({
                       const now = client.getSnapshot();
                       if (now.conversationUnavailable || isReplaced(period))
                         return;
-                      const next = now.draft.trim()
-                        ? `${now.draft}${/\s$/.test(now.draft) ? "" : " "}${suggestion}`
+                      const captured = suggestionInput.current;
+                      const draft =
+                        captured?.client === client &&
+                        captured.conversation === now.conversationId &&
+                        captured.text === now.draft
+                          ? ""
+                          : now.draft;
+                      const next = draft.trim()
+                        ? `${draft}${/\s$/.test(draft) ? "" : " "}${suggestion}`
                         : suggestion;
+                      suggestionInput.current = undefined;
                       const owner = chatFocus.value.owner();
                       const origin = chatFocus.value.originFor("suggestion");
                       suggestionFocus.current = () => {

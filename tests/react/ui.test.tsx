@@ -25,7 +25,7 @@ import { createPortal } from "react-dom";
 import { useState } from "react";
 import type { ButtonProps } from "../../src/react/ui";
 import { createFormSession } from "../../src/core/form-session";
-import { config, flush } from "../support/client";
+import { config, flush, deferred } from "../support/client";
 import samples from "../protocol/samples.json";
 import type { ImmediateDraft } from "../../src/protocol/generated";
 afterEach(cleanup);
@@ -69,6 +69,81 @@ it("ignores the second click of a suggestion double click but accepts separate p
   expect(client.getSnapshot().draft).toBe("Suggested Suggested");
   client.dispose();
 });
+it.each(
+  [false, true].flatMap((form) =>
+    [false, true].map((changed) => ({ form, changed })),
+  ),
+)(
+  "inserts a suggestion during a pending form=$form check with newer input=$changed",
+  async ({ form, changed }) => {
+    const checking = deferred<undefined>();
+    const beforeSend = vi.fn(() => checking.promise);
+    const delivery = deferred<{ id: string }>();
+    const base = config();
+    const send = vi.fn(() =>
+      form ? delivery.promise : Promise.resolve({ id: "accepted" }),
+    );
+    const client = createWaypointClient({
+      ...base,
+      beforeSend: form ? undefined : beforeSend,
+      ...(form
+        ? {
+            formSession: createFormSession({
+              fields: [
+                { name: "title", label: "Title", tier: "low", value: "" },
+              ],
+              ids: () => "form-request",
+            }),
+          }
+        : {}),
+      transport: {
+        ...base.transport,
+        send,
+        negotiate: async () => ({
+          protocol: "1.1",
+          capabilities: form ? ["form-fill"] : [],
+        }),
+        read: async (id) => ({
+          protocol: "1.1",
+          id,
+          title: "Chat",
+          messages: [],
+          ...(form ? { mode: "form-fill" as const } : {}),
+        }),
+      },
+    });
+    try {
+      await client.ready;
+      await client.setDraft("Captured");
+      render(<WaypointChat client={client} suggestions={["Suggested"]} />);
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() =>
+        expect(form ? send : beforeSend).toHaveBeenCalledTimes(1),
+      );
+      if (changed)
+        fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+          target: { value: "New input" },
+        });
+      fireEvent.click(screen.getByRole("button", { name: "Suggested" }));
+      expect(client.getSnapshot().draft).toBe(
+        changed ? "New input Suggested" : "Suggested",
+      );
+      await act(async () => {
+        checking.resolve(undefined);
+        delivery.resolve({ id: "accepted" });
+        await flush();
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(client.getSnapshot().draft).toBe(
+        changed ? "New input Suggested" : "Suggested",
+      );
+    } finally {
+      checking.resolve(undefined);
+      delivery.resolve({ id: "accepted" });
+      client.dispose();
+    }
+  },
+);
 it("inserts consecutive suggestions using the current draft", async () => {
   const client = createWaypointClient(config());
   await client.ready;

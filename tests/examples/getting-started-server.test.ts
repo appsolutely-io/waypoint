@@ -1664,3 +1664,33 @@ it("never shows a user piece twice when joining behind a stopped reader", async 
     await Promise.all([held, post]);
   }
 });
+
+it("prints bounded once-per-value Host and Origin refusal hints", async () => {
+  const hints = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const diagnostics = (): string[] =>
+    hints.mock.calls
+      .map(([value]) => String(value))
+      .filter((value) => /^(Host|Origin) /.test(value));
+  const host = await start();
+  for (let index = 0; index < 20; index++) {
+    const Host = index === 0 ? 'phone-"quoted".test' : `phone-${index}.test`;
+    for (let repeat = 0; repeat < 2; repeat++)
+      expect(
+        (await raw(host, `/conversations/${CONVERSATION_ID}`, { Host })).status,
+      ).toBe(403);
+    expect(
+      (
+        await raw(host, `/conversations/${CONVERSATION_ID}`, {
+          Origin: `https://page-${index}.test`,
+        })
+      ).status,
+    ).toBe(403);
+    if (index === 0) expect(diagnostics()).toHaveLength(2);
+  }
+  expect(diagnostics()).toHaveLength(32);
+  const hostHint = diagnostics().find((value) =>
+    value.includes("allowedHosts"),
+  );
+  expect(hostHint).toContain(JSON.stringify('phone-"quoted".test'));
+  expect(hostHint).toContain("allowedHosts");
+});

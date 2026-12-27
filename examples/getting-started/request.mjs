@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 const MAX_BODY_BYTES = 65536;
 const MAX_DRAIN_BYTES = MAX_BODY_BYTES;
 const DRAIN_MS = 250;
-const MAX_ORIGIN_HINTS = 32;
+const MAX_REFUSAL_HINTS = 32;
 const JSON_MEDIA_TYPE = "application/json";
 const ABORT_EVENT = "abort";
 
@@ -25,13 +25,11 @@ export function createRequestChecks(allowedHosts, allowedOrigins) {
       throw new Error("allowedOrigins must contain exact HTTP(S) origins");
   }
   const hinted = new Set();
-  const hint = (origin, host) => {
-    // Cap diagnostics so untrusted origins cannot grow memory or flood output.
-    if (hinted.has(origin) || hinted.size >= MAX_ORIGIN_HINTS) return;
-    hinted.add(origin);
-    console.warn(
-      `Origin ${JSON.stringify(origin)} refused for Host ${JSON.stringify(host)}; use the proxy object form without changeOrigin, or add the exact origin to allowedOrigins.`,
-    );
+  const hint = (key, message) => {
+    // Cap diagnostics so untrusted request headers cannot grow memory or flood output.
+    if (hinted.has(key) || hinted.size >= MAX_REFUSAL_HINTS) return;
+    hinted.add(key);
+    console.warn(message);
   };
   return (req) => {
     // A real server also needs sign-in and a conversation ownership check.
@@ -47,6 +45,10 @@ export function createRequestChecks(allowedHosts, allowedOrigins) {
       )
         throw new Error();
     } catch {
+      hint(
+        `host:${authority}`,
+        `Host ${JSON.stringify(authority)} refused; add the exact host to allowedHosts.`,
+      );
       throw new Refusal(403);
     }
     if (req.headers.origin !== undefined) {
@@ -61,7 +63,10 @@ export function createRequestChecks(allowedHosts, allowedOrigins) {
         )
           throw new Error();
       } catch {
-        hint(received, authority);
+        hint(
+          `origin:${received}`,
+          `Origin ${JSON.stringify(received)} refused for Host ${JSON.stringify(authority)}; use the proxy object form without changeOrigin, or add the exact origin to allowedOrigins.`,
+        );
         throw new Refusal(403);
       }
     }

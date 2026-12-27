@@ -13,9 +13,14 @@ const CHILD_BUDGET_MS = 38000;
 
 it("the hooks entry is a public export with types, ESM and CommonJS", () => {
   expect(pkg.exports).toHaveProperty("./hooks", {
-    types: "./dist/hooks/index.d.ts",
-    import: "./dist/hooks/index.js",
-    require: "./dist/hooks/index.cjs",
+    import: {
+      types: "./dist/hooks/index.d.ts",
+      default: "./dist/hooks/index.js",
+    },
+    require: {
+      types: "./dist/hooks/index.d.cts",
+      default: "./dist/hooks/index.cjs",
+    },
   });
   expect(existsSync("etc/hooks.api.md")).toBe(true);
 });

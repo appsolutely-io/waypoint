@@ -12,8 +12,7 @@ import { blockEnglish, blockSimplifiedChinese } from "./block-messages";
 import { addMessages } from "./i18n";
 import { context } from "./provider-context";
 import { LoadFailure } from "./ui-parts";
-import { useWaypointSnapshot } from "./headless";
-import { isReplaced, useOwnedState } from "./headless";
+import { isReplaced, useOwnedState, useWaypointSnapshot } from "./headless";
 // The form words (required, Run) are the blocks' own.
 addMessages(blockEnglish, blockSimplifiedChinese);
 

@@ -1467,7 +1467,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     | { kind: "finish"; id: string; attempt: string; failure: Problem }
     | { kind: "withdraw"; id: string; restoredId: string }
     | { kind: "dismiss"; id: string; restoredId: string }
-    | { kind: "discard"; id: string; seen: string }
+    | { kind: "discard"; id: string }
     | { kind: "remove"; id: string }
     | { kind: "attach"; id: string; attachments: readonly PendingAttachment[] };
   const empty: Outbox = {
@@ -1567,14 +1567,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           (edit) => edit.id !== operation.id,
         ),
       };
-      if (!record.draftAttachmentSources.includes(operation.id)) return next;
       const sources = record.draftAttachmentSources.filter(
         (id) => id !== operation.id,
       );
-      return draftVersion(record) === operation.seen ||
-        record.draftWriter === writer
-        ? draftWith(next, next.draft, sources)
-        : { ...next, draftAttachmentSources: sources };
+      return { ...next, draftAttachmentSources: sources };
     }
     const current = record.pending.find((row) => row.id === operation.id);
     if (!current) return record;
@@ -1889,11 +1885,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     owner.queued.push({ kind: "remove", id });
     for (const [operation, at] of dismissing)
       if (at === owner && operation.kind === "dismiss" && operation.id === id)
-        owner.queued.push({
-          kind: "discard",
-          id: operation.restoredId,
-          seen: draftVersion(owner.queued.reduce(applyOperation, owner.stored)),
-        });
+        owner.queued.push({ kind: "discard", id: operation.restoredId });
   };
   const record = (operation: Operation, owner: OutboxState = outbox) => {
     if (isDisposed()) return;
@@ -4630,7 +4622,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       await persist();
     },
     async discardRestored(id) {
-      record({ kind: "discard", id, ...editTime() });
+      record({ kind: "discard", id });
       await persist();
     },
     async dismiss(id) {

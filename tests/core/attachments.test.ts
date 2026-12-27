@@ -2999,3 +2999,72 @@ it("keeps queued clears and foreign source disposal unchanged when a subscriber 
     error.mockRestore();
   }
 });
+
+for (const discarder of ["sender", "another tab"] as const) {
+  it(`clears a sent draft when ${discarder} discards its source during the check`, async () => {
+    const memory = createMemoryStorage();
+    const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+    await memory.set(
+      key,
+      JSON.stringify({
+        revision: 1,
+        draft: "Report",
+        draftRevision: 3,
+        draftWriter: "seed",
+        pending: [],
+        restored: [{ id: "sent", content: "Report", files: ["report.txt"] }],
+        draftAttachmentSources: ["sent"],
+      }),
+    );
+    const checking = deferred<void>();
+    const beforeSend = vi.fn(() => checking.promise);
+    const h = harness({ storage: memory, beforeSend });
+    const base = config();
+    const otherSend = vi.fn(async () => ({ id: "unexpected" }));
+    const other = createWaypointClient({
+      ...base,
+      storage: memory,
+      transport: { ...base.transport, send: otherSend },
+    });
+    try {
+      await Promise.all([h.client.ready, other.ready]);
+      const sending = h.client.send([file("report.txt", "hello")]);
+      await vi.waitFor(() => expect(beforeSend).toHaveBeenCalledOnce());
+      await (discarder === "sender" ? h.client : other).discardRestored("sent");
+      const afterDiscard = JSON.parse((await memory.get(key))!);
+      checking.resolve();
+      expect(await sending).toBe(true);
+      await vi.waitFor(() => expect(h.sent).toHaveLength(1));
+      await Promise.all([h.client.refresh(), other.refresh()]);
+      const saved = JSON.parse((await memory.get(key))!);
+      expect({
+        identity: [
+          afterDiscard.draft,
+          afterDiscard.draftRevision,
+          afterDiscard.draftWriter,
+        ],
+        sources: afterDiscard.draftAttachmentSources,
+        restored: afterDiscard.restored,
+        stored: saved.draft,
+        sender: h.client.getSnapshot().draft,
+        other: other.getSnapshot().draft,
+      }).toEqual({
+        identity: ["Report", 3, "seed"],
+        sources: [],
+        restored: [],
+        stored: "",
+        sender: "",
+        other: "",
+      });
+      expect(h.client.getSnapshot().draftAttachmentsUnavailable).toBe(false);
+      expect(other.getSnapshot().draftAttachmentsUnavailable).toBe(false);
+      expect(await other.send()).toBe(false);
+      expect(otherSend).not.toHaveBeenCalled();
+      expect(h.sent).toHaveLength(1);
+    } finally {
+      checking.resolve();
+      h.client.dispose();
+      other.dispose();
+    }
+  });
+}

@@ -952,6 +952,171 @@ for (const agreed of [false, true])
       });
 
 for (const agreed of [false, true])
+  for (const kind of ["reentrant", "clear-error", "recovery-error"] as const)
+    it(`preserves loading-held frames through ${kind}, agreement=${agreed}`, async () => {
+      vi.resetModules();
+      let fail = true;
+      const entered = deferred<void>();
+      const release = deferred<void>();
+      const result = deferred<unknown>();
+      vi.doMock("../../src/core/reads-impl", async (original) => {
+        if (fail) throw new Error("chunk unavailable");
+        entered.resolve();
+        await release.promise;
+        return original();
+      });
+      const { createWaypointClient: create } =
+        await import("../../src/core/client");
+      const request = vi.fn(() => result.promise);
+      const h = harness(
+        agreed,
+        false,
+        false,
+        { manifest: [samples.ManifestEntry as ManifestEntry], request },
+        create,
+      );
+      try {
+        await h.client.ready;
+        h.frame({ type: "tool.call", call: samples.ToolCall });
+        await vi.waitFor(() =>
+          expect(h.client.getSnapshot().problem?.id).toBe("stream-reads-load"),
+        );
+        fail = false;
+        await h.client.refresh();
+        await entered.promise;
+        h.frame({
+          type: "message.start",
+          messageId: "later",
+          role: "assistant",
+        });
+        h.frame({ type: "text.delta", messageId: "later", text: "Hi" });
+        let nested = false;
+        let throws = 0;
+        const original = new Error("held clock");
+        if (kind === "reentrant")
+          h.client.subscribe(() => {
+            if (!nested && !h.client.getSnapshot().problem) {
+              nested = true;
+              h.frame({
+                type: "text.delta",
+                messageId: "later",
+                text: " there",
+              });
+            }
+          });
+        else {
+          const now = h.clock.clock.now;
+          vi.spyOn(h.clock.clock, "now").mockImplementation(() => {
+            if (
+              !throws ||
+              (kind === "recovery-error" &&
+                throws === 1 &&
+                h.client.getSnapshot().status ===
+                  (agreed ? "reconnecting" : "unavailable"))
+            ) {
+              throws++;
+              throw original;
+            }
+            return now();
+          });
+        }
+        release.resolve();
+        await vi.waitFor(() =>
+          expect(
+            h.client.getSnapshot().conversation?.messages[0]?.content,
+          ).toBe(kind === "reentrant" ? "Hi there" : "Hi"),
+        );
+        await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
+        if (kind !== "reentrant") {
+          expect(throws).toBe(kind === "recovery-error" ? 2 : 1);
+          expect(h.client.getSnapshot().status).toBe(
+            agreed ? "reconnecting" : "unavailable",
+          );
+          if (agreed) {
+            h.conversation.messages = structuredClone(
+              h.client.getSnapshot().conversation!.messages,
+            );
+            await h.clock.advance(250);
+            expect(h.subscriptions).toHaveLength(2);
+          }
+        }
+        h.frame({ type: "text.delta", messageId: "later", text: " end" });
+        expect(h.client.getSnapshot().conversation?.messages[0]?.content).toBe(
+          kind === "reentrant" ? "Hi there end" : "Hi end",
+        );
+        await flush();
+        expect(unhandled).toEqual([]);
+      } finally {
+        h.client.dispose();
+        release.resolve();
+        result.resolve({ title: "Safe" });
+        await flush();
+        vi.doUnmock("../../src/core/reads-impl");
+        vi.resetModules();
+      }
+    });
+
+for (const agreed of [false, true])
+  it(`clears writing after a loading-held stream gap, agreement=${agreed}`, async () => {
+    vi.resetModules();
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    const result = deferred<unknown>();
+    vi.doMock("../../src/core/reads-impl", async (original) => {
+      entered.resolve();
+      await release.promise;
+      return original();
+    });
+    const { createWaypointClient: create } =
+      await import("../../src/core/client");
+    const h = harness(
+      agreed,
+      false,
+      false,
+      {
+        manifest: [samples.ManifestEntry as ManifestEntry],
+        request: () => result.promise,
+      },
+      create,
+    );
+    try {
+      await h.client.ready;
+      h.frame({ type: "tool.call", call: samples.ToolCall });
+      await entered.promise;
+      h.frame({ type: "message.start", messageId: "later", role: "assistant" });
+      h.frame({ type: "text.delta", messageId: "later", text: "Hi" });
+      h.frame({ type: "block", messageId: "later" });
+      release.resolve();
+      await vi.waitFor(() =>
+        expect(h.client.getSnapshot().status).toBe(
+          agreed ? "reconnecting" : "unavailable",
+        ),
+      );
+      h.conversation.messages = structuredClone(
+        h.client.getSnapshot().conversation!.messages,
+      ).map(({ status: _status, ...message }) => message);
+      if (agreed) {
+        await h.clock.advance(250);
+        expect(h.subscriptions).toHaveLength(2);
+      } else await h.client.refresh();
+      expect(h.client.getSnapshot().conversation?.messages[0]).toMatchObject({
+        id: "later",
+        content: "Hi",
+      });
+      expect(
+        h.client.getSnapshot().conversation?.messages[0]?.status,
+      ).toBeUndefined();
+    } finally {
+      h.client.dispose();
+      release.resolve();
+      result.resolve({ title: "Safe" });
+      await flush();
+      vi.doUnmock("../../src/core/reads-impl");
+      vi.resetModules();
+    }
+  });
+
+for (const agreed of [false, true])
   for (const always of [false, true])
     for (const obsolete of [false, true])
       it(`recovers queued processing errors by their live connection, agreement=${agreed}, always=${always}, obsolete=${obsolete}`, async () => {

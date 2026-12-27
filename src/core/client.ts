@@ -2799,34 +2799,40 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const open = (loaded?: unknown) => {
         readsLoaded = loaded !== false;
         if (!readsLoaded) unreported = true;
-        const held = gatedFrames.splice(0);
-        if (readsLoaded && state.problem?.id === STREAM_READS_UNAVAILABLE.id)
-          update({ problem: null });
         let failed: ScopeSignal | undefined;
-        for (const entry of held)
+        const attempt = (
+          run: () => void,
+          origin = stream?.scope.signal ?? scope,
+        ) => {
           try {
-            processFrame(entry.frame, entry.scope, !readsLoaded);
+            run();
           } catch {
-            failed = entry.scope;
+            failed = origin;
           }
+        };
+        if (readsLoaded && state.problem?.id === STREAM_READS_UNAVAILABLE.id)
+          attempt(() => update({ problem: null }));
+        for (const entry of gatedFrames.splice(0))
+          attempt(
+            () => processFrame(entry.frame, entry.scope, !readsLoaded),
+            entry.scope,
+          );
         if (failed && !failed.aborted && !isDisposed()) {
           const binding = stream;
           if (binding) gap(binding);
-          if (agreement !== undefined && binding) {
-            close();
-            update({ status: "reconnecting" });
+          const recover = agreement !== undefined && binding;
+          attempt(() => {
+            if (recover) close();
+            update({ status: recover ? "reconnecting" : "unavailable" });
             emit({
               type: "transport.status",
               conversationId: state.conversationId,
             });
-            streamFailed(binding);
-          } else {
-            update({ status: "unavailable" });
-            emit({
-              type: "transport.status",
-              conversationId: state.conversationId,
-            });
-          }
+          });
+          if (recover)
+            void Promise.resolve()
+              .then(() => streamFailed(binding))
+              .catch(() => {});
         }
       };
       void loadReadHandlers().then(open, () => open(false));
@@ -3317,7 +3323,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       update({ status: "unavailable", streamUnavailable: gaveUp });
       report({ code, id: "stream" });
     };
-    void (async () => {
+    return (async () => {
       for (;;) {
         if (binding.failures >= STREAM_REOPEN_DELAYS_MS.length)
           return stop("unavailable", true);

@@ -396,14 +396,12 @@ export function createOnDemand(context: OnDemandContext) {
         content,
         index,
       ]);
+      const editOf = JSON.stringify([state.conversationId, messageId]);
       const previous = versionAttempts.get(key);
       if (previous?.active) return previous.active;
       const attempt = previous ?? {
         id: context.readId(),
-        editOf:
-          operation === "edit"
-            ? JSON.stringify([state.conversationId, messageId])
-            : undefined,
+        editOf: operation === "edit" ? editOf : undefined,
         obsolete: false,
       };
       versionAttempts.set(key, attempt);
@@ -432,12 +430,11 @@ export function createOnDemand(context: OnDemandContext) {
           );
           accepted = true;
           versionAttempts.delete(key);
-          if (editing)
-            for (const [otherKey, other] of versionAttempts)
-              if (other.editOf === attempt.editOf) {
-                other.obsolete = true;
-                if (!other.active) versionAttempts.delete(otherKey);
-              }
+          for (const [otherKey, other] of versionAttempts)
+            if (other.editOf === editOf) {
+              other.obsolete = true;
+              if (!other.active) versionAttempts.delete(otherKey);
+            }
           if (!scope.aborted)
             await context.refresh(
               operation === "select" ? messageId : undefined,

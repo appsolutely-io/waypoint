@@ -52,6 +52,57 @@ it("replays a failed edit id but retires it after another edit is accepted", asy
     error.mockRestore();
   }
 });
+it.each([false, true])(
+  "retires only the selected message's edit ids after selection succeeds=%s",
+  async (accepted) => {
+    const calls: MessageVersionInput[] = [];
+    const base = config();
+    const client = createWaypointClient({
+      ...base,
+      versions: {
+        edit: async (input) => {
+          calls.push(input);
+          throw { code: "unavailable" };
+        },
+        select: async () => {
+          if (!accepted) throw { code: "unavailable" };
+        },
+        regenerate: async () => {},
+      },
+      transport: {
+        ...base.transport,
+        read: async (id) => ({
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages: ["first", "second"].map((messageId) => ({
+            id: messageId,
+            role: "user" as const,
+            content: "Original",
+            blocks: [],
+            createdAt: 1,
+            versionIndex: 1,
+            versionCount: 2,
+          })),
+        }),
+      },
+    });
+    try {
+      await client.ready;
+      await client.editMessage("first", "Changed");
+      await client.editMessage("second", "Changed");
+      await client.selectVersion("first", 2);
+      await client.editMessage("first", "Changed");
+      await client.editMessage("second", "Changed");
+      if (accepted)
+        expect(calls[2]!.clientReplyId).not.toBe(calls[0]!.clientReplyId);
+      else expect(calls[2]!.clientReplyId).toBe(calls[0]!.clientReplyId);
+      expect(calls[3]!.clientReplyId).toBe(calls[1]!.clientReplyId);
+    } finally {
+      client.dispose();
+    }
+  },
+);
 it("reports accepted edits as true even if their follow-up read fails", async () => {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   let accepted = false;

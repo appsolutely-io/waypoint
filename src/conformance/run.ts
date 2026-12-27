@@ -980,6 +980,7 @@ async function runSuite(
     );
     mergeFailures(failures, plans.failures);
     scenarios.push(...plans.scenarios);
+    skipped.push(...(plans.skipped ?? []));
   } else skipped.push(...CAPABILITY_SCENARIOS[CONFORMANCE_CAPABILITIES.plans]);
   return { passed: failures.length === 0, failures, scenarios, skipped };
 }

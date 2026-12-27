@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import {
   readAvailable,
+  requestRefusal,
   refusalUnchanged,
   waitFor,
 } from "../../src/conformance/observe";
@@ -234,3 +235,95 @@ it("clears the run timer and aborts its scope when the suite rejects", async () 
     vi.useRealTimers();
   }
 });
+
+for (const status of [401, 408, 425, 429, "no-answer"] as const)
+  it(`spaces unknown refusal ${status} retries from completed attempts`, async () => {
+    vi.useFakeTimers();
+    const send = vi.fn(async () => {
+      if (send.mock.calls.length < 3) {
+        if (status === "no-answer") throw new Error("No response");
+        return { status, body: null };
+      }
+      return { status: 403, body: null };
+    });
+    try {
+      const pending = requestRefusal(
+        send,
+        createConformanceRun({ pollMs: 10, deadlineMs: 100 }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(send).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(9);
+      expect(send).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(send).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(await pending).toEqual({ status: 403, body: null });
+      expect(send).toHaveBeenCalledTimes(3);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+it("fails persistently unknown refusal evidence without sending at the deadline", async () => {
+  vi.useFakeTimers();
+  const send = vi.fn(async () => ({ status: 429, body: null }));
+  try {
+    const pending = requestRefusal(
+      send,
+      createConformanceRun({ pollMs: 10, deadlineMs: 25 }),
+    );
+    await vi.advanceTimersByTimeAsync(25);
+    expect(await pending).toBeUndefined();
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  }
+});
+
+for (const status of [403, 429])
+  it(`does not accept or retry refusal HTTP ${status} returned after its deadline`, async () => {
+    vi.useFakeTimers();
+    const send = vi.fn(
+      () =>
+        new Promise<{ status: number; body: null }>((resolve) => {
+          setTimeout(() => resolve({ status, body: null }), 30);
+        }),
+    );
+    try {
+      const pending = requestRefusal(
+        send,
+        createConformanceRun({ pollMs: 10, deadlineMs: 25 }),
+      );
+      await vi.advanceTimersByTimeAsync(40);
+      expect(await pending).toBeUndefined();
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+for (const status of [200, 302, 503])
+  it(`fails definite non-refusal HTTP ${status} without retrying`, async () => {
+    vi.useFakeTimers();
+    const send = vi.fn(async () => ({ status, body: null }));
+    try {
+      expect(
+        await requestRefusal(
+          send,
+          createConformanceRun({ pollMs: 10, deadlineMs: 100 }),
+        ),
+      ).toBe(false);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });

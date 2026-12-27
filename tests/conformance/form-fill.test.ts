@@ -441,3 +441,48 @@ for (const status of [401, 408, 425, 429]) {
     }
   });
 }
+
+for (const scenario of ["sensitive", "wrongSubject", "general"] as const)
+  for (const status of [401, 408, 425, 429, "no-answer"] as const)
+    it(`retries an unknown ${scenario} POST with ${status} using the same envelope`, async () => {
+      const host = await createFixtureServer({ testMode: true });
+      const bodies: string[] = [];
+      try {
+        const result = await runFormFillSuite(
+          async (path, init) => {
+            const sent = init?.body ? JSON.parse(init.body) : undefined;
+            const target =
+              scenario === "sensitive"
+                ? String(sent?.clientReplyId).startsWith("forbidden-")
+                : scenario === "wrongSubject"
+                  ? String(sent?.clientCreationId).startsWith(
+                      "form-child-wrong-",
+                    )
+                  : String(sent?.clientMessageId).startsWith(
+                      "form-general-message-",
+                    );
+            if (target) bodies.push(init?.body ?? "");
+            if (target && bodies.length === 1 && status === "no-answer")
+              throw new Error("No response");
+            const response = await fetch(host.url + path, init);
+            const body = await response.json();
+            return {
+              status:
+                target && bodies.length === 1 && typeof status === "number"
+                  ? status
+                  : response.status,
+              body,
+            };
+          },
+          undefined,
+          "1.1",
+          undefined,
+          createConformanceRun({ pollMs: 10, deadlineMs: 250 }),
+        );
+        expect(result.failures).toEqual([]);
+        expect(bodies).toHaveLength(2);
+        expect(new Set(bodies).size).toBe(1);
+      } finally {
+        await host.close();
+      }
+    });

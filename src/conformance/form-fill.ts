@@ -8,7 +8,13 @@ import { authenticateSession, authFailure } from "./auth";
 import type { Conversation, BlockFormFill } from "../protocol/generated";
 import { FORM_SCENARIOS } from "./scenarios";
 import { messageReply } from "./message";
-import { allUnchanged, readAvailable, refusalUnchanged } from "./observe";
+import {
+  allUnchanged,
+  readAvailable,
+  refusalUnchanged,
+  refusalStatus,
+  requestRefusal,
+} from "./observe";
 import { createConformanceRun, type ConformanceRun } from "./run-context";
 export async function runFormFillConformance(
   rawRequest: HttpRequest,
@@ -143,8 +149,8 @@ export async function runFormFillSuite(
     );
   };
   await check(FORM_SCENARIOS.validation, () => checkFill(root.id, "root"));
-  const deliberateRefusal = (status: number) =>
-    status >= 400 && status < 500 && ![401, 408, 425, 429].includes(status);
+  const refuse = (path: string, body: unknown) =>
+    requestRefusal(() => post(path, body), context);
   const absent = (
     contains: (message: Conversation["messages"][number]) => boolean,
   ) =>
@@ -156,7 +162,7 @@ export async function runFormFillSuite(
     }, context);
   await check(FORM_SCENARIOS.sensitive, async () => {
     const requestId = context.id("form-forbidden-request");
-    const refused = await post(conversationPath(root.id, "replies"), {
+    const refused = await refuse(conversationPath(root.id, "replies"), {
       ...fill,
       clientReplyId: context.id("forbidden"),
       request: {
@@ -168,7 +174,7 @@ export async function runFormFillSuite(
       },
     });
     return (
-      deliberateRefusal(refused.status) &&
+      !!refused &&
       (await absent((message) =>
         message.blocks.some(
           (block) =>
@@ -208,7 +214,7 @@ export async function runFormFillSuite(
             `/conversations?subject=${encodeURIComponent(key)}`,
             { headers },
           );
-          if (key === otherSubject && deliberateRefusal(result.status))
+          if (key === otherSubject && refusalStatus(result.status) === true)
             return true;
           if (result.status !== 200 || !Array.isArray(result.body))
             return undefined;
@@ -230,7 +236,7 @@ export async function runFormFillSuite(
     if (!before) return false;
     before.add(root.id);
     if (childId !== undefined) before.add(childId);
-    const refused = await post("/conversations", {
+    const refused = await refuse("/conversations", {
       ...create,
       clientCreationId: context.id("form-child-wrong"),
       parentConversationId: root.id,
@@ -238,7 +244,7 @@ export async function runFormFillSuite(
       subject: { ...subject, key: otherSubject },
     });
     return (
-      deliberateRefusal(refused.status) &&
+      !!refused &&
       (await refusalUnchanged(async () => {
         const after = await listedIds(before);
         return after === undefined ? undefined : after !== false;
@@ -262,14 +268,14 @@ export async function runFormFillSuite(
       clientMessageId: context.id("form-general-message"),
       content: context.content("Forbidden general message"),
     });
-    const refused = await post(
+    const refused = await refuse(
       conversationPath(root.id, "messages"),
       forbidden,
     );
     return (
       accepted.status >= 200 &&
       accepted.status < 300 &&
-      deliberateRefusal(refused.status) &&
+      !!refused &&
       (refused.body as { code?: string } | null)?.code === "refused" &&
       (await absent(
         (message) =>

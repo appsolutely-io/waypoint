@@ -1,3 +1,4 @@
+import type { HttpResult } from "./index";
 import type { ConformanceRun } from "./run-context";
 
 declare const setTimeout: (callback: () => void, ms: number) => unknown;
@@ -62,4 +63,29 @@ export async function refusalUnchanged(
   if ((await readAvailable(read, context, posted)) !== true) return false;
   await waitFor(context.pollMs, context).promise;
   return (await readAvailable(read, context, posted)) === true;
+}
+
+export function refusalStatus(status?: number): boolean | undefined {
+  return status === undefined || [401, 408, 425, 429].includes(status)
+    ? undefined
+    : status >= 400 && status < 500;
+}
+
+export function requestRefusal(
+  send: () => Promise<HttpResult>,
+  context: ConformanceRun,
+): Promise<HttpResult | false | undefined> {
+  const posted = Date.now();
+  const expired = () => Date.now() - posted >= context.deadlineMs;
+  return readAvailable(
+    async () => {
+      if (expired()) return undefined;
+      const response = await send();
+      if (expired()) return undefined;
+      const refused = refusalStatus(response.status);
+      return refused === undefined ? undefined : refused && response;
+    },
+    context,
+    posted,
+  );
 }

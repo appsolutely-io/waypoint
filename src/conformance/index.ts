@@ -66,9 +66,9 @@ export interface ConformanceConfig extends ConformanceAuthOptions {
   runTimeoutMs?: number;
   /**
    * The conversation stream, read as SSE. With it the client id check also
-   * checks the user starts the host streams for its message; without it,
-   * or when it rejects or does not answer within `clientIdDeadlineMs`,
-   * the check reads only.
+   * checks the user starts the host streams for its message. A missing option,
+   * rejection or opening timeout (`clientIdDeadlineMs`) puts stream checks
+   * in `skipped`; authoritative reads still run.
    */
   stream?: ConformanceStream;
   /**

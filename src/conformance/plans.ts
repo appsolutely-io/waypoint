@@ -8,7 +8,13 @@ import { authenticateSession, authFailure } from "./auth";
 import type { PlanRecord, ImmediatePlan } from "../protocol/generated";
 import { createPlanRunner } from "../core/runner";
 import { PLAN_SCENARIOS } from "./scenarios";
-import { allUnchanged, readAvailable, refusalUnchanged } from "./observe";
+import {
+  allUnchanged,
+  readAvailable,
+  refusalUnchanged,
+  refusalStatus,
+  requestRefusal,
+} from "./observe";
 import { createConformanceRun, type ConformanceRun } from "./run-context";
 
 function containsAfter(body: unknown): boolean {
@@ -34,6 +40,7 @@ export async function runPlanSuite(
 ): Promise<ConformanceResult> {
   const failures: string[] = [];
   const scenarios: string[] = [];
+  const skipped = new Set<string>();
   const session = await authenticateSession(rawRequest, options);
   if (!session) return authFailure();
   const { request } = session;
@@ -60,6 +67,7 @@ export async function runPlanSuite(
       const replies = conversationPath(id, "replies");
       const refusedSteps = new Set<string>();
       let observedEffect = false;
+      let unknownStep = false;
       const read = async (id: string): Promise<PlanRecord> => {
         const result = await request(`/plans/${id}`, { headers });
         if (result.status !== 200) throw new Error("Unreadable plan");
@@ -74,6 +82,7 @@ export async function runPlanSuite(
               record.outcomes.some(
                 (outcome) =>
                   refusedSteps.has(outcome?.stepId) &&
+                  outcome.attributed === true &&
                   typeof outcome?.status === "number" &&
                   outcome.status >= 200 &&
                   outcome.status < 300,
@@ -86,18 +95,27 @@ export async function runPlanSuite(
       if (draft.plan.kind !== "immediate" || draft.plan.stage !== "draft")
         throw new Error("Missing draft");
       let cleanItem = false;
+      let baselineSeen = false;
+      let itemMissing = false;
       const readItem = async (): Promise<
-        { body: unknown; unchanged: boolean } | undefined
+        { body: unknown; unchanged: boolean } | false | undefined
       > => {
+        if (itemMissing) return false;
         const item = await request("/items/a", { headers });
+        if (baselineSeen && [404, 410].includes(item.status)) {
+          itemMissing = true;
+          return false;
+        }
         if (item.status !== 200) return undefined;
         const after = containsAfter(item.body);
+        baselineSeen = true;
         const unchanged = !cleanItem || !after;
         if (!after) cleanItem = true;
         return { body: item.body, unchanged };
       };
       const values = await readAvailable(readItem, context);
       if (!values) throw new Error("Unreadable item baseline");
+      const originalCleanItem = cleanItem;
       await post(replies, {
         kind: "plan.values",
         clientReplyId: context.id(`values-a-${mode}`),
@@ -120,8 +138,14 @@ export async function runPlanSuite(
           digest: plan.digest,
           ...extra,
         });
-      const itemUnchanged = async (): Promise<boolean | undefined> =>
-        (await readItem())?.unchanged;
+      const itemUnchanged = async (): Promise<boolean | undefined> => {
+        const item = await readItem();
+        if (item === false || (item !== undefined && !cleanItem)) {
+          skipped.add("plan refuse item");
+          return true;
+        }
+        return item?.unchanged;
+      };
       const unchanged = (expected: PlanRecord) =>
         refusalUnchanged(
           () =>
@@ -148,9 +172,14 @@ export async function runPlanSuite(
       for (const [id, extra] of [
         ["no-token", {}],
         ["wrong-token", { confirmationToken: `${token}x` }],
-      ] as const)
-        if ((await confirmWith(id, extra)).status !== 409)
+      ] as const) {
+        const refused = await requestRefusal(
+          () => confirmWith(id, extra),
+          context,
+        );
+        if (!refused || refused.status !== 409)
           throw new Error("Confirmation without its token accepted");
+      }
       if (!(await unchanged(final)))
         throw new Error("Invalid confirmation changed the plan");
       if (
@@ -160,10 +189,11 @@ export async function runPlanSuite(
         throw new Error("Confirmation refused");
       const confirmed = await readAvailable(() => read("plan-a"), context);
       if (!confirmed) throw new Error("Unreadable confirmed plan");
-      if (
-        (await confirmWith("confirm-b", { confirmationToken: token }))
-          .status !== 409
-      )
+      const reused = await requestRefusal(
+        () => confirmWith("confirm-b", { confirmationToken: token }),
+        context,
+      );
+      if (!reused || reused.status !== 409)
         throw new Error("Confirmation token used twice");
       if (!(await unchanged(confirmed)))
         throw new Error("Reused confirmation changed the plan");
@@ -177,14 +207,19 @@ export async function runPlanSuite(
             method: canonical.method,
             headers: { ...headers, ...context.headers },
             body: canonical.body,
-          });
-          if (result.status >= 400 && result.status < 500)
-            refusedSteps.add(context.stepId);
-          if (result.status >= 400) throw new Error("Step refused");
+          }).catch(() => undefined);
+          const refused = refusalStatus(result?.status);
+          if (refused === undefined) unknownStep = true;
+          if (refused === true) refusedSteps.add(context.stepId);
+          if (!result || result.status >= 400) throw new Error("Step refused");
         },
       });
       try {
         await runner.run("plan-a", plan.digest);
+        if (mode === "refuse" && unknownStep) {
+          failures.push("plan refuse: step refusal unknown");
+          continue;
+        }
         if (mode === "run" && (await read("plan-a")).state !== "completed")
           throw new Error("Not completed");
         if (
@@ -213,8 +248,10 @@ export async function runPlanSuite(
             "undo-a",
             ((await read("undo-a")).plan as ImmediatePlan).digest,
           );
-          const restored = await request("/items/a", { headers });
-          if (containsAfter(restored.body)) throw new Error("Not restored");
+          if (originalCleanItem) {
+            const restored = await request("/items/a", { headers });
+            if (containsAfter(restored.body)) throw new Error("Not restored");
+          } else skipped.add("plan undo item");
         }
       } finally {
         runner.dispose();
@@ -224,5 +261,10 @@ export async function runPlanSuite(
       noteRefusedId(error, failures);
     }
   }
-  return { passed: failures.length === 0, failures, scenarios, skipped: [] };
+  return {
+    passed: failures.length === 0,
+    failures,
+    scenarios,
+    skipped: [...skipped],
+  };
 }

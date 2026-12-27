@@ -411,6 +411,40 @@ for (const saved of [false, true]) {
   });
 }
 
+it("ends form sending at acceptance while its draft storage write is paused", async () => {
+  const memory = createMemoryStorage();
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  let hold = false;
+  const f = await formFixture({
+    ...memory,
+    compareAndSet: async (key, expected, value) => {
+      if (hold) {
+        entered.resolve();
+        await release.promise;
+      }
+      return memory.compareAndSet!(key, expected, value);
+    },
+  });
+  let sending: Promise<boolean> | undefined;
+  try {
+    await f.client.setDraft("Captured");
+    sending = f.client.send();
+    await flush();
+    hold = true;
+    f.requests[0]!.resolve({ id: "accepted" });
+    await entered.promise;
+    expect(f.client.getSnapshot().sending).toBe(false);
+    expect(f.client.getSnapshot().draft).toBe("");
+    release.resolve();
+    await sending;
+  } finally {
+    release.resolve();
+    f.close();
+    await sending;
+  }
+});
+
 it("keeps newer foreign input after an original form is accepted while away", async () => {
   const memory = createMemoryStorage();
   const f = await formFixture(memory);

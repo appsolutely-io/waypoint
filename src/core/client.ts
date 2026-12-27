@@ -4323,17 +4323,22 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               () => {
                 if (isDisposed()) return;
                 if (!scope.aborted) formRetry = undefined;
-                if (ownsDraft()) {
-                  record(
-                    {
-                      kind: "draft",
-                      value: "",
-                      seen: draftVersion(ownedDraft()),
-                      unchanged: true,
-                    },
-                    owner,
-                  );
-                  void persist(false, owner).catch(containAutomaticError);
+                try {
+                  if (ownsDraft()) {
+                    record(
+                      {
+                        kind: "draft",
+                        value: "",
+                        seen: draftVersion(ownedDraft()),
+                        unchanged: true,
+                      },
+                      owner,
+                    );
+                    void persist(false, owner).catch(containAutomaticError);
+                  }
+                } finally {
+                  if (!scope.aborted && owner === outbox)
+                    update({ sending: false }, UNCONTAINED);
                 }
               },
               undefined,

@@ -91,7 +91,7 @@ The two core budgets use a Node 22 measurement of the lockfile install, plus 5%,
 | core                     |      28.8 KB | Synchronous reply state, recovery eligibility, frame reconciliation and cancellation ownership belong to every core consumer.           |
 | lazy intent client       |       5.0 KB | Complete reply envelope and nested-fact validation remains behind the on-demand intent entry.                                           |
 | lazy client actions      |       4250 B | Host failure observation joins scoped recovery and other optional client actions behind the on-demand entry.                            |
-| lazy conformance runners |       8.7 KB | Authenticated sessions, safe adapter failures, negotiated scenario selection and the bounded client id check stay in the opt-in runner. |
+| lazy conformance runners |      10800 B | Authenticated sessions, safe adapter failures, negotiated scenario selection and the bounded client id check stay in the opt-in runner. |
 | react                    |        64 KB | Reply recovery, host activity, named senders, notice rows, paged navigation and failed-part notices retain synchronous UI behavior.     |
 | hooks                    |       7.5 KB | Renderer-neutral reply presentations share recovery eligibility and host-activity decisions with the web UI.                            |
 | messages en              |       6.5 KB | English reply recovery, host activity and named-sender/notice text is available to renderer-neutral hosts.                              |

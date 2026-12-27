@@ -17,6 +17,7 @@ import { asProblem } from "../core/problem";
 import { problemView } from "./problem-view";
 import { messageEdits } from "./message-edits";
 import { versionWalk, type WaypointClient } from "../core/client";
+import { clientVisit } from "../core/client-visit";
 import { rateable } from "../core/reply-recovery";
 import { addMessages } from "./i18n";
 import { replyEnglish, replySimplifiedChinese } from "./reply-messages";
@@ -128,6 +129,7 @@ export function MessageActions({
             client.getSnapshot().conversationId === conversation;
           act(async () => {
             const previous = client.getSnapshot().problem;
+            const visit = clientVisit(client);
             memory.set(editKey, {
               ...draft,
               failure: undefined,
@@ -140,7 +142,11 @@ export function MessageActions({
                 (await client.editMessage(message.id, editing)) !== false;
               if (!accepted) {
                 const snapshot = client.getSnapshot();
+                // A visit that ended reports no result for this edit, so a
+                // problem shown now is another's. A client the library did
+                // not create has no visit; its conversation is compared.
                 failure =
+                  clientVisit(client) === visit &&
                   snapshot.conversationId === conversation &&
                   snapshot.problem &&
                   snapshot.problem !== previous

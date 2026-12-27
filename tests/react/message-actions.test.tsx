@@ -17,6 +17,7 @@ import {
   createWaypointClient,
   type FeedbackInput,
   type MessageVersionPort,
+  type WaypointClient,
 } from "../../src/core/client";
 import type { Message } from "../../src/protocol/generated";
 import { config } from "../support/client";
@@ -42,23 +43,30 @@ async function chat(
     feedback?: (input: FeedbackInput) => Promise<void>;
     shown?: Message[];
     locale?: string;
+    /** Runs before every read; a throw fails it. */
+    reading?: () => void;
+    wrap?: (client: WaypointClient) => WaypointClient;
   } = {},
 ) {
   const base = config();
-  const client = createWaypointClient({
+  const made = createWaypointClient({
     ...base,
     transport: {
       ...base.transport,
-      read: async (id) => ({
-        protocol: "1.0",
-        id,
-        title: "Chat",
-        messages: structuredClone(options.shown ?? messages),
-      }),
+      read: async (id) => {
+        options.reading?.();
+        return {
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages: structuredClone(options.shown ?? messages),
+        };
+      },
     },
     versions: options.versions,
     ...(options.feedback && { feedback: { send: options.feedback } }),
   });
+  const client = options.wrap?.(made) ?? made;
   await client.ready;
   render(<WaypointChat client={client} locale={options.locale} />);
   await screen.findByText("Hi, how can I help?", {}, { timeout: 5000 });
@@ -565,6 +573,125 @@ it.each(["while away", "after the return"] as const)(
       expect(own.getByRole("textbox")).toHaveProperty(
         "value",
         "Submitted edit",
+      );
+    } finally {
+      pending.resolve();
+      client.dispose();
+    }
+  },
+);
+it.each(["rating", "read"] as const)(
+  "leaves a failed %s beside the composer when an edit from an earlier visit fails",
+  async (other) => {
+    const pending = heldAction();
+    const edit = vi.fn(() => pending.promise);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    let offline = false;
+    const client = await chat({
+      versions: { edit, select: async () => {}, regenerate: async () => {} },
+      feedback: async () => {
+        throw { code: "rate-limited" };
+      },
+      reading: () => {
+        if (offline) throw { code: "unavailable" };
+      },
+    });
+    try {
+      fireEvent.click(
+        within(actionsOf("u1")).getByRole("button", { name: "Edit" }),
+      );
+      fireEvent.change(within(actionsOf("u1")).getByRole("textbox"), {
+        target: { value: "Submitted edit" },
+      });
+      fireEvent.submit(actionsOf("u1").querySelector("form")!);
+      await waitFor(() => expect(edit).toHaveBeenCalledTimes(1));
+      for (const id of ["B", "conversation-a"])
+        await act(async () => {
+          await client.switchConversation(id);
+        });
+      if (other === "rating")
+        fireEvent.click(
+          within(actionsOf("a1")).getByRole("button", {
+            name: "Good response",
+          }),
+        );
+      else {
+        offline = true;
+        await act(async () => {
+          await client.refresh();
+        });
+      }
+      const notice = () =>
+        screen
+          .queryAllByRole("alert")
+          .find((alert) => within(alert).queryByRole("button"));
+      await waitFor(() => expect(notice()).toBeDefined());
+      const problem = client.getSnapshot().problem;
+      const shown = notice()!.textContent;
+      await act(async () => {
+        pending.reject({ code: "refused" });
+      });
+      const own = within(actionsOf("u1"));
+      await waitFor(() =>
+        expect(own.getByRole("status").textContent).toBe(
+          problemEnglish["chat.problem.inDoubt"],
+        ),
+      );
+      expect(own.getByRole("textbox")).toHaveProperty(
+        "value",
+        "Submitted edit",
+      );
+      expect(client.getSnapshot().problem).toBe(problem);
+      expect(notice()?.textContent).toBe(shown);
+    } finally {
+      pending.resolve();
+      client.dispose();
+      error.mockRestore();
+    }
+  },
+);
+it.each(["library", "custom"] as const)(
+  "does not give a %s client's edit the problem of another conversation",
+  async (kind) => {
+    const pending = heldAction();
+    const edit = vi.fn(() => pending.promise);
+    const client = await chat({
+      versions: { edit, select: async () => {}, regenerate: async () => {} },
+      // A client the library did not create has no visit to compare.
+      ...(kind === "custom" && { wrap: (made) => Object.create(made) }),
+    });
+    try {
+      fireEvent.click(
+        within(actionsOf("u1")).getByRole("button", { name: "Edit" }),
+      );
+      fireEvent.submit(actionsOf("u1").querySelector("form")!);
+      await waitFor(() => expect(edit).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await client.switchConversation("B");
+      });
+      act(() => client.report({ code: "rate-limited", id: "elsewhere" }));
+      const problem = client.getSnapshot().problem;
+      const notices = () =>
+        screen
+          .queryAllByRole("alert")
+          .filter((alert) =>
+            alert.textContent?.includes(
+              problemEnglish["chat.problem.rateLimited"],
+            ),
+          );
+      await waitFor(() => expect(notices()).toHaveLength(1));
+      await act(async () => {
+        pending.reject({ code: "refused" });
+      });
+      expect(client.getSnapshot().problem).toBe(problem);
+      expect(notices()).toHaveLength(1);
+      await act(async () => {
+        await client.switchConversation("conversation-a");
+      });
+      await waitFor(() =>
+        expect(within(actionsOf("u1")).getByRole("status").textContent).toBe(
+          problemEnglish["chat.problem.inDoubt"],
+        ),
       );
     } finally {
       pending.resolve();

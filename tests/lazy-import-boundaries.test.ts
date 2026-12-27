@@ -62,8 +62,18 @@ function cycles(files: ReadonlyMap<string, string>): string[][] {
             exported.elements.length > 0 &&
             exported.elements.every((entry) => entry.isTypeOnly));
         if (!typeOnly && specifier && ts.isStringLiteral(specifier)) {
+          const moduleBuiltin = ["node:module", "module"].includes(
+            specifier.text,
+          );
           if (
-            ["node:module", "module"].includes(specifier.text) &&
+            moduleBuiltin &&
+            (clause?.name || (bindings && ts.isNamespaceImport(bindings)))
+          )
+            throw new Error(
+              `Module namespace/default import is not supported: ${file}`,
+            );
+          if (
+            moduleBuiltin &&
             bindings &&
             ts.isNamedImports(bindings) &&
             bindings.elements.some(
@@ -97,10 +107,14 @@ function cycles(files: ReadonlyMap<string, string>): string[][] {
         )
           throw new Error(`createRequire is not supported: ${file}`);
         if (
-          ts.isPropertyAccessExpression(call) &&
+          (ts.isPropertyAccessExpression(call) ||
+            ts.isElementAccessExpression(call)) &&
           ts.isIdentifier(call.expression) &&
           call.expression.text === "module" &&
-          call.name.text === "require"
+          (ts.isPropertyAccessExpression(call)
+            ? call.name.text === "require"
+            : ts.isStringLiteralLike(call.argumentExpression) &&
+              call.argumentExpression.text === "require")
         )
           throw new Error(`module.require is not supported: ${file}`);
       }
@@ -113,8 +127,21 @@ function cycles(files: ReadonlyMap<string, string>): string[][] {
         if (specifier && ts.isStringLiteralLike(specifier)) {
           const resolved = target(file, specifier.text);
           if (resolved) imports.push(resolved);
-        }
+        } else throw new Error(`Non-literal require: ${file}`);
       }
+      if (
+        ts.isIdentifier(node) &&
+        node.text === "require" &&
+        !(
+          ts.isCallExpression(node.parent) && node.parent.expression === node
+        ) &&
+        !(
+          ts.isPropertyAccessExpression(node.parent) &&
+          node.parent.name === node
+        ) &&
+        !ts.isTypeQueryNode(node.parent)
+      )
+        throw new Error(`Indirect require is not supported: ${file}`);
       if (
         ts.isCallExpression(node) &&
         node.expression.kind === ts.SyntaxKind.ImportKeyword
@@ -219,6 +246,20 @@ it("reports the shortest React cycle once per loaded module", () => {
 
 it.each([
   ["import(specifier)", "Non-literal dynamic import"],
+  ["require(specifier)", "Non-literal require"],
+  ['module["require"]("./lazy")', "module.require is not supported"],
+  [
+    'const indirect = require; indirect("./lazy")',
+    "Indirect require is not supported",
+  ],
+  [
+    'import * as moduleApi from "node:module";',
+    "Module namespace/default import is not supported",
+  ],
+  [
+    'import moduleApi from "node:module";',
+    "Module namespace/default import is not supported",
+  ],
   [
     'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
     "createRequire is not supported",

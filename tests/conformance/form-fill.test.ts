@@ -173,6 +173,10 @@ for (const [subject, status] of [
   ["another", 403],
   ["another", 404],
   ["another", 500],
+  ["another", 401],
+  ["another", 408],
+  ["another", 425],
+  ["another", 429],
   ["form-fixture-a", 403],
   ["form-fixture-a", 500],
 ] as const)
@@ -195,7 +199,7 @@ for (const [subject, status] of [
         createConformanceRun({ pollMs: 10, deadlineMs: 100 }),
       );
       expect(denied).toBeGreaterThan(0);
-      if (subject === "another" && status < 500)
+      if (subject === "another" && (status === 403 || status === 404))
         expect(result.failures).toEqual([]);
       else
         expect(result.failures).toContain("form rejects wrong-subject child");
@@ -370,3 +374,70 @@ for (const order of ["known-first", "unknown-first"] as const)
       await host.close();
     }
   });
+
+for (const status of [401, 408, 425, 429]) {
+  it(`retries other-subject HTTP ${status} before counting readable observations`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    let checking = false;
+    let reads = 0;
+    try {
+      const result = await runFormFillSuite(
+        async (path, init) => {
+          const sent = init?.body ? JSON.parse(init.body) : undefined;
+          if (
+            init?.method === "POST" &&
+            String(sent?.subject?.key).startsWith("another-")
+          )
+            checking = true;
+          if (
+            checking &&
+            path.startsWith("/conversations?subject=another-") &&
+            ++reads === 1
+          )
+            return { status, body: {} };
+          const response = await fetch(host.url + path, init);
+          return { status: response.status, body: await response.json() };
+        },
+        undefined,
+        "1.1",
+        undefined,
+        createConformanceRun({ pollMs: 10, deadlineMs: 100 }),
+      );
+      expect(result.failures).toEqual([]);
+      expect(reads).toBeGreaterThanOrEqual(3);
+    } finally {
+      await host.close();
+    }
+  });
+  it(`does not count HTTP ${status} as a deliberate form policy refusal`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    try {
+      const result = await runFormFillSuite(
+        async (path, init) => {
+          const response = await fetch(host.url + path, init);
+          const body = await response.json();
+          return {
+            status:
+              response.status >= 400 && response.status < 500
+                ? status
+                : response.status,
+            body,
+          };
+        },
+        undefined,
+        "1.1",
+        undefined,
+        createConformanceRun({ pollMs: 10, deadlineMs: 100 }),
+      );
+      expect(result.failures).toEqual(
+        expect.arrayContaining([
+          FORM_SCENARIOS.sensitive,
+          FORM_SCENARIOS.wrongSubject,
+          FORM_SCENARIOS.general,
+        ]),
+      );
+    } finally {
+      await host.close();
+    }
+  });
+}

@@ -104,9 +104,7 @@ export async function runFormFillSuite(
   });
   const fill = {
     kind: "form-fill",
-    clientReplyId: context.id("form-fill-a"),
     request: {
-      requestId: context.id("form-request-a"),
       text: "Draft",
       references: ["https://example.test/reference"],
       attachments: ["private-image"],
@@ -145,7 +143,8 @@ export async function runFormFillSuite(
     );
   };
   await check(FORM_SCENARIOS.validation, () => checkFill(root.id, "root"));
-  const deliberateRefusal = (status: number) => status >= 400 && status < 500;
+  const deliberateRefusal = (status: number) =>
+    status >= 400 && status < 500 && ![401, 408, 425, 429].includes(status);
   const absent = (
     contains: (message: Conversation["messages"][number]) => boolean,
   ) =>

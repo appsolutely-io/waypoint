@@ -373,6 +373,14 @@ const budgets = [
     brotli: false,
   },
   {
+    name: "browser",
+    path: "dist/browser/index.js",
+    // Browser platform, HTTP and storage adapters measure 3,309 B on Node 22.
+    limit: "3500 B",
+    gzip: true,
+    brotli: false,
+  },
+  {
     name: "neutral skin",
     path: "dist/skin-default/index.js",
     limit: "2 KB",

@@ -39,3 +39,29 @@ export function checkPackedDist(packedPaths, sourceRoot, installedRoot) {
     "the installed dist differs from the pack",
   );
 }
+
+export function codeExports(manifest) {
+  const entries = Object.entries(manifest.exports ?? {}).flatMap(
+    ([entry, conditions]) => {
+      const message = `Code export ${entry} must declare import and require type conditions`;
+      if (typeof conditions === "string") {
+        assert.match(conditions, /\.(?:css|json)$/, message);
+        return [];
+      }
+      assert.ok(conditions && typeof conditions === "object", message);
+      for (const format of ["import", "require"]) {
+        assert.equal(typeof conditions[format]?.types, "string", message);
+        assert.equal(typeof conditions[format]?.default, "string", message);
+      }
+      return [
+        {
+          entry,
+          specifier: manifest.name + (entry === "." ? "" : entry.slice(1)),
+          conditions,
+        },
+      ];
+    },
+  );
+  assert.ok(entries.length > 0, "No code exports selected");
+  return entries;
+}

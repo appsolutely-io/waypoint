@@ -4,6 +4,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { valueExportNames } from "./declaration-exports.mjs";
+import { codeExports } from "./packed-dist.mjs";
 
 const root = resolve(process.argv[2]);
 const compiler = resolve(process.argv[3]);
@@ -12,27 +13,7 @@ const ts = require(resolve(dirname(compiler), "../lib/typescript.js"));
 const manifestFile = resolve(process.argv[4]);
 const packedRoot = realpathSync(dirname(manifestFile));
 const manifest = JSON.parse(readFileSync(manifestFile, "utf8"));
-const entries = Object.entries(manifest.exports ?? {}).flatMap(
-  ([entry, conditions]) => {
-    const message = `Code export ${entry} must declare import and require type conditions`;
-    if (typeof conditions === "string") {
-      assert.match(conditions, /\.(?:css|json)$/, message);
-      return [];
-    }
-    assert.ok(conditions && typeof conditions === "object", message);
-    for (const format of ["import", "require"]) {
-      assert.equal(typeof conditions[format]?.types, "string", message);
-      assert.equal(typeof conditions[format]?.default, "string", message);
-    }
-    return [
-      {
-        specifier: manifest.name + (entry === "." ? "" : entry.slice(1)),
-        conditions,
-      },
-    ];
-  },
-);
-assert.ok(entries.length > 0, "No code exports selected");
+const entries = codeExports(manifest);
 const reports = [];
 for (const [extension, module, condition] of [
   ["cts", ts.ModuleKind.Node16, "require"],

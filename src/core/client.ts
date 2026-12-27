@@ -4317,21 +4317,34 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const owner = outbox;
       const draftGeneration = draftVersion(view);
       const capturedEdits = owner.draftEdits;
-      const ownedDraft = () =>
-        owner === outbox
-          ? view
-          : owner.queued.reduce(applyOperation, owner.stored);
-      const ownsDraft = () => {
-        const current = ownedDraft();
-        return (
-          owner.draftEdits === capturedEdits &&
-          current.draft === draft &&
-          (current.draftWriter === writer ||
-            draftVersion(current) === draftGeneration)
-        );
-      };
       const sources = view.draftAttachmentSources;
       const captured = [...owner.queued];
+      // Every accepted send, a message or a form, settles the draft here: its
+      // text is cleared if it is still the one sent, and the restored edits
+      // it carried add nothing when they are written later.
+      const settleDraft = () => {
+        const current = owner.queued.reduce(applyOperation, owner.stored);
+        const same = owner.draftEdits === capturedEdits;
+        for (const operation of captured)
+          if (operation.kind === "edit-restored") operation.sent = true;
+        record(
+          {
+            kind: "draft",
+            value:
+              same &&
+              current.draft === draft &&
+              (current.draftWriter === writer ||
+                draftVersion(current) === draftGeneration)
+                ? ""
+                : undefined,
+            // Locally edited text may still need the captured files.
+            clearSources: same || !draft.trim() ? sources : [],
+            seen: draftGeneration,
+            unchanged: true,
+          },
+          owner,
+        );
+      };
       // The message belongs to the conversation it was sent from, even when
       // a check below waits.
       const scope = conversationScope.signal;
@@ -4418,18 +4431,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
                 if (isDisposed()) return;
                 if (!scope.aborted) formRetry = undefined;
                 try {
-                  if (ownsDraft()) {
-                    record(
-                      {
-                        kind: "draft",
-                        value: "",
-                        seen: draftVersion(ownedDraft()),
-                        unchanged: true,
-                      },
-                      owner,
-                    );
-                    void persist(owner).catch(containAutomaticError);
-                  }
+                  settleDraft();
+                  void persist(owner).catch(containAutomaticError);
                 } finally {
                   if (!scope.aborted && owner === outbox)
                     update({ sending: false });
@@ -4570,18 +4573,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             attachments: staged,
           },
         });
-        const value = ownsDraft() ? "" : undefined;
-        for (const operation of captured)
-          if (operation.kind === "edit-restored") operation.sent = true;
-        record({
-          kind: "draft",
-          value,
-          // Locally edited text may still need the captured files.
-          clearSources:
-            owner.draftEdits === capturedEdits || !draft.trim() ? sources : [],
-          seen: draftGeneration,
-          unchanged: true,
-        });
+        settleDraft();
         emit({
           type: "send",
           conversationId: state.conversationId,

@@ -1453,7 +1453,11 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
   const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
   async function fixture(
     firstSendOpen: boolean,
-    seed: { draft?: string; restored?: string } = {},
+    seed: {
+      draft?: string;
+      restored?: string;
+      form?: boolean;
+    } = {},
   ) {
     const memory = createMemoryStorage();
     await memory.set(
@@ -1467,6 +1471,8 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
         restored: [{ id: "restored", content: seed.restored ?? "Recovered" }],
       }),
     );
+    const { createFormSession } = await import("../../src/core/form-session");
+    const form = deferred<{ id: string }>();
     const first = deferred<{ id: string }>();
     const sent: string[] = [];
     let broken = false;
@@ -1490,13 +1496,36 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
           return memory.compareAndSet!(at, expected, value);
         },
       },
+      ...(seed.form && {
+        formSession: createFormSession({
+          fields: [{ name: "title", label: "Title", tier: "low", value: "" }],
+          ids: () => "fill",
+        }),
+      }),
     });
     const client = createWaypointClient({
       ...base,
       beforeSend: () => check,
       transport: {
         ...base.transport,
+        ...(seed.form && {
+          negotiate: async () => ({
+            protocol: "1.1" as const,
+            capabilities: ["form-fill" as const],
+          }),
+          read: async (id: string) => ({
+            protocol: "1.1" as const,
+            id,
+            title: "Chat",
+            messages: [],
+            mode: "form-fill" as const,
+          }),
+        }),
         send: async (reply) => {
+          if (reply.kind === "form-fill") {
+            sent.push(reply.request.text);
+            return form.promise;
+          }
           if (reply.kind === "message") sent.push(reply.content);
           return firstSendOpen && sent.length === 1
             ? first.promise
@@ -1513,6 +1542,11 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
       sent,
       accept: async () => {
         first.resolve({ id: "accepted" });
+        await flush(20);
+      },
+      answerForm: async (refused = false) => {
+        if (refused) form.reject({ code: "refused" });
+        else form.resolve({ id: "accepted" });
         await flush(20);
       },
       acceptUnseen: () => first.resolve({ id: "accepted" }),
@@ -1550,6 +1584,7 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
       },
       end: () => {
         first.resolve({ id: "cleanup" });
+        form.resolve({ id: "cleanup" });
         client.dispose();
         other.dispose();
         error.mockRestore();
@@ -1732,6 +1767,61 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
       expect(f.sent).toEqual(["Typed", "Mine\n\nRecovered"]);
       expect(f.client.getSnapshot().draft).toBe("");
       expect((await f.saved()).draft).toBe("");
+    } finally {
+      f.end();
+    }
+  });
+  for (const mode of ["failed", "slow"] as const) {
+    for (const [outcome, left] of [
+      ["accepted", false],
+      ["accepted", true],
+      ["refused", false],
+    ] as const)
+      it(`keeps another tab's draft when a form with unwritten restored text is ${outcome} (${mode} write, left=${left})`, async () => {
+        const f = await fixture(false, { form: true });
+        try {
+          let write = () => f.fail(false);
+          if (mode === "failed") f.fail(true);
+          else write = f.hold().release;
+          const editing = f.client.editRestored("restored");
+          await flush(20);
+          expect(f.client.getSnapshot().draft).toBe("Typed\n\nRecovered");
+          await f.other.setDraft("Typed elsewhere");
+          const sending = f.client.send();
+          await flush(20);
+          expect(f.sent).toEqual(["Typed\n\nRecovered"]);
+          const leaving = left && f.client.switchConversation("other");
+          await flush(20);
+          await f.answerForm(outcome === "refused");
+          write();
+          await Promise.all([editing, sending, leaving]);
+          await flush(20);
+          await f.reopen(f.client);
+          const kept =
+            outcome === "refused"
+              ? "Typed elsewhere\n\nRecovered"
+              : "Typed elsewhere";
+          expect((await f.saved()).draft).toBe(kept);
+          expect(f.client.getSnapshot().draft).toBe(kept);
+        } finally {
+          f.end();
+        }
+      });
+  }
+  it("adds only the text restored after a form was sent when both edits are written later", async () => {
+    const f = await fixture(false, { form: true });
+    try {
+      f.fail(true);
+      await f.client.editRestored("restored");
+      await f.other.setDraft("Typed elsewhere");
+      const sending = f.client.send();
+      await flush(20);
+      await f.client.editRestored("restored");
+      await f.answerForm();
+      await sending;
+      f.fail(false);
+      await f.reopen(f.client);
+      expect((await f.saved()).draft).toBe("Typed elsewhere\n\nRecovered");
     } finally {
       f.end();
     }

@@ -953,6 +953,7 @@ for (const target of [
             )
               armed = true;
             if (target !== "step" && method === "PATCH") armed = false;
+            if (armed && path === "/items/a" && method === "GET") itemReads++;
             const planAfterItem =
               armed &&
               path === "/plans/plan-a" &&
@@ -978,7 +979,6 @@ for (const target of [
               }
             }
             if (armed && path === "/items/a" && method === "GET") {
-              itemReads++;
               if (fault === "item changed") body.rows.a.title = "After";
               else if (fault !== "clean") return { status: 403, body: {} };
             }

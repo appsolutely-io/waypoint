@@ -147,7 +147,35 @@ it("the installed CLI probe runs conformance and rejects a false success", async
     const broken = run();
     expect(broken.status).toBe(1);
     expect(broken.stderr).toContain("Installed conformance command must pass");
+    writeFileSync(
+      `${root}/installed-cli.js`,
+      "console.log(JSON.stringify({ passed: true })); process.exitCode = 1;",
+    );
+    const nonzero = run();
+    expect(nonzero.status).toBe(1);
+    expect(nonzero.stderr).toContain("Command failed");
+    expect(nonzero.stdout).not.toContain("installed CLI conformance passed");
   } finally {
     rmSync(root, { recursive: true });
   }
 });
+
+it.each([{}, { bin: {} }])(
+  "rejects a manifest with no CLI commands: %j",
+  (manifest) => {
+    mkdirSync(".api-temp", { recursive: true });
+    const root = mkdtempSync(".api-temp/cli-empty-");
+    try {
+      writeFileSync(`${root}/package.json`, JSON.stringify(manifest));
+      const result = spawnSync(
+        process.execPath,
+        ["--import", "tsx", "scripts/consumer-cli-probe.mts", resolve(root)],
+        { encoding: "utf8" },
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("No installed CLI commands selected");
+    } finally {
+      rmSync(root, { recursive: true });
+    }
+  },
+);

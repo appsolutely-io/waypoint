@@ -913,7 +913,7 @@ for (const [part, capabilities, failures, ran] of [
   [
     "main run",
     ["client-message-ids"],
-    [],
+    ["closed failures"],
     ["optimistic replay", "client message ids"],
   ],
   ["reply stop", ["reply-stop"], ["closed failures"], ["reply stop"]],
@@ -945,10 +945,7 @@ for (const [part, capabilities, failures, ran] of [
           );
         }
         // Parts other cases cover end at once, so slow requests still fit.
-        if (
-          part !== "main run" &&
-          String(sent?.clientMessageId).startsWith("failure-")
-        )
+        if (String(sent?.clientMessageId).startsWith("failure-"))
           answer.status = 200;
         if (
           part === "steps into forms and plans" &&

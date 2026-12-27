@@ -42,7 +42,7 @@ function requestUrl(req, allowedHosts) {
       const origin = new URL(req.headers.origin);
       if (
         !["http:", "https:"].includes(origin.protocol) ||
-        origin.host !== base.host ||
+        origin.host !== new URL(`${origin.protocol}//${authority}`).host ||
         origin.href !== origin.origin + "/"
       )
         throw new Error();

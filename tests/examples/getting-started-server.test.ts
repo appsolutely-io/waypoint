@@ -495,6 +495,24 @@ it("admits loopback or allowed hosts and only matching origins", async () => {
   ).toBe(403);
 });
 
+it.each([
+  ["localhost:80", "https://localhost:80", 200],
+  ["localhost:443", "https://localhost:443", 200],
+  ["localhost", "https://localhost:443", 200],
+  ["localhost:80", "http://localhost", 200],
+  ["localhost:80", "https://localhost", 403],
+  ["localhost:81", "https://localhost:80", 403],
+] as const)(
+  "normalizes matching Origin ports %s / %s",
+  async (Host, Origin, status) => {
+    const host = await start();
+    expect(
+      (await raw(host, `/conversations/${CONVERSATION_ID}`, { Host, Origin }))
+        .status,
+    ).toBe(status);
+  },
+);
+
 it("requires JSON POSTs and accepts parameterized JSON", async () => {
   const host = await start();
   for (const type of ["text/plain", "application/x-www-form-urlencoded"]) {

@@ -4,10 +4,24 @@ import ts from "typescript";
 import { expect, it } from "vitest";
 import manifest from "../package.json";
 
+function unwrap(node: ts.Expression): ts.Expression {
+  while (
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isTypeAssertionExpression(node)
+  )
+    node = node.expression;
+  return node;
+}
+
 function cycles(files: ReadonlyMap<string, string>): string[][] {
   const edges = new Map<string, string[]>();
   const loads: [string, string][] = [];
   const target = (file: string, specifier: string): string | undefined => {
+    if (specifier === "module" || specifier === "node:module")
+      throw new Error(`Node module loader reference is not supported: ${file}`);
     if (
       specifier === manifest.name ||
       specifier.startsWith(`${manifest.name}/`)
@@ -62,27 +76,6 @@ function cycles(files: ReadonlyMap<string, string>): string[][] {
             exported.elements.length > 0 &&
             exported.elements.every((entry) => entry.isTypeOnly));
         if (!typeOnly && specifier && ts.isStringLiteral(specifier)) {
-          const moduleBuiltin = ["node:module", "module"].includes(
-            specifier.text,
-          );
-          if (
-            moduleBuiltin &&
-            (clause?.name || (bindings && ts.isNamespaceImport(bindings)))
-          )
-            throw new Error(
-              `Module namespace/default import is not supported: ${file}`,
-            );
-          if (
-            moduleBuiltin &&
-            bindings &&
-            ts.isNamedImports(bindings) &&
-            bindings.elements.some(
-              (entry) =>
-                !entry.isTypeOnly &&
-                (entry.propertyName ?? entry.name).text === "createRequire",
-            )
-          )
-            throw new Error(`createRequire is not supported: ${file}`);
           const resolved = target(file, specifier.text);
           if (resolved) imports.push(resolved);
         }
@@ -99,24 +92,25 @@ function cycles(files: ReadonlyMap<string, string>): string[][] {
         }
       }
       if (ts.isCallExpression(node)) {
-        const call = node.expression;
+        const call = unwrap(node.expression);
         if (
-          (ts.isIdentifier(call) && call.text === "createRequire") ||
-          (ts.isPropertyAccessExpression(call) &&
-            call.name.text === "createRequire")
-        )
-          throw new Error(`createRequire is not supported: ${file}`);
-        if (
-          (ts.isPropertyAccessExpression(call) ||
-            ts.isElementAccessExpression(call)) &&
-          ts.isIdentifier(call.expression) &&
-          call.expression.text === "module" &&
-          (ts.isPropertyAccessExpression(call)
+          ts.isPropertyAccessExpression(call) ||
+          ts.isElementAccessExpression(call)
+        ) {
+          const receiver = unwrap(call.expression);
+          const key = ts.isElementAccessExpression(call)
+            ? unwrap(call.argumentExpression)
+            : undefined;
+          const requires = ts.isPropertyAccessExpression(call)
             ? call.name.text === "require"
-            : ts.isStringLiteralLike(call.argumentExpression) &&
-              call.argumentExpression.text === "require")
-        )
-          throw new Error(`module.require is not supported: ${file}`);
+            : key && ts.isStringLiteralLike(key) && key.text === "require";
+          if (
+            ts.isIdentifier(receiver) &&
+            receiver.text === "module" &&
+            requires
+          )
+            throw new Error(`module.require is not supported: ${file}`);
+        }
       }
       if (
         ts.isCallExpression(node) &&
@@ -218,6 +212,13 @@ it.each([
   'export type { Value } from "./client";',
   'export { type Value } from "./client";',
   'import type Value = require("./client");',
+  'import type * as M from "node:module";',
+  'import type M from "module";',
+  'import {type createRequire} from "node:module";',
+  'export type {createRequire} from "node:module";',
+  'export {type createRequire} from "module";',
+  'export type * from "node:module";',
+  'import type M = require("node:module");',
 ])("ignores erased dependencies: %s", (edge) => {
   expect(
     cycles(
@@ -244,6 +245,38 @@ it("reports the shortest React cycle once per loaded module", () => {
   ).toEqual([["react/ui.tsx", "react/panel.tsx", "react/ui.tsx"]]);
 });
 
+it.each(
+  ["module", "node:module"].flatMap((builtin) => [
+    `import {default as M} from "${builtin}";`,
+    `import M = require("${builtin}");`,
+    `export {createRequire} from "${builtin}";`,
+    `await import("${builtin}");`,
+    `require("${builtin}");`,
+    `export * from "${builtin}";`,
+  ]),
+)("refuses every runtime reference to the module builtin: %s", (text) => {
+  expect(() => cycles(new Map([["core/client.ts", text]]))).toThrow(
+    "Node module loader reference is not supported",
+  );
+});
+
+it.each([
+  '(module as any).require("./lazy");',
+  '(module satisfies object).require("./lazy");',
+  'module!.require("./lazy");',
+  '(module).require("./lazy");',
+  '((module as any)!.require)("./lazy");',
+])("refuses module.require through expression wrappers: %s", (text) => {
+  expect(() =>
+    cycles(
+      new Map([
+        ["core/client.ts", text],
+        ["core/lazy.ts", "export {};"],
+      ]),
+    ),
+  ).toThrow("module.require is not supported");
+});
+
 it.each([
   ["import(specifier)", "Non-literal dynamic import"],
   ["require(specifier)", "Non-literal require"],
@@ -254,19 +287,19 @@ it.each([
   ],
   [
     'import * as moduleApi from "node:module";',
-    "Module namespace/default import is not supported",
+    "Node module loader reference is not supported",
   ],
   [
     'import moduleApi from "node:module";',
-    "Module namespace/default import is not supported",
+    "Node module loader reference is not supported",
   ],
   [
     'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
-    "createRequire is not supported",
+    "Node module loader reference is not supported",
   ],
   [
     'import { createRequire as localRequire } from "node:module";',
-    "createRequire is not supported",
+    "Node module loader reference is not supported",
   ],
   ['module.require("./lazy")', "module.require is not supported"],
   [

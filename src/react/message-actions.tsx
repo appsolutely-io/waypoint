@@ -61,7 +61,6 @@ export function MessageActions({
   useLayoutEffect(() => {
     if (editFailure) showProblem?.(editFailure);
   }, [editFailure, showProblem]);
-  const editor = useRef(0);
   const running = useRef(false);
   const [ratings, setRatings] = useState(
     () => new Map<number | undefined, Rating>(),
@@ -88,7 +87,6 @@ export function MessageActions({
   const pressed = useRef<FocusOrigin>(undefined);
   const press = (action: string, value?: string) => {
     pressed.current = focus?.originFor(action);
-    editor.current++;
     memory.set(
       editKey,
       value === undefined ? undefined : { text: value, generation: {} },
@@ -129,10 +127,8 @@ export function MessageActions({
           event.preventDefault();
           if (!draft || draft.pending || !editing.trim()) return;
           const origin = focus?.originFor("message-edit-send");
-          const generation = editor.current;
           const current = () =>
             !isReplaced(period) &&
-            editor.current === generation &&
             client.getSnapshot().conversationId === conversation;
           act(async () => {
             const previous = client.getSnapshot().problem;

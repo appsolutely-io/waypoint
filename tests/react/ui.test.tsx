@@ -64,8 +64,14 @@ it("ignores the second click of a suggestion double click but accepts separate p
   render(<WaypointChat client={client} suggestions={["Suggested"]} />);
   const button = screen.getByRole("button", { name: "Suggested" });
   fireEvent.click(button, { detail: 1 });
+  button.focus();
   fireEvent.click(button, { detail: 2 });
   expect(client.getSnapshot().draft).toBe("Suggested");
+  const field = screen.getByRole("textbox", {
+    name: "Message",
+  }) as HTMLTextAreaElement;
+  expect(document.activeElement).toBe(field);
+  expect([field.selectionStart, field.selectionEnd]).toEqual([9, 9]);
   fireEvent.click(button, { detail: 1 });
   expect(client.getSnapshot().draft).toBe("Suggested Suggested");
   client.dispose();
@@ -375,6 +381,39 @@ it("sends with Enter, preserves Shift/IME input, scopes shortcuts and supports h
   await waitFor(() => expect(client.getSnapshot().draft).toBe(""));
   client.dispose();
 });
+it.each([
+  { send: "Enter", key: "Enter", ctrlKey: false },
+  { send: "Ctrl+Enter", key: "Enter", ctrlKey: true },
+])(
+  "does not send or insert a line break for repeated $send",
+  async ({ send, key, ctrlKey }) => {
+    const cfg = config();
+    cfg.transport.send = vi.fn(cfg.transport.send);
+    const client = createWaypointClient(cfg);
+    await client.ready;
+    await client.setDraft("Keep");
+    render(<WaypointChat client={client} shortcuts={{ send }} />);
+    const field = screen.getByRole("textbox", { name: "Message" });
+    field.focus();
+    expect(fireEvent.keyDown(field, { key, ctrlKey, repeat: true })).toBe(
+      false,
+    );
+    expect(client.getSnapshot().draft).toBe("Keep");
+    await flush();
+    expect(cfg.transport.send).not.toHaveBeenCalled();
+    for (const input of [
+      { shiftKey: true },
+      { isComposing: true },
+      { keyCode: 229 },
+    ]) {
+      expect(
+        fireEvent.keyDown(field, { key, ctrlKey, repeat: true, ...input }),
+      ).toBe(true);
+      expect(client.getSnapshot().draft).toBe("Keep");
+    }
+    client.dispose();
+  },
+);
 it("capabilities hide unavailable UI and theme changes preserve draft, plan and focus", async () => {
   const client = createWaypointClient(config());
   await client.ready;

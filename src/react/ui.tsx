@@ -2489,6 +2489,22 @@ function ChatBody({
     (id) => ownerKey(client, id),
     conversationAlert,
   );
+  const focusSuggestion = (draft: string) => {
+    const owner = chatFocus.value.owner();
+    const origin = chatFocus.value.originFor("suggestion");
+    return () => {
+      if (
+        client.getSnapshot().draft === draft &&
+        focusFor(chatFocus.value, field.current, {
+          origin,
+          owner,
+          stillCurrent: () =>
+            !isReplaced(period) && chatFocus.value.owner() === owner,
+        })
+      )
+        field.current?.setSelectionRange(draft.length, draft.length);
+    };
+  };
   // Notices can disappear and a composer can become disabled after a handoff.
   const transcriptHandoff = useHandoff(() => [chatFocus.value.transcript()]);
   const messages = state.conversation?.messages ?? [];
@@ -4658,7 +4674,7 @@ function ChatBody({
                     !chat.querySelector(MODAL_SELECTOR)
                   ) {
                     event.preventDefault();
-                    send();
+                    if (!event.nativeEvent.repeat) send();
                   }
                 }}
               />
@@ -4708,8 +4724,26 @@ function ChatBody({
               {suggestions.map((suggestion) => (
                 <span
                   key={suggestion}
+                  onKeyDownCapture={(event) => {
+                    if (
+                      event.key === "Enter" &&
+                      event.repeat &&
+                      !event.shiftKey &&
+                      !event.nativeEvent.isComposing &&
+                      event.keyCode !== 229
+                    )
+                      event.preventDefault();
+                  }}
                   onClickCapture={(event) => {
-                    if (event.detail > 1) event.stopPropagation();
+                    if (event.detail <= 1) return;
+                    event.stopPropagation();
+                    const now = client.getSnapshot();
+                    if (
+                      !now.conversationUnavailable &&
+                      !(now.sending && !!now.draft.trim()) &&
+                      !isReplaced(period)
+                    )
+                      focusSuggestion(now.draft)();
                   }}
                 >
                   <B
@@ -4727,24 +4761,7 @@ function ChatBody({
                       )
                         return;
                       const next = appendComposerText(now.draft, suggestion);
-                      const owner = chatFocus.value.owner();
-                      const origin = chatFocus.value.originFor("suggestion");
-                      suggestionFocus.current = () => {
-                        if (
-                          client.getSnapshot().draft === next &&
-                          focusFor(chatFocus.value, field.current, {
-                            origin,
-                            owner,
-                            stillCurrent: () =>
-                              !isReplaced(period) &&
-                              chatFocus.value.owner() === owner,
-                          })
-                        )
-                          field.current?.setSelectionRange(
-                            next.length,
-                            next.length,
-                          );
-                      };
+                      suggestionFocus.current = focusSuggestion(next);
                       void client.setDraft(next);
                     }}
                   >

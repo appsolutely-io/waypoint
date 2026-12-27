@@ -1,0 +1,49 @@
+import { createRoot } from "react-dom/client";
+import { createWaypointClient } from "../../src/core/client";
+import { WaypointChat } from "../../src/react/index";
+import { defaults, type PartProps } from "../../src/react/ui";
+import { antdSkin } from "../../src/skin-antd/index";
+import { createTestPlatform } from "../../src/testing/transport";
+import "../../src/react/styles.css";
+
+const params = new URLSearchParams(location.search);
+let sends = 0;
+const client = createWaypointClient({
+  accountId: "suggestions",
+  conversationId: "conversation",
+  platform: createTestPlatform(),
+  transport: {
+    negotiate: async () => ({ protocol: "1.0", capabilities: [] }),
+    read: async (id) => ({ protocol: "1.0", id, title: "Chat", messages: [] }),
+    send: async (input) => {
+      sends++;
+      return { id: input.clientReplyId };
+    },
+    subscribe: () => () => {},
+  },
+});
+function UnfocusableComposer(props: PartProps) {
+  return <defaults.textarea {...props} disabled />;
+}
+declare global {
+  interface Window {
+    suggestionFixture: {
+      state(): { draft: string; sends: number };
+    };
+  }
+}
+window.suggestionFixture = {
+  state: () => ({ draft: client.getSnapshot().draft, sends }),
+};
+await client.ready;
+createRoot(document.getElementById("root")!).render(
+  <WaypointChat
+    client={client}
+    suggestions={["Suggested"]}
+    {...(params.get("skin") === "antd" ? antdSkin : {})}
+    primitives={{
+      ...(params.get("skin") === "antd" ? antdSkin.primitives : {}),
+      ...(params.has("unfocusable") ? { textarea: UnfocusableComposer } : {}),
+    }}
+  />,
+);

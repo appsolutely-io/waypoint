@@ -2696,7 +2696,7 @@ export interface WaypointClient {
     // (undocumented)
     dispose(): void;
     // (undocumented)
-    editMessage(messageId: string, content: string): Promise<void>;
+    editMessage(messageId: string, content: string): Promise<boolean | void>;
     editRestored(id: string): Promise<void>;
     flowRunId(): string;
     getIntentRetryAt?(id: string): number | undefined;

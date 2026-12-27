@@ -3172,7 +3172,7 @@ export function useConversation(client?: WaypointClient): {
     conversationId: string;
     conversation: Conversation | null;
     refresh: () => Promise<ConversationReadResult>;
-    editMessage: (messageId: string, content: string) => Promise<void>;
+    editMessage: (messageId: string, content: string) => Promise<boolean | void>;
     regenerate: (messageId: string) => Promise<void>;
     selectVersion: (messageId: string, index: number) => Promise<void>;
     switchConversation: (id: string) => Promise<ConversationReadResult>;
@@ -3306,7 +3306,7 @@ export interface WaypointClient {
     // (undocumented)
     dispose(): void;
     // (undocumented)
-    editMessage(messageId: string, content: string): Promise<void>;
+    editMessage(messageId: string, content: string): Promise<boolean | void>;
     editRestored(id: string): Promise<void>;
     flowRunId(): string;
     getIntentRetryAt?(id: string): number | undefined;

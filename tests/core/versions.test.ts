@@ -1,7 +1,103 @@
-import { it, expect } from "vitest";
-import { createWaypointClient, versionWalk } from "../../src/core/client";
+import { it, expect, vi } from "vitest";
+import {
+  createWaypointClient,
+  versionWalk,
+  type MessageVersionInput,
+} from "../../src/core/client";
 import { config } from "../support/client";
 import type { Conversation } from "../../src/protocol/generated";
+it("replays a failed edit id but retires it after another edit is accepted", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const calls: (MessageVersionInput & { content: string })[] = [];
+  const base = config();
+  const client = createWaypointClient({
+    ...base,
+    versions: {
+      edit: async (input) => {
+        calls.push(input);
+        if (input.content === "A" && calls.length < 3)
+          throw new Error("Response lost");
+      },
+      select: async () => {},
+      regenerate: async () => {},
+    },
+    transport: {
+      ...base.transport,
+      read: async (id) => ({
+        protocol: "1.0",
+        id,
+        title: "Chat",
+        messages: [
+          {
+            id: "user-a",
+            role: "user",
+            content: "Original",
+            blocks: [],
+            createdAt: 1,
+          },
+        ],
+      }),
+    },
+  });
+  try {
+    await client.ready;
+    expect(await client.editMessage("user-a", "A")).toBe(false);
+    expect(await client.editMessage("user-a", "A")).toBe(false);
+    expect(calls[1]!.clientReplyId).toBe(calls[0]!.clientReplyId);
+    expect(await client.editMessage("user-a", "B")).toBe(true);
+    expect(await client.editMessage("user-a", "A")).toBe(true);
+    expect(calls[3]!.clientReplyId).not.toBe(calls[0]!.clientReplyId);
+  } finally {
+    client.dispose();
+    error.mockRestore();
+  }
+});
+it("reports accepted edits as true even if their follow-up read fails", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  let accepted = false;
+  const base = config();
+  const client = createWaypointClient({
+    ...base,
+    versions: {
+      edit: async () => {
+        accepted = true;
+      },
+      select: async () => {},
+      regenerate: async () => {},
+    },
+    transport: {
+      ...base.transport,
+      read: async (id) => {
+        if (accepted) throw new Error("Read failed");
+        return {
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages: [
+            {
+              id: "user-a",
+              role: "user",
+              content: "Original",
+              blocks: [],
+              createdAt: 1,
+            },
+          ],
+        };
+      },
+    },
+  });
+  try {
+    await client.ready;
+    expect(await client.editMessage("user-a", "Edited")).toBe(true);
+    expect(client.getSnapshot().problem?.id).toBe("conversation-read");
+    expect(await client.editMessage("missing", "Edited")).toBe(false);
+    client.dispose();
+    expect(await client.editMessage("user-a", "Edited")).toBe(false);
+  } finally {
+    client.dispose();
+    error.mockRestore();
+  }
+});
 it("edit, regenerate and version selection use host operations and refetch authoritative siblings", async () => {
   const base = config();
   const history: Conversation = {

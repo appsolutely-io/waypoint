@@ -593,7 +593,7 @@ export interface WaypointClient {
   subscribe(listener: () => void): () => void;
   on(listener: (event: WaypointEvent) => void): () => void;
   setDraft(value: string): Promise<void>;
-  editMessage(messageId: string, content: string): Promise<void>;
+  editMessage(messageId: string, content: string): Promise<boolean | void>;
   regenerate(messageId: string): Promise<void>;
   canRegenerate?(messageId: string): boolean;
   selectVersion(messageId: string, index: number): Promise<void>;
@@ -4100,7 +4100,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       gated(() => {
         const scope = conversationScope.signal;
         return later((actions) => actions.version(scope, "edit", id, content));
-      }, undefined),
+      }, false),
     regenerate: (id) => {
       if (!negotiated)
         return ready.then(() =>
@@ -4111,14 +4111,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (attempt) return attempt;
       // Refused where edit and select are refused, under the same checks.
       const scope = conversationScope.signal;
-      return later((actions) => actions.version(scope, "regenerate", id));
+      return later((actions) => actions.version(scope, "regenerate", id)).then(
+        () => undefined,
+      );
     },
     canRegenerate: (id) => negotiated && !isDisposed() && !!regeneration(id),
     selectVersion: (id, index) => {
       const scope = conversationScope.signal;
       return later((actions) =>
         actions.version(scope, "select", id, undefined, index),
-      );
+      ).then(() => undefined);
     },
     canChangeVersions: () => !!config.versions,
     canSendFeedback: () => !!config.feedback,

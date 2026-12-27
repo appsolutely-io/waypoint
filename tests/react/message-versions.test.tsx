@@ -125,6 +125,50 @@ describe("message versions are the host's controls", () => {
     client.dispose();
   });
 
+  it("the documented editor keeps a failed edit and replays the same request", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const edit = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Response lost"))
+      .mockResolvedValue(undefined);
+    const client = await chat(
+      { messageActions: (props) => <MessageVersionActions {...props} /> },
+      { edit, regenerate: async () => {}, select: async () => {} },
+    );
+    try {
+      const own = within(screen.getByText("Hello").closest("article")!);
+      fireEvent.click(own.getByRole("button", { name: "Edit" }));
+      fireEvent.change(own.getByRole("textbox", { name: "Edit message" }), {
+        target: { value: "Recoverable example edit" },
+      });
+      await waitFor(() =>
+        expect(
+          own
+            .getByRole("button", { name: "Send" })
+            .getAttribute("aria-disabled"),
+        ).toBe("false"),
+      );
+      fireEvent.click(own.getByRole("button", { name: "Send" }));
+      await waitFor(() =>
+        expect(own.getByRole("status").textContent).not.toBe(""),
+      );
+      expect(own.getByRole("textbox", { name: "Edit message" })).toHaveProperty(
+        "value",
+        "Recoverable example edit",
+      );
+      fireEvent.click(own.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(edit).toHaveBeenCalledTimes(2));
+      expect(edit.mock.calls[1]![0].clientReplyId).toBe(
+        edit.mock.calls[0]![0].clientReplyId,
+      );
+      await waitFor(() =>
+        expect(own.queryByRole("textbox", { name: "Edit message" })).toBeNull(),
+      );
+    } finally {
+      client.dispose();
+      error.mockRestore();
+    }
+  });
   it("the example's actions are unavailable while a reply is written, and a queued send has none", async () => {
     const versions: MessageVersionPort = {
       edit: vi.fn(async () => {}),

@@ -167,7 +167,12 @@ export function createOnDemand(context: OnDemandContext) {
   const { config, client, report } = context;
   const versionAttempts = new Map<
     string,
-    { id: string; active?: Promise<void> }
+    {
+      id: string;
+      editOf?: string;
+      obsolete?: boolean;
+      active?: Promise<boolean>;
+    }
   >();
   // One prepared flow document, for the conversation it was prepared in;
   // each preparation supersedes the ones still loading.
@@ -348,9 +353,9 @@ export function createOnDemand(context: OnDemandContext) {
       messageId: string,
       content?: string,
       index?: number,
-    ): Promise<void> {
+    ): Promise<boolean> {
       await context.ready;
-      if (!context.live() || context.formMode() || scope.aborted) return;
+      if (!context.live() || context.formMode() || scope.aborted) return false;
       const state = context.client.getSnapshot();
       const message = state.conversation?.messages.find(
         (message) => message.id === messageId,
@@ -367,7 +372,7 @@ export function createOnDemand(context: OnDemandContext) {
             index! > (message.versionCount ?? 1)))
       ) {
         report({ code: "refused", id: "message-version" });
-        return;
+        return false;
       }
       const key = JSON.stringify([
         state.conversationId,
@@ -380,6 +385,11 @@ export function createOnDemand(context: OnDemandContext) {
       if (previous?.active) return previous.active;
       const attempt = previous ?? {
         id: context.readId(),
+        editOf:
+          operation === "edit"
+            ? JSON.stringify([state.conversationId, messageId])
+            : undefined,
+        obsolete: false,
       };
       versionAttempts.set(key, attempt);
       const input = {
@@ -395,6 +405,7 @@ export function createOnDemand(context: OnDemandContext) {
           replyId: input.clientReplyId,
         });
         const editing = operation === "edit";
+        let accepted = false;
         try {
           await context.awaited(
             editing ? "versions.edit" : "versions.select",
@@ -404,16 +415,27 @@ export function createOnDemand(context: OnDemandContext) {
                 : config.versions!.select({ ...input, index: index! }),
             () => scope.aborted,
           );
+          accepted = true;
           versionAttempts.delete(key);
+          if (editing)
+            for (const [otherKey, other] of versionAttempts)
+              if (other.editOf === attempt.editOf) {
+                other.obsolete = true;
+                if (!other.active) versionAttempts.delete(otherKey);
+              }
           if (!scope.aborted)
             await context.refresh(
               operation === "select" ? messageId : undefined,
             );
         } catch (error) {
-          if (!scope.aborted) report(asProblem(error, input.clientReplyId));
+          if (!accepted && !scope.aborted)
+            report(asProblem(error, input.clientReplyId));
         }
+        return accepted;
       })().finally(() => {
         delete attempt.active;
+        if (attempt.obsolete && versionAttempts.get(key) === attempt)
+          versionAttempts.delete(key);
       });
       return attempt.active;
     },

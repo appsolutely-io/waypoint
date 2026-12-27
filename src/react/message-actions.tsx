@@ -4,7 +4,9 @@
 import { useContext, useEffect, useId, useRef, useState } from "react";
 import type { FocusOrigin } from "./focus";
 import { ChatFocusContext, focusFor } from "./chat-focus";
-import type { Message } from "../protocol/generated";
+import type { Message, Problem } from "../protocol/generated";
+import { asProblem } from "../core/problem";
+import { problemView } from "./problem-view";
 import { versionWalk, type WaypointClient } from "../core/client";
 import { rateable } from "../core/reply-recovery";
 import { addMessages } from "./i18n";
@@ -21,7 +23,7 @@ export function MessageActions({
   client: WaypointClient;
   message: Message;
 }) {
-  const { format: t, primitives: ui, period } = context();
+  const { format: t, primitives: ui, period, problemText } = context();
   const canRegenerate = useWaypointSelector(
     () => client.canRegenerate?.(message.id) ?? client.canChangeVersions(),
     Object.is,
@@ -33,6 +35,11 @@ export function MessageActions({
   // What the last Copy did, said in the status beside the buttons.
   const [copied, setCopied] = useState<"copied" | "copyFailed">();
   const [editing, setEditing] = useState<string>();
+  const [editFailure, setEditFailure] = useState<Problem>();
+  const currentEdit = useRef(editing);
+  currentEdit.current = editing;
+  const editor = useRef(0);
+  const running = useRef(false);
   const [rating, setRating] = useState<Rating>();
   // One call at a time from these buttons; the client also sends one
   // request for identical calls in flight.
@@ -42,6 +49,9 @@ export function MessageActions({
   const pressed = useRef<FocusOrigin>(undefined);
   const press = (action: string, value?: string) => {
     pressed.current = focus?.originFor(action);
+    editor.current++;
+    currentEdit.current = value;
+    setEditFailure(undefined);
     setEditing(value);
   };
   useEffect(() => {
@@ -59,12 +69,16 @@ export function MessageActions({
   // A reply still being written has nothing to act on yet.
   if (message.status === "writing") return null;
   const act = (call: () => Promise<unknown>) => {
-    if (busy || isReplaced(period)) return;
+    if (running.current || isReplaced(period)) return;
+    running.current = true;
     setBusy(true);
     // The client reports a failed call itself; this only ends the wait.
     void call()
       .catch(() => {})
-      .finally(() => setBusy(false));
+      .finally(() => {
+        running.current = false;
+        setBusy(false);
+      });
   };
   const reply = message.role === "assistant";
   if (editing !== undefined)
@@ -75,11 +89,33 @@ export function MessageActions({
           event.preventDefault();
           // Taken in the press: by the end of the call it is gone.
           const origin = focus?.originFor("message-edit-send");
+          const generation = editor.current;
+          const conversation = client.getSnapshot().conversationId;
+          const current = () =>
+            !isReplaced(period) &&
+            editor.current === generation &&
+            client.getSnapshot().conversationId === conversation;
           if (editing.trim())
             act(async () => {
-              await client.editMessage(message.id, editing);
-              pressed.current = origin;
-              setEditing(undefined);
+              setEditFailure(undefined);
+              try {
+                const accepted = await client.editMessage(message.id, editing);
+                if (!current()) return;
+                if (accepted === false) {
+                  setEditFailure(
+                    client.getSnapshot().problem ?? {
+                      code: "unavailable",
+                      id: message.id,
+                    },
+                  );
+                } else if (currentEdit.current === editing) {
+                  pressed.current = origin;
+                  currentEdit.current = undefined;
+                  setEditing(undefined);
+                }
+              } catch (error) {
+                if (current()) setEditFailure(asProblem(error, message.id));
+              }
             });
         }}
       >
@@ -87,8 +123,18 @@ export function MessageActions({
           label={t("chat.message.editLabel")}
           value={editing}
           inputRef={field}
-          onChange={setEditing}
+          describedBy={editFailure ? `${id}-edit-reason` : undefined}
+          onChange={(text) => {
+            currentEdit.current = text;
+            setEditing(text);
+          }}
         />
+        {editFailure ? (
+          <p id={`${id}-edit-reason`} role="status">
+            {problemText?.(editFailure)?.text ??
+              t(problemView(editFailure).key)}
+          </p>
+        ) : null}
         <button type="submit" aria-disabled={busy || !editing.trim()}>
           {t("chat.message.resend")}
         </button>

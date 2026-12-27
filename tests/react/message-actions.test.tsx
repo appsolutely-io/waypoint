@@ -140,6 +140,92 @@ it("regenerates a reply and edits and resends the user's message", async () => {
   client.dispose();
 });
 
+it("keeps a failed edit and its reason, then replays its original request id", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const edit = vi
+    .fn()
+    .mockRejectedValueOnce({ code: "refused" })
+    .mockResolvedValue(undefined);
+  const client = await chat({
+    versions: { edit, select: async () => {}, regenerate: async () => {} },
+  });
+  try {
+    const own = within(actionsOf("u1"));
+    fireEvent.click(own.getByRole("button", { name: "Edit" }));
+    fireEvent.change(own.getByRole("textbox", { name: "Edit message" }), {
+      target: { value: "Keep my edit" },
+    });
+    fireEvent.click(own.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(edit).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(
+        own.getByRole("button", { name: "Send" }).getAttribute("aria-disabled"),
+      ).toBe("false"),
+    );
+    expect(own.getByRole("textbox", { name: "Edit message" })).toHaveProperty(
+      "value",
+      "Keep my edit",
+    );
+    expect(own.getByRole("status").textContent).toContain("refused");
+    fireEvent.click(own.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(edit).toHaveBeenCalledTimes(2));
+    expect(edit.mock.calls[1]![0].clientReplyId).toBe(
+      edit.mock.calls[0]![0].clientReplyId,
+    );
+    await waitFor(() =>
+      expect(own.queryByRole("textbox", { name: "Edit message" })).toBeNull(),
+    );
+  } finally {
+    client.dispose();
+    error.mockRestore();
+  }
+});
+it.each([false, true, undefined] as const)(
+  "honors a custom client's edit result %s",
+  async (result) => {
+    const client = await chat({
+      versions: {
+        edit: async () => {},
+        select: async () => {},
+        regenerate: async () => {},
+      },
+    });
+    vi.spyOn(client, "editMessage").mockResolvedValue(result);
+    const own = within(actionsOf("u1"));
+    fireEvent.click(own.getByRole("button", { name: "Edit" }));
+    fireEvent.click(own.getByRole("button", { name: "Send" }));
+    await act(async () => {});
+    expect(own.queryByRole("textbox", { name: "Edit message" }) !== null).toBe(
+      result === false,
+    );
+    client.dispose();
+  },
+);
+it("retains text typed while an earlier edit is being accepted", async () => {
+  let release!: () => void;
+  const edit = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  const client = await chat({
+    versions: { edit, select: async () => {}, regenerate: async () => {} },
+  });
+  const own = within(actionsOf("u1"));
+  fireEvent.click(own.getByRole("button", { name: "Edit" }));
+  fireEvent.click(own.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(edit).toHaveBeenCalledTimes(1));
+  fireEvent.change(own.getByRole("textbox", { name: "Edit message" }), {
+    target: { value: "Newer edit" },
+  });
+  await act(async () => release());
+  expect(own.getByRole("textbox", { name: "Edit message" })).toHaveProperty(
+    "value",
+    "Newer edit",
+  );
+  client.dispose();
+});
 it("cancelling an edit keeps the message and returns focus to Edit", async () => {
   const edit = vi.fn(async () => {});
   const client = await chat({

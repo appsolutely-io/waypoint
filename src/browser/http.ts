@@ -144,6 +144,15 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
         let running = false;
         let refusedAt: number | undefined;
         let serverDeadline = 0;
+        const notify = (status: Parameters<typeof onStatus>[0]): void => {
+          try {
+            onStatus(status);
+          } catch (error) {
+            queueMicrotask(() => {
+              throw error;
+            });
+          }
+        };
         const schedule = (delay: number): void => {
           let left = delay;
           const wait = (): void => {
@@ -194,7 +203,7 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
                   response.type === "opaqueredirect"
                 )
                   refusedAt = sentAt;
-                if (!recovering) onStatus("unavailable");
+                if (!recovering) notify("unavailable");
                 return;
               }
               if (
@@ -204,12 +213,12 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
                 retry = retryAfter(response);
             } else {
               backoff = STREAM_RETRY_MS;
-              if (recovering) onStatus("reconnecting");
+              if (recovering) notify("reconnecting");
               if (stopped) {
                 await response.body?.cancel();
                 return;
               }
-              onStatus("open");
+              notify("open");
               if (stopped) {
                 await response.body?.cancel();
                 return;
@@ -249,7 +258,7 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
             retry === undefined ? 0 : Date.now() + retry * SECOND_MS;
           backoff = Math.min(backoff * 2, MAX_RETRY_MS);
           if (!stopped) schedule(delay);
-          onStatus("reconnecting");
+          notify("reconnecting");
         };
         const recover = (started: number): void => {
           if (refusedAt !== undefined && started > refusedAt)
@@ -262,13 +271,16 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
         const visible = (): void => {
           if (document.visibilityState === "visible") wake();
         };
-        onStatus("connecting");
         successes.add(recover);
         if (typeof window !== "undefined")
           window.addEventListener("online", wake);
         if (typeof document !== "undefined")
           document.addEventListener("visibilitychange", visible);
-        void connect();
+        queueMicrotask(() => {
+          if (stopped) return;
+          notify("connecting");
+          void connect();
+        });
         return () => {
           stopped = true;
           successes.delete(recover);

@@ -1400,6 +1400,7 @@ it.each([1, 2])(
     const status = vi.fn();
     const stop = http.stream.subscribe("/stream", vi.fn(), status);
     try {
+      await vi.waitFor(() => expect(attempts).toBe(1));
       await Promise.all(
         Array.from({ length: count }, () => http.request("/signin")),
       );
@@ -1560,7 +1561,7 @@ it("retries after a reconnecting callback throws once", () => {
     let attempts = 0;
     let thrown = 0;
     Math.random = () => 0;
-    process.on("unhandledRejection", (error) => {
+    process.on("uncaughtException", (error) => {
       if (error instanceof Error && error.message === "expected callback failure") thrown++;
       else { console.error("Unexpected rejection"); process.exitCode = 1; }
     });
@@ -1599,28 +1600,99 @@ it("retries after a reconnecting callback throws once", () => {
   });
 });
 
-it("does not retain subscriptions when the initial status callback throws", () => {
-  const add = vi.spyOn(Set.prototype, "add");
-  const target = new EventTarget();
-  const listen = vi.spyOn(target, "addEventListener");
-  vi.stubGlobal("window", target);
+it.each(["204", "401", "remembered", "connecting", "open", "reconnecting"])(
+  "keeps stream policy when the %s status callback throws",
+  (scenario) => {
+    const script = `
+      import { createBrowserHttp } from ${JSON.stringify(new URL("../../src/browser/http.ts", import.meta.url).href)};
+      const scenario = ${JSON.stringify(scenario)};
+      let attempts = 0, errors = 0, raised = false, opened = false, chunks = 0;
+      let release;
+      const statuses = [];
+      Math.random = () => 0;
+      process.on("uncaughtException", (error) => {
+        if (error.message === "status observation failed") errors++;
+        else { console.error(error); process.exitCode = 1; }
+      });
+      globalThis.fetch = async (url) => {
+        if (!String(url).endsWith("/stream")) return new Response("{}");
+        attempts++;
+        if (scenario === "204") return new Response(null, { status: 204 });
+        if (scenario === "remembered" && attempts === 1)
+          return new Promise(resolve => { release = () => resolve(new Response(null, { status: 401 })); });
+        if (scenario === "remembered") return new Response(null, { status: 429, headers: { "Retry-After": "2" } });
+        if (scenario === "401") return new Response(null, { status: attempts === 1 ? 401 : 204 });
+        if (scenario === "reconnecting" && attempts === 1) return new Response(null, { status: 503 });
+        return new Response(new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode("piece")); } }), { headers: { "Content-Type": "text/event-stream" } });
+      };
+      const adapter = createBrowserHttp("https://example.test");
+      const stop = adapter.stream.subscribe("/stream", () => { chunks++; }, (status) => {
+        statuses.push(status);
+        if (status === "open") opened = true;
+        const target = ["204", "401", "remembered"].includes(scenario) ? "unavailable" : scenario;
+        if (status === target && !raised) { raised = true; throw new Error("status observation failed"); }
+      });
+      if (scenario === "remembered") setTimeout(async () => { await adapter.request("/read"); release(); }, 30);
+      if (scenario === "401") setTimeout(() => { void adapter.request("/read"); }, 30);
+      setTimeout(() => {
+        stop();
+        console.log(JSON.stringify({ attempts, errors, opened, chunks }));
+      }, 1100);
+    `;
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        new URL("../../node_modules/tsx/dist/loader.mjs", import.meta.url).href,
+        "--input-type=module",
+        "-e",
+        script,
+      ],
+      { encoding: "utf8", timeout: 5000 },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    const streaming = ["connecting", "open", "reconnecting"].includes(scenario);
+    expect(JSON.parse(result.stdout), result.stderr).toEqual({
+      attempts: ["401", "remembered", "reconnecting"].includes(scenario)
+        ? 2
+        : 1,
+      errors: 1,
+      opened: streaming,
+      chunks: streaming ? 1 : 0,
+    });
+  },
+);
+
+it("allows unsubscribe in the first connecting callback before fetch", async () => {
+  const fetcher = vi.fn();
+  const statuses: string[] = [];
+  vi.stubGlobal("fetch", fetcher);
+  let stop = (): void => {};
+  stop = createBrowserHttp("https://example.test").stream.subscribe(
+    "/stream",
+    vi.fn(),
+    (status) => {
+      statuses.push(status);
+      stop();
+    },
+  );
+  await Promise.resolve();
+  expect(statuses).toEqual(["connecting"]);
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("suppresses the initial notification after immediate unsubscribe", async () => {
+  const status = vi.fn();
   const fetcher = vi.fn();
   vi.stubGlobal("fetch", fetcher);
-  expect(() =>
-    createBrowserHttp("https://example.test").stream.subscribe(
-      "/stream",
-      vi.fn(),
-      () => {
-        throw new Error("initial callback failure");
-      },
-    ),
-  ).toThrow("initial callback failure");
-  expect(
-    add.mock.calls.some(
-      ([value]) => typeof value === "function" && value.name === "recover",
-    ),
-  ).toBe(false);
-  expect(listen).not.toHaveBeenCalled();
+  const stop = createBrowserHttp("https://example.test").stream.subscribe(
+    "/stream",
+    vi.fn(),
+    status,
+  );
+  stop();
+  await Promise.resolve();
+  expect(status).not.toHaveBeenCalled();
   expect(fetcher).not.toHaveBeenCalled();
 });
 

@@ -9,6 +9,8 @@ const CENTURY_YEARS = 100;
 const OBSOLETE_DATE_HORIZON_YEARS = 50;
 const MAX_TIMER_MS = 2147483647;
 const EVENT_STREAM = "text/event-stream";
+const COOKIE_CREDENTIALS = "same-origin";
+const RATE_LIMITED_STATUS = 429;
 const HTTP_DATE =
   /^(?:[a-z]{3}, \d{2} [a-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT|[a-z]+, \d{2}-[a-z]{3}-\d{2} \d{2}:\d{2}:\d{2} GMT|[a-z]{3} [a-z]{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4})$/i;
 
@@ -92,7 +94,7 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
       const response = await fetch(resolve(path), {
         ...init,
         signal: options?.signal as AbortSignal | undefined,
-        credentials: "same-origin",
+        credentials: COOKIE_CREDENTIALS,
         redirect: "error",
       });
       if (eventStream(response) || (response.ok && isStreamPath(path))) {
@@ -148,7 +150,7 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
             const response = await fetch(url, {
               headers: { Accept: EVENT_STREAM },
               signal: attempt.signal,
-              credentials: "same-origin",
+              credentials: COOKIE_CREDENTIALS,
               redirect: "manual",
             });
             if (stopped) {
@@ -158,13 +160,16 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
             if (response.status !== 200 || !eventStream(response)) {
               void response.body?.cancel().catch(() => {});
               if (
-                response.status !== 429 &&
+                response.status !== RATE_LIMITED_STATUS &&
                 !(response.status >= 500 && response.status <= 599)
               ) {
                 onStatus("unavailable");
                 return;
               }
-              if (response.status === 429 || response.status === 503)
+              if (
+                response.status === RATE_LIMITED_STATUS ||
+                response.status === 503
+              )
                 retry = retryAfter(response);
             } else {
               backoff = STREAM_RETRY_MS;

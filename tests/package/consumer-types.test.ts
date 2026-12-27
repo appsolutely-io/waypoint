@@ -10,14 +10,27 @@ it.each([
   {
     name: "every code export compiles in CommonJS node16 and ESM consumers",
     wrong: false,
+    typeDeclaration: "",
   },
   {
     name: "rejects an ESM declaration selected for a CommonJS consumer",
     wrong: true,
+    typeDeclaration: "",
+  },
+  {
+    name: "preserves a generic type-only export without instantiating it",
+    wrong: false,
+    typeDeclaration: "export type Generic<T> = T;\n",
+  },
+  {
+    name: "preserves a constrained generic type-only export",
+    wrong: false,
+    typeDeclaration:
+      "export interface Generic<T extends { id: string }> { value: T }\n",
   },
 ])(
   "$name",
-  ({ wrong }) => {
+  ({ wrong, typeDeclaration }) => {
     mkdirSync(".api-temp", { recursive: true });
     const root = mkdtempSync(".api-temp/consumer-types-");
     try {
@@ -50,7 +63,10 @@ it.each([
             ),
           );
           mkdirSync(dirname(file), { recursive: true });
-          writeFileSync(file, "export declare const value: string;");
+          writeFileSync(
+            file,
+            `${typeDeclaration}export declare const value: string;`,
+          );
           writeFileSync(
             join(installed, runtime),
             runtime.endsWith(".cjs")

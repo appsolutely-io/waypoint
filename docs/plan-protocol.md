@@ -94,6 +94,7 @@ The two core budgets use a Node 22 measurement of the lockfile install, plus 5%,
 | lazy conformance runners |      10800 B | Authenticated sessions, safe adapter failures, negotiated scenario selection and the bounded client id check stay in the opt-in runner. |
 | react                    |        64 KB | Reply recovery, host activity, named senders, notice rows, paged navigation and failed-part notices retain synchronous UI behavior.     |
 | hooks                    |       7.5 KB | Renderer-neutral reply presentations share recovery eligibility and host-activity decisions with the web UI.                            |
+| browser                  |       3500 B | Browser platform, HTTP and storage adapters measure 3,309 B on Node 22.                                                                 |
 | messages en              |       6.5 KB | English reply recovery, host activity and named-sender/notice text is available to renderer-neutral hosts.                              |
 | messages zh-Hans         |       7.3 KB | Simplified Chinese reply recovery, host activity and named-sender/notice text matches the English catalogue.                            |
 | lazy reply controls      |       2.0 KB | Independent recovery and host-activity controls retain their focus handoffs in the optional reply chunk.                                |

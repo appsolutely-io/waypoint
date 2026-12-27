@@ -39,8 +39,8 @@ function conversation(
 for (const continuous of [false, true])
   it(
     continuous
-      ? "preserves recovery dispatch error when cleanup also throws"
-      : "releases an awaited recovery when its dispatch publication throws",
+      ? "completes recovery when dispatch and cleanup subscribers throw"
+      : "completes awaited recovery despite a throwing subscriber",
     async () => {
       const base = config();
       const manual = createManualClock(100);
@@ -94,10 +94,8 @@ for (const continuous of [false, true])
           if (!armed || (!continuous && failures)) return;
           throw failures++ ? cleanup : error;
         });
-        await expect(client.retryReply()).rejects.toBe(error);
+        await expect(client.retryReply()).resolves.toBeUndefined();
         off();
-        expect(recover).not.toHaveBeenCalled();
-        await client.retryReply();
         expect(recover).toHaveBeenCalledOnce();
         failed = false;
         await client.refresh();

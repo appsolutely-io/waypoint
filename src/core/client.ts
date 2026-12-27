@@ -2008,6 +2008,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           (operation) => !batch.includes(operation),
         );
         owner.carriedDraft = undefined;
+        const shown = outboxes.get(owner.key);
+        if (
+          shown &&
+          shown !== owner &&
+          shown.stored.revision <= owner.stored.revision
+        ) {
+          shown.stored = owner.stored;
+          derive({}, contained, shown);
+        }
         derive({}, contained, owner);
       })
       .finally(() => {

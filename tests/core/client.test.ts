@@ -1066,3 +1066,54 @@ it("recognizes an applied restored edit after another writer changed the draft",
     other.dispose();
   }
 });
+
+for (const outcome of ["success", "failure"] as const) {
+  it(`publishes the settled upload after leaving and returning (${outcome})`, async () => {
+    const storage = createMemoryStorage();
+    const upload = deferred<{ id: string }>();
+    const started = deferred<void>();
+    const base = config({ storage });
+    const client = createWaypointClient({
+      ...base,
+      attachments: {
+        upload: () => {
+          started.resolve();
+          return upload.promise;
+        },
+      },
+      transport: {
+        ...base.transport,
+        negotiate: async () => ({
+          protocol: "1.0",
+          capabilities: ["attachments"],
+        }),
+      },
+    });
+    try {
+      await client.ready;
+      await client.setDraft("With file");
+      await client.send([
+        { name: "a.txt", mediaType: "text/plain", data: new Uint8Array([1]) },
+      ]);
+      await started.promise;
+      await client.switchConversation("other");
+      await client.switchConversation("conversation-a");
+      expect(client.getSnapshot().pending[0]?.failure?.code).toBe("in-doubt");
+      if (outcome === "success") upload.resolve({ id: "file" });
+      else upload.reject(new Error("Synthetic upload failure"));
+      await vi.waitFor(() =>
+        expect(client.getSnapshot().pending[0]?.failure?.code).toBe(
+          "unavailable",
+        ),
+      );
+      const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+      expect(JSON.parse((await storage.get(key))!).pending[0].open).toEqual([]);
+      await client.withdraw(client.getSnapshot().pending[0]!.id);
+      expect(client.getSnapshot().pending).toEqual([]);
+      expect(client.getSnapshot().restored[0]?.content).toBe("With file");
+    } finally {
+      upload.resolve({ id: "cleanup" });
+      client.dispose();
+    }
+  });
+}

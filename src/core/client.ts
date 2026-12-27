@@ -3699,7 +3699,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           : error;
       }
       accepted = true;
-      if (scope.aborted) return;
+      if (scope.aborted) {
+        recordHere({ kind: "remove", id });
+        await persistHere();
+        return;
+      }
       askReply(requested);
       inFlight.delete(attempt);
       publish(() => acceptEntry(id));

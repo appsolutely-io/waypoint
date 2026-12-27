@@ -1181,3 +1181,40 @@ for (const read of ["failed", "retired"] as const) {
     }
   });
 }
+
+for (const saved of [false, true]) {
+  it(`removes an accepted message from its original owner after leaving (storage=${saved})`, async () => {
+    const storage = saved ? createMemoryStorage() : undefined;
+    const delivery = deferred<{ id: string }>();
+    const started = deferred<void>();
+    const base = config({ storage });
+    const send = vi.fn(() => {
+      started.resolve();
+      return delivery.promise;
+    });
+    const client = createWaypointClient({
+      ...base,
+      transport: { ...base.transport, send },
+    });
+    try {
+      await client.ready;
+      await client.setDraft("Accepted elsewhere");
+      await client.send();
+      await started.promise;
+      await client.switchConversation("other");
+      delivery.resolve({ id: "accepted" });
+      await flush(20);
+      expect(client.getSnapshot().pending).toEqual([]);
+      await client.switchConversation("conversation-a");
+      expect(client.getSnapshot().pending).toEqual([]);
+      expect(send).toHaveBeenCalledTimes(1);
+      if (storage) {
+        const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+        expect(JSON.parse((await storage.get(key))!).pending).toEqual([]);
+      }
+    } finally {
+      delivery.resolve({ id: "cleanup" });
+      client.dispose();
+    }
+  });
+}

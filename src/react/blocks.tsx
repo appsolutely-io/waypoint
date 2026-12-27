@@ -18,7 +18,9 @@ import { isSafeUrl } from "./urls";
 import { stepName } from "./step-name";
 import { Value } from "./value";
 import { Submit } from "./submit";
-import { Part, context, type PlanDiagramProps, type WidgetProps } from "./ui";
+import { Part } from "./ui-parts";
+import { context } from "./provider-context";
+import { type PlanDiagramProps, type WidgetProps } from "./ui";
 
 addMessages(blockEnglish, blockSimplifiedChinese);
 // Whether a field or answer holds something: text other than spaces, or a

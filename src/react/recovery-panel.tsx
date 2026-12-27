@@ -10,7 +10,9 @@ import {
   recoveryEnglish,
   recoverySimplifiedChinese,
 } from "./recovery-messages";
-import { ActionButton, Part, context, type Slots } from "./ui";
+import { ActionButton, Part } from "./ui-parts";
+import { context } from "./provider-context";
+import { type Slots } from "./ui";
 import { stepName } from "./step-name";
 import { blockEnglish, blockSimplifiedChinese } from "./block-messages";
 import {

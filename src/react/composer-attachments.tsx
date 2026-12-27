@@ -15,7 +15,8 @@ import {
   composerEnglish,
   composerSimplifiedChinese,
 } from "./composer-messages";
-import { context, fileSize } from "./ui";
+import { context } from "./provider-context";
+import { fileSize } from "./ui-parts";
 
 addMessages(composerEnglish, composerSimplifiedChinese);
 

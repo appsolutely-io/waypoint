@@ -13,7 +13,7 @@ import {
 } from "./problem-view";
 import { conversationTail } from "../core/reply-recovery";
 import { replyEnglish, replySimplifiedChinese } from "./reply-messages";
-import { context, replyInFlight } from "./ui";
+import { context, replyInFlight } from "./provider-context";
 import { isReplaced } from "./headless";
 
 addMessages(replyEnglish, replySimplifiedChinese);

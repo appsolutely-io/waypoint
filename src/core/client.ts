@@ -1457,6 +1457,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         kind: "draft";
         value: string;
         seen: string;
+        unchanged?: boolean;
         /** The restored messages whose files no longer bind the draft. */
         clearSources?: readonly string[];
       }
@@ -1508,7 +1509,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // wins. Once this client is disposed, its edit lands only if nobody
     // changed the draft since the revision it last saw.
     if (operation.kind === "draft")
-      return !isDisposed() || draftVersion(record) === operation.seen
+      return (!operation.unchanged ||
+        draftVersion(record) === operation.seen ||
+        record.draftWriter === writer) &&
+        (!isDisposed() || draftVersion(record) === operation.seen)
         ? draftWith(
             record,
             operation.value,
@@ -1715,6 +1719,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     committing: Operation[];
     draftEdits: number;
     writes: number;
+    requests: number;
     carriedDraft?: {
       revision: number;
       writer: string;
@@ -1730,6 +1735,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       committing: [],
       draftEdits: 0,
       writes: 0,
+      requests: 0,
     };
     outboxes.set(at, owner);
     return owner;
@@ -1743,6 +1749,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (
       owner === outbox ||
       owner.writes ||
+      owner.requests ||
       owner.queued.length ||
       owner.committing.length
     )
@@ -4214,11 +4221,22 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       // messages whose files it carries; text typed while it is checked
       // stays in the draft.
       const draft = state.draft;
+      const owner = outbox;
       const draftGeneration = draftVersion(view);
-      const capturedEdits = outbox.draftEdits;
-      const ownsDraft = () =>
-        outbox.draftEdits === capturedEdits &&
-        (view.draftWriter === writer || draftVersion(view) === draftGeneration);
+      const capturedEdits = owner.draftEdits;
+      const ownedDraft = () =>
+        owner === outbox
+          ? view
+          : owner.queued.reduce(applyOperation, owner.stored);
+      const ownsDraft = () => {
+        const current = ownedDraft();
+        return (
+          owner.draftEdits === capturedEdits &&
+          current.draft === draft &&
+          (current.draftWriter === writer ||
+            draftVersion(current) === draftGeneration)
+        );
+      };
       const sources = view.draftAttachmentSources;
       // The message belongs to the conversation it was sent from, even when
       // a check below waits.
@@ -4284,6 +4302,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           marked = true;
           update({ sending: true }, UNCONTAINED);
           owned = true;
+          owner.requests++;
           try {
             const material = { text: draft, field: state.conversation?.field };
             const key = JSON.stringify([
@@ -4294,23 +4313,38 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             if (formRetry?.key !== key)
               formRetry = { key, request: config.formSession.begin(material) };
             const request = formRetry.request;
-            if (
-              await client.reply({
+            await sendReply(
+              undefined,
+              {
                 kind: "form-fill",
                 clientReplyId: request.requestId,
                 request,
-              })
-            ) {
-              if (!scope.aborted) {
-                formRetry = undefined;
+              },
+              () => {
+                if (isDisposed()) return;
+                if (!scope.aborted) formRetry = undefined;
                 if (ownsDraft()) {
-                  record({ kind: "draft", value: "", ...editTime() });
-                  await persist();
+                  record(
+                    {
+                      kind: "draft",
+                      value: "",
+                      seen: draftVersion(ownedDraft()),
+                      unchanged: true,
+                    },
+                    owner,
+                  );
+                  void persist(false, owner).catch(containAutomaticError);
                 }
-              }
-            }
+              },
+              undefined,
+              () => {
+                owner.requests--;
+                releaseOutbox(owner);
+              },
+            );
           } finally {
-            if (!scope.aborted) update({ sending: false }, UNCONTAINED);
+            if (!scope.aborted && !isDisposed() && owner === outbox)
+              update({ sending: false }, UNCONTAINED);
           }
           return true;
         }
@@ -5185,29 +5219,33 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
     canSend?: () => boolean,
+    settled?: () => void,
   ): Promise<boolean> =>
-    (await sendReplyOutcome(owner, reply, delivered, canSend)).accepted;
+    (await sendReplyOutcome(owner, reply, delivered, canSend, settled))
+      .accepted;
   const sendReplyOutcome = (
     owner: ScopeSignal | undefined,
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
     canSend?: () => boolean,
+    settled?: () => void,
   ): Promise<ReplyOutcome> =>
     // A message asks for a new reply and waits its turn; an answer to
     // something already in the conversation never waits: the host may need
     // it to finish the reply in progress.
     reply.kind === "message"
       ? ready.then(() =>
-          gated(() => deliverReply(owner, reply, delivered, canSend), {
+          gated(() => deliverReply(owner, reply, delivered, canSend, settled), {
             accepted: false,
           }),
         )
-      : deliverReply(owner, reply, delivered, canSend);
+      : deliverReply(owner, reply, delivered, canSend, settled);
   const deliverReply = (
     owner: ScopeSignal | undefined,
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
     canSend?: () => boolean,
+    settled?: () => void,
   ): Promise<ReplyOutcome> => {
     const notSent = { accepted: false } as const;
     const conversationId = state.conversationId;
@@ -5343,9 +5381,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         }
         const delivery = await sending;
         accepted = true;
-        // An answer after the conversation was left is not this attempt's.
+        // A form acceptance settles its captured draft even after navigation.
+        if (reply.kind === "form-fill") delivered?.(delivery);
+        // Other reply effects belong only to the visit that dispatched them.
         if (!current()) return notSent;
-        delivered?.(delivery);
+        if (reply.kind !== "form-fill") delivered?.(delivery);
         if (!current()) return notSent;
         if (reply.kind === "message") {
           askReply(requested);
@@ -5414,7 +5454,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     });
     const detach = onAbort(scope, cancel);
     const detachOwner = owner ? onAbort(owner, cancel) : () => {};
-    return Promise.race([operation(), cancellation]).finally(() => {
+    const pending = operation();
+    return Promise.race([
+      settled ? pending.finally(settled) : pending,
+      cancellation,
+    ]).finally(() => {
       detach();
       detachOwner();
     });

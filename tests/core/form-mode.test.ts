@@ -3,12 +3,17 @@ import {
   createWaypointClient,
   createMemoryStorage,
   type TransportEvent,
+  type StoragePort,
 } from "../../src/core/client";
 import { config, deferred, flush } from "../support/client";
 it.each(
-  ["accepted", "unconfirmed", "new-input", "same-input"].flatMap((stage) =>
-    [false, true].map((saved) => ({ stage, saved })),
-  ),
+  [
+    "accepted",
+    "accepted-away",
+    "unconfirmed",
+    "new-input",
+    "same-input",
+  ].flatMap((stage) => [false, true].map((saved) => ({ stage, saved }))),
 )(
   "retains the right form composer text after $stage with storage=$saved",
   async ({ stage, saved }) => {
@@ -45,16 +50,19 @@ it.each(
       const pending = client.send();
       await flush();
       expect(send).toHaveBeenCalledTimes(1);
-      if (stage === "unconfirmed") await client.switchConversation("other");
+      if (stage === "accepted-away" || stage === "unconfirmed")
+        await client.switchConversation("other");
       if (stage === "new-input" || stage === "same-input")
         await client.setDraft("Newer input");
       if (stage === "same-input") await client.setDraft("Captured form input");
-      delivery.resolve({ id: "accepted" });
+      if (stage === "unconfirmed") delivery.reject({ code: "unavailable" });
+      else delivery.resolve({ id: "accepted" });
       await pending;
-      if (stage !== "unconfirmed") await client.switchConversation("other");
+      if (stage !== "accepted-away" && stage !== "unconfirmed")
+        await client.switchConversation("other");
       await client.switchConversation("conversation-a");
       expect(client.getSnapshot().draft).toBe(
-        stage === "accepted"
+        stage === "accepted" || stage === "accepted-away"
           ? ""
           : stage === "new-input"
             ? "Newer input"
@@ -288,4 +296,186 @@ it("reuses failed composer form requests until the material changes", async () =
     send.mock.calls[0]![0].clientReplyId,
   );
   c.dispose();
+});
+
+async function formFixture(storage: StoragePort | undefined) {
+  const { createFormSession } = await import("../../src/core/form-session");
+  let serial = 0;
+  const session = createFormSession({
+    fields: [{ name: "title", label: "Title", tier: "low", value: "" }],
+    ids: () => `form-${++serial}`,
+  });
+  const requests: ReturnType<typeof deferred<{ id: string }>>[] = [];
+  const base = config({ formSession: session, storage });
+  const client = createWaypointClient({
+    ...base,
+    transport: {
+      ...base.transport,
+      negotiate: async () => ({ protocol: "1.1", capabilities: ["form-fill"] }),
+      read: async (id) => ({
+        protocol: "1.1",
+        id,
+        title: "Form",
+        messages: [],
+        mode: "form-fill",
+      }),
+      send: () => {
+        const request = deferred<{ id: string }>();
+        requests.push(request);
+        return request.promise;
+      },
+    },
+  });
+  await client.ready;
+  return {
+    client,
+    requests,
+    close() {
+      for (const request of requests) request.resolve({ id: "cleanup" });
+      client.dispose();
+    },
+  };
+}
+
+for (const saved of [false, true]) {
+  it(`accepts the original form after returning without touching newer input (storage=${saved})`, async () => {
+    const storage = saved ? createMemoryStorage() : undefined;
+    const f = await formFixture(storage);
+    try {
+      await f.client.setDraft("A captured");
+      const sending = f.client.send();
+      await flush();
+      await f.client.switchConversation("B");
+      await f.client.setDraft("B input");
+      await f.client.switchConversation("conversation-a");
+      await f.client.setDraft("A replacement");
+      await f.client.setDraft("A captured");
+      f.requests[0]!.resolve({ id: "accepted" });
+      await sending;
+      expect(f.client.getSnapshot().draft).toBe("A captured");
+      await f.client.switchConversation("B");
+      expect(f.client.getSnapshot().draft).toBe("B input");
+      await f.client.switchConversation("conversation-a");
+      expect(f.client.getSnapshot().draft).toBe("A captured");
+    } finally {
+      f.close();
+    }
+  });
+
+  it(`clears an unchanged original form after leaving and returning (storage=${saved})`, async () => {
+    const storage = saved ? createMemoryStorage() : undefined;
+    const f = await formFixture(storage);
+    try {
+      await f.client.setDraft("A captured");
+      const sending = f.client.send();
+      await flush();
+      await f.client.switchConversation("B");
+      await f.client.setDraft("B input");
+      await f.client.switchConversation("conversation-a");
+      f.requests[0]!.resolve({ id: "accepted" });
+      await sending;
+      expect(f.client.getSnapshot().draft).toBe("");
+      await f.client.switchConversation("B");
+      expect(f.client.getSnapshot().draft).toBe("B input");
+      await f.client.switchConversation("conversation-a");
+      expect(f.client.getSnapshot().draft).toBe("");
+    } finally {
+      f.close();
+    }
+  });
+
+  it(`does not release the next form's sending state when the original is accepted (storage=${saved})`, async () => {
+    const f = await formFixture(saved ? createMemoryStorage() : undefined);
+    try {
+      await f.client.setDraft("A captured");
+      const a = f.client.send();
+      await flush();
+      await f.client.switchConversation("B");
+      await f.client.setDraft("B captured");
+      const b = f.client.send();
+      await flush();
+      expect(f.requests).toHaveLength(2);
+      f.requests[0]!.resolve({ id: "A accepted" });
+      await a;
+      expect(f.client.getSnapshot().draft).toBe("B captured");
+      expect(f.client.getSnapshot().sending).toBe(true);
+      expect(f.client.getSnapshot().problem).toBeNull();
+      f.requests[1]!.resolve({ id: "B accepted" });
+      await b;
+      expect(f.client.getSnapshot().sending).toBe(false);
+      await f.client.switchConversation("conversation-a");
+      expect(f.client.getSnapshot().draft).toBe("");
+    } finally {
+      f.close();
+    }
+  });
+}
+
+it("keeps newer foreign input after an original form is accepted while away", async () => {
+  const memory = createMemoryStorage();
+  const f = await formFixture(memory);
+  const foreign = createWaypointClient(config({ storage: memory }));
+  try {
+    await foreign.ready;
+    await f.client.setDraft("Captured");
+    const sending = f.client.send();
+    await flush();
+    await f.client.switchConversation("B");
+    await f.client.setDraft("B input");
+    await foreign.setDraft("Newer foreign input");
+    f.requests[0]!.resolve({ id: "accepted" });
+    await sending;
+    expect(f.client.getSnapshot().draft).toBe("B input");
+    expect(f.client.getSnapshot().problem).toBeNull();
+    await f.client.switchConversation("conversation-a");
+    expect(f.client.getSnapshot().draft).toBe("Newer foreign input");
+    const raw = await memory.get(
+      JSON.stringify(["waypoint", "account-a", "conversation-a"]),
+    );
+    expect((JSON.parse(raw!) as { draft: string }).draft).toBe(
+      "Newer foreign input",
+    );
+  } finally {
+    f.close();
+    foreign.dispose();
+  }
+});
+
+it("keeps an accepted form clear and its failed write in the origin while away", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const memory = createMemoryStorage();
+  let broken = false;
+  const f = await formFixture({
+    ...memory,
+    compareAndSet: async (key, expected, value) => {
+      if (broken) throw new Error("Synthetic write failure");
+      return memory.compareAndSet!(key, expected, value);
+    },
+  });
+  try {
+    await f.client.setDraft("Captured");
+    const sending = f.client.send();
+    await flush();
+    await f.client.switchConversation("B");
+    await f.client.setDraft("B input");
+    broken = true;
+    f.requests[0]!.resolve({ id: "accepted" });
+    await sending;
+    expect(f.client.getSnapshot().draft).toBe("B input");
+    expect(f.client.getSnapshot().problem).toBeNull();
+    await f.client.switchConversation("conversation-a");
+    expect(f.client.getSnapshot().draft).toBe("");
+    expect(f.client.getSnapshot().problem?.id).toBe("storage-write");
+    broken = false;
+    await f.client.switchConversation("B");
+    await f.client.switchConversation("conversation-a");
+    expect(f.client.getSnapshot().draft).toBe("");
+    const raw = await memory.get(
+      JSON.stringify(["waypoint", "account-a", "conversation-a"]),
+    );
+    expect((JSON.parse(raw!) as { draft: string }).draft).toBe("");
+  } finally {
+    f.close();
+    error.mockRestore();
+  }
 });

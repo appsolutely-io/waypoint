@@ -1193,6 +1193,50 @@ for (const confirmation of ["no-token", "confirm-b"])
       }
     });
 
+for (const [answer, failures] of [
+  ["broken 409", []],
+  ["empty 200", ["plan refuse"]],
+  ["empty 204", ["plan refuse"]],
+  ["dropped", ["plan refuse: step refusal unknown"]],
+] as const)
+  it(`judges a step to refuse answered ${answer}`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    let mode: unknown;
+    let steps = 0;
+    const proxy = await answeringProxy(host.url, (sent, incoming) => {
+      mode = sent?.planScenario ?? mode;
+      if (mode !== "refuse" || incoming.method !== "PATCH") return;
+      steps++;
+      return answer;
+    });
+    try {
+      const result = await runPlanConformance(sameOriginRequest(proxy.url));
+      expect(result.failures).toEqual(failures);
+      expect(steps).toBe(1);
+    } finally {
+      await proxy.close();
+      await host.close();
+    }
+  });
+
+it("fails the plan run when its step gets an empty success", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  let mode: unknown;
+  const proxy = await answeringProxy(host.url, (sent, incoming) => {
+    mode = sent?.planScenario ?? mode;
+    return mode === "run" && incoming.method === "PATCH"
+      ? "empty 204"
+      : undefined;
+  });
+  try {
+    const result = await runPlanConformance(sameOriginRequest(proxy.url));
+    expect(result.failures).toEqual(["plan run"]);
+  } finally {
+    await proxy.close();
+    await host.close();
+  }
+});
+
 it("fails both plan scenarios when a confirmation without its token gets 400", async () => {
   const host = await createFixtureServer({ testMode: true });
   const real = sameOriginRequest(host.url);

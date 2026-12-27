@@ -10,6 +10,7 @@ import { createPlanRunner } from "../core/runner";
 import { PLAN_SCENARIOS } from "./scenarios";
 import {
   readAvailable,
+  receivedStatus,
   refusalUnchanged,
   refusalStatus,
   requestRefusal,
@@ -182,12 +183,16 @@ export async function runPlanSuite(
           await post(`/plans/${id}/heartbeat`, {});
         },
         request: async (canonical, context) => {
+          let status: number | undefined;
           const result = await request(canonical.path, {
             method: canonical.method,
             headers: { ...headers, ...context.headers },
             body: canonical.body,
-          }).catch(() => undefined);
-          const refused = refusalStatus(result?.status);
+          }).catch((error: unknown) => {
+            status = receivedStatus(error);
+            return undefined;
+          });
+          const refused = refusalStatus(result?.status ?? status);
           if (refused === undefined) unknownStep = true;
           if (refused === true) refusedSteps.add(context.stepId);
           if (!result || result.status >= 400) throw new Error("Step refused");

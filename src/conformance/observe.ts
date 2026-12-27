@@ -71,6 +71,11 @@ export function refusalStatus(status?: number): boolean | undefined {
     : status >= 400 && status < 500;
 }
 
+/** The status an answer had when only its body could not be read. */
+export function receivedStatus(error: unknown): number | undefined {
+  return (error as { receivedStatus?: number } | null)?.receivedStatus;
+}
+
 export function requestRefusal(
   send: () => Promise<HttpResult>,
   context: ConformanceRun,
@@ -81,8 +86,7 @@ export function requestRefusal(
     async () => {
       if (expired()) return undefined;
       const response = await send().catch((error: unknown) => {
-        const status = (error as { receivedStatus?: number } | null)
-          ?.receivedStatus;
+        const status = receivedStatus(error);
         if (status === undefined) throw error;
         return { status, body: null };
       });

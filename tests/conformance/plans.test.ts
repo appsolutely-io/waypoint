@@ -762,3 +762,68 @@ it("still detects an unrestored item after a transient unreadable Undo response"
     await host.close();
   }
 });
+
+it("retries a missing initial item before a readable baseline exists", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  let reads = 0;
+  try {
+    const result = await runPlanSuite(
+      async (path, init) => {
+        if (
+          path === "/items/a" &&
+          (init?.method ?? "GET") === "GET" &&
+          ++reads === 1
+        )
+          return { status: 404, body: {} };
+        const response = await fetch(host.url + path, init);
+        return { status: response.status, body: await response.json() };
+      },
+      undefined,
+      { protocol: "1.0" },
+      createConformanceRun({ pollMs: 5, deadlineMs: 100 }),
+    );
+    expect(result.failures).toEqual([]);
+    expect(reads).toBeGreaterThan(1);
+    expect(result.skipped).toEqual([]);
+  } finally {
+    await host.close();
+  }
+});
+
+it("keeps Undo inspection skipped when an initially dirty item becomes clean", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  let run = false;
+  let initial = true;
+  let undo = false;
+  let undoReads = 0;
+  try {
+    const result = await runPlanSuite(
+      async (path, init) => {
+        const sent = init?.body ? JSON.parse(init.body) : undefined;
+        if (path === "/__conformance/script" && sent.planScenario) {
+          run = sent.planScenario === "run";
+          undo = false;
+        }
+        if (path === "/plans/undo-a") undo = true;
+        const response = await fetch(host.url + path, init);
+        const body = await response.json();
+        if (run && path === "/items/a" && (init?.method ?? "GET") === "GET") {
+          if (initial) {
+            initial = false;
+            body.rows.a.note = "After lunch";
+          }
+          if (undo) undoReads++;
+        }
+        return { status: response.status, body };
+      },
+      undefined,
+      { protocol: "1.0" },
+      createConformanceRun({ pollMs: 5, deadlineMs: 100 }),
+    );
+    expect(result.failures).toEqual([]);
+    expect(result.skipped).toContain("plan undo item");
+    expect(undoReads).toBe(0);
+  } finally {
+    await host.close();
+  }
+});

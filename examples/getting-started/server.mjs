@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { setTimeout as pause } from "node:timers/promises";
+import { setTimeout as pause, setImmediate } from "node:timers/promises";
 import {
   createRequestChecks,
   readBody,
@@ -12,7 +12,7 @@ import {
 export const CONVERSATION_ID = "getting-started";
 const PROTOCOLS = ["1.2", "1.1", "1.0"];
 const CLIENT_IDS = "client-message-ids";
-const PIECE_PAUSE_MS = 40;
+const ECHO_PAUSE_MS = 40;
 const MAX_CONVERSATIONS = 16;
 const MAX_TITLE_LENGTH = 120;
 const MAX_MESSAGES = 64;
@@ -25,7 +25,10 @@ const MAX_STREAMS = 4;
 const MAX_WRITABLE_BYTES = 1024 * 1024;
 
 async function* echo(message) {
-  yield* `Echo: ${message.content}`.split(/(?<=\s)/);
+  for (const text of `Echo: ${message.content}`.split(/(?<=\s)/)) {
+    await pause(ECHO_PAUSE_MS, undefined, { ref: false });
+    yield text;
+  }
 }
 
 export function createChatHandler({
@@ -151,9 +154,8 @@ export function createChatHandler({
               if (part.done || shutdown.signal.aborted) break;
               if (typeof part.value !== "string")
                 throw new Error("Invalid reply piece");
-              await active.wait(() =>
-                pause(PIECE_PAUSE_MS, undefined, { ref: false }),
-              );
+              // Yield so socket writes can drain without rate-limiting provider output.
+              await active.wait(() => setImmediate(undefined, { ref: false }));
               piece(conversation, assistant, part.value);
             }
           } finally {

@@ -1933,3 +1933,55 @@ it.each(["not an origin", "null", "file:///chat", "https://page.test/path"])(
     );
   },
 );
+
+it("yields provider pieces to I/O while pacing only the demo echo", () => {
+  const script = `
+    import { createRequire, syncBuiltinESMExports } from "node:module";
+    import { createServer } from "node:http";
+    const timers = createRequire(import.meta.url)("node:timers/promises");
+    const nativeImmediate = timers.setImmediate;
+    let pauses = 0, yields = 0;
+    timers.setTimeout = async (ms) => { if (ms === 40) pauses++; };
+    timers.setImmediate = (...args) => { yields++; return nativeImmediate(...args); };
+    syncBuiltinESMExports();
+    const { createChatHandler, CONVERSATION_ID } = await import(${JSON.stringify(new URL("../../examples/getting-started/server.mjs", import.meta.url).href)});
+    async function run(reply) {
+      const service = createChatHandler(reply ? { reply } : {});
+      const server = createServer((req, res) => { void service.handle(req, res); });
+      await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+      const url = "http://127.0.0.1:" + server.address().port + "/conversations/" + CONVERSATION_ID;
+      pauses = yields = 0;
+      try {
+        const response = await fetch(url + "/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ protocol: "1.2", clientMessageId: "provider", content: "hello world" }) });
+        if (!response.ok) throw new Error("Message refused");
+        for (let i = 0; i < 200; i++) {
+          const conversation = await (await fetch(url)).json();
+          if (conversation.messages.at(-1)?.status === "completed") return { pauses, yields };
+          await new Promise(resolve => setTimeout(resolve, 5));
+        }
+        throw new Error("Reply did not complete");
+      } finally {
+        await service.close();
+        const closed = new Promise(resolve => server.close(resolve));
+        server.closeAllConnections();
+        await closed;
+      }
+    }
+    const provider = await run(async function* () { yield "a"; yield "b"; yield "c"; });
+    const echo = await run();
+    console.log(JSON.stringify({ provider, echo }));
+  `;
+  const result = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", script],
+    { encoding: "utf8", timeout: 5000 },
+  );
+  expect(result.status, result.stderr).toBe(0);
+  const value = JSON.parse(result.stdout) as {
+    provider: { pauses: number; yields: number };
+    echo: { pauses: number; yields: number };
+  };
+  expect(value.provider).toEqual({ pauses: 0, yields: 3 });
+  expect(value.echo.pauses).toBeGreaterThan(0);
+  expect(value.echo.yields).toBe(value.echo.pauses);
+});

@@ -1520,7 +1520,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         (!operation.unchanged ||
           draftVersion(record) === operation.seen ||
           record.draftWriter === writer) &&
-        (!isDisposed() || draftVersion(record) === operation.seen)
+        (!isDisposed() ||
+          draftVersion(record) === operation.seen ||
+          (operation.unchanged && record.draftWriter === writer))
       )
         return draftWith(record, operation.value, sources);
       // Sent files stop binding the draft even when another writer kept its text.

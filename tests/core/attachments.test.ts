@@ -2671,3 +2671,118 @@ for (const write of ["normal", "failed", "landed then failed"] as const) {
     });
   }
 }
+
+for (const disposed of [false, true]) {
+  it(`clears accepted text after discarding its restored source during the check (disposed=${disposed})`, async () => {
+    const memory = createMemoryStorage();
+    const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+    await memory.set(
+      key,
+      JSON.stringify({
+        revision: 1,
+        draft: "",
+        pending: [],
+        restored: [{ id: "sent", content: "Report", files: ["report.txt"] }],
+      }),
+    );
+    const checking = deferred<void>();
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    let hold = false;
+    const storage = {
+      ...memory,
+      get: async (at: string) => {
+        if (hold) {
+          hold = false;
+          entered.resolve();
+          await release.promise;
+        }
+        return memory.get(at);
+      },
+    };
+    const beforeSend = vi.fn(() => checking.promise);
+    const h = harness({
+      storage,
+      beforeSend,
+      send: () => new Promise(() => {}),
+    });
+    try {
+      await h.client.ready;
+      await h.client.editRestored("sent");
+      const sending = h.client.send([file("report.txt", "hello")]);
+      await vi.waitFor(() => expect(beforeSend).toHaveBeenCalledOnce());
+      await h.client.discardRestored("sent");
+      hold = true;
+      checking.resolve();
+      expect(await sending).toBe(true);
+      await entered.promise;
+      if (disposed) h.client.dispose();
+      release.resolve();
+      await vi.waitFor(async () =>
+        expect(JSON.parse((await memory.get(key))!).draft).toBe(""),
+      );
+      const saved = JSON.parse((await memory.get(key))!);
+      expect(
+        saved.pending.map((row: { content: string }) => row.content),
+      ).toEqual(["Report"]);
+      expect(saved.draftAttachmentSources).toEqual([]);
+    } finally {
+      checking.resolve();
+      release.resolve();
+      h.client.dispose();
+    }
+  });
+}
+
+it("releases sent sources after a failed send write, navigation and a foreign draft", async () => {
+  const memory = createMemoryStorage();
+  const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+  await memory.set(
+    key,
+    JSON.stringify({
+      revision: 1,
+      draft: "",
+      pending: [],
+      restored: [{ id: "sent", content: "Report", files: ["report.txt"] }],
+    }),
+  );
+  let broken = false;
+  const storage = {
+    ...memory,
+    compareAndSet: async (
+      at: string,
+      expected: string | null,
+      value: string,
+    ) => {
+      if (broken) throw new Error("Synthetic write failure");
+      return memory.compareAndSet!(at, expected, value);
+    },
+  };
+  const h = harness({ storage });
+  const other = createWaypointClient(config({ storage: memory }));
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await Promise.all([h.client.ready, other.ready]);
+    await h.client.editRestored("sent");
+    broken = true;
+    expect(await h.client.send([file("report.txt", "hello")])).toBe(true);
+    await flush(20);
+    await h.client.switchConversation("other");
+    await other.setDraft("Foreign");
+    expect(JSON.parse((await memory.get(key))!).draftAttachmentSources).toEqual(
+      ["sent"],
+    );
+    broken = false;
+    await h.client.switchConversation("conversation-a");
+    const saved = JSON.parse((await memory.get(key))!);
+    expect(saved.draft).toBe("Foreign");
+    expect(saved.draftAttachmentSources).toEqual([]);
+    expect(h.client.getSnapshot().draft).toBe("Foreign");
+    expect(h.client.getSnapshot().draftAttachmentsUnavailable).toBe(false);
+  } finally {
+    broken = false;
+    h.client.dispose();
+    other.dispose();
+    error.mockRestore();
+  }
+});

@@ -1384,3 +1384,73 @@ it("releases only the withdrawn id after navigation and a failed write", async (
     error.mockRestore();
   }
 });
+
+for (const conflict of [false, true]) {
+  it(`keeps an already started draft write ordinary when Send follows (conflict=${conflict})`, async () => {
+    const memory = createMemoryStorage();
+    const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+    const getEntered = deferred<void>(),
+      getRelease = deferred<void>();
+    const casEntered = deferred<void>(),
+      casRelease = deferred<void>();
+    let holdGet = false,
+      holdCas = false;
+    const prepared: string[] = [];
+    const storage = {
+      ...memory,
+      get: async (at: string) => {
+        if (holdGet) {
+          holdGet = false;
+          getEntered.resolve();
+          await getRelease.promise;
+        }
+        return memory.get(at);
+      },
+      compareAndSet: async (
+        at: string,
+        expected: string | null,
+        value: string,
+      ) => {
+        if (holdCas) {
+          holdCas = false;
+          prepared.push(JSON.parse(expected!).draft, JSON.parse(value).draft);
+          casEntered.resolve();
+          await casRelease.promise;
+        }
+        return memory.compareAndSet!(at, expected, value);
+      },
+    };
+    const base = config({ storage });
+    const client = createWaypointClient({
+      ...base,
+      transport: { ...base.transport, send: () => new Promise(() => {}) },
+    });
+    const other = createWaypointClient(config({ storage: memory }));
+    try {
+      await Promise.all([client.ready, other.ready]);
+      holdGet = true;
+      holdCas = true;
+      const writing = client.setDraft("Local");
+      await getEntered.promise;
+      await other.setDraft("Foreign");
+      getRelease.resolve();
+      await casEntered.promise;
+      expect(prepared).toEqual(["Foreign", "Local"]);
+      expect(await client.send()).toBe(true);
+      if (conflict) await other.setDraft("Later foreign");
+      casRelease.resolve();
+      await writing;
+      await vi.waitFor(async () =>
+        expect(JSON.parse((await memory.get(key))!).pending).toHaveLength(1),
+      );
+      const saved = JSON.parse((await memory.get(key))!);
+      expect(saved.draft).toBe("");
+      expect(saved.pending[0].content).toBe("Local");
+    } finally {
+      getRelease.resolve();
+      casRelease.resolve();
+      client.dispose();
+      other.dispose();
+    }
+  });
+}

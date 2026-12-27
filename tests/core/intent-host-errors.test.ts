@@ -171,3 +171,89 @@ it("keeps a startup clock failure ahead of connection and read work", () => {
     diagnostics: [["Waypoint platform.clock.now failed", true]],
   });
 });
+
+it("preserves a synchronous intent failure during authenticated renewal", () => {
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "--input-type=module",
+      "-e",
+      `
+    import { createWaypointClient } from "./src/core/client.ts";
+    import { config, createManualClock, flush } from "./tests/support/client.ts";
+    import { fresh, recordOf } from "./tests/support/host-plans.ts";
+    const base = config();
+    const clock = createManualClock(100);
+    const record = recordOf(fresh());
+    const original = new Error("renewal intent");
+    const unhandled = [];
+    const diagnostics = [];
+    process.on("unhandledRejection", error => unhandled.push(error === original));
+    console.error = (name, error) => diagnostics.push([name, error === original]);
+    const until = async check => {
+      const end = Date.now() + 2000;
+      while (!check()) {
+        if (Date.now() > end) throw new Error("renewal state not reached");
+        await new Promise(resolve => setImmediate(resolve));
+      }
+    };
+    let negotiations = 0;
+    let subscriptions = 0;
+    let intents = 0;
+    let refuse = false;
+    const client = createWaypointClient({ ...base, conversationId: "c",
+      platform: { ...base.platform, clock: clock.clock },
+      transport: { ...base.transport,
+        negotiate: async () => ({ protocol: "1.0", agreementId: "binding-" + (++negotiations), capabilities: ["plans", "plan-recovery"] }),
+        subscribe: () => { subscriptions++; return () => {}; },
+        read: (...args) => {
+          if (refuse) { refuse = false; return Promise.reject({ code: "agreement-expired", id: "read" }); }
+          return base.transport.read(...args);
+        },
+      },
+      plans: { read: async () => structuredClone(record), request: async () => {}, heartbeat: async () => {},
+        intent: () => {
+          intents++;
+          if (intents === 1) return Promise.reject({ status: 401 });
+          throw original;
+        },
+      },
+    });
+    await client.ready;
+    client.setPlan(structuredClone(record));
+    await until(() => client.keepChangesReview().disabled !== "loading");
+    await client.declinePlan();
+    await until(() => client.getSnapshot().intentOverlays[record.id]?.lastProblem?.cause === "sign-in");
+    refuse = true;
+    const outcome = await client.refresh();
+    await until(() => intents === 2);
+    await flush(20);
+    const overlay = client.getSnapshot().intentOverlays[record.id];
+    console.log(JSON.stringify({ outcome: outcome.kind, negotiations, subscriptions, intents,
+      delivery: overlay?.delivery, cause: overlay?.lastProblem?.cause, unhandled,
+      originalDiagnostics: diagnostics.filter(([name, same]) => name === "Waypoint plans.intent failed" && same).length,
+    }));
+    client.dispose();
+  `,
+    ],
+    {
+      encoding: "utf8",
+      timeout: 5000,
+      cwd: fileURLToPath(new URL("../..", import.meta.url)),
+    },
+  );
+  expect(result.error).toBeUndefined();
+  expect(result.status, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)).toEqual({
+    outcome: "unavailable",
+    negotiations: 2,
+    subscriptions: 1,
+    intents: 2,
+    delivery: "sending",
+    cause: "sign-in",
+    unhandled: [true],
+    originalDiagnostics: 1,
+  });
+});

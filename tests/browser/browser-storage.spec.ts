@@ -280,6 +280,94 @@ test("quota rejection does not break readonly get on an empty store", async ({
   ).toEqual([true, null]);
 });
 
+test("native asynchronous quota failure preserves the old record and readonly reads", async ({
+  page,
+}) => {
+  const session = await page.context().newCDPSession(page);
+  const origin = new URL(page.url()).origin;
+  try {
+    await session.send("Storage.overrideQuotaForOrigin", {
+      origin,
+      quotaSize: 1024 * 1024,
+    });
+    const quota = await session.send("Storage.getUsageAndQuota", { origin });
+    expect(quota.overrideActive).toBe(true);
+    expect(quota.quota).toBe(1024 * 1024);
+    await page.evaluate(async () => {
+      const lab = window.storageLab;
+      lab.port = lab.create({ scope: "scope" });
+      await lab.port.set("k", "old");
+    });
+    const result = await page.evaluate(async () => {
+      const lab = window.storageLab;
+      const port = lab.port!;
+      let putReturned = false;
+      let quotaError = "";
+      let quotaWasAsync = false;
+      let aborted = false;
+      const original = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (
+        this: IDBObjectStore,
+        value: unknown,
+        key?: IDBValidKey,
+      ): IDBRequest<IDBValidKey> {
+        const request = original.call(this, value, key);
+        const tx = this.transaction;
+        request.addEventListener("error", () => {
+          if (request.error?.name === "QuotaExceededError") {
+            quotaError = request.error.name;
+            quotaWasAsync = putReturned;
+          }
+        });
+        tx.addEventListener("abort", () => {
+          aborted = true;
+          if (tx.error?.name === "QuotaExceededError") {
+            quotaError = tx.error.name;
+            quotaWasAsync = putReturned;
+          }
+        });
+        putReturned = true;
+        return request;
+      };
+      try {
+        const outcome = await port.set("k", "x".repeat(2 * 1024 * 1024)).then(
+          () => "fulfilled",
+          () => "rejected",
+        );
+        // Native abort observers may run after the adapter's rejection callback.
+        const preserved = (await port.get("k")) === "old";
+        const raw = (await lab.raw(lab.records, ["scope", "k"])) === "old";
+        return {
+          outcome,
+          putReturned,
+          quotaError,
+          quotaWasAsync,
+          aborted,
+          preserved,
+          raw,
+        };
+      } finally {
+        IDBObjectStore.prototype.put = original;
+      }
+    });
+    expect(result).toEqual({
+      outcome: "rejected",
+      putReturned: true,
+      quotaError: "QuotaExceededError",
+      quotaWasAsync: true,
+      aborted: true,
+      preserved: true,
+      raw: true,
+    });
+  } finally {
+    try {
+      await session.send("Storage.overrideQuotaForOrigin", { origin });
+    } finally {
+      await session.detach();
+    }
+  }
+});
+
 test("corrupt core JSON stays opaque to the adapter", async ({ page }) => {
   expect(
     await page.evaluate(async () => {

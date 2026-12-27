@@ -17,6 +17,33 @@ const cases: {
   assets?: Record<string, string>;
   error?: string;
 }[] = [
+  ...["events", "events/subpath"].flatMap((name) => [
+    {
+      file: "dist/index.js",
+      code: `import "${name}";`,
+      allowed: true,
+      dependencies: { events: "3" },
+    },
+    {
+      file: "dist/index.cjs",
+      code: `require("${name}");`,
+      allowed: true,
+      peerDependencies: { events: "3" },
+    },
+    {
+      file: "dist/index.d.ts",
+      code: `import type {X} from "${name}";`,
+      allowed: true,
+      dependencies: { events: "3" },
+    },
+  ]),
+  {
+    file: "dist/index.js",
+    code: 'import "node:events";',
+    allowed: false,
+    dependencies: { events: "3" },
+  },
+  { file: "dist/index.js", code: 'import "events";', allowed: false },
   ...["mjs", "mts", "d.mts"].flatMap((ext) => [
     { file: `dist/extra.${ext}`, code: 'import "argparse";', allowed: false },
     {

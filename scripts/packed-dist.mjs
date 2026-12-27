@@ -332,7 +332,11 @@ export function checkPackedImports(root, packedPaths) {
           issues.add(`${file}: unresolved relative module ${specifier}`);
         continue;
       }
-      if (isBuiltin(specifier)) {
+      if (
+        isBuiltin(specifier) &&
+        (specifier.startsWith("node:") ||
+          !declared.has(specifier.split("/")[0]))
+      ) {
         if (!nodeFiles.has(file) || portableFiles.has(file))
           issues.add(
             `${file}: Node builtin module outside Node entry ${specifier}`,

@@ -182,6 +182,8 @@ A host that answers with the capability but returns the copy without the id brea
 
 ## Host callback failures
 
+A snapshot subscriber's exception during a stream event or its continuation is reported and contained: remaining subscribers run, state processing finishes, and later frames still arrive. This also applies to an adapter that delivers `open` synchronously during subscription. A frame the client cannot process remains a stream failure and uses the normal unavailable or recovery path. Directly requested reply and storage changes retain the caller exception policies described above.
+
 Every function the application hands to the client (the ports in its configuration, plus the subscribers and observers it registers) can throw or reject. Calls whose failures propagate directly to the application without core containment are outside the reporting rule. For failures it contains, the client applies the same rule to all callbacks:
 
 - **Message.** One `console.error("Waypoint <name> failed", thrown)` per failed invocation, with the thrown value unchanged as the second argument. The name is the callback's configuration path (`transport.send`, `plans.heartbeat`, `beforeSend`) or the client method it was passed to (`subscribe`, `on`). When a callback lets another callback's failure propagate, each failed invocation is reported, so several diagnostics can carry the same thrown value.

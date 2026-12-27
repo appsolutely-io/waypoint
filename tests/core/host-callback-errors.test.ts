@@ -117,7 +117,9 @@ for (const repeats of [1, 2])
     for (let index = 0; index < repeats; index++) {
       const cfg = config();
       let notifying = false;
+      let deliver: ((event: TransportEvent) => void) | undefined;
       cfg.transport.subscribe = (_id, receive) => {
+        deliver = receive;
         notifying = true;
         try {
           receive({ type: "status", status: "open" });
@@ -135,17 +137,29 @@ for (const repeats of [1, 2])
       await client.ready;
       await client.setDraft("usable");
       expect(client.getSnapshot().draft).toBe("usable");
+      deliver!({
+        type: "frame",
+        frame: {
+          protocol: "1.0",
+          sequence: 1,
+          type: "message.start",
+          messageId: "later-reply",
+          role: "assistant",
+        },
+      });
+      expect(client.getSnapshot().conversation?.messages).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: "later-reply" }),
+        ]),
+      );
     }
     expect(error.mock.calls).toEqual(
-      Array.from({ length: repeats }, () => [
-        [message("subscribe"), original],
-        [message("transport.subscribe"), original],
-      ]).flat(),
+      Array.from({ length: repeats }, () => [message("subscribe"), original]),
     );
     for (const [, value] of error.mock.calls) expect(value).toBe(original);
   });
 
-it("reports an adapter's own failure after a caught nested subscriber error", async () => {
+it("reports an adapter's own failure after a contained nested subscriber error", async () => {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   const inner = new Error("nested subscriber");
   const own = new Error("adapter failure");
@@ -155,12 +169,10 @@ it("reports an adapter's own failure after a caught nested subscriber error", as
     notifying = true;
     try {
       receive({ type: "status", status: "open" });
-    } catch {
-      throw own;
     } finally {
       notifying = false;
     }
-    return () => {};
+    throw own;
   };
   const client = create(cfg);
   const off = client.subscribe(() => {

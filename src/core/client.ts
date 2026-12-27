@@ -1424,7 +1424,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     update({ problem, announcement: state.announcement + 1 }, contained);
     emit({ type: "problem", problemId: problem.id }, contained);
   };
-  const report = (problem: Problem) => publishProblem(problem);
+  const report = (problem: Problem, contained = false) =>
+    publishProblem(problem, contained);
   const key = (id: string) =>
     JSON.stringify(["waypoint", config.accountId, id]);
   // Saves are operations, not snapshots. Each change (set the draft, add a
@@ -1941,12 +1942,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       "plan.final",
       "plan.step",
     ].includes(frame.type);
-  const startFrame = async (frame: Frame, scope: ScopeSignal) => {
+  const startFrame = async (
+    frame: Frame,
+    scope: ScopeSignal,
+    contained = false,
+  ) => {
     try {
-      await processFrame(frame, scope);
+      await processFrame(frame, scope, false, contained);
     } catch {
       if (!isDisposed() && !scope.aborted)
-        report({ code: "unavailable", id: "frame-dispatch" });
+        report({ code: "unavailable", id: "frame-dispatch" }, contained);
     }
   };
   const releaseFrames = (contained: boolean) => {
@@ -1959,7 +1964,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (origin.aborted) continue;
       sequence = Math.max(sequence, frame.sequence);
       if (formMode()) processFrame(frame, origin, false, contained);
-      else startFrame(frame, origin);
+      else startFrame(frame, origin, contained);
     }
   };
   let appliedRead:
@@ -2060,7 +2065,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (mark.binding === binding && mark.status === "writing")
         mark.reopen = readGeneration;
   };
-  const dropMarks = (binding?: StreamBinding) => {
+  const dropMarks = (binding?: StreamBinding, contained = false) => {
     for (const [id, mark] of marks)
       if (mark.binding === binding) {
         marks.delete(id);
@@ -2077,7 +2082,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
                   ? mark.read.status
                   : undefined,
             }),
-            UNCONTAINED,
+            contained,
           );
       }
   };
@@ -2359,11 +2364,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   let keptReads: { frame: Frame; scope: ScopeSignal }[] = [];
   const keptFrames = new WeakMap<Frame, number>();
   let keptCount = 0;
-  const retryKeptReads = (readFailed = false) => {
+  const retryKeptReads = (readFailed = false, contained = false) => {
     const kept = keptReads;
     keptReads = [];
     for (const entry of kept)
-      processFrame(entry.frame, entry.scope, readFailed);
+      processFrame(entry.frame, entry.scope, readFailed, contained);
   };
   // `owner` is set when a connection asked for the read: its result is then
   // dropped if that connection has closed by the time it lands.
@@ -2383,6 +2388,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     owner?: ScopeSignal,
     failed?: (cause: StartupFailure) => void,
     selectedMessageId?: string,
+    contained = false,
   ): Promise<ConversationReadResult> => {
     if (streamStopped)
       return { kind: "unavailable", conversationId: state.conversationId };
@@ -2390,7 +2396,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (config.transport.readPage) {
       pages?.cancel();
       if (state.history?.loading)
-        update({ history: { ...state.history, loading: false } }, UNCONTAINED);
+        update({ history: { ...state.history, loading: false } }, contained);
     }
     const scope = conversationScope.signal;
     const id = state.conversationId;
@@ -2580,8 +2586,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         // The binding owner renegotiates and reads again; an older agreement's
         // refusal is one ordinary failed read.
         const owned = bound !== undefined && bound === agreement;
-        void bindingRefused(bound);
-        if (!owned) report(readProblem(error, "conversation-read"));
+        void bindingRefused(bound, contained);
+        if (!owned) report(readProblem(error, "conversation-read"), contained);
         return { kind: "unavailable", conversationId: id };
       }
       if (
@@ -2602,12 +2608,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             history: undefined,
             conversationUnavailable: true,
           },
-          UNCONTAINED,
+          contained,
         );
-        report({ code: "unavailable", id: "conversation-read" });
+        report({ code: "unavailable", id: "conversation-read" }, contained);
         return result;
       }
-      report(readProblem(error, "conversation-read"));
+      report(readProblem(error, "conversation-read"), contained);
       return { kind: "unavailable", conversationId: id };
     }
   };
@@ -2615,12 +2621,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     owner?: ScopeSignal,
     failed?: (cause: StartupFailure) => void,
     selectedMessageId?: string,
+    contained = false,
   ): Promise<ConversationReadResult> => {
     // The order is taken before the read starts: a listener that starts
     // another read from inside this one's synchronous start records the
     // inner read first, and this call must not write itself back over it.
     const order = ++readOrder;
-    const done = runConversationRead(owner, failed, selectedMessageId);
+    const done = runConversationRead(
+      owner,
+      failed,
+      selectedMessageId,
+      contained,
+    );
     if (!readTrack || readTrack.order < order) readTrack = { order, done };
     return done;
   };
@@ -2640,8 +2652,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const refresh = async (
     owner?: ScopeSignal,
     selectedMessageId?: string,
+    contained = false,
   ): Promise<ConversationReadResult> => {
-    retryKeptReads();
+    retryKeptReads(false, contained);
     const scope = conversationScope.signal;
     const id = state.conversationId;
     const previousApplied = appliedRead;
@@ -2656,7 +2669,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       }),
     };
     latestRead = read;
-    const done = readConversation(owner, undefined, selectedMessageId);
+    const done = readConversation(
+      owner,
+      undefined,
+      selectedMessageId,
+      contained,
+    );
     reading = { scope, done };
     void done.then(resolve, reject).finally(() => {
       if (reading?.done === done) reading = undefined;
@@ -2811,7 +2829,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // Each failed load is one problem for the user, however many frames it
   // held: set by a failed load, cleared by its first report.
   let unreported = false;
-  const gatedFrames: { frame: Frame; scope: ScopeSignal }[] = [];
+  const gatedFrames: {
+    frame: Frame;
+    scope: ScopeSignal;
+    contained: boolean;
+  }[] = [];
   const processFrame = (
     frame: Frame,
     scope: ScopeSignal,
@@ -2828,15 +2850,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           !formMode() &&
           (frame.type === "tool.call" || frame.type === "planning-read")))
     ) {
-      gatedFrames.push({ frame, scope });
+      gatedFrames.push({ frame, scope, contained });
       if (gated) return;
       const open = (loaded?: unknown) => {
         readsLoaded = loaded !== false;
         if (!readsLoaded) unreported = true;
         if (readsLoaded && state.problem?.id === STREAM_READS_UNAVAILABLE.id)
-          update({ problem: null }, UNCONTAINED);
+          update({ problem: null }, contained);
         for (const held of gatedFrames.splice(0))
-          processFrame(held.frame, held.scope, !readsLoaded);
+          processFrame(held.frame, held.scope, !readsLoaded, held.contained);
       };
       void loadReadHandlers().then(open, () => open(false));
       return;
@@ -2850,6 +2872,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     contained: boolean,
   ) => {
     if (isDisposed() || scope.aborted) return;
+    const frameReport = (problem: Problem) => report(problem, contained);
     frame = normalizeReplyFrame(frame);
     if (formMode() && sensitiveFrame(frame)) {
       publishProblem({ code: "refused", id: "form-tools" }, contained);
@@ -2893,7 +2916,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       return;
     }
     if (frame.type === "tool.call" || frame.type === "planning-read") {
-      if (!keptFrames.has(frame)) retryKeptReads(readFailed);
+      if (!keptFrames.has(frame)) retryKeptReads(readFailed, contained);
       const conversationId = state.conversationId;
       const call = frame.type === "tool.call" ? frame.call : undefined;
       const turn = replySteps.generation;
@@ -2906,7 +2929,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           status,
         };
         replySteps.set(next);
-        update({}, UNCONTAINED);
+        update({}, contained);
       };
       const current = () =>
         !isDisposed() &&
@@ -2917,7 +2940,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (readFailed) throw { ...STREAM_READS_UNAVAILABLE };
         const reads = config.reads;
         if (!reads)
-          return report({ code: "invalid-read", id: "read-unavailable" });
+          return frameReport({ code: "invalid-read", id: "read-unavailable" });
         const watch = <T>(name: string, invoke: () => T): Promise<Awaited<T>> =>
           awaitedCallback(name, invoke, () => !current());
         // Once loaded, the read starts in this turn, in arrival order.
@@ -2926,8 +2949,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           reads,
           conversationId,
           current,
-          report,
-          (reply) => sendReply(scope, reply),
+          frameReport,
+          (reply) => sendReply(scope, reply, undefined, undefined, contained),
           watch,
         );
         step(answered === false ? "failed" : "done");
@@ -2935,7 +2958,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         step("failed");
         if (!current()) return;
         if ((error as Problem | undefined)?.id !== STREAM_READS_UNAVAILABLE.id)
-          return report({ code: "invalid-read", id: "read-failed" });
+          return frameReport({ code: "invalid-read", id: "read-failed" });
         // Kept for the stream binding, which outlives a reconnect; past the
         // bound the oldest is dropped and the problem stays shown.
         if (!keptFrames.has(frame)) keptFrames.set(frame, keptCount++);
@@ -2948,7 +2971,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           if (!unreported) return;
           unreported = false;
         }
-        report({ ...STREAM_READS_UNAVAILABLE });
+        frameReport({ ...STREAM_READS_UNAVAILABLE });
       });
     }
     if (
@@ -2956,13 +2979,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       config.plans
     ) {
       // The read belongs to the connection that delivered the frame.
-      return showPlan(frame.plan.id, scope);
+      return showPlan(frame.plan.id, scope, contained);
     }
     if (frame.type === "problem") {
       const collision = state.pending.some(
         (row) => row.id === frame.problem.id && row.failure === null,
       );
-      report(asProblem(frame.problem, collision ? readId() : frame.problem.id));
+      frameReport(
+        asProblem(frame.problem, collision ? readId() : frame.problem.id),
+      );
       return;
     }
     const mark = "messageId" in frame ? marks.get(frame.messageId) : undefined;
@@ -3182,9 +3207,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       }
     }
     if (frame.type === "stale" || frame.type === "message.end")
-      void refresh(scope);
+      void refresh(scope, undefined, contained);
   };
-  const connect = (continued?: StreamBinding) => {
+  const connect = (continued?: StreamBinding, contained = false) => {
     close();
     // Frames buffered by an earlier connection belong to it; they are dropped
     // so their sequence numbers cannot shadow the new connection's.
@@ -3194,7 +3219,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     sequence = -1;
     // A reopen by recovery continues its stream binding; any other connect
     // starts a new one, retiring the previous binding's episode and state.
-    const current = continued ?? newStream();
+    const current = continued ?? newStream(contained);
     if (continued) gap(continued);
     // The connection's scope is a child of the stream binding: closing,
     // rebinding, navigating or disposing aborts it and unsubscribes.
@@ -3211,7 +3236,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         state.conversationId,
         (event) => {
           if (connection.signal.aborted) return;
-          if (event.type === "invalidate") return invalidated();
+          if (event.type === "invalidate") return invalidated(true);
           if (event.type === "status") {
             const failed =
               event.status === "reconnecting" || event.status === "unavailable";
@@ -3219,33 +3244,39 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             if (bound !== undefined && failed) {
               // Closed now, before the adapter can retry the old URL.
               connection.abort();
-              update({ status: "reconnecting" }, UNCONTAINED);
-              emit({
-                type: "transport.status",
-                conversationId: state.conversationId,
-              });
-              return streamFailed(current);
+              update({ status: "reconnecting" }, true);
+              emit(
+                {
+                  type: "transport.status",
+                  conversationId: state.conversationId,
+                },
+                true,
+              );
+              return streamFailed(current, true);
             }
             if (event.status === "open" || event.status === "reconnecting") {
               sequence = -1;
-              void refresh(connection.signal);
+              void refresh(connection.signal, undefined, true);
             }
             if (bound !== undefined && event.status === "open" && !healthy) {
               healthy = true;
               // An established stream ends the report of an earlier failure.
               if (state.problem?.id === "stream")
-                update({ problem: null }, UNCONTAINED);
+                update({ problem: null }, true);
               // Only a continuously healthy open ends the failure episode.
               const timer = timerClock.setTimeout(() => {
                 if (!connection.signal.aborted) current.failures = 0;
               }, STREAM_HEALTHY_MS);
               onAbort(connection.signal, () => timerClock.clearTimeout(timer));
             }
-            update({ status: event.status }, UNCONTAINED);
-            emit({
-              type: "transport.status",
-              conversationId: state.conversationId,
-            });
+            update({ status: event.status }, true);
+            emit(
+              {
+                type: "transport.status",
+                conversationId: state.conversationId,
+              },
+              true,
+            );
             return;
           }
           const frame = event.frame;
@@ -3259,7 +3290,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           if (frame.sequence <= sequence) return;
           sequence = frame.sequence;
           if (frame.protocol !== state.protocol) {
-            report({ code: "update-required", id: "stream-version" });
+            report({ code: "update-required", id: "stream-version" }, true);
             return;
           }
           if (sensitiveFrame(frame)) {
@@ -3273,22 +3304,26 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
                   // as on a switch away from it.
                   update(
                     { conversationUnavailable: true, sending: false },
-                    UNCONTAINED,
+                    true,
                   );
                   releaseStartup();
                   navigate();
                   close();
                   heldFrames = [];
                   heldSequences.clear();
-                  report({
-                    code: "unavailable",
-                    id: "conversation-unavailable",
-                  });
+                  report(
+                    {
+                      code: "unavailable",
+                      id: "conversation-unavailable",
+                    },
+                    true,
+                  );
                 }
               }
-            } else if (formMode()) processFrame(frame, connection.signal);
-            else startFrame(frame, connection.signal);
-          } else processFrame(frame, connection.signal);
+            } else if (formMode())
+              processFrame(frame, connection.signal, false, true);
+            else startFrame(frame, connection.signal, true);
+          } else processFrame(frame, connection.signal, false, true);
         },
         requestContext(),
       ),
@@ -3311,10 +3346,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     settling?: Promise<unknown>;
   }
   let stream: StreamBinding | undefined;
-  const newStream = (): StreamBinding => {
+  const newStream = (contained = false): StreamBinding => {
     stream?.scope.abort();
     pages?.cancel();
-    dropMarks(stream);
+    dropMarks(stream, contained);
     overlays.clear();
     stream = {
       scope: createScope("stream", conversationScope.signal),
@@ -3324,7 +3359,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     };
     // Flags describe the current binding only.
     if (state.streamUnavailable)
-      update({ streamUnavailable: false }, UNCONTAINED);
+      update({ streamUnavailable: false }, contained);
     return stream;
   };
   const wait = (
@@ -3340,7 +3375,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         resolve();
       });
     });
-  const streamFailed = (binding: StreamBinding) => {
+  const streamFailed = (binding: StreamBinding, contained: boolean) => {
     if (binding !== stream || binding.scope.signal.aborted || binding.gaveUp)
       return;
     if (binding.episode && !binding.episode.signal.aborted) return;
@@ -3349,9 +3384,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const signal = episode.signal;
     const stop = (code: StartupFailure | "unavailable", gaveUp: boolean) => {
       binding.gaveUp = gaveUp;
-      if (gaveUp) dropMarks(binding);
-      update({ status: "unavailable", streamUnavailable: gaveUp }, UNCONTAINED);
-      report({ code, id: "stream" });
+      if (gaveUp) dropMarks(binding, contained);
+      update({ status: "unavailable", streamUnavailable: gaveUp }, contained);
+      report({ code, id: "stream" }, contained);
     };
     void (async () => {
       for (;;) {
@@ -3373,9 +3408,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         binding.failures++;
         const bound = agreement;
         let cause: StartupFailure = "unavailable";
-        const result = await readConversation(signal, (failure) => {
-          cause = failure;
-        });
+        const result = await readConversation(
+          signal,
+          (failure) => {
+            cause = failure;
+          },
+          undefined,
+          contained,
+        );
         // An outcome waits for this binding's own first read to settle.
         await binding.settling;
         // A newer renegotiation owns recovery; the one that created this
@@ -3391,7 +3431,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (result.kind === "loaded") {
           // Ownership passes to the reopened connection before it can fail.
           binding.episode = undefined;
-          return connect(binding);
+          return connect(binding, contained);
         }
         if (result.kind === "missing") return;
         if (cause !== "unavailable") return stop(cause, false);
@@ -3409,22 +3449,22 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (binding.gaveUp) {
       binding.gaveUp = false;
       update({ streamUnavailable: false }, UNCONTAINED);
-      streamFailed(binding);
+      streamFailed(binding, false);
     }
   };
   // Hints coalesce per conversation scope with whatever read is running for
   // it, however that read started: at most one more read follows it.
   let trailing: ScopeSignal | undefined;
-  const invalidated = () => {
+  const invalidated = (contained = false) => {
     const scope = conversationScope.signal;
     const running = reading?.scope === scope ? reading.done : undefined;
-    if (!running) return void refresh();
+    if (!running) return void refresh(undefined, undefined, contained);
     if (trailing === scope) return;
     trailing = scope;
     void running.finally(() => {
       if (trailing !== scope) return;
       trailing = undefined;
-      if (!scope.aborted) invalidated();
+      if (!scope.aborted) invalidated(contained);
     });
   };
   const dispatch = async (id: string) => {
@@ -3922,11 +3962,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       report(actionLoadProblem);
     });
   // Every plan record, from any source, is adopted only through the gate.
-  const adoptPlan = (plan: PlanRecord): boolean => {
+  const adoptPlan = (plan: PlanRecord, contained = false): boolean => {
     if (restricted()) return false;
     const gate = recoveryGate(plan);
     if (gate === "error") {
-      report({ code: "invalid-plan", id: plan.id });
+      report({ code: "invalid-plan", id: plan.id }, contained);
       return false;
     }
     // A fresh read that passes the gate (a newer record, or the same one
@@ -3936,7 +3976,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         plan.recovery?.revision === adopted.get(gateKey(plan.id))?.revision) &&
       staleControl.delete(plan.id);
     if (gate === "ignore") {
-      if (freed) update({}, UNCONTAINED);
+      if (freed) update({}, contained);
       return false;
     }
     remember(plan);
@@ -3948,11 +3988,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       clearPlanMemory(plan.id);
     for (const read of pendingPlanReads.keys()) read.abort();
     pendingPlanReads.clear();
-    update(
-      { plan: JSON.parse(JSON.stringify(plan)) as PlanRecord },
-      UNCONTAINED,
-    );
-    emit({ type: "plan.state", planId: plan.id });
+    update({ plan: JSON.parse(JSON.stringify(plan)) as PlanRecord }, contained);
+    emit({ type: "plan.state", planId: plan.id }, contained);
     return true;
   };
   // One attempt per message version: a repeated Retry or Regenerate while
@@ -5056,29 +5093,36 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
     canSend?: () => boolean,
+    contained = false,
   ): Promise<boolean> =>
-    (await sendReplyOutcome(owner, reply, delivered, canSend)).accepted;
+    (await sendReplyOutcome(owner, reply, delivered, canSend, contained))
+      .accepted;
   const sendReplyOutcome = (
     owner: ScopeSignal | undefined,
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
     canSend?: () => boolean,
+    contained = false,
   ): Promise<ReplyOutcome> =>
     // A message asks for a new reply and waits its turn; an answer to
     // something already in the conversation never waits: the host may need
     // it to finish the reply in progress.
     reply.kind === "message"
       ? ready.then(() =>
-          gated(() => deliverReply(owner, reply, delivered, canSend), {
-            accepted: false,
-          }),
+          gated(
+            () => deliverReply(owner, reply, delivered, canSend, contained),
+            {
+              accepted: false,
+            },
+          ),
         )
-      : deliverReply(owner, reply, delivered, canSend);
+      : deliverReply(owner, reply, delivered, canSend, contained);
   const deliverReply = (
     owner: ScopeSignal | undefined,
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
     canSend?: () => boolean,
+    contained = false,
   ): Promise<ReplyOutcome> => {
     const notSent = { accepted: false } as const;
     const conversationId = state.conversationId;
@@ -5156,15 +5200,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               }
             }
             undoSteps?.();
-            update({}, UNCONTAINED);
+            update({}, contained);
           };
-          update({}, UNCONTAINED);
+          update({}, contained);
         }
-        emit({
-          type: "reply",
-          conversationId,
-          replyId: reply.clientReplyId,
-        });
+        emit(
+          {
+            type: "reply",
+            conversationId,
+            replyId: reply.clientReplyId,
+          },
+          contained,
+        );
         bound = agreement;
         // A reply observer may have left, disposed, ended the reply or started a
         // negotiation. A pressed Stop that is no longer live is withdrawn, which
@@ -5221,9 +5268,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (reply.kind === "message") {
           askReply(requested);
           acceptEntry(reply.clientMessageId);
-          update({}, UNCONTAINED);
+          update({}, contained);
         }
-        boundResponse(bound);
+        boundResponse(bound, contained);
         // An answered retry of a confirmation settles the doubt its lost
         // attempt left; any other problem stays.
         if (
@@ -5231,8 +5278,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           state.problem?.code === "in-doubt" &&
           state.problem.id === reply.clientReplyId
         )
-          update({ problem: null }, UNCONTAINED);
-        if (current()) await readAfter(refresh(owner), owner ?? scope);
+          update({ problem: null }, contained);
+        if (current())
+          await readAfter(
+            refresh(owner, undefined, contained),
+            owner ?? scope,
+            contained,
+          );
         return current() ? { accepted: true } : notSent;
       } catch (error) {
         failed = true;
@@ -5251,12 +5303,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           definiteStopRefusal(problem.code)
         )
           holds = settleRefused(reply.messageId, pressed, problem);
-        else if (current()) report(problem);
+        else if (current()) report(problem, contained);
         // Whatever the failure, the host may hold this reply or another one
         // for the same card: the read that follows shows what it holds. On
         // an agreement refusal the binding owner renegotiates and reads.
         if (current() && isAgreementRefusal(error)) {
-          const renewal = bindingRefused(bound);
+          const renewal = bindingRefused(bound, contained);
           // A refused Stop's freeze waits for a read fetched after the
           // refusal. When no renewal is negotiating to issue one (the binding
           // was already replaced, or its renewal has read already), this
@@ -5267,8 +5319,17 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             !bindingStalled &&
             (renewal === undefined || !negotiating)
           )
-            await readAfter(refresh(owner), owner ?? scope);
-        } else if (current()) await readAfter(refresh(owner), owner ?? scope);
+            await readAfter(
+              refresh(owner, undefined, contained),
+              owner ?? scope,
+              contained,
+            );
+        } else if (current())
+          await readAfter(
+            refresh(owner, undefined, contained),
+            owner ?? scope,
+            contained,
+          );
         return current() ? { accepted: false, problem } : notSent;
       } finally {
         if (!dispatched)
@@ -5324,10 +5385,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   // A read after a reply, within the startup step's budget: one that never
   // answers ends as the failed read, whose Retry reads again.
-  const readAfter = async (read: Promise<unknown>, signal: ScopeSignal) => {
+  const readAfter = async (
+    read: Promise<unknown>,
+    signal: ScopeSignal,
+    contained = false,
+  ) => {
     if ((await within(read, STARTUP_STEP_BUDGET_MS, signal)) === budgetExceeded)
       if (!isDisposed() && !signal.aborted)
-        report({ code: "unavailable", id: "conversation-read" });
+        report({ code: "unavailable", id: "conversation-read" }, contained);
   };
   // A navigation may be owned by work such as a flow run: if that owner is
   // aborted before the navigation lands, it does not navigate.
@@ -5434,19 +5499,23 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     id === undefined ? undefined : { agreementId: id };
   // Reads a plan's record for the scope that asked and shows it, unless a
   // newer read or the end of that scope superseded it.
-  const showPlan = (id: string, scope: ScopeSignal) => {
+  const showPlan = (id: string, scope: ScopeSignal, contained = false) => {
     const read = beginPlanRead(true, scope);
-    return planRead(id, scope).then(
+    return planRead(id, scope, contained).then(
       (record) => {
-        if (finishPlanRead(read)) client.setPlan(record);
+        if (finishPlanRead(read)) adoptPlan(record, contained);
       },
       (error: unknown) => {
         if (finishPlanRead(read) && !isAgreementRefusal(error))
-          report(readProblem(error, "plan-read"));
+          report(readProblem(error, "plan-read"), contained);
       },
     );
   };
-  const planRead = async (id: string, scope: ScopeSignal) => {
+  const planRead = async (
+    id: string,
+    scope: ScopeSignal,
+    contained = false,
+  ) => {
     const bound = agreement;
     try {
       const record = await awaitedCallback(
@@ -5454,11 +5523,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         () => config.plans!.read(id, requestContext(bound)),
         () => scope.aborted,
       );
-      if (!scope.aborted) boundResponse(bound);
+      if (!scope.aborted) boundResponse(bound, contained);
       return record;
     } catch (error) {
       if (!scope.aborted && isAgreementRefusal(error))
-        void bindingRefused(bound);
+        void bindingRefused(bound, contained);
       throw error;
     }
   };
@@ -5478,20 +5547,23 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     replacementPending = false;
     if (state.problem?.id === "agreement") update({ problem: null }, contained);
   };
-  const stallBinding = (code: StartupFailure) => {
+  const stallBinding = (code: StartupFailure, contained = false) => {
     bindingStalled = true;
-    report({ code, id: "agreement" });
+    report({ code, id: "agreement" }, contained);
   };
-  const rebind = async (): Promise<ConversationReadResult | undefined> => {
+  const rebind = async (
+    contained = false,
+  ): Promise<ConversationReadResult | undefined> => {
     const episode = createScope("binding", clientScope.signal);
     try {
-      return await rebindIn(episode.signal);
+      return await rebindIn(episode.signal, contained);
     } finally {
       episode.end();
     }
   };
   const rebindIn = async (
     episode: ScopeSignal,
+    contained = false,
   ): Promise<ConversationReadResult | undefined> => {
     close();
     negotiating++;
@@ -5511,18 +5583,19 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       answer = outcome;
     } catch (error) {
       negotiating--;
-      if (!episode.aborted) stallBinding(classifyStartupFailure(error));
+      if (!episode.aborted)
+        stallBinding(classifyStartupFailure(error), contained);
       return undefined;
     }
     negotiating--;
     if (episode.aborted) return undefined;
     if (!validAnswer(answer) || answer.agreementId === undefined) {
-      stallBinding("unavailable");
+      stallBinding("unavailable", contained);
       return undefined;
     }
     // A different protocol is a genuine incompatibility, not a silent rebind.
     if (answer.protocol !== state.protocol) {
-      stallBinding("update-required");
+      stallBinding("update-required", contained);
       return undefined;
     }
     agreement = answer.agreementId;
@@ -5538,14 +5611,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           if (!recovered) staleControl.add(record.id);
         }
     }
-    update({ capabilities }, UNCONTAINED);
+    update({ capabilities }, contained);
     // A successful authenticated negotiation counts as signed in.
-    machine?.authenticated(UNCONTAINED);
+    machine?.authenticated(contained);
     // Listeners and a synchronous subscribe may dispose the client.
     if (episode.aborted) return undefined;
-    connect();
+    connect(undefined, contained);
     if (episode.aborted) return undefined;
-    const settling = refresh();
+    const settling = refresh(undefined, undefined, contained);
     // The replacement binding owns its recovery from now on; outcomes that
     // arrive before this read settles wait for it.
     if (stream) stream.settling = settling;
@@ -5559,10 +5632,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     ) {
       // Same ownership as frame reads: a newer read or scope wins.
       const read = beginPlanRead(true);
-      void planRead(interruptedPlan, conversationScope.signal)
+      void planRead(interruptedPlan, conversationScope.signal, contained)
         .then((record) => {
           if (finishPlanRead(read) && state.plan?.id === record.id)
-            client.setPlan(record);
+            adoptPlan(record, contained);
         })
         .catch(() => finishPlanRead(read));
     }
@@ -5570,6 +5643,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   const bindingRefused = (
     refused: string | undefined,
+    contained = false,
   ): Promise<ConversationReadResult | undefined> | undefined => {
     if (isDisposed() || refused === undefined || refused !== agreement)
       return undefined;
@@ -5577,20 +5651,20 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // further step and no remote stop or undo.
     runner?.interrupt?.();
     if (replacementPending) {
-      stallBinding("unavailable");
+      stallBinding("unavailable", contained);
       return undefined;
     }
     if (rebinding) return rebinding;
     const offered = client.canStopReply();
     // The transport may call back into the client while it is asked to
     // negotiate, which can start another renewal before this one is stored.
-    const attempt = rebind().finally(() => {
+    const attempt = rebind(contained).finally(() => {
       if (rebinding === attempt) rebinding = undefined;
       scheduleRetry();
     });
     rebinding = attempt;
     // Tells the view that Stop is not offered while this lasts.
-    if (offered) update({}, UNCONTAINED);
+    if (offered) update({}, contained);
     return attempt;
   };
   const retryBinding = async (): Promise<ConversationReadResult> => {

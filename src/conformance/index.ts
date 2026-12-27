@@ -18,6 +18,12 @@ export interface HttpRequestOptions {
    */
   signal?: ScopeSignal;
 }
+/**
+ * Sends one request. For a conformance run, once a status was received it
+ * resolves with that status, with `body: null` when the body is empty or
+ * cannot be read. It rejects only when no answer was received, since the
+ * runner may send such a request again.
+ */
 export type HttpRequest = (
   path: string,
   init?: HttpInit,

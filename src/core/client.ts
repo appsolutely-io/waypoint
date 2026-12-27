@@ -4743,7 +4743,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           token,
           digest,
           replyId: attempt.id,
-          current: () => confirmations.get(key) === attempt,
+          current: () =>
+            navigation === navigationEpoch &&
+            confirmations.get(key) === attempt,
           canSend: () =>
             navigation === navigationEpoch &&
             confirmations.get(key) === attempt &&

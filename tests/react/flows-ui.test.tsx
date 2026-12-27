@@ -103,6 +103,67 @@ const settle = () =>
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
 
+it.each([
+  ["neutral", {}, 2],
+  ["neutral", {}, undefined],
+  ["antd", { primitives: antdPrimitives }, 2],
+  ["antd", { primitives: antdPrimitives }, undefined],
+] as const)(
+  "blocks bad optional numbers but accepts a real clear (%s, default %s)",
+  async (_name, skin, fallback) => {
+    const client = createWaypointClient(config());
+    await client.ready;
+    const run = vi.fn();
+    render(
+      <WaypointProvider client={client} {...skin}>
+        <FlowDrawer
+          flow={{ id: "flow-a", title: "Number" }}
+          prepare={async () =>
+            flowDocument([
+              {
+                name: "count",
+                label: "Count",
+                type: "number",
+                required: false,
+                ...(fallback !== undefined && { default: fallback }),
+              },
+            ])
+          }
+          onRun={run}
+          onCancel={() => {}}
+        />
+      </WaypointProvider>,
+    );
+    try {
+      const input = (await screen.findByRole("spinbutton", {
+        name: "Count",
+      })) as HTMLInputElement;
+      const bad = vi
+        .spyOn(input.validity, "badInput", "get")
+        .mockReturnValue(true);
+      fireEvent.input(input, { target: { value: "" } });
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+      expect(
+        document.getElementById(input.getAttribute("aria-describedby")!)
+          ?.textContent,
+      ).toBe("Enter a valid number.");
+      const button = screen.getByRole("button", { name: "Run" });
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(button);
+      fireEvent.submit(input.closest("form")!);
+      expect(run).not.toHaveBeenCalled();
+      bad.mockReturnValue(false);
+      fireEvent.input(input, { target: { value: "" } });
+      expect(input.getAttribute("aria-invalid")).not.toBe("true");
+      fireEvent.submit(input.closest("form")!);
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(run.mock.calls[0]![0]).toEqual({ count: undefined });
+      bad.mockRestore();
+    } finally {
+      client.dispose();
+    }
+  },
+);
 describe.each([
   ["neutral", {}],
   ["antd", { primitives: antdPrimitives }],

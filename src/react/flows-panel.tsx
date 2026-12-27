@@ -450,13 +450,18 @@ function FlowForm({
       ]),
     ),
   );
+  const reasonPrefix = useId();
+  const [numbers, setNumbers] = useState(
+    () => new Map<string, { text: string; invalid: boolean }>(),
+  );
+  const invalid = [...numbers.values()].some((entry) => entry.invalid);
   // One rule for Run and for Enter.
   const missing = parameters.some(
     (parameter) =>
       parameter.required && !present(parameter, own(values, parameter.name)),
   );
   const send = () => {
-    if (!missing && !unavailable) onRun(values);
+    if (!missing && !invalid && !unavailable) onRun(values);
   };
   const set = (name: string, value: unknown) =>
     setValues((old) => ({ ...old, [name]: value }));
@@ -468,7 +473,9 @@ function FlowForm({
         send();
       }}
     >
-      {parameters.map((parameter) => {
+      {parameters.map((parameter, index) => {
+        const numeric = numbers.get(parameter.name);
+        const numberReason = `${reasonPrefix}-number-${index}`;
         const label = parameter.required
           ? t("chat.block.required", { label: parameter.label })
           : parameter.label;
@@ -481,21 +488,37 @@ function FlowForm({
             onChange={(checked) => set(parameter.name, checked)}
           />
         ) : parameter.type === "number" ? (
-          <NumberInput
-            key={parameter.name}
-            as={ui.input}
-            label={label}
-            required={parameter.required}
-            value={value === undefined ? "" : String(value)}
-            onChange={(text) =>
-              set(
-                parameter.name,
-                text.trim() === "" || !Number.isFinite(Number(text))
-                  ? undefined
-                  : Number(text),
-              )
-            }
-          />
+          <div key={parameter.name}>
+            <NumberInput
+              as={ui.input}
+              label={label}
+              required={parameter.required}
+              invalid={numeric?.invalid || undefined}
+              describedBy={numeric?.invalid ? numberReason : undefined}
+              value={
+                numeric?.invalid
+                  ? numeric.text
+                  : value === undefined
+                    ? ""
+                    : String(value)
+              }
+              onChange={(text, details) => {
+                const bad =
+                  details?.badInput === true ||
+                  (text.trim() !== "" && !Number.isFinite(Number(text)));
+                setNumbers((old) =>
+                  new Map(old).set(parameter.name, { text, invalid: bad }),
+                );
+                set(
+                  parameter.name,
+                  bad || text.trim() === "" ? undefined : Number(text),
+                );
+              }}
+            />
+            {numeric?.invalid ? (
+              <p id={numberReason}>{t("chat.block.numberInvalid")}</p>
+            ) : null}
+          </div>
         ) : (
           <ui.input
             key={parameter.name}
@@ -512,11 +535,13 @@ function FlowForm({
       <div className="wp-actions">
         <Submit
           disabled={false}
-          blocked={missing || unavailable}
+          blocked={missing || invalid || unavailable}
           reason={t(
             unavailable
               ? "chat.conversationUnavailable"
-              : "chat.block.runMissing",
+              : invalid
+                ? "chat.block.numberInvalid"
+                : "chat.block.runMissing",
           )}
           label={t("chat.block.run")}
           onPress={send}

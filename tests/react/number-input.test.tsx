@@ -8,7 +8,8 @@ import {
   screen,
 } from "@testing-library/react";
 import { FormFillFields } from "../../src/react/form-fill";
-import { WaypointProvider } from "../../src/react/ui";
+import { WaypointProvider, context } from "../../src/react/ui";
+import { antdPrimitives } from "../../src/skin-antd/index";
 import { createFormSession } from "../../src/core/form-session";
 import { createWaypointClient } from "../../src/core/client";
 import { config } from "../support/client";
@@ -26,6 +27,72 @@ const Input = (props: InputProps) => (
   />
 );
 
+it.each(["neutral", "antd"])(
+  "numeric primitives deliver each native event once (%s)",
+  (skin) => {
+    const client = createWaypointClient(config());
+    const changed = vi.fn();
+    function Field() {
+      const Native = context().primitives.input;
+      return <Native type="number" label="Count" value="" onChange={changed} />;
+    }
+    render(
+      <WaypointProvider
+        client={client}
+        {...(skin === "antd" && { primitives: antdPrimitives })}
+      >
+        <Field />
+      </WaypointProvider>,
+    );
+    try {
+      const input = screen.getByRole("spinbutton");
+      fireEvent.input(input, { target: { value: "7" } });
+      expect(changed).toHaveBeenCalledTimes(1);
+      expect(changed).toHaveBeenLastCalledWith("7", { badInput: false });
+      fireEvent.change(input, { target: { value: "8" } });
+      expect(changed).toHaveBeenCalledTimes(2);
+    } finally {
+      client.dispose();
+    }
+  },
+);
+it("a host's invalid-number metadata keeps the accepted form value unchanged", () => {
+  const session = createFormSession({
+    fields: [{ name: "count", label: "Count", tier: "low", value: 10 }],
+    ids: () => "fill",
+  });
+  let change!: InputProps["onChange"];
+  const HostInput = (props: InputProps) => {
+    change = props.onChange;
+    return <Input {...props} />;
+  };
+  const client = createWaypointClient(config());
+  render(
+    <WaypointProvider client={client} primitives={{ input: HostInput }}>
+      <FormFillFields session={session} onRegenerate={() => {}} />
+    </WaypointProvider>,
+  );
+  act(() => change("7", { badInput: true }));
+  expect(session.getSnapshot().fields.count).toMatchObject({
+    value: 10,
+    localInvalid: true,
+    localText: "7",
+  });
+  client.dispose();
+});
+it("forwards optional native input validity without changing the text", () => {
+  let change!: InputProps["onChange"];
+  const onChange = vi.fn();
+  const HostInput = (props: InputProps) => {
+    change = props.onChange;
+    return <Input {...props} />;
+  };
+  render(
+    <NumberInput as={HostInput} label="Count" value="" onChange={onChange} />,
+  );
+  act(() => change("", { badInput: true }));
+  expect(onChange).toHaveBeenCalledWith("", { badInput: true });
+});
 it("keeps numeric spelling and forwards the host primitive props", () => {
   const seen = vi.fn();
   const HostInput = (props: InputProps) => {

@@ -511,9 +511,12 @@ export interface PartProps<N extends PartName = PartName> {
    */
   onChoose?: () => void;
 }
+export interface InputChangeDetails {
+  badInput: boolean;
+}
 export interface InputProps {
   value: string;
-  onChange(value: string): void;
+  onChange(value: string, details?: InputChangeDetails): void;
   label: string;
   type?: string;
   disabled?: boolean;
@@ -827,7 +830,21 @@ function Input({
         aria-invalid={invalid}
         aria-describedby={describedBy}
         aria-required={required || undefined}
-        onChange={(e) => onChange(e.target.value)}
+        onInput={
+          type === "number"
+            ? (event) =>
+                onChange(event.currentTarget.value, {
+                  badInput: event.currentTarget.validity.badInput,
+                })
+            : undefined
+        }
+        onChange={(event) => {
+          if (type !== "number") onChange(event.target.value);
+          else if (event.nativeEvent.type !== "input")
+            onChange(event.target.value, {
+              badInput: event.target.validity.badInput,
+            });
+        }}
       />
     </label>
   );

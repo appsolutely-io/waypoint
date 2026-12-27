@@ -438,7 +438,21 @@ export const antdPrimitives: PrimitiveComponents = {
         aria-describedby={describedBy}
         aria-required={required || undefined}
         status={invalid ? "error" : undefined}
-        onChange={(e) => onChange(e.target.value)}
+        onInput={
+          type === "number"
+            ? (event) =>
+                onChange(event.currentTarget.value, {
+                  badInput: event.currentTarget.validity.badInput,
+                })
+            : undefined
+        }
+        onChange={(event) => {
+          if (type !== "number") onChange(event.target.value);
+          else if (event.nativeEvent.type !== "input")
+            onChange(event.target.value, {
+              badInput: event.target.validity.badInput,
+            });
+        }}
       />
     </label>
   ),

@@ -1456,6 +1456,7 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
     seed: {
       draft?: string;
       restored?: string;
+      more?: number;
       form?: boolean;
     } = {},
   ) {
@@ -1468,7 +1469,13 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
         draftRevision: 3,
         draftWriter: "seed",
         pending: [],
-        restored: [{ id: "restored", content: seed.restored ?? "Recovered" }],
+        restored: [
+          { id: "restored", content: seed.restored ?? "Recovered" },
+          ...Array.from({ length: seed.more ?? 0 }, (_, index) => ({
+            id: `more-${index}`,
+            content: `More ${index}`,
+          })),
+        ],
       }),
     );
     const { createFormSession } = await import("../../src/core/form-session");
@@ -1826,6 +1833,56 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
       f.end();
     }
   });
+  it("a send of the older draft in another tab removes restored text that landed after its message was discarded", async () => {
+    const f = await fixture(false);
+    try {
+      f.fail(true);
+      await f.client.editRestored("restored");
+      f.fail(false);
+      await f.other.discardRestored("restored");
+      await f.reopen(f.client);
+      expect((await f.saved()).draft).toBe("Typed\n\nRecovered");
+      expect(f.other.getSnapshot().draft).toBe("Typed");
+      expect(await f.other.send()).toBe(true);
+      await flush(20);
+      expect((await f.saved()).draft).toBe("");
+    } finally {
+      f.end();
+    }
+  });
+  it("keeps at most 32 entries about restored messages in a record", async () => {
+    const f = await fixture(false, { more: 32 });
+    try {
+      await f.other.discardRestored("restored");
+      for (let index = 0; index < 32; index++)
+        await f.other.discardRestored(`more-${index}`);
+      expect((await f.saved()).restoredEdits).toHaveLength(32);
+    } finally {
+      f.end();
+    }
+  });
+  it.each([
+    [31, "Typed\n\nRecovered"],
+    [32, "Typed"],
+  ])(
+    "after %i later discards an edit of a discarded message leaves the draft '%s'",
+    async (later, draft) => {
+      const f = await fixture(false, { more: later });
+      try {
+        f.fail(true);
+        await f.client.editRestored("restored");
+        f.fail(false);
+        await f.other.discardRestored("restored");
+        for (let index = 0; index < later; index++)
+          await f.other.discardRestored(`more-${index}`);
+        await f.reopen(f.client);
+        expect((await f.saved()).draft).toBe(draft);
+        expect(f.client.getSnapshot().draft).toBe(draft);
+      } finally {
+        f.end();
+      }
+    },
+  );
   it("a send whose composer was emptied during the check keeps another tab's draft", async () => {
     const f = await fixture(false, { restored: "" });
     try {

@@ -1525,7 +1525,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     draftRevision: record.draftRevision + 1,
     draftWriter: writer,
   });
-  // Only the latest entries are kept, so a record does not grow for ever.
+  // Only the latest entries are kept, so a record does not grow for ever. An
+  // unwritten edit of a discarded item lands only while an entry remains.
   const noteEdit = (record: Outbox, id: string, operation = ""): Outbox => ({
     ...record,
     restoredEdits: [...record.restoredEdits, { id, operation }].slice(-32),
@@ -1533,8 +1534,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const applyOperation = (record: Outbox, operation: Operation): Outbox => {
     // The draft is ordered by commit, not by any clock: each applied edit
     // advances the record's persisted draft revision, and the later commit
-    // wins. Once this client is disposed, its edit lands only if no
-    // other client changed the draft since the revision it last saw.
+    // wins. Once this client is disposed, its edit lands only if the draft
+    // still has the version it last saw.
     if (operation.kind === "draft") {
       const sources = record.draftAttachmentSources.filter(
         (id) => !operation.clearSources?.includes(id),

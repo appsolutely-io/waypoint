@@ -5,6 +5,7 @@ it("public entry points are explicit and every peer is optional", () => {
   expect(Object.keys(pkg.exports).sort()).toEqual(
     [
       ".",
+      "./browser",
       "./react",
       "./hooks",
       "./messages",

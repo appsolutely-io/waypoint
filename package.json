@@ -35,6 +35,11 @@
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
     },
+    "./browser": {
+      "types": "./dist/browser/index.d.ts",
+      "import": "./dist/browser/index.js",
+      "require": "./dist/browser/index.cjs"
+    },
     "./react": {
       "types": "./dist/react/index.d.ts",
       "import": "./dist/react/index.js",
@@ -97,7 +102,7 @@
     "changeset": "changeset",
     "test:browser": "playwright test --workers=1 && npm run test:playground",
     "test:consumer": "node scripts/consumer.mjs",
-    "test:native": "node scripts/native-smoke.mjs && node scripts/native-smoke.mjs dist/hooks/index.js --allow-react --forbid=intl-messageformat && node scripts/native-smoke.mjs dist/messages/index.js && node scripts/native-smoke.mjs dist/messages/en/index.js && node scripts/native-smoke.mjs dist/messages/zh-Hans/index.js",
+    "test:native": "node scripts/native-smoke.mjs && node scripts/native-smoke.mjs dist/browser/index.js && node scripts/native-smoke.mjs dist/hooks/index.js --allow-react --forbid=intl-messageformat && node scripts/native-smoke.mjs dist/messages/index.js && node scripts/native-smoke.mjs dist/messages/en/index.js && node scripts/native-smoke.mjs dist/messages/zh-Hans/index.js",
     "playground": "node --import tsx scripts/playground.mjs",
     "perf": "node --import tsx scripts/perf.mjs",
     "test:playground": "playwright test --config playground/playwright.config.ts --workers=1"

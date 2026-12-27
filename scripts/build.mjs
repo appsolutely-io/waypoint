@@ -17,7 +17,14 @@ const entry = {
   "messages/en/index": "src/messages/en.ts",
   "messages/zh-Hans/index": "src/messages/zh-Hans.ts",
 };
-for (const part of ["react", "hooks", "skin-default", "skin-antd", "testing"]) {
+for (const part of [
+  "browser",
+  "react",
+  "hooks",
+  "skin-default",
+  "skin-antd",
+  "testing",
+]) {
   try {
     await access(`src/${part}/index.ts`);
     entry[`${part}/index`] = `src/${part}/index.ts`;

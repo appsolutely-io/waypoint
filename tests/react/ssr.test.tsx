@@ -1,4 +1,4 @@
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { WaypointChat } from "../../src/react/index";
 import { createWaypointClient } from "../../src/core/client";
@@ -7,6 +7,25 @@ import {
   createTestPlatform,
 } from "../../src/testing/transport";
 import { awaitedHost, flush } from "../support/awaited";
+import { lazyChunk, type Chunk } from "../../src/react/chunks";
+
+const { requested } = vi.hoisted(() => ({ requested: vi.fn() }));
+vi.mock("../../src/react/chunks", async (importOriginal) => {
+  const chunks =
+    await importOriginal<typeof import("../../src/react/chunks")>();
+  return {
+    ...chunks,
+    lazyChunk<Module>(load: () => Promise<Module>): Chunk<Module> {
+      const chunk = chunks.lazyChunk(load);
+      const request = chunk.request.bind(chunk);
+      vi.spyOn(chunk, "request").mockImplementation((again?: boolean) => {
+        requested();
+        request(again);
+      });
+      return chunk;
+    },
+  };
+});
 
 // Every DOM global throws while `render` runs.
 function withoutBrowser<T>(render: () => T): T {
@@ -84,4 +103,42 @@ it("renders a chat with a send in flight without touching browser globals, and w
   } finally {
     h.client.dispose();
   }
+});
+
+it("server rendering Markdown never requests the browser-only Markdown chunk", async () => {
+  requested.mockClear();
+  const h = awaitedHost({
+    messages: [
+      {
+        id: "markdown-message",
+        role: "assistant",
+        content: "**Server text**",
+        blocks: [],
+        createdAt: 0,
+      },
+    ],
+  });
+  try {
+    await h.ready();
+    const html = withoutBrowser(() =>
+      renderToString(<WaypointChat client={h.client} />),
+    );
+    expect(html).toContain('data-message-id="markdown-message"');
+    expect(html).toContain("Loading");
+    expect(html).not.toContain("<strong>Server text</strong>");
+    expect(requested).not.toHaveBeenCalled();
+  } finally {
+    h.client.dispose();
+  }
+});
+
+it("records a lazy request synchronously during server rendering", () => {
+  const chunk = lazyChunk(() => Promise.resolve({}));
+  function RequestDuringRender() {
+    chunk.request();
+    return null;
+  }
+  requested.mockClear();
+  renderToString(<RequestDuringRender />);
+  expect(requested).toHaveBeenCalledTimes(1);
 });

@@ -1,22 +1,10 @@
 import { build } from "tsup";
 import { copyFile, mkdir, access } from "node:fs/promises";
 import { removeBareChunkImports } from "./bare-chunk-imports.cjs";
-const entry = {
-  index: "src/index.ts",
-  "flow-parser": "src/core/flow-parser.ts",
-  "form-session": "src/core/form-session.ts",
-  conformance: "src/conformance/run.ts",
-  intent: "src/core/intent.ts",
-  "on-demand": "src/core/on-demand.ts",
-  "version-display": "src/core/version-display.ts",
-  "stream-reads": "src/core/reads-impl.ts",
-  "storage-commit": "src/core/storage-commit.ts",
-  "attachment-upload": "src/core/attachment-upload.ts",
-  "frame-decoder": "src/core/frame-decoder.ts",
-  "messages/index": "src/messages/index.ts",
-  "messages/en/index": "src/messages/en.ts",
-  "messages/zh-Hans/index": "src/messages/zh-Hans.ts",
-};
+import { preserveTypeOnlyExports } from "./declaration-exports.mjs";
+import buildEntries from "./build-entries.json" with { type: "json" };
+import { checkCommonJS } from "./commonjs-syntax.mjs";
+const entry = { ...buildEntries };
 for (const part of ["react", "hooks", "skin-default", "skin-antd", "testing"]) {
   try {
     await access(`src/${part}/index.ts`);
@@ -48,7 +36,9 @@ await build({
   outDir: "dist",
   target: "es2022",
 });
+preserveTypeOnlyExports(entry);
 removeBareChunkImports();
+checkCommonJS("dist");
 await build({
   entry: { cli: "src/cli.ts" },
   format: ["esm"],

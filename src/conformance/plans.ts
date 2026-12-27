@@ -42,7 +42,7 @@ export async function runPlanSuite(
   const skipped = new Set<string>();
   const session = await authenticateSession(rawRequest, options);
   if (!session) return authFailure();
-  const request = session.request;
+  const { request } = session;
   const headers =
     binding.agreementId === undefined
       ? session.headers
@@ -176,12 +176,11 @@ export async function runPlanSuite(
       );
       if (!reused || reused.status !== 409)
         throw new Error("Confirmation token used twice");
-      const heartbeat = async (id: string): Promise<void> => {
-        await post(`/plans/${id}/heartbeat`, {});
-      };
       const runner = createPlanRunner({
         read,
-        heartbeat,
+        heartbeat: async (id) => {
+          await post(`/plans/${id}/heartbeat`, {});
+        },
         request: async (canonical, context) => {
           const result = await request(canonical.path, {
             method: canonical.method,

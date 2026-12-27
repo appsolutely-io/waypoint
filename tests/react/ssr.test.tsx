@@ -1,4 +1,4 @@
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { WaypointChat } from "../../src/react/index";
 import { createWaypointClient } from "../../src/core/client";
@@ -83,5 +83,37 @@ it("renders a chat with a send in flight without touching browser globals, and w
     await flush(20);
   } finally {
     h.client.dispose();
+  }
+});
+
+it("server rendering Markdown never requests the browser-only Markdown chunk", async () => {
+  const requested = vi.fn(() => {
+    throw new Error("SSR requested browser-only Markdown");
+  });
+  vi.doMock("../../src/react/markdown", requested);
+  const h = awaitedHost({
+    messages: [
+      {
+        id: "markdown-message",
+        role: "assistant",
+        content: "**Server text**",
+        blocks: [],
+        createdAt: 0,
+      },
+    ],
+  });
+  try {
+    await h.ready();
+    const html = withoutBrowser(() =>
+      renderToString(<WaypointChat client={h.client} />),
+    );
+    expect(html).toContain('data-message-id="markdown-message"');
+    expect(html).toContain("Loading");
+    expect(html).not.toContain("<strong>Server text</strong>");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(requested).not.toHaveBeenCalled();
+  } finally {
+    h.client.dispose();
+    vi.doUnmock("../../src/react/markdown");
   }
 });

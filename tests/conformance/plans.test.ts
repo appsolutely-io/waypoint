@@ -1400,55 +1400,69 @@ for (const reply of [500, "reject"] as const)
     }
   });
 
-for (const lag of [20, 60, "forever"] as const)
-  it(`waits through proposed after confirmation for ${lag} ms`, async () => {
-    const host = await createFixtureServer({ testMode: true });
-    const real = sameOriginRequest(host.url);
-    let confirmedAt = 0;
-    let reads = 0;
-    const beforeReuse: number[] = [];
-    const rtt = lag === 60 ? 50 : 0;
-    try {
-      const result = await runPlanSuite(
-        async (path, init, options) => {
-          const sent = init?.body ? JSON.parse(init.body) : undefined;
-          if (sent?.planScenario) {
-            confirmedAt = 0;
-            reads = 0;
-          }
-          if (String(sent?.clientReplyId).startsWith("confirm-b-"))
-            beforeReuse.push(reads);
-          if (rtt) await new Promise((resolve) => setTimeout(resolve, rtt / 2));
-          const answer = await real(path, init, options);
-          if (sent?.kind === "confirm" && answer.status === 200)
-            confirmedAt = Date.now();
-          const record = answer.body as { state?: string };
-          if (path === "/plans/plan-a" && (init?.method ?? "GET") === "GET") {
-            if (confirmedAt) reads++;
-            if (
-              (!confirmedAt && record?.state === "awaiting-confirmation") ||
-              (confirmedAt &&
+for (const lag of [1, 3, "forever"] as const)
+  for (const latency of [0, 25])
+    it(`waits through ${lag} proposed reads after confirmation with ${latency} ms requests`, async () => {
+      const host = await createFixtureServer({ testMode: true });
+      const real = sameOriginRequest(host.url);
+      let confirmed = false;
+      let reads = 0;
+      let before = 0;
+      let injected = 0;
+      const beforeReuse: number[] = [];
+      try {
+        const result = await runPlanSuite(
+          async (path, init, options) => {
+            const sent = init?.body ? JSON.parse(init.body) : undefined;
+            if (sent?.planScenario) {
+              confirmed = false;
+              reads = 0;
+              before = 0;
+            }
+            if (String(sent?.clientReplyId).startsWith("confirm-b-"))
+              beforeReuse.push(reads);
+            if (latency)
+              await new Promise((resolve) => setTimeout(resolve, latency));
+            const answer = await real(path, init, options);
+            if (sent?.kind === "confirm" && answer.status === 200)
+              confirmed = true;
+            const record = answer.body as { state?: string };
+            if (path === "/plans/plan-a" && (init?.method ?? "GET") === "GET") {
+              if (confirmed) reads++;
+              if (
+                !confirmed &&
+                record?.state === "awaiting-confirmation" &&
+                before++ === 0
+              )
+                record.state = "proposed";
+              if (
+                confirmed &&
                 record?.state === "running" &&
-                (lag === "forever" || Date.now() - confirmedAt < lag))
-            )
-              record.state = "proposed";
-          }
-          if (rtt) await new Promise((resolve) => setTimeout(resolve, rtt / 2));
-          return answer;
-        },
-        undefined,
-        { protocol: "1.0" },
-        createConformanceRun({ deadlineMs: 120, pollMs: 5 }),
-      );
-      expect(result.failures).toEqual(
-        lag === "forever" ? ["plan run", "plan refuse"] : [],
-      );
-      expect(beforeReuse).toHaveLength(2);
-      for (const count of beforeReuse) expect(count).toBeGreaterThan(1);
-    } finally {
-      await host.close();
-    }
-  });
+                (lag === "forever" || reads <= lag)
+              ) {
+                record.state = "proposed";
+                injected++;
+              }
+            }
+            return answer;
+          },
+          undefined,
+          { protocol: "1.0" },
+          createConformanceRun({ deadlineMs: 200, pollMs: 5 }),
+        );
+        expect(result.failures).toEqual(
+          lag === "forever" ? ["plan run", "plan refuse"] : [],
+        );
+        expect(beforeReuse).toHaveLength(2);
+        for (const count of beforeReuse) {
+          if (lag === "forever") expect(count).toBeGreaterThan(1);
+          else expect(count).toBe(lag + 1);
+        }
+        if (lag !== "forever") expect(injected).toBe(lag * 2);
+      } finally {
+        await host.close();
+      }
+    });
 
 it("queues renewal behind a read longer than its interval", async () => {
   const host = await createFixtureServer({ testMode: true });

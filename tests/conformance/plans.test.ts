@@ -1400,4 +1400,54 @@ for (const reply of [500, "reject"] as const)
     }
   });
 
+for (const lag of [20, 60, "forever"] as const)
+  it(`waits through proposed after confirmation for ${lag} ms`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    const real = sameOriginRequest(host.url);
+    let confirmedAt = 0;
+    let reads = 0;
+    const beforeReuse: number[] = [];
+    const rtt = lag === 60 ? 50 : 0;
+    try {
+      const result = await runPlanSuite(
+        async (path, init, options) => {
+          const sent = init?.body ? JSON.parse(init.body) : undefined;
+          if (sent?.planScenario) {
+            confirmedAt = 0;
+            reads = 0;
+          }
+          if (String(sent?.clientReplyId).startsWith("confirm-b-"))
+            beforeReuse.push(reads);
+          if (rtt) await new Promise((resolve) => setTimeout(resolve, rtt / 2));
+          const answer = await real(path, init, options);
+          if (sent?.kind === "confirm" && answer.status === 200)
+            confirmedAt = Date.now();
+          const record = answer.body as { state?: string };
+          if (path === "/plans/plan-a" && (init?.method ?? "GET") === "GET") {
+            if (confirmedAt) reads++;
+            if (
+              (!confirmedAt && record?.state === "awaiting-confirmation") ||
+              (confirmedAt &&
+                record?.state === "running" &&
+                (lag === "forever" || Date.now() - confirmedAt < lag))
+            )
+              record.state = "proposed";
+          }
+          if (rtt) await new Promise((resolve) => setTimeout(resolve, rtt / 2));
+          return answer;
+        },
+        undefined,
+        { protocol: "1.0" },
+        createConformanceRun({ deadlineMs: 120, pollMs: 5 }),
+      );
+      expect(result.failures).toEqual(
+        lag === "forever" ? ["plan run", "plan refuse"] : [],
+      );
+      expect(beforeReuse).toHaveLength(2);
+      for (const count of beforeReuse) expect(count).toBeGreaterThan(1);
+    } finally {
+      await host.close();
+    }
+  });
+
 useFastConformance();

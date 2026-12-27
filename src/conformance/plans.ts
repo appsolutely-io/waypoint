@@ -107,19 +107,24 @@ export async function runPlanSuite(
         return record;
       };
       const reference = async (
-        pending: PlanRecord["state"],
-        retainPending = false,
+        confirmed = false,
       ): Promise<PlanRecord | undefined> => {
         let last: PlanRecord | undefined;
         const known = await readAvailable(async () => {
           const current = await read("plan-a");
-          if (current.state !== pending) return current;
+          if (
+            current.state !== "proposed" &&
+            (!confirmed || current.state !== "awaiting-confirmation")
+          )
+            return current;
           last = current;
           return undefined;
         }, context);
         return (
           known ??
-          (retainPending && !context.signal?.aborted ? last : undefined)
+          (!context.signal?.aborted && last?.state === "proposed"
+            ? last
+            : undefined)
         );
       };
       const draft = await read("plan-a");
@@ -153,7 +158,7 @@ export async function runPlanSuite(
         planId: "plan-a",
         steps: [{ stepId: "step-a", ...(values.body as object) }],
       });
-      const final = await reference("proposed", true);
+      const final = await reference();
       if (!final) throw new Error("Unreadable final plan");
       const plan = final.plan as ImmediatePlan;
       if (plan.stage !== "final" || !plan.digest)
@@ -224,7 +229,7 @@ export async function runPlanSuite(
           .status !== 200
       )
         throw new Error("Confirmation refused");
-      const confirmed = await reference("awaiting-confirmation");
+      const confirmed = await reference(true);
       if (!confirmed) throw new Error("Unreadable confirmed plan");
       const heartbeat = async (id: string): Promise<void> => {
         await post(`/plans/${id}/heartbeat`, {});

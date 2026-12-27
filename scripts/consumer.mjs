@@ -132,6 +132,32 @@ import {createHash} from 'node:crypto';import {SUPPORTED_PROTOCOLS} from '${name
       `const api=${load};const platform=api.createBrowserPlatform();if(!Number.isFinite(platform.clock.now()))throw new Error('Invalid clock');api.createBrowserHttp('/api');const storage=api.createBrowserStorage({scope:'consumer'});if(typeof storage.clear!=='function')throw new Error('Invalid storage');`,
     ]);
   }
+  writeFileSync(
+    join(dir, "browser-types.mts"),
+    `import { createBrowserPlatform, createBrowserHttp, createBrowserStorage,
+      type PlatformPorts, type BrowserHttp, type BrowserStorage,
+      type StoragePort, type HttpRequest, type StreamPort } from '${name}/browser';
+const platform: PlatformPorts = createBrowserPlatform();
+const http: BrowserHttp = createBrowserHttp('/api');
+const storage: BrowserStorage = createBrowserStorage({ scope: 'consumer' });
+const port: StoragePort = storage;
+const request: HttpRequest = http.request;
+const stream: StreamPort = http.stream;
+void [platform, port, request, stream, storage.clear()];
+`,
+  );
+  run(process.execPath, [
+    resolve("node_modules/typescript/bin/tsc"),
+    "--noEmit",
+    "--strict",
+    "--target",
+    "ES2022",
+    "--module",
+    "NodeNext",
+    "--lib",
+    "ES2022,DOM",
+    "browser-types.mts",
+  ]);
   // A native host's text, with no UI peer installed: the formatter and the
   // locale it imports, in both module systems.
   run("node", [

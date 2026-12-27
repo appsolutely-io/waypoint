@@ -1,8 +1,54 @@
 import type { HttpRequest } from "../conformance/index";
-import { sameOriginStream } from "../conformance/http";
+import { isStreamPath } from "../conformance/conversation-path";
 import type { StreamPort } from "../core/transports";
 
-const STREAM_RETRY_MS = 1000;
+const SECOND_MS = 1000;
+const STREAM_RETRY_MS = SECOND_MS;
+const MAX_RETRY_MS = 30 * SECOND_MS;
+const CENTURY_YEARS = 100;
+const OBSOLETE_DATE_HORIZON_YEARS = 50;
+const MAX_TIMER_MS = 2147483647;
+const EVENT_STREAM = "text/event-stream";
+const HTTP_DATE =
+  /^(?:[a-z]{3}, \d{2} [a-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT|[a-z]+, \d{2}-[a-z]{3}-\d{2} \d{2}:\d{2}:\d{2} GMT|[a-z]{3} [a-z]{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4})$/i;
+
+function eventStream(response: Response): boolean {
+  return (
+    response.headers
+      .get("content-type")
+      ?.split(";")[0]
+      ?.trim()
+      .toLowerCase() === EVENT_STREAM
+  );
+}
+
+function retryAfter(response: Response): number | undefined {
+  const value = response.headers.get("retry-after")?.trim();
+  if (!value) return undefined;
+  if (/^\d+$/.test(value)) {
+    const seconds = Number(value);
+    return Number.isSafeInteger(seconds) ? seconds : undefined;
+  }
+  if (!HTTP_DATE.test(value)) return undefined;
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return undefined;
+  if (/^[a-z]+, \d{2}-[a-z]{3}-\d{2} /i.test(value)) {
+    // RFC 9110 gives obsolete two-digit years a rolling fifty-year horizon.
+    const horizon = new Date();
+    horizon.setUTCFullYear(
+      horizon.getUTCFullYear() + OBSOLETE_DATE_HORIZON_YEARS,
+    );
+    const year = date.getUTCFullYear();
+    date.setUTCFullYear(
+      year +
+        Math.floor((horizon.getUTCFullYear() - year) / CENTURY_YEARS) *
+          CENTURY_YEARS,
+    );
+    if (date > horizon)
+      date.setUTCFullYear(date.getUTCFullYear() - CENTURY_YEARS);
+  }
+  return Math.max(0, Math.ceil((date.getTime() - Date.now()) / SECOND_MS));
+}
 
 export interface BrowserHttp {
   request: HttpRequest;
@@ -15,8 +61,9 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
       throw new Error("Browser URL refused");
     };
     let base: URL;
+    const page = globalThis.location?.href;
     try {
-      base = new URL(baseUrl, globalThis.location?.href);
+      base = new URL(baseUrl, page);
     } catch {
       return refuse();
     }
@@ -30,6 +77,10 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
       path.includes("\\")
     )
       return refuse();
+    if (page && base.origin !== new URL(page).origin)
+      throw new Error(
+        "Browser base must use the page origin because cookies are same-origin",
+      );
     base.pathname = base.pathname.replace(/\/+$/, "") + "/";
     const url = new URL(path.slice(1), base);
     if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname))
@@ -44,17 +95,7 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
         credentials: "same-origin",
         redirect: "error",
       });
-      const eventStream =
-        response.headers
-          .get("content-type")
-          ?.split(";")[0]
-          ?.trim()
-          .toLowerCase() === "text/event-stream";
-      if (
-        eventStream ||
-        (response.ok &&
-          /\/stream$/.test(new URL(response.url || resolve(path)).pathname))
-      ) {
+      if (eventStream(response) || (response.ok && isStreamPath(path))) {
         await response.body?.cancel();
         return { status: response.status, body: null };
       }
@@ -70,42 +111,99 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
       } catch {
         /* Empty refusals need no JSON payload. */
       }
+      const seconds = retryAfter(response);
+      if (
+        seconds !== undefined &&
+        body !== null &&
+        typeof body === "object" &&
+        !Array.isArray(body) &&
+        !Object.hasOwn(body, "retryAfter")
+      )
+        body = { ...body, retryAfter: seconds };
       return { status: response.status, body };
     },
     stream: {
       subscribe(path, onChunk, onStatus) {
+        const url = resolve(path);
         let stopped = false;
         let controller: AbortController | undefined;
+        let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
         let timer: ReturnType<typeof setTimeout> | undefined;
+        let backoff = STREAM_RETRY_MS;
+        const schedule = (delay: number): void => {
+          const deadline = Date.now() + delay;
+          const wait = (): void => {
+            if (stopped) return;
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) void connect();
+            else timer = setTimeout(wait, Math.min(remaining, MAX_TIMER_MS));
+          };
+          timer = setTimeout(wait, Math.min(delay, MAX_TIMER_MS));
+        };
         const connect = async (): Promise<void> => {
           const attempt = new AbortController();
           controller = attempt;
+          let retry: number | undefined;
           try {
-            const url = resolve(path);
-            const chunks = await sameOriginStream(url.origin)(
-              url.pathname + url.search,
-              {
-                headers: {},
-                signal: attempt.signal,
-              },
-            );
-            if (stopped) return;
-            onStatus("open");
-            for await (const chunk of chunks) {
-              if (stopped) return;
-              onChunk(chunk);
+            const response = await fetch(url, {
+              headers: { Accept: EVENT_STREAM },
+              signal: attempt.signal,
+              credentials: "same-origin",
+              redirect: "manual",
+            });
+            if (stopped) {
+              await response.body?.cancel();
+              return;
+            }
+            if (response.status !== 200 || !eventStream(response)) {
+              void response.body?.cancel().catch(() => {});
+              if (
+                response.status !== 429 &&
+                !(response.status >= 500 && response.status <= 599)
+              ) {
+                onStatus("unavailable");
+                return;
+              }
+              if (response.status === 429 || response.status === 503)
+                retry = retryAfter(response);
+            } else {
+              backoff = STREAM_RETRY_MS;
+              onStatus("open");
+              if (stopped) {
+                await response.body?.cancel();
+                return;
+              }
+              reader = response.body?.getReader();
+              if (reader) {
+                const decoder = new TextDecoder();
+                for (;;) {
+                  const part = await reader.read();
+                  if (stopped) return;
+                  if (part.done) {
+                    const last = decoder.decode();
+                    if (last) onChunk(last);
+                    break;
+                  }
+                  const chunk = decoder.decode(part.value, { stream: true });
+                  if (chunk) onChunk(chunk);
+                }
+              }
             }
           } catch {
             // Unbound clients rely on their adapter to reopen a dropped stream.
           } finally {
+            reader?.releaseLock();
+            reader = undefined;
             attempt.abort();
           }
           if (stopped) return;
+          const delay =
+            retry === undefined
+              ? backoff * (0.5 + Math.random() / 2)
+              : retry * SECOND_MS;
+          backoff = Math.min(backoff * 2, MAX_RETRY_MS);
           onStatus("reconnecting");
-          if (!stopped)
-            timer = setTimeout(() => {
-              void connect();
-            }, STREAM_RETRY_MS);
+          if (!stopped) schedule(delay);
         };
         onStatus("connecting");
         void connect();
@@ -113,6 +211,7 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
           stopped = true;
           clearTimeout(timer);
           controller?.abort();
+          void reader?.cancel().catch(() => {});
         };
       },
     },

@@ -138,7 +138,6 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
         let backoff = STREAM_RETRY_MS;
         let running = false;
         let refusedAt: number | undefined;
-        let serverWait = false;
         let serverDeadline = 0;
         const schedule = (delay: number): void => {
           let left = delay;
@@ -237,8 +236,8 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
             backoff * (0.5 + Math.random() / 2),
             (retry ?? 0) * SECOND_MS,
           );
-          serverWait = retry !== undefined;
-          serverDeadline = Date.now() + delay;
+          serverDeadline =
+            retry === undefined ? 0 : Date.now() + retry * SECOND_MS;
           backoff = Math.min(backoff * 2, MAX_RETRY_MS);
           onStatus("reconnecting");
           if (!stopped) schedule(delay);
@@ -248,10 +247,7 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
             void connect(true);
         };
         const wake = (): void => {
-          if (
-            timer !== undefined &&
-            (!serverWait || Date.now() >= serverDeadline)
-          )
+          if (timer !== undefined && Date.now() >= serverDeadline)
             void connect();
         };
         const visible = (): void => {

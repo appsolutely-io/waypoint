@@ -772,7 +772,7 @@ it.each([204, 404, 200])(
 it.each(["online", "visibilitychange"])(
   "shortens only plain backoff on %s and removes listeners",
   async (event) => {
-    for (const header of [undefined, "60", "0"]) {
+    for (const header of [undefined, "60"]) {
       retryClock();
       const windowTarget = new EventTarget();
       const documentTarget = Object.assign(new EventTarget(), {
@@ -1310,3 +1310,55 @@ it("does not shorten a plain wait when the page becomes hidden", async () => {
     stop();
   }
 });
+
+it.each([0, 1, 60])(
+  "keeps only the server deadline during long backoff: %s",
+  async (seconds) => {
+    for (const event of ["online", "visibilitychange"]) {
+      retryClock();
+      vi.setSystemTime(0);
+      const windowTarget = new EventTarget();
+      const documentTarget = Object.assign(new EventTarget(), {
+        visibilityState: "visible",
+      });
+      vi.stubGlobal("window", windowTarget);
+      vi.stubGlobal("document", documentTarget);
+      const target = event === "online" ? windowTarget : documentTarget;
+      const fetcher = vi.fn(
+        async () =>
+          new Response("", {
+            status: 503,
+            headers:
+              fetcher.mock.calls.length >= 6
+                ? { "Retry-After": String(seconds) }
+                : {},
+          }),
+      );
+      vi.stubGlobal("fetch", fetcher);
+      const stop = createBrowserHttp("https://example.test").stream.subscribe(
+        "/stream",
+        vi.fn(),
+        vi.fn(),
+      );
+      try {
+        await vi.advanceTimersByTimeAsync(15500);
+        expect(fetcher).toHaveBeenCalledTimes(6);
+        const now = Date.now();
+        if (seconds > 0) {
+          vi.setSystemTime(now + seconds * 1000 - 1);
+          target.dispatchEvent(new Event(event));
+          await vi.advanceTimersByTimeAsync(0);
+          expect(fetcher).toHaveBeenCalledTimes(6);
+        }
+        vi.setSystemTime(now + seconds * 1000);
+        target.dispatchEvent(new Event(event));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(fetcher).toHaveBeenCalledTimes(7);
+      } finally {
+        stop();
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+      }
+    }
+  },
+);

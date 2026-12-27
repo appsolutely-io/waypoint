@@ -1047,6 +1047,61 @@ it("keeps HTTP request calls sequential throughout a complete run", async () => 
   }
 });
 
+for (const stale of [1, 2, "forever"] as const)
+  it(`waits for a confirmed plan after ${stale} stale reads`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    let awaiting: unknown;
+    let accepted = false;
+    let reads = 0;
+    let staleReads = 0;
+    let reused = 0;
+    try {
+      const result = await runPlanSuite(
+        async (path, init) => {
+          const sent = init?.body ? JSON.parse(init.body) : undefined;
+          const method = init?.method ?? "GET";
+          if (path === "/__conformance/script") {
+            awaiting = undefined;
+            accepted = false;
+            reads = 0;
+          }
+          if (String(sent?.clientReplyId).startsWith("confirm-b-")) reused++;
+          const response = await fetch(host.url + path, init);
+          const body = await response.json();
+          if (
+            String(sent?.clientReplyId).startsWith("confirm-a-") &&
+            response.status === 200
+          )
+            accepted = true;
+          if (path === "/plans/plan-a" && method === "GET") {
+            if (!accepted && body.state === "awaiting-confirmation")
+              awaiting = structuredClone(body);
+            if (
+              accepted &&
+              awaiting !== undefined &&
+              (stale === "forever" || reads++ < stale)
+            ) {
+              staleReads++;
+              return { status: 200, body: awaiting };
+            }
+          }
+          return { status: response.status, body };
+        },
+        undefined,
+        { protocol: "1.0" },
+        createConformanceRun({ pollMs: 5, deadlineMs: 200 }),
+      );
+      expect(result.failures).toEqual(
+        stale === "forever" ? ["plan run", "plan refuse"] : [],
+      );
+      expect(reused).toBe(stale === "forever" ? 0 : 2);
+      if (stale === "forever") expect(staleReads).toBeGreaterThan(1);
+      else expect(staleReads).toBe(stale * 2);
+    } finally {
+      await host.close();
+    }
+  });
+
 it("starts the item deadline after the complete plan observation", async () => {
   const host = await createFixtureServer({ testMode: true });
   let refusing = false;

@@ -191,7 +191,10 @@ export async function runPlanSuite(
           .status !== 200
       )
         throw new Error("Confirmation refused");
-      const confirmed = await readAvailable(() => read("plan-a"), context);
+      const confirmed = await readAvailable(async () => {
+        const current = await read("plan-a");
+        return current.state === "awaiting-confirmation" ? undefined : current;
+      }, context);
       if (!confirmed) throw new Error("Unreadable confirmed plan");
       const reused = await requestRefusal(
         () => confirmWith("confirm-b", { confirmationToken: token }),

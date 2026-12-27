@@ -81,7 +81,6 @@ export function requestRefusal(
     async () => {
       if (expired()) return undefined;
       const response = await send();
-      if (expired()) return undefined;
       const refused = refusalStatus(response.status);
       return refused === undefined ? undefined : refused && response;
     },

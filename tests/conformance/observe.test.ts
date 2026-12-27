@@ -285,8 +285,8 @@ it("fails persistently unknown refusal evidence without sending at the deadline"
   }
 });
 
-for (const status of [403, 429])
-  it(`does not accept or retry refusal HTTP ${status} returned after its deadline`, async () => {
+for (const status of [200, 302, 403, 429, 503])
+  it(`classifies late HTTP ${status} without retrying after its deadline`, async () => {
     vi.useFakeTimers();
     const send = vi.fn(
       () =>
@@ -300,7 +300,13 @@ for (const status of [403, 429])
         createConformanceRun({ pollMs: 10, deadlineMs: 25 }),
       );
       await vi.advanceTimersByTimeAsync(40);
-      expect(await pending).toBeUndefined();
+      expect(await pending).toEqual(
+        status === 403
+          ? { status, body: null }
+          : status === 429
+            ? undefined
+            : false,
+      );
       expect(send).toHaveBeenCalledTimes(1);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
@@ -321,6 +327,37 @@ for (const status of [200, 302, 503])
         ),
       ).toBe(false);
       expect(send).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+for (const unchanged of [true, false])
+  it(`gives storage its full bound after a late refusal with unchanged ${unchanged}`, async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const reads: number[] = [];
+    const context = createConformanceRun({ pollMs: 10, deadlineMs: 25 });
+    try {
+      const pending = (async () => {
+        const refused = await requestRefusal(
+          () =>
+            new Promise<{ status: number; body: null }>((resolve) => {
+              setTimeout(() => resolve({ status: 403, body: null }), 30);
+            }),
+          context,
+        );
+        if (!refused) return false;
+        return refusalUnchanged(async () => {
+          reads.push(Date.now());
+          return Date.now() < 50 ? undefined : unchanged;
+        }, context);
+      })();
+      await vi.advanceTimersByTimeAsync(80);
+      expect(await pending).toBe(unchanged);
+      expect(reads).toEqual(unchanged ? [30, 40, 50, 60] : [30, 40, 50]);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.clearAllTimers();

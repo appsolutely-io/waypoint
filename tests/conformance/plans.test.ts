@@ -1102,6 +1102,47 @@ for (const stale of [1, 2, "forever"] as const)
     }
   });
 
+it("does not skip item inspection when its observation is aborted", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  const controller = new AbortController();
+  let refusing = false;
+  let armed = false;
+  let abortedAtItem = false;
+  try {
+    const result = await runPlanSuite(
+      async (path, init) => {
+        const sent = init?.body ? JSON.parse(init.body) : undefined;
+        const method = init?.method ?? "GET";
+        if (path === "/__conformance/script") {
+          refusing = sent.planScenario === "refuse";
+          armed = false;
+        }
+        if (refusing && path === "/items/a" && method === "PATCH") armed = true;
+        if (armed && path === "/items/a" && method === "GET") {
+          abortedAtItem = true;
+          controller.abort();
+          return { status: 403, body: {} };
+        }
+        const response = await fetch(host.url + path, init);
+        return { status: response.status, body: await response.json() };
+      },
+      undefined,
+      { protocol: "1.0" },
+      createConformanceRun({
+        pollMs: 5,
+        deadlineMs: 100,
+        signal: controller.signal,
+      }),
+    );
+    expect(abortedAtItem).toBe(true);
+    expect(controller.signal.aborted).toBe(true);
+    expect(result.skipped).not.toContain("plan refuse item");
+    expect(result.failures).toEqual(["plan refuse"]);
+  } finally {
+    await host.close();
+  }
+});
+
 it("starts the item deadline after the complete plan observation", async () => {
   const host = await createFixtureServer({ testMode: true });
   let refusing = false;

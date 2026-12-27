@@ -45,9 +45,10 @@ export interface ConformanceConfig extends ConformanceAuthOptions {
   profile?: "admin-host" | "app-host";
   noStepUp?: boolean;
   /**
-   * How long repeated reads wait for observable state, in ms from the
-   * checked action's response: a bound of the checks, not of the protocol.
-   * Defaults to 5000.
+   * How long repeated state reads may wait, in ms from the start of their
+   * observation window. Also bounds repeats of a refused request whose answer
+   * is unknown, counted from its first send. A check bound, not a protocol
+   * deadline. Defaults to 5000.
    */
   clientIdDeadlineMs?: number;
   /** Interval between repeated reads, in ms. Defaults to 250. */

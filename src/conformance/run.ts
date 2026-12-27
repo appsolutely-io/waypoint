@@ -125,9 +125,10 @@ export async function runConformance(
     new Promise<undefined>((resolve) => {
       limit = setTimeout(() => resolve(undefined), runLimit);
     }),
-  ]);
-  clearTimeout(limit);
-  run.abort();
+  ]).finally(() => {
+    clearTimeout(limit);
+    run.abort();
+  });
   // Snapshot failures because aborted checks can still finish unwinding.
   const result = outcome ?? {
     passed: false,

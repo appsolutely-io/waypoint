@@ -164,3 +164,73 @@ it("settles an already aborted wait without retaining a timer", async () => {
     vi.useRealTimers();
   }
 });
+
+for (const end of ["normal", "cancel"] as const)
+  it(`removes the wait abort listener after ${end} completion`, async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const add = vi.spyOn(controller.signal, "addEventListener");
+    const remove = vi.spyOn(controller.signal, "removeEventListener");
+    try {
+      const waiting = waitFor(
+        10,
+        createConformanceRun({
+          pollMs: 10,
+          deadlineMs: 100,
+          signal: controller.signal,
+        }),
+      );
+      expect(add).toHaveBeenCalledTimes(1);
+      if (end === "cancel") waiting.cancel();
+      else await vi.advanceTimersByTimeAsync(10);
+      await waiting.promise;
+      expect(remove).toHaveBeenCalledTimes(1);
+      expect(remove.mock.calls[0]?.[1]).toBe(add.mock.calls[0]?.[1]);
+      controller.abort();
+      expect(remove).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      add.mockRestore();
+      remove.mockRestore();
+      controller.abort();
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+it("clears the run timer and aborts its scope when the suite rejects", async () => {
+  vi.useFakeTimers();
+  const NativeAbortController = globalThis.AbortController;
+  const controllers: AbortController[] = [];
+  vi.stubGlobal(
+    "AbortController",
+    class extends NativeAbortController {
+      constructor() {
+        super();
+        controllers.push(this);
+      }
+    },
+  );
+  try {
+    await expect(
+      runLoadedConformance({
+        baseUrl: "https://example.test",
+        profile: "app-host",
+        request: async (path) => {
+          if (path === "/__conformance/session")
+            return { status: 200, body: { headers: {} } };
+          if (path === "/negotiate")
+            return { status: 200, body: { protocol: "1.0", capabilities: [] } };
+          return { status: 200, body: null };
+        },
+      }),
+    ).rejects.toThrow();
+    expect(controllers[0]?.signal.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    for (const controller of controllers) controller.abort();
+    vi.clearAllTimers();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});

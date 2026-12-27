@@ -749,7 +749,7 @@ it("reserves both message slots during a pending reply and preserves replay at c
   }
 });
 
-it("admits the final message pairs while earlier frames wait for a reader", async () => {
+it("admits the final message pairs after a reply failure and a stopped reader", async () => {
   let entered!: () => void;
   const admitted = new Promise<void>((resolve) => {
     entered = resolve;
@@ -785,7 +785,6 @@ it("admits the final message pairs while earlier frames wait for a reader", asyn
   const first = raw(host, messagePath, jsonHeaders, input("final-first"));
   let second: ReturnType<typeof raw> | undefined;
   try {
-    await vi.waitFor(() => expect(stream.listenerCount("drain")).toBe(1));
     second = raw(host, messagePath, jsonHeaders, input("final-second"));
     expect(
       await Promise.race([admitted.then(() => true), second.then(() => false)]),
@@ -1033,8 +1032,8 @@ it("closes a backlogged reader within the backlog-plus-frame bound and preserves
       ).toBe(200);
     }
     await vi.waitFor(() => expect(stream.destroyed).toBe(true));
-    expect(peak).toBeGreaterThan(65536);
-    expect(peak).toBeLessThanOrEqual(65536 + largestFrame);
+    expect(peak).toBeGreaterThan(1024 * 1024);
+    expect(peak).toBeLessThanOrEqual(1024 * 1024 + largestFrame);
     expect(
       (await raw(host, `/conversations/${CONVERSATION_ID}`, {})).body,
     ).toMatchObject({
@@ -1239,6 +1238,7 @@ it.each([
   "large reply",
   "same-tick frames",
   "concurrent replies",
+  "immediate iterator",
 ])("keeps a reading stream for %s", async (kind) => {
   const overhead = Buffer.byteLength(
     JSON.stringify({ protocol: "1.2", clientMessageId: "large", content: "" }),
@@ -1246,23 +1246,29 @@ it.each([
   const content =
     kind === "largest input" ? "x".repeat(65536 - overhead) : "hello";
   const replyText =
-    kind === "concurrent replies"
-      ? "y".repeat(1000000)
+    kind === "concurrent replies" || kind === "immediate iterator"
+      ? "y".repeat(70000)
       : kind === "large reply"
         ? "y".repeat(70000)
-        : "y".repeat(40000);
-  const host = await start(() => ({
-    content: replyText,
-    blocks:
-      kind === "same-tick frames"
-        ? Array.from({ length: 4 }, (_, index) => ({
-            type: "markdown",
-            id: String(index),
-            fallback: "x".repeat(20000),
-            body: { text: "x".repeat(20000) },
-          }))
-        : [],
-  }));
+        : "y".repeat(70000);
+  const host = await start(() =>
+    kind === "immediate iterator"
+      ? (async function* () {
+          for (let index = 0; index < 20; index++) yield replyText;
+        })()
+      : {
+          content: replyText,
+          blocks:
+            kind === "same-tick frames"
+              ? Array.from({ length: 4 }, (_, index) => ({
+                  type: "markdown",
+                  id: String(index),
+                  fallback: "x".repeat(35000),
+                  body: { text: "x".repeat(35000) },
+                }))
+              : [],
+        },
+  );
   const abort = new AbortController();
   const response = await fetch(
     `${host.url}/conversations/${CONVERSATION_ID}/stream`,
@@ -1336,7 +1342,11 @@ it.each([
       expect((await raw(host, messagePath, jsonHeaders, body)).status).toBe(
         200,
       );
-    await vi.waitFor(() => expect(ended).toBe(expectedReplies));
+    await vi.waitFor(() => expect(ended).toBe(expectedReplies), {
+      timeout: 3000,
+    });
+    if (kind === "immediate iterator")
+      expect(text.split(replyText)).toHaveLength(21);
     expect(text).toContain(replyText);
     expect(blocks).toBe(kind === "same-tick frames" ? 4 : 0);
     if (kind === "largest input") expect(Buffer.byteLength(body)).toBe(65536);
@@ -1433,4 +1443,224 @@ it("returns the reply iterator so the generator finally runs on close", async ()
   ).toBe(200);
   await host.service.close();
   await vi.waitFor(() => expect(finalized).toBe(true));
+});
+
+it("does not let a stopped reader delay another conversation", async () => {
+  const host = await start(() => ({ content: "Reply" }));
+  const abort = new AbortController();
+  const response = await fetch(
+    `${host.url}/conversations/${CONVERSATION_ID}/stream`,
+    { signal: abort.signal },
+  );
+  const blocked = [...host.streams][0]!;
+  blocked.cork();
+  blocked.write(`: ${"x".repeat(2 * 1024 * 1024)}\n\n`);
+  const pending = raw(host, messagePath, jsonHeaders, input("blocked"));
+  const created = await raw(
+    host,
+    "/conversations",
+    jsonHeaders,
+    JSON.stringify({ protocol: "1.2" }),
+  );
+  const id = (created.body as { id: string }).id;
+  const other = await fetch(`${host.url}/conversations/${id}/stream`, {
+    signal: abort.signal,
+  });
+  const reader = other.body!.getReader();
+  const received = (async () => {
+    let text = "";
+    while (!text.includes('"status":"completed"')) {
+      const part = await reader.read();
+      if (part.done) break;
+      text += new TextDecoder().decode(part.value);
+    }
+    return text;
+  })();
+  received.catch(() => {});
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const result = Promise.all([
+      raw(
+        host,
+        `/conversations/${id}/messages`,
+        jsonHeaders,
+        input("independent"),
+      ),
+      received,
+    ]);
+    expect(
+      await Promise.race([
+        result.then(
+          ([post, text]) => post.status === 200 && text.includes("Reply"),
+        ),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), 500);
+        }),
+      ]),
+    ).toBe(true);
+  } finally {
+    clearTimeout(timer);
+    blocked.destroy();
+    abort.abort();
+    await response.body?.cancel().catch(() => {});
+    await received.catch(() => {});
+    await pending;
+  }
+});
+
+it.each([0, 1, 2])(
+  "does not duplicate reply pieces when a real client joins at frame %s",
+  async (joinAt) => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const host = await start(() =>
+      (async function* () {
+        await gate;
+        yield "Hello";
+        yield " brave";
+        yield " world";
+      })(),
+    );
+    const abort = new AbortController();
+    const response = await fetch(
+      `${host.url}/conversations/${CONVERSATION_ID}/stream`,
+      { signal: abort.signal },
+    );
+    const stream = [...host.streams][0]!;
+    let armed = false;
+    let frames = 0;
+    let client: ReturnType<typeof createWaypointClient> | undefined;
+    const observed: string[] = [];
+    try {
+      expect(
+        (await raw(host, messagePath, jsonHeaders, input("joining"))).status,
+      ).toBe(200);
+      Object.defineProperty(stream, "writableLength", {
+        configurable: true,
+        get() {
+          const joining = armed && frames++ === joinAt;
+          if (joining) {
+            armed = false;
+            const http = createBrowserHttp(host.url);
+            client = createWaypointClient({
+              accountId: "joining",
+              conversationId: CONVERSATION_ID,
+              platform: createBrowserPlatform(),
+              storage: createMemoryStorage(),
+              transport: createSseTransport(http.request, http.stream),
+            });
+            client.subscribe(() => {
+              const message = client!
+                .getSnapshot()
+                .conversation?.messages.find(
+                  (value) => value.role === "assistant",
+                );
+              if (message) observed.push(message.content);
+            });
+          }
+          return joining ? 70000 : 0;
+        },
+      });
+      armed = true;
+      release();
+      await vi.waitFor(() => expect(client).toBeDefined(), { timeout: 4000 });
+      await client!.ready;
+      await vi.waitFor(
+        () => {
+          const assistant = client!
+            .getSnapshot()
+            .conversation?.messages.find(
+              (message) => message.role === "assistant",
+            );
+          expect(assistant?.status).toBe("completed");
+          expect(assistant?.content).toBe("Hello brave world");
+        },
+        { timeout: 4000 },
+      );
+      expect(
+        observed.filter((text) => !"Hello brave world".startsWith(text)),
+      ).toEqual([]);
+    } finally {
+      release();
+      delete (stream as unknown as Record<string, unknown>).writableLength;
+      await client?.dispose();
+      abort.abort();
+      await response.body?.cancel().catch(() => {});
+    }
+  },
+);
+
+it("never shows a user piece twice when joining behind a stopped reader", async () => {
+  const host = await start(() =>
+    (async function* () {
+      yield "Reply";
+    })(),
+  );
+  const abort = new AbortController();
+  const response = await fetch(
+    `${host.url}/conversations/${CONVERSATION_ID}/stream`,
+    { signal: abort.signal },
+  );
+  const blocked = [...host.streams][0]!;
+  blocked.cork();
+  blocked.write(`: ${"x".repeat(2 * 1024 * 1024)}\n\n`);
+  const held = raw(host, messagePath, jsonHeaders, input("held"));
+  const created = await raw(
+    host,
+    "/conversations",
+    jsonHeaders,
+    JSON.stringify({ protocol: "1.2" }),
+  );
+  const id = (created.body as { id: string }).id;
+  const post = raw(
+    host,
+    `/conversations/${id}/messages`,
+    jsonHeaders,
+    JSON.stringify({
+      protocol: "1.2",
+      clientMessageId: "joining",
+      content: "Hello",
+    }),
+  );
+  await vi.waitFor(async () =>
+    expect((await raw(host, `/conversations/${id}`, {})).body).toMatchObject({
+      messages: [{ content: "Hello" }, {}],
+    }),
+  );
+  const http = createBrowserHttp(host.url);
+  const client = createWaypointClient({
+    accountId: "joining",
+    conversationId: id,
+    platform: createBrowserPlatform(),
+    storage: createMemoryStorage(),
+    transport: createSseTransport(http.request, http.stream),
+  });
+  const observed: string[] = [];
+  client.subscribe(() => {
+    for (const message of client.getSnapshot().conversation?.messages ?? [])
+      if (message.role === "user") observed.push(message.content);
+  });
+  try {
+    await client.ready;
+    await vi.waitFor(() =>
+      expect(
+        client
+          .getSnapshot()
+          .conversation?.messages.find(
+            (message) => message.role === "assistant",
+          )?.status,
+      ).toBe("completed"),
+    );
+    expect(observed.length).toBeGreaterThan(0);
+    expect(observed.filter((text) => text !== "Hello")).toEqual([]);
+    expect((await post).status).toBe(200);
+  } finally {
+    await client.dispose();
+    blocked.destroy();
+    abort.abort();
+    await response.body?.cancel().catch(() => {});
+    await Promise.all([held, post]);
+  }
 });

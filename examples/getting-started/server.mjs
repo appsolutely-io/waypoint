@@ -1,10 +1,7 @@
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import {
-  setTimeout as pause,
-  setImmediate as flush,
-} from "node:timers/promises";
+import { setTimeout as pause } from "node:timers/promises";
 import {
   createRequestChecks,
   readBody,
@@ -27,7 +24,7 @@ const MALFORMED_STATUS = 400;
 const POST_METHOD = "POST";
 const MAX_RECEIPTS = MAX_MESSAGES;
 const MAX_STREAMS = 4;
-const MAX_WRITABLE_BYTES = 65536;
+const MAX_WRITABLE_BYTES = 1024 * 1024;
 
 /** @param {import('@appsolutely-io/waypoint').Message} message */
 async function* echo(message) {
@@ -69,38 +66,14 @@ export function createChatHandler({
     return item;
   };
   make(CONVERSATION_ID);
-  const readerRoom = (res) =>
-    new Promise((resolve) => {
-      const finish = () => {
-        clearTimeout(timer);
-        res.off("drain", finish);
-        res.off("close", finish);
-        resolve();
-      };
-      // A blocked socket gets one second to drain without retaining another frame.
-      const timer = setTimeout(() => {
-        res.destroy();
-        finish();
-      }, 1000);
-      res.once("drain", finish);
-      res.once("close", finish);
-    });
-  let emission = Promise.resolve();
   const emit = (conversation, frame) => {
     const data = `data: ${JSON.stringify({ protocol: conversation.protocol, sequence: ++conversation.sequence, ...frame })}\n\n`;
-    const sent = emission.then(async () => {
-      await Promise.all(
-        [...conversation.listeners].map(async (res) => {
-          if (res.destroyed || res.writableEnded) return;
-          if (res.writableLength > MAX_WRITABLE_BYTES) await readerRoom(res);
-          if (!res.destroyed && !res.writableEnded) res.write(data);
-        }),
-      );
-      // All producers yield I/O between frames, bounding a reader to backlog plus the current frame.
-      await flush();
-    });
-    emission = sent.catch(() => {});
-    return sent;
+    // Backlog is bounded by (1 MiB plus one frame) times streams; bursts above 1 MiB may close slow readers.
+    for (const res of conversation.listeners) {
+      if (res.destroyed || res.writableEnded) continue;
+      if (res.writableLength > MAX_WRITABLE_BYTES) res.destroy();
+      else res.write(data);
+    }
   };
   const start = (conversation, message) => {
     return emit(conversation, {
@@ -126,7 +99,7 @@ export function createChatHandler({
       messageId: message.id,
       status: message.status,
     });
-  const answerMessage = async (conversation, body, releaseReservation) => {
+  const answerMessage = async (conversation, body) => {
     const user = {
       id: randomUUID(),
       clientMessageId: body.clientMessageId,
@@ -148,6 +121,8 @@ export function createChatHandler({
         body: { code: "unavailable", id: "reply" },
         retryable: true,
       };
+    } finally {
+      conversation.reserved -= MESSAGES_PER_TURN;
     }
     if (turn?.problem) {
       active.close();
@@ -162,11 +137,10 @@ export function createChatHandler({
       status: "writing",
     };
     conversation.messages.push(user, assistant);
-    releaseReservation();
-    await start(conversation, user);
-    await piece(conversation, { ...user, content: "" }, user.content);
-    await end(conversation, user);
-    await start(conversation, assistant);
+    start(conversation, user);
+    piece(conversation, { ...user, content: "" }, user.content);
+    end(conversation, user);
+    start(conversation, assistant);
     const streaming = typeof turn?.[Symbol.asyncIterator] === "function";
     const write = async () => {
       try {
@@ -181,16 +155,16 @@ export function createChatHandler({
               await active.wait(() =>
                 pause(PIECE_PAUSE_MS, undefined, { ref: false }),
               );
-              await piece(conversation, assistant, part.value);
+              piece(conversation, assistant, part.value);
             }
           } finally {
             void iterator.return?.().catch(() => {});
           }
         } else {
-          await piece(conversation, assistant, turn?.content ?? "");
+          piece(conversation, assistant, turn?.content ?? "");
           assistant.blocks = structuredClone(turn?.blocks ?? []);
           for (const block of assistant.blocks)
-            await emit(conversation, {
+            emit(conversation, {
               type: "block",
               messageId: assistant.id,
               block,
@@ -202,7 +176,7 @@ export function createChatHandler({
       } finally {
         active.close();
       }
-      if (!shutdown.signal.aborted) await end(conversation, assistant);
+      if (!shutdown.signal.aborted) end(conversation, assistant);
     };
     if (streaming) {
       track(write());
@@ -251,7 +225,7 @@ export function createChatHandler({
     };
     const result = { status: 200, body: { id: randomUUID() } };
     conversation.answers.set(body.clientReplyId, { request: body, result });
-    await emit(conversation, { type: "stale", reads: ["conversation"] });
+    emit(conversation, { type: "stale", reads: ["conversation"] });
     return result;
   };
   return {
@@ -364,19 +338,9 @@ export function createChatHandler({
               throw new Refusal(CAPACITY_STATUS, "full");
             conversation.protocol = body.protocol;
             conversation.reserved += MESSAGES_PER_TURN;
-            let ownsReservation = true;
-            const releaseReservation = () => {
-              if (!ownsReservation) return;
-              ownsReservation = false;
-              conversation.reserved -= MESSAGES_PER_TURN;
-            };
             conversation.receipts.set(body.clientMessageId, {
               request: body,
-              result: track(
-                answerMessage(conversation, body, releaseReservation).finally(
-                  releaseReservation,
-                ),
-              ),
+              result: track(answerMessage(conversation, body)),
             });
           }
           const receipt = conversation.receipts.get(body.clientMessageId);

@@ -25,6 +25,14 @@ it.each(["esm", "cjs"])(
       writeFileSync(markdown, 'document.createElement("i");');
       const clean = run();
       expect(clean.status, clean.stderr).toBe(0);
+      writeFileSync(
+        markdown,
+        'document.createElement("i"); window.loaded = true;',
+      );
+      const needsWindow = run();
+      expect(needsWindow.status).toBe(1);
+      expect(needsWindow.stderr).toContain("window is not defined");
+      writeFileSync(markdown, 'document.createElement("i");');
       writeFileSync(entry, "window.loaded = true;");
       const badEntry = run();
       expect(badEntry.status).toBe(1);

@@ -77,10 +77,7 @@ if (phase === "core") {
   if (phase === "dom") {
     const { JSDOM } = await import("jsdom");
     const dom = new JSDOM("<!doctype html><html><body></body></html>");
-    Object.assign(globalThis, {
-      window: dom.window,
-      document: dom.window.document,
-    });
+    Object.assign(globalThis, { document: dom.window.document });
     try {
       for (const entry of domEntries) await load(entry);
     } finally {

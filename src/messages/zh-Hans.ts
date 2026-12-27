@@ -351,6 +351,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.block.state.cancelled": "已取消",
   "chat.block.run": "运行",
   "chat.block.runMissing": "请先填写必填字段再运行。",
+  "chat.block.numberInvalid": "{field}：请输入数字。",
   "chat.block.favourite": "收藏：{title}",
   "chat.block.flowLoading": "正在加载请求……",
   "chat.block.flowsLoading": "正在加载已保存的请求……",

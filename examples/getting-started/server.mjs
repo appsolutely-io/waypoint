@@ -66,8 +66,10 @@ export function createChatHandler({
   };
   make(CONVERSATION_ID);
   const emit = (conversation, frame) => {
-    const data = `data: ${JSON.stringify({ protocol: conversation.protocol, sequence: ++conversation.sequence, ...frame })}\n\n`;
-    // Backlog is bounded by (1 MiB plus one frame) times streams; bursts above 1 MiB may close slow readers.
+    const data = Buffer.from(
+      `data: ${JSON.stringify({ protocol: conversation.protocol, sequence: ++conversation.sequence, ...frame })}\n\n`,
+    );
+    // Backlog is bounded by (1 MiB plus one frame) times streams; one tick exceeding 1 MiB before its last frame closes every reader, which reconnects and reads the conversation again.
     for (const res of conversation.listeners) {
       if (res.destroyed || res.writableEnded) continue;
       if (res.writableLength > MAX_WRITABLE_BYTES) res.destroy();

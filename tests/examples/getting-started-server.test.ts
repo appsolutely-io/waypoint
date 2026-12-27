@@ -1753,3 +1753,61 @@ it("runs the server directly through a symlinked folder", async () => {
     rmSync(dir, { recursive: true });
   }
 });
+
+it("counts non-ASCII frame backlog in bytes before closing the reader", async () => {
+  const reply = "雪".repeat(400000);
+  const host = await start(() => ({ content: reply }));
+  const req = httpRequest(
+    `${host.url}/conversations/${CONVERSATION_ID}/stream`,
+  );
+  req.on("error", () => {});
+  const received = new Promise<IncomingMessage>((resolve) =>
+    req.on("response", (res) => {
+      res.pause();
+      resolve(res);
+    }),
+  );
+  req.end();
+  const paused = await received;
+  const stream = [...host.streams][0]!;
+  stream.cork();
+  const write = vi.mocked(stream.write).getMockImplementation()!;
+  const chunks: unknown[] = [];
+  let peak = 0;
+  let largest = 0;
+  vi.spyOn(stream, "write").mockImplementation(
+    (chunk: unknown, ...args: unknown[]) => {
+      chunks.push(chunk);
+      largest = Math.max(
+        largest,
+        Buffer.byteLength(Buffer.isBuffer(chunk) ? chunk : String(chunk)),
+      );
+      const result = Reflect.apply(write, stream, [chunk, ...args]) as boolean;
+      peak = Math.max(peak, stream.writableLength);
+      return result;
+    },
+  );
+  try {
+    expect(
+      (await raw(host, messagePath, jsonHeaders, input("unicode-backlog")))
+        .status,
+    ).toBe(200);
+    expect(chunks.length).toBeGreaterThan(0);
+    expect(stream.destroyed).toBe(true);
+    expect(peak).toBeGreaterThan(1024 * 1024);
+    expect(peak).toBeLessThanOrEqual(1024 * 1024 + largest);
+    expect(chunks.every((chunk) => Buffer.isBuffer(chunk))).toBe(true);
+    const response = await fetch(
+      `${host.url}/conversations/${CONVERSATION_ID}`,
+    );
+    const conversation = (await response.json()) as { messages: Message[] };
+    const assistant = conversation.messages.find(
+      (message) => message.role === "assistant",
+    );
+    expect(assistant?.content === reply).toBe(true);
+  } finally {
+    stream.uncork();
+    paused.destroy();
+    req.destroy();
+  }
+});

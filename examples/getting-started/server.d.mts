@@ -8,6 +8,7 @@ export interface ReplyTurn {
   problem?: Problem;
 }
 export function createChatHandler(options?: {
+  allowedHosts?: readonly string[];
   reply?: (
     message: Message,
     context: { signal: AbortSignal },

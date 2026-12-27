@@ -1,5 +1,11 @@
-import { afterEach, expect, it } from "vitest";
-import { createServer, type Server, type ServerResponse } from "node:http";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  createServer,
+  request as httpRequest,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
 import {
   createWaypointClient,
   createMemoryStorage,
@@ -7,7 +13,8 @@ import {
 import { createSseTransport } from "../../src/core/transports";
 import { createBrowserHttp } from "../../src/browser/http";
 import { createBrowserPlatform } from "../../src/browser/platform";
-import { once } from "node:events";
+import { once, getEventListeners } from "node:events";
+import { createServer as createViteServer } from "vite";
 import {
   createChatHandler,
   CONVERSATION_ID,
@@ -26,11 +33,16 @@ afterEach(async () => {
 });
 
 async function start(
-  reply?: (message: Message) => Turn | AsyncIterable<string> | Promise<Turn>,
+  reply?: (
+    message: Message,
+    context: { signal: AbortSignal },
+  ) => Turn | AsyncIterable<string> | Promise<Turn | AsyncIterable<string>>,
   scripted = false,
+  allowedHosts: readonly string[] = [],
 ) {
   let turns: Turn[] = [];
   const service = createChatHandler({
+    allowedHosts,
     reply: reply ?? (() => turns.shift() ?? { content: "Reply" }),
   });
   const streams = new Set<ServerResponse>();
@@ -70,7 +82,7 @@ async function start(
     server.closeAllConnections();
     await closed;
   });
-  return { url: `http://127.0.0.1:${address.port}`, streams };
+  return { url: `http://127.0.0.1:${address.port}`, streams, service };
 }
 
 it("has a fixed conversation and stores a complete reply before acknowledging", async () => {
@@ -82,6 +94,7 @@ it("has a fixed conversation and stores a complete reply before acknowledging", 
   expect((await request(path)).status).toBe(200);
   const post = {
     method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       protocol: "1.2",
       clientMessageId: "a",
@@ -110,7 +123,12 @@ it("has a fixed conversation and stores a complete reply before acknowledging", 
     ).status,
   ).toBe(409);
   expect(
-    (await request("/__conformance/session", { method: "POST" })).status,
+    (
+      await request("/__conformance/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      })
+    ).status,
   ).toBe(404);
 });
 
@@ -169,6 +187,7 @@ it("streams separate assistant pieces and retains their final text for reads", a
   try {
     await request(path + "/messages", {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         protocol: "1.2",
         clientMessageId: "stream",
@@ -197,14 +216,29 @@ it("streams separate assistant pieces and retains their final text for reads", a
 it("rejects malformed and over-limit bodies without mutating a conversation", async () => {
   const host = await start();
   const path = `${host.url}/conversations/${CONVERSATION_ID}/messages`;
-  expect((await fetch(path, { method: "POST", body: "{" })).status).toBe(400);
   expect(
-    (await fetch(path, { method: "POST", body: "x".repeat(70000) })).status,
+    (
+      await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{",
+      })
+    ).status,
+  ).toBe(400);
+  expect(
+    (
+      await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "x".repeat(70000),
+      })
+    ).status,
   ).toBe(413);
   expect(
     (
       await fetch(path, {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ protocol: "1.2", content: "Missing id" }),
       })
     ).status,
@@ -255,6 +289,7 @@ it("answers a top-level buttons block once and replays the accepted answer", asy
   const path = `/conversations/${CONVERSATION_ID}`;
   await request(path + "/messages", {
     method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       protocol: "1.2",
       clientMessageId: "card",
@@ -269,7 +304,11 @@ it("answers a top-level buttons block once and replays the accepted answer", asy
     actionId: "yes",
   };
   const post = (value: unknown) =>
-    request(path + "/replies", { method: "POST", body: JSON.stringify(value) });
+    request(path + "/replies", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(value),
+    });
   const first = await post(answer);
   expect(first.status).toBe(200);
   expect(await post(answer)).toEqual(first);
@@ -304,6 +343,7 @@ it("allows a failed callback to recover under the same message id and joins conc
   const post = () =>
     request(path + "/messages", {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         protocol: "1.2",
         clientMessageId: "retry",
@@ -377,4 +417,448 @@ it("recovers an unbound real client after the server closes its SSE connection",
   } finally {
     client.dispose();
   }
+});
+
+async function raw(
+  host: { url: string },
+  path: string,
+  headers: Record<string, string>,
+  body?: string,
+): Promise<{ status: number; body: unknown }> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(
+      host.url,
+      { path, method: body === undefined ? "GET" : "POST", headers },
+      (res) => {
+        let text = "";
+        res.on("data", (chunk: Buffer) => {
+          text += chunk.toString();
+        });
+        res.on("end", () =>
+          resolve({
+            status: res.statusCode!,
+            body: JSON.parse(text) as unknown,
+          }),
+        );
+      },
+    );
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+const messagePath = `/conversations/${CONVERSATION_ID}/messages`;
+const jsonHeaders = { "Content-Type": "application/json" };
+const input = (id: string, protocol = "1.2") =>
+  JSON.stringify({ protocol, clientMessageId: id, content: id });
+
+it("admits loopback or allowed hosts and only matching origins", async () => {
+  const host = await start(undefined, false, ["chat.test"]);
+  for (const Host of ["localhost", "127.0.0.1", "[::1]", "chat.test"]) {
+    expect(
+      (await raw(host, `/conversations/${CONVERSATION_ID}`, { Host })).status,
+    ).toBe(200);
+    expect(
+      (
+        await raw(host, `/conversations/${CONVERSATION_ID}`, {
+          Host,
+          Origin: `http://${Host}`,
+        })
+      ).status,
+    ).toBe(200);
+  }
+  expect(
+    (
+      await raw(host, `/conversations/${CONVERSATION_ID}`, {
+        Host: "evil.test",
+      })
+    ).status,
+  ).toBe(403);
+  expect(
+    (
+      await raw(
+        host,
+        messagePath,
+        { ...jsonHeaders, Host: "localhost", Origin: "https://evil.test" },
+        input("cross-site"),
+      )
+    ).status,
+  ).toBe(403);
+  expect(
+    (
+      await raw(
+        host,
+        messagePath,
+        { ...jsonHeaders, Host: "localhost", Origin: "null" },
+        input("opaque"),
+      )
+    ).status,
+  ).toBe(403);
+});
+
+it("requires JSON POSTs and accepts parameterized JSON", async () => {
+  const host = await start();
+  for (const type of ["text/plain", "application/x-www-form-urlencoded"]) {
+    expect(
+      (await raw(host, messagePath, { "Content-Type": type }, input(type)))
+        .status,
+    ).toBe(415);
+  }
+  expect(
+    (
+      await raw(
+        host,
+        messagePath,
+        { "Content-Type": "Application/JSON; charset=utf-8" },
+        input("json"),
+      )
+    ).status,
+  ).toBe(200);
+});
+
+it.each([
+  ["/negotiate", { supported: 5 }],
+  ["/negotiate", { supported: "1.2" }],
+  ["/negotiate", { supported: [null] }],
+  ["/negotiate", { supported: ["1.2"], offer: { capabilities: 5 } }],
+  ["/negotiate", { supported: ["1.2"], offer: { capabilities: [null] } }],
+  ["/conversations", { protocol: { value: "1.2" } }],
+  ["/conversations", { protocol: "unknown" }],
+  ["/conversations", { protocol: "1.2", title: 5 }],
+  [messagePath, { protocol: null, clientMessageId: "a", content: "a" }],
+] as const)("rejects malformed wire input at %s: %j", async (path, body) => {
+  const host = await start();
+  expect(
+    (await raw(host, path, jsonHeaders, JSON.stringify(body))).status,
+  ).toBe(400);
+});
+
+it.each([
+  "/conversations/%ZZ",
+  "//",
+  "http://other.test/conversations/x",
+  "/conversations/../negotiate",
+  "/conversations\\x",
+])("rejects a malformed request target %s", async (path) => {
+  const host = await start();
+  const result = await raw(host, path, {});
+  expect(result).toEqual({ status: 400, body: { code: "refused" } });
+});
+
+it("bounds conversations and titles without changing existing data", async () => {
+  const host = await start();
+  expect(
+    (
+      await raw(
+        host,
+        "/conversations",
+        jsonHeaders,
+        JSON.stringify({ protocol: "1.2", title: "x".repeat(121) }),
+      )
+    ).status,
+  ).toBe(400);
+  for (let index = 1; index < 16; index++)
+    expect(
+      (
+        await raw(
+          host,
+          "/conversations",
+          jsonHeaders,
+          JSON.stringify({ protocol: "1.2", title: "x".repeat(120) }),
+        )
+      ).status,
+    ).toBe(200);
+  expect(
+    (
+      await raw(
+        host,
+        "/conversations",
+        jsonHeaders,
+        JSON.stringify({ protocol: "1.2" }),
+      )
+    ).status,
+  ).toBe(429);
+  expect(
+    (await raw(host, `/conversations/${CONVERSATION_ID}`, {})).status,
+  ).toBe(200);
+});
+
+it("reserves both message slots during a pending reply and preserves replay at capacity", async () => {
+  let hold = false;
+  let held = false;
+  let release!: (turn: Turn) => void;
+  const host = await start(() => {
+    if (hold && !held) {
+      held = true;
+      return new Promise<Turn>((resolve) => {
+        release = resolve;
+      });
+    }
+    return { content: "Reply" };
+  });
+  for (let index = 0; index < 31; index++)
+    expect(
+      (await raw(host, messagePath, jsonHeaders, input(String(index)))).status,
+    ).toBe(200);
+  hold = true;
+  const last = raw(host, messagePath, jsonHeaders, input("last"));
+  try {
+    await vi.waitFor(() => expect(held).toBe(true));
+    expect(
+      (await raw(host, messagePath, jsonHeaders, input("overflow"))).status,
+    ).toBe(429);
+    const replay = raw(host, messagePath, jsonHeaders, input("last"));
+    release({ content: "Final" });
+    const accepted = await last;
+    expect(accepted.status).toBe(200);
+    expect(await replay).toEqual(accepted);
+    expect(await raw(host, messagePath, jsonHeaders, input("last"))).toEqual(
+      accepted,
+    );
+    const result = await raw(host, `/conversations/${CONVERSATION_ID}`, {});
+    const messages = (result.body as { messages: Message[] }).messages;
+    expect(messages).toHaveLength(64);
+    expect(messages[0]?.content).toBe("0");
+    expect(messages.at(-1)?.content).toBe("Final");
+  } finally {
+    release?.({ content: "Final" });
+    await last;
+  }
+});
+
+it("locks protocol for stored and pending messages and lets an empty conversation choose", async () => {
+  let release!: (turn: Turn) => void;
+  let held = false;
+  const host = await start(() => {
+    if (!held) {
+      held = true;
+      return new Promise<Turn>((resolve) => {
+        release = resolve;
+      });
+    }
+    return { content: "Reply" };
+  });
+  const first = raw(host, messagePath, jsonHeaders, input("first", "1.0"));
+  try {
+    await vi.waitFor(() => expect(held).toBe(true));
+    expect(
+      await raw(host, messagePath, jsonHeaders, input("different")),
+    ).toEqual({ status: 409, body: { code: "update-required" } });
+    release({ content: "First" });
+    expect((await first).status).toBe(200);
+    expect(
+      await raw(host, messagePath, jsonHeaders, input("different")),
+    ).toEqual({ status: 409, body: { code: "update-required" } });
+    expect(
+      (await raw(host, `/conversations/${CONVERSATION_ID}`, {})).body,
+    ).toMatchObject({ protocol: "1.0" });
+  } finally {
+    release?.({ content: "First" });
+    await first;
+  }
+});
+
+it("bounds streams and closes a stalled reader while keeping authoritative messages", async () => {
+  const host = await start(() => ({ content: "x".repeat(1000000) }));
+  const aborts: AbortController[] = [];
+  const responses: Response[] = [];
+  try {
+    for (let index = 0; index < 4; index++) {
+      const controller = new AbortController();
+      aborts.push(controller);
+      responses.push(
+        await fetch(`${host.url}/conversations/${CONVERSATION_ID}/stream`, {
+          signal: controller.signal,
+        }),
+      );
+    }
+    expect(
+      (await fetch(`${host.url}/conversations/${CONVERSATION_ID}/stream`))
+        .status,
+    ).toBe(429);
+    const streams = [...host.streams];
+    expect(
+      (await raw(host, messagePath, jsonHeaders, input("large"))).status,
+    ).toBe(200);
+    await vi.waitFor(() =>
+      expect(streams.every((res) => res.destroyed)).toBe(true),
+    );
+    expect(
+      (await raw(host, `/conversations/${CONVERSATION_ID}`, {})).body,
+    ).toMatchObject({ messages: [{}, { content: "x".repeat(1000000) }] });
+  } finally {
+    for (const controller of aborts) controller.abort();
+    await Promise.all(
+      responses.map((response) => response.body?.cancel().catch(() => {})),
+    );
+  }
+});
+
+it("does not expose foreign thrown codes", async () => {
+  const host = await start(() => {
+    throw { status: 418, code: "private-provider-code" };
+  });
+  expect(
+    await raw(host, messagePath, jsonHeaders, input("foreign")),
+  ).toMatchObject({ status: 503, body: { code: "unavailable" } });
+});
+
+it("closes while the reply factory hangs and removes its abort listener", async () => {
+  let signal: AbortSignal | undefined;
+  const host = await start((_message, context) => {
+    signal = context.signal;
+    return new Promise<Turn>(() => {});
+  });
+  const controller = new AbortController();
+  const pending = fetch(host.url + messagePath, {
+    method: "POST",
+    headers: jsonHeaders,
+    body: input("hanging"),
+    signal: controller.signal,
+  });
+  try {
+    await vi.waitFor(() => expect(signal).toBeDefined());
+    await host.service.close();
+    expect(signal?.aborted).toBe(true);
+    await vi.waitFor(async () => expect((await pending).status).toBe(503));
+    expect(getEventListeners(signal!, "abort")).toHaveLength(0);
+  } finally {
+    controller.abort();
+    await pending.catch(() => {});
+  }
+});
+
+it("uses one abort listener through stream pieces and removes it on completion", async () => {
+  let signal: AbortSignal | undefined;
+  const counts: number[] = [];
+  const host = await start((_message, context) => {
+    signal = context.signal;
+    return (async function* () {
+      for (let index = 0; index < 3; index++) {
+        counts.push(getEventListeners(context.signal, "abort").length);
+        yield "piece";
+      }
+    })();
+  });
+  expect(
+    (await raw(host, messagePath, jsonHeaders, input("listeners"))).status,
+  ).toBe(200);
+  await vi.waitFor(async () =>
+    expect(
+      (await raw(host, `/conversations/${CONVERSATION_ID}`, {})).body,
+    ).toMatchObject({ messages: [{}, { status: "completed" }] }),
+  );
+  expect(counts).toEqual([1, 1, 1]);
+  expect(getEventListeners(signal!, "abort")).toHaveLength(0);
+});
+
+it("admits Vite's default proxy with the page Host and Origin", async () => {
+  const host = await start();
+  const vite = await createViteServer({
+    configFile: false,
+    root: process.cwd(),
+    cacheDir: ".api-temp/getting-started-proxy",
+    envFile: false,
+    server: {
+      host: "127.0.0.1",
+      port: 0,
+      proxy: { "/api": { target: host.url, rewrite: (path) => path.slice(4) } },
+    },
+    optimizeDeps: { noDiscovery: true, include: [] },
+    logLevel: "silent",
+  });
+  try {
+    await vite.listen();
+    const base = vite.resolvedUrls?.local[0];
+    if (!base) throw new Error("No proxy address");
+    expect(
+      (
+        await fetch(new URL("api" + messagePath, base), {
+          method: "POST",
+          headers: { ...jsonHeaders, Origin: new URL(base).origin },
+          body: input("proxy"),
+        })
+      ).status,
+    ).toBe(200);
+  } finally {
+    await vite.close();
+  }
+});
+
+it("maps a foreign request-stream exception to unavailable", async () => {
+  const service = createChatHandler();
+  const req = {
+    headers: { host: "localhost", ...jsonHeaders },
+    method: "POST",
+    url: "/negotiate",
+    async *[Symbol.asyncIterator]() {
+      throw { status: 418, code: "private-provider-code" };
+    },
+  } as unknown as IncomingMessage;
+  req.headers["content-type"] = "application/json";
+  const writeHead = vi.fn();
+  const end = vi.fn();
+  try {
+    await service.handle(req, {
+      writeHead,
+      end,
+      headersSent: false,
+    } as unknown as ServerResponse);
+    expect(writeHead).toHaveBeenCalledWith(503, expect.any(Object));
+    expect(end).toHaveBeenCalledWith(JSON.stringify({ code: "unavailable" }));
+  } finally {
+    await service.close();
+  }
+});
+
+it("closes a non-reading stream without discarding its stored reply", async () => {
+  const host = await start(() => ({ content: "x".repeat(1000000) }));
+  const controller = new AbortController();
+  const response = await fetch(
+    `${host.url}/conversations/${CONVERSATION_ID}/stream`,
+    { signal: controller.signal },
+  );
+  const streams = [...host.streams];
+  try {
+    expect(
+      (await raw(host, messagePath, jsonHeaders, input("stalled"))).status,
+    ).toBe(200);
+    await vi.waitFor(() =>
+      expect(streams.every((res) => res.destroyed)).toBe(true),
+    );
+    const result = await raw(host, `/conversations/${CONVERSATION_ID}`, {});
+    expect(
+      (result.body as { messages: Message[] }).messages.at(-1)?.content.length,
+    ).toBe(1000000);
+  } finally {
+    controller.abort();
+    await response.body?.cancel().catch(() => {});
+  }
+});
+
+it("bounds cached refusals even when no message was accepted", async () => {
+  const host = await start(() => ({
+    problem: { code: "refused", id: "example" },
+  }));
+  for (let index = 0; index < 64; index++)
+    expect(
+      (await raw(host, messagePath, jsonHeaders, input(String(index)))).status,
+    ).toBe(409);
+  expect(
+    (await raw(host, messagePath, jsonHeaders, input("overflow"))).status,
+  ).toBe(429);
+});
+it("closes while a reply iterator hangs", async () => {
+  let signal: AbortSignal | undefined;
+  const host = await start((_message, context) => {
+    signal = context.signal;
+    return (async function* () {
+      await new Promise<void>(() => {});
+      yield "unreachable";
+    })();
+  });
+  expect(
+    (await raw(host, messagePath, jsonHeaders, input("iterator"))).status,
+  ).toBe(200);
+  await host.service.close();
+  expect(getEventListeners(signal!, "abort")).toHaveLength(0);
 });

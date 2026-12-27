@@ -694,3 +694,71 @@ for (const confirmation of ["no-token", "wrong-token", "confirm-b"])
       await host.close();
     }
   });
+
+for (const status of [500, 503, 404])
+  for (const availability of ["transient", "permanent"] as const)
+    it(`retries ${availability} Undo item HTTP ${status} and reports missing coverage`, async () => {
+      const host = await createFixtureServer({ testMode: true });
+      let undo = false;
+      let reads = 0;
+      try {
+        const result = await runPlanSuite(
+          async (path, init) => {
+            const sent = init?.body ? JSON.parse(init.body) : undefined;
+            if (path === "/__conformance/script" && sent.planScenario)
+              undo = false;
+            if (path === "/plans/undo-a") undo = true;
+            if (
+              undo &&
+              path === "/items/a" &&
+              (init?.method ?? "GET") === "GET"
+            ) {
+              reads++;
+              if (availability === "permanent" || reads === 1)
+                return { status, body: {} };
+            }
+            const response = await fetch(host.url + path, init);
+            return { status: response.status, body: await response.json() };
+          },
+          undefined,
+          { protocol: "1.0" },
+          createConformanceRun({ pollMs: 5, deadlineMs: 50 }),
+        );
+        expect(result.failures).toEqual([]);
+        expect(reads).toBeGreaterThan(1);
+        expect(result.skipped?.includes("plan undo item")).toBe(
+          availability === "permanent",
+        );
+      } finally {
+        await host.close();
+      }
+    });
+
+it("still detects an unrestored item after a transient unreadable Undo response", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  let undo = false;
+  let reads = 0;
+  try {
+    const result = await runPlanSuite(
+      async (path, init) => {
+        const sent = init?.body ? JSON.parse(init.body) : undefined;
+        if (path === "/__conformance/script" && sent.planScenario) undo = false;
+        if (path === "/plans/undo-a") undo = true;
+        const target =
+          undo && path === "/items/a" && (init?.method ?? "GET") === "GET";
+        if (target && ++reads === 1) return { status: 503, body: {} };
+        const response = await fetch(host.url + path, init);
+        const body = await response.json();
+        if (target) body.rows.a.title = "After";
+        return { status: response.status, body };
+      },
+      undefined,
+      { protocol: "1.0" },
+      createConformanceRun({ pollMs: 5, deadlineMs: 50 }),
+    );
+    expect(result.failures).toEqual(["plan run"]);
+    expect(reads).toBe(2);
+  } finally {
+    await host.close();
+  }
+});

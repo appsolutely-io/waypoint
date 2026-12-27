@@ -248,10 +248,16 @@ export async function runPlanSuite(
             "undo-a",
             ((await read("undo-a")).plan as ImmediatePlan).digest,
           );
-          if (originalCleanItem) {
-            const restored = await request("/items/a", { headers });
-            if (containsAfter(restored.body)) throw new Error("Not restored");
-          } else skipped.add("plan undo item");
+          const restored = originalCleanItem
+            ? await readAvailable(async () => {
+                const item = await request("/items/a", { headers });
+                return item.status === 200
+                  ? !containsAfter(item.body)
+                  : undefined;
+              }, context)
+            : undefined;
+          if (restored === undefined) skipped.add("plan undo item");
+          else if (!restored) throw new Error("Not restored");
         }
       } finally {
         runner.dispose();

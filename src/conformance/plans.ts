@@ -122,12 +122,7 @@ export async function runPlanSuite(
           last = current;
           return undefined;
         }, context);
-        return (
-          known ??
-          (!context.signal?.aborted && last?.state === "proposed"
-            ? last
-            : undefined)
-        );
+        return known ?? (last?.state === "proposed" ? last : undefined);
       };
       const draft = await read("plan-a");
       if (draft.plan.kind !== "immediate" || draft.plan.stage !== "draft")

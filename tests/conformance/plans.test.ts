@@ -1,5 +1,5 @@
 import { FAST, useFastConformance } from "../support/conformance";
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
 import { createFixtureServer } from "../../fixtures/server/index";
 import { runPlanConformance, runPlanSuite } from "../../src/conformance/plans";
 import { createConformanceRun } from "../../src/conformance/run-context";
@@ -1648,5 +1648,122 @@ for (const [phase, earlier] of [
         await host.close();
       }
     });
+
+for (const phase of ["final", "confirmed"] as const)
+  it(`ends an abort while the ${phase} reference is proposed`, async () => {
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    const cleared = vi.spyOn(globalThis, "clearTimeout");
+    let clearedAtAbort = false;
+    const controller = new AbortController();
+    let final = false;
+    let accepted = false;
+    let pending = false;
+    let afterAbort = 0;
+    const trace: string[] = [];
+    try {
+      const result = runPlanSuite(
+        async (path, init) => {
+          if (controller.signal.aborted) afterAbort++;
+          const sent = init?.body ? JSON.parse(init.body) : undefined;
+          trace.push(
+            `${init?.method ?? "GET"} ${path}${sent?.kind ? " " + sent.kind : ""}`,
+          );
+          if (path === "/__conformance/session")
+            return { status: 200, body: { headers: {} } };
+          if (path === "/conversations")
+            return { status: 200, body: { id: "chat" } };
+          if (sent?.kind === "plan.values") final = true;
+          if (sent?.kind === "confirm") {
+            if (String(sent.clientReplyId).startsWith("confirm-a-")) {
+              accepted = true;
+              return { status: 200, body: {} };
+            }
+            return { status: 409, body: {} };
+          }
+          if (path === "/plans/plan-a") {
+            const target = final && (phase === "final" || accepted);
+            if (target) {
+              pending = true;
+              setTimeout(() => {
+                controller.abort();
+                const waits = timers.mock.calls.flatMap((args, index) =>
+                  args[1] === 10
+                    ? [
+                        timers.mock.results[index]?.value as ReturnType<
+                          typeof setTimeout
+                        >,
+                      ]
+                    : [],
+                );
+                clearedAtAbort =
+                  waits.length > 0 &&
+                  waits.every((timer) =>
+                    cleared.mock.calls.some(([id]) => id === timer),
+                  );
+              }, 0);
+            }
+            return {
+              status: 200,
+              body: {
+                state: target || !final ? "proposed" : "awaiting-confirmation",
+                plan: {
+                  kind: "immediate",
+                  stage: final ? "final" : "draft",
+                  digest: "digest",
+                },
+                confirmation: { token: "token" },
+                outcomes: [],
+              },
+            };
+          }
+          return { status: 200, body: {} };
+        },
+        undefined,
+        { protocol: "1.0" },
+        createConformanceRun({
+          deadlineMs: 100,
+          pollMs: 10,
+          signal: controller.signal,
+        }),
+      );
+      expect(await result).toEqual({
+        passed: false,
+        failures: ["plan run", "plan refuse"],
+        scenarios: ["plan run", "plan refuse"],
+        skipped: [],
+      });
+      expect(controller.signal.aborted).toBe(true);
+      expect(pending).toBe(true);
+      expect(afterAbort).toBe(0);
+      expect(trace).toEqual([
+        "POST /__conformance/session",
+        "POST /__conformance/script",
+        "POST /conversations",
+        "GET /plans/plan-a",
+        "GET /items/a",
+        "POST /conversations/chat/replies plan.values",
+        "GET /plans/plan-a",
+        ...(phase === "confirmed"
+          ? [
+              "POST /conversations/chat/replies confirm",
+              "POST /conversations/chat/replies confirm",
+              "GET /plans/plan-a",
+              "GET /plans/plan-a",
+              "GET /items/a",
+              "GET /items/a",
+              "POST /conversations/chat/replies confirm",
+              "GET /plans/plan-a",
+            ]
+          : []),
+      ]);
+      expect(timers.mock.calls.filter((args) => args[1] === 10)).toHaveLength(
+        phase === "final" ? 1 : 3,
+      );
+      expect(clearedAtAbort).toBe(true);
+    } finally {
+      timers.mockRestore();
+      cleared.mockRestore();
+    }
+  });
 
 useFastConformance();

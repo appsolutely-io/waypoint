@@ -135,7 +135,7 @@
     "@types/react-dom": "^19.3.0",
     "ajv": "^8.20.0",
     "antd": "^5.29.3",
-    "eslint": "^9.39.5",
+    "eslint": "^10.17.0",
     "intl-messageformat": "^10.7.18",
     "jsdom": "^26.1.0",
     "json-schema-to-typescript": "^15.0.4",

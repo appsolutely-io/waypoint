@@ -4100,7 +4100,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     editMessage: (id, content) =>
       gated(() => {
         const scope = conversationScope.signal;
-        return later((actions) => actions.version(scope, "edit", id, content));
+        return later((actions) =>
+          actions.version(scope, "edit", id, content),
+        ).then((accepted) => accepted === true);
       }, false),
     regenerate: (id) => {
       if (!negotiated)

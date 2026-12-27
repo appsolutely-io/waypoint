@@ -26,6 +26,7 @@ function fixture() {
   return { write, check, packed };
 }
 
+// npm pack scans the built artifact in a child process.
 it("packs upgrade instructions without the local playground or its startup script", () => {
   const [packed] = JSON.parse(
     execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
@@ -41,7 +42,7 @@ it("packs upgrade instructions without the local playground or its startup scrip
         file.startsWith("playground/") || file === "scripts/playground.mjs",
     ),
   ).toEqual([]);
-});
+}, 15_000);
 
 it("accepts an install of exactly what was packed, whatever else was built", () => {
   const { check } = fixture();

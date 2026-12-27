@@ -3,6 +3,8 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+// Runtime loading and the isolated DOM probe run in child processes.
+const RUNTIME_TIMEOUT_MS = 15_000;
 it.each(["esm", "cjs"])(
   "checks %s packed files without broad DOM exemptions",
   (format) => {
@@ -63,6 +65,7 @@ it.each(["esm", "cjs"])(
       rmSync(root, { recursive: true });
     }
   },
+  RUNTIME_TIMEOUT_MS,
 );
 
 it.each(["all", "core"])("rejects an empty %s lazy-file selection", (phase) => {

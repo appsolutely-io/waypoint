@@ -57,6 +57,7 @@ const cases: {
     expected: ["K"],
   },
 ];
+// Value classification starts the TypeScript compiler in a child process.
 it.each(cases)(
   "classifies value exports through $name",
   ({ files, expected }) => {
@@ -84,4 +85,5 @@ it.each(cases)(
       rmSync(root, { recursive: true });
     }
   },
+  15_000,
 );

@@ -1234,3 +1234,51 @@ it("keeps the editor, copy completion and reservation through an atomic restorat
     h.close();
   }
 });
+
+it("keeps an accepted rating out of another conversation with the same message id", async () => {
+  const pending = heldAction();
+  const feedback = vi.fn<(input: FeedbackInput) => Promise<void>>(
+    () => pending.promise,
+  );
+  const shown = structuredClone(messages);
+  shown[1] = { ...shown[1]!, versionIndex: 1, versionCount: 2 };
+  const client = await chat({ shown, feedback });
+  const sending = vi.spyOn(client, "sendFeedback");
+  try {
+    const first = actionsOf("a1");
+    const good = await within(first).findByRole("button", {
+      name: "Good response",
+    });
+    fireEvent.click(good);
+    await waitFor(() => expect(feedback).toHaveBeenCalledOnce());
+    expect(feedback.mock.calls[0]?.[0]).toMatchObject({
+      conversationId: "conversation-a",
+      messageId: "a1",
+      versionIndex: 1,
+    });
+    await act(async () => {
+      await client.switchConversation("conversation-b");
+    });
+    expect(first.isConnected).toBe(false);
+    expect(actionsOf("a1")).not.toBe(first);
+    const next = within(actionsOf("a1"));
+    const nextGood = await next.findByRole("button", { name: "Good response" });
+    expect(client.getSnapshot().conversationId).toBe("conversation-b");
+    expect(nextGood.getAttribute("aria-pressed")).toBe("false");
+    await act(async () => {
+      pending.resolve();
+      expect(await sending.mock.results[0]!.value).toBe(true);
+    });
+    expect(nextGood.getAttribute("aria-pressed")).toBe("false");
+    expect(
+      next
+        .getByRole("button", { name: "Bad response" })
+        .getAttribute("aria-pressed"),
+    ).toBe("false");
+    expect(feedback).toHaveBeenCalledOnce();
+  } finally {
+    pending.resolve();
+    sending.mockRestore();
+    client.dispose();
+  }
+});

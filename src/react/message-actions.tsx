@@ -192,12 +192,10 @@ export function MessageActions({
       onPress={() => {
         const index = message.versionIndex;
         const ratedContent = content.current;
-        const conversation = client.getSnapshot().conversationId;
         act(async () => {
           if (await client.sendFeedback(message.id, value)) {
             if (
               isReplaced(period) ||
-              conversation !== client.getSnapshot().conversationId ||
               (index === undefined && ratedContent !== content.current)
             )
               return;

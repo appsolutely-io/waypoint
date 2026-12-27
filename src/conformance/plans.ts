@@ -90,6 +90,22 @@ export async function runPlanSuite(
           observedEffect = true;
         return record;
       };
+      const reference = async (
+        pending: PlanRecord["state"],
+        retainPending = false,
+      ): Promise<PlanRecord | undefined> => {
+        let last: PlanRecord | undefined;
+        const known = await readAvailable(async () => {
+          const current = await read("plan-a");
+          if (current.state !== pending) return current;
+          last = current;
+          return undefined;
+        }, context);
+        return (
+          known ??
+          (retainPending && !context.signal?.aborted ? last : undefined)
+        );
+      };
       const draft = await read("plan-a");
       if (draft.plan.kind !== "immediate" || draft.plan.stage !== "draft")
         throw new Error("Missing draft");
@@ -121,7 +137,8 @@ export async function runPlanSuite(
         planId: "plan-a",
         steps: [{ stepId: "step-a", ...(values.body as object) }],
       });
-      const final = await read("plan-a");
+      const final = await reference("proposed", true);
+      if (!final) throw new Error("Unreadable final plan");
       const plan = final.plan as ImmediatePlan;
       if (plan.stage !== "final" || !plan.digest)
         throw new Error("Missing final");
@@ -191,10 +208,7 @@ export async function runPlanSuite(
           .status !== 200
       )
         throw new Error("Confirmation refused");
-      const confirmed = await readAvailable(async () => {
-        const current = await read("plan-a");
-        return current.state === "awaiting-confirmation" ? undefined : current;
-      }, context);
+      const confirmed = await reference("awaiting-confirmation");
       if (!confirmed) throw new Error("Unreadable confirmed plan");
       const reused = await requestRefusal(
         () => confirmWith("confirm-b", { confirmationToken: token }),

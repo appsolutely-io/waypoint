@@ -1229,3 +1229,48 @@ it("shares the refusal item deadline across both observations", async () => {
     await host.close();
   }
 });
+
+for (const stale of [1, 2, "forever"] as const)
+  it(`waits for a final plan after ${stale} proposed reads`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    const real = sameOriginRequest(host.url);
+    const references: number[] = [];
+    let armed = false;
+    let reads = 0;
+    try {
+      const result = await runPlanSuite(
+        async (path, init, options) => {
+          const sent = init?.body ? JSON.parse(init.body) : undefined;
+          if (sent?.planScenario) {
+            armed = false;
+            reads = 0;
+          }
+          if (String(sent?.clientReplyId).startsWith("no-token-"))
+            references.push(reads);
+          const answer = await real(path, init, options);
+          if (sent?.kind === "plan.values") armed = true;
+          if (sent?.kind === "confirm" && answer.status === 200) armed = false;
+          const record = answer.body as { state?: string };
+          if (
+            armed &&
+            path === "/plans/plan-a" &&
+            record?.state === "awaiting-confirmation"
+          ) {
+            reads++;
+            if (stale === "forever" || reads <= stale)
+              record.state = "proposed";
+          }
+          return answer;
+        },
+        undefined,
+        { protocol: "1.0" },
+        createConformanceRun({ deadlineMs: 60, pollMs: 5 }),
+      );
+      expect(result.failures).toEqual([]);
+      expect(references).toHaveLength(2);
+      for (const count of references)
+        expect(count).toBeGreaterThan(stale === "forever" ? 1 : stale);
+    } finally {
+      await host.close();
+    }
+  });

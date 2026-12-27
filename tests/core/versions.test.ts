@@ -472,3 +472,129 @@ it.each(["edit", "select"] as const)(
     }
   },
 );
+
+for (const failRead of [false, true]) {
+  it(`retires a failed selection after regenerate acceptance even when its read fails (${failRead})`, async () => {
+    const calls: MessageVersionInput[] = [];
+    let accepted = false;
+    const base = config();
+    const client = createWaypointClient({
+      ...base,
+      versions: {
+        edit: async () => {},
+        select: async (input) => {
+          calls.push(input);
+          throw { code: "unavailable" };
+        },
+        regenerate: async () => {
+          accepted = true;
+        },
+      },
+      transport: {
+        ...base.transport,
+        read: async (id) => {
+          if (accepted && failRead) throw { code: "unavailable" };
+          return {
+            protocol: "1.0",
+            id,
+            title: "Chat",
+            messages: [
+              {
+                id: "question",
+                role: "user",
+                content: "Question",
+                blocks: [],
+                createdAt: 0,
+              },
+              ...["answer", "other"].map((messageId) => ({
+                id: messageId,
+                role: "assistant" as const,
+                content: "Answer",
+                blocks: [],
+                createdAt: 1,
+                versionIndex: 2,
+                versionCount: 3,
+              })),
+            ],
+          };
+        },
+      },
+    });
+    try {
+      await client.ready;
+      await client.selectVersion("answer", 1);
+      const original = calls.at(-1)!.clientReplyId;
+      await client.selectVersion("other", 1);
+      const unrelated = calls.at(-1)!.clientReplyId;
+      await client.regenerate("answer");
+      expect(accepted).toBe(true);
+      await client.selectVersion("answer", 1);
+      expect(calls.at(-1)!.clientReplyId).not.toBe(original);
+      await client.selectVersion("other", 1);
+      expect(calls.at(-1)!.clientReplyId).toBe(unrelated);
+    } finally {
+      client.dispose();
+    }
+  });
+}
+
+it("keeps an active selection id when a regenerate succeeds", async () => {
+  const waiting = deferred<void>();
+  const calls: MessageVersionInput[] = [];
+  let hold = true;
+  const base = config();
+  const client = createWaypointClient({
+    ...base,
+    versions: {
+      edit: async () => {},
+      regenerate: async () => {},
+      select: async (input) => {
+        calls.push(input);
+        if (hold) await waiting.promise;
+      },
+    },
+    transport: {
+      ...base.transport,
+      read: async (id) => ({
+        protocol: "1.0",
+        id,
+        title: "Chat",
+        messages: [
+          {
+            id: "question",
+            role: "user",
+            content: "Question",
+            blocks: [],
+            createdAt: 0,
+          },
+          {
+            id: "answer",
+            role: "assistant",
+            content: "Answer",
+            blocks: [],
+            createdAt: 1,
+            versionIndex: 2,
+            versionCount: 3,
+          },
+        ],
+      }),
+    },
+  });
+  try {
+    await client.ready;
+    const pending = client.selectVersion("answer", 1);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    await client.regenerate("answer");
+    const joined = client.selectVersion("answer", 1);
+    await Promise.resolve();
+    expect(calls).toHaveLength(1);
+    waiting.reject({ code: "unavailable" });
+    await Promise.all([pending, joined]);
+    hold = false;
+    await client.selectVersion("answer", 1);
+    expect(calls.at(-1)!.clientReplyId).toBe(calls[0]!.clientReplyId);
+  } finally {
+    waiting.resolve();
+    client.dispose();
+  }
+});

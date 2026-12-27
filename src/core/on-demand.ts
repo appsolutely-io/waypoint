@@ -182,6 +182,12 @@ export function createOnDemand(context: OnDemandContext) {
   let preparation = 0;
   const feedbackAttempts = new Map<string, Promise<boolean>>();
   const replyReplay = new Map<string, string>();
+  const retireVersions = (conversationId: string, messageId: string) => {
+    const messageKey = JSON.stringify([conversationId, messageId]);
+    for (const [key, attempt] of versionAttempts)
+      if (attempt.messageKey === messageKey && !attempt.active)
+        versionAttempts.delete(key);
+  };
   // A document runs as the selected request only when it is that request's
   // own, or one the host declares an alias of it.
   const checkIdentity = (id: string, document: Flow) => {
@@ -266,6 +272,8 @@ export function createOnDemand(context: OnDemandContext) {
           report(asProblem(result.problem, clientReplyId));
           return "refused";
         }
+        if (request.kind === "regenerate")
+          retireVersions(input.conversationId, input.messageId);
         hooks?.onAccepted?.();
         asked?.();
         await context.refresh();
@@ -430,9 +438,7 @@ export function createOnDemand(context: OnDemandContext) {
           );
           accepted = true;
           versionAttempts.delete(key);
-          for (const [otherKey, other] of versionAttempts)
-            if (other.messageKey === messageKey && !other.active)
-              versionAttempts.delete(otherKey);
+          retireVersions(input.conversationId, input.messageId);
           if (
             editing &&
             !scope.aborted &&

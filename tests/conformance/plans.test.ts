@@ -1168,6 +1168,23 @@ for (const confirmation of ["no-token", "confirm-b"])
       }
     });
 
+it("fails both plan scenarios when a confirmation without its token gets 400", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  const real = sameOriginRequest(host.url);
+  try {
+    const result = await runPlanConformance(async (path, init, options) => {
+      const sent = init?.body ? JSON.parse(init.body) : undefined;
+      const answer = await real(path, init, options);
+      return String(sent?.clientReplyId).startsWith("no-token-")
+        ? { ...answer, status: 400 }
+        : answer;
+    });
+    expect(result.failures).toEqual(["plan run", "plan refuse"]);
+  } finally {
+    await host.close();
+  }
+});
+
 it("starts the runner immediately after the confirmation replies", async () => {
   const host = await createFixtureServer({ testMode: true });
   const real = sameOriginRequest(host.url);

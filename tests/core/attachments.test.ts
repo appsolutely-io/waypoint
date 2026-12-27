@@ -2786,3 +2786,91 @@ it("releases sent sources after a failed send write, navigation and a foreign dr
     error.mockRestore();
   }
 });
+
+for (const mode of ["failed", "slow", "not started"] as const) {
+  for (const disposed of [false, true]) {
+    it(`preserves foreign draft identity after ${mode} source disposal with disposed=${disposed}`, async () => {
+      const memory = createMemoryStorage();
+      const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+      await memory.set(
+        key,
+        JSON.stringify({
+          revision: 1,
+          draft: "Report",
+          draftRevision: 3,
+          draftWriter: "seed",
+          pending: [],
+          restored: [{ id: "sent", content: "Report", files: ["report.txt"] }],
+          draftAttachmentSources: ["sent"],
+        }),
+      );
+      const checking = deferred<void>();
+      const entered = deferred<void>();
+      const release = deferred<void>();
+      let armed = false;
+      const storage: StoragePort = {
+        ...memory,
+        get: async (at) => {
+          if (armed && mode === "not started") {
+            entered.resolve();
+            await release.promise;
+          }
+          return memory.get(at);
+        },
+        compareAndSet: async (at, expected, value) => {
+          if (armed) {
+            if (mode === "failed") throw new Error("Synthetic write failure");
+            entered.resolve();
+            await release.promise;
+          }
+          return memory.compareAndSet!(at, expected, value);
+        },
+      };
+      const beforeSend = vi.fn(() => checking.promise);
+      const h = harness({
+        storage,
+        beforeSend,
+        send: () => new Promise(() => {}),
+      });
+      const other = createWaypointClient(config({ storage: memory }));
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await Promise.all([h.client.ready, other.ready]);
+        const sending = h.client.send([file("report.txt", "hello")]);
+        await vi.waitFor(() => expect(beforeSend).toHaveBeenCalledOnce());
+        armed = true;
+        const discarding = h.client.discardRestored("sent");
+        if (mode === "failed") await discarding;
+        else await entered.promise;
+        await other.setDraft("Foreign");
+        const foreign = JSON.parse((await memory.get(key))!);
+        if (disposed)
+          h.client.on((event) => {
+            if (event.type === "send")
+              queueMicrotask(() => queueMicrotask(() => h.client.dispose()));
+          });
+        checking.resolve();
+        expect(await sending).toBe(true);
+        armed = false;
+        release.resolve();
+        await discarding;
+        await vi.waitFor(async () => {
+          const saved = JSON.parse((await memory.get(key))!);
+          expect(saved.pending).toHaveLength(1);
+          expect(saved.draftAttachmentSources).toEqual([]);
+          expect(saved.restored).toEqual([]);
+          expect(saved.draft).toBe("Foreign");
+          expect(saved.draftRevision).toBe(foreign.draftRevision);
+          expect(saved.draftWriter).toBe(foreign.draftWriter);
+        });
+      } finally {
+        armed = false;
+        checking.resolve();
+        release.resolve();
+        h.client.dispose();
+        other.dispose();
+        error.mockRestore();
+      }
+    });
+  }
+}

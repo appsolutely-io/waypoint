@@ -29,10 +29,19 @@ export const DROP_STREAM_SCENARIO = "drop then refetch stream";
  * streams for the message; without one, the reads only.
  */
 export const CLIENT_ID_SCENARIO = "client message ids";
+export const CLIENT_ID_STREAM_SCENARIO = "client message ids stream";
 /** The content of the client id check's message, posted by no other check. */
 export const CLIENT_ID_CHECK_CONTENT = "Client id check";
 export const COMPATIBILITY_REPLAY_CONTENT = "Compatibility replay check";
 export const OPTIMISTIC_REPLAY_CONTENT = "Optimistic replay check";
+
+export function isClientIdCheckContent(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    (value === CLIENT_ID_CHECK_CONTENT ||
+      value.startsWith(`${CLIENT_ID_CHECK_CONTENT} `))
+  );
+}
 /**
  * Posts a message with empty content and a stored file, and reads until
  * the stored copy carries the file. It needs client-message-ids too, to

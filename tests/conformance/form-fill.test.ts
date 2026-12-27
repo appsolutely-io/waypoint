@@ -77,6 +77,7 @@ for (const scenario of ["sensitive", "subject", "general"] as const)
       let attempted = false;
       let requestId = "";
       let messageId = "";
+      let messageContent = "";
       const scenarioName = {
         sensitive: "form rejects non-low input",
         subject: "form rejects wrong-subject child",
@@ -91,12 +92,14 @@ for (const scenario of ["sensitive", "subject", "general"] as const)
                   (field: { tier: string }) => field.tier === "sensitive",
                 )
               : scenario === "subject"
-                ? sent?.parentConversationId && sent?.subject?.key === "another"
+                ? sent?.parentConversationId &&
+                  String(sent?.subject?.key).startsWith("another-")
                 : path.includes("/form-") && path.endsWith("/messages");
           if (target) {
             attempted = true;
             requestId = sent?.request?.requestId ?? "";
             messageId = sent?.clientMessageId ?? "";
+            messageContent = sent?.content ?? "";
           }
           const response = await fetch(host.url + path, init);
           const body = await response.json();
@@ -126,7 +129,7 @@ for (const scenario of ["sensitive", "subject", "general"] as const)
                 id: "forbidden-message",
                 role: "user",
                 clientMessageId: messageId,
-                content: sent?.content ?? "An ordinary message",
+                content: messageContent,
                 blocks: [],
                 createdAt: 0,
               });
@@ -173,7 +176,7 @@ for (const [subject, status] of [
     let denied = 0;
     try {
       const result = await runFormFillConformance(async (path, init) => {
-        if (path === `/conversations?subject=${subject}`) {
+        if (path.startsWith(`/conversations?subject=${subject}-`)) {
           denied++;
           return { status, body: {} };
         }
@@ -202,7 +205,10 @@ it("detects a refused but stored wrong-subject child on every run against the sa
       const sent = init?.body ? JSON.parse(init.body) : undefined;
       const response = await fetch(host.url + path, init);
       const body = await response.json();
-      if (sent?.parentConversationId && sent?.subject?.key === "another") {
+      if (
+        sent?.parentConversationId &&
+        String(sent?.subject?.key).startsWith("another-")
+      ) {
         attempts.push(sent.clientCreationId);
         storedIds.push(body.id);
         return { status: 400, body: {} };
@@ -215,6 +221,37 @@ it("detects a refused but stored wrong-subject child on every run against the sa
     }
     expect(new Set(attempts).size).toBe(2);
     expect(new Set(storedIds).size).toBe(2);
+  } finally {
+    await host.close();
+  }
+});
+
+it("detects a refused child that becomes visible after 30 ms", async () => {
+  const host = await createFixtureServer({
+    testMode: true,
+    fault: "form-parent",
+  });
+  let childId = "";
+  let visibleAt = 0;
+  try {
+    const result = await runFormFillConformance(async (path, init) => {
+      const sent = init?.body ? JSON.parse(init.body) : undefined;
+      const response = await fetch(host.url + path, init);
+      let body = await response.json();
+      if (
+        sent?.parentConversationId &&
+        String(sent?.clientCreationId).startsWith("form-child-wrong")
+      ) {
+        childId = body.id;
+        visibleAt = Date.now() + 30;
+        return { status: 400, body: {} };
+      }
+      if (Array.isArray(body) && Date.now() < visibleAt)
+        body = body.filter((item: { id: string }) => item.id !== childId);
+      return { status: response.status, body };
+    });
+    expect(childId).not.toBe("");
+    expect(result.failures).toEqual(["form rejects wrong-subject child"]);
   } finally {
     await host.close();
   }

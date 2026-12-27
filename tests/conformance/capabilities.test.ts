@@ -11,7 +11,7 @@ import {
   type HttpResult,
 } from "../../src/conformance/index";
 import { sameOriginStream } from "../../src/conformance/http";
-import { CLIENT_ID_CHECK_CONTENT } from "../../src/conformance/scenarios";
+import { isClientIdCheckContent } from "../../src/conformance/scenarios";
 
 type Selection = {
   profile?: ConformanceConfig["profile"];
@@ -217,8 +217,9 @@ const FAST = { clientIdDeadlineMs: 300, clientIdPollMs: 25 };
 const isCheckPost = (path: string, init: HttpInit | undefined) =>
   path.endsWith("/messages") &&
   init?.method === "POST" &&
-  (JSON.parse(init.body ?? "{}") as { content?: unknown }).content ===
-    CLIENT_ID_CHECK_CONTENT;
+  isClientIdCheckContent(
+    (JSON.parse(init.body ?? "{}") as { content?: unknown }).content,
+  );
 const isRead = (path: string, init: HttpInit | undefined) =>
   /^\/conversations\/[^/]+$/.test(path) && (init?.method ?? "GET") === "GET";
 // Counts the conversation reads the runner makes after the check's post.
@@ -341,7 +342,7 @@ it("a copy stored at the deadline is found by the last read", async () => {
         body: {
           ...body,
           messages: (body.messages ?? []).filter(
-            (message) => message.content !== CLIENT_ID_CHECK_CONTENT,
+            (message) => !isClientIdCheckContent(message.content),
           ),
         },
       };

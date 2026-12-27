@@ -333,8 +333,10 @@ for (const entry of ["negotiated", "forms", "plans"] as const)
       if (init?.body && /\/(messages|replies)$/.test(path)) {
         const body = JSON.parse(init.body) as Reply;
         const negativeProbe =
-          (body.kind === "confirm" && body.clientReplyId === "no-token") ||
-          (body.kind === "form-fill" && body.clientReplyId === "forbidden");
+          (body.kind === "confirm" &&
+            body.clientReplyId.startsWith("no-token-")) ||
+          (body.kind === "form-fill" &&
+            body.clientReplyId.startsWith("forbidden-"));
         if (valid(body) === negativeProbe)
           invalid.push(
             `${body.kind ?? "missing kind"}:${body.clientReplyId ?? "missing id"}`,
@@ -342,7 +344,7 @@ for (const entry of ["negotiated", "forms", "plans"] as const)
         sent.push(body);
         if (
           body.kind === "message" &&
-          body.clientMessageId === "compatibility-a"
+          body.clientMessageId.startsWith("compatibility-a-")
         )
           compatibility.push({
             protocol: body.protocol,
@@ -429,6 +431,7 @@ for (const [clientMessageId, scenario] of [
     it(`${scenario} detects ${fault} even when both receipts have equal ids`, async () => {
       const host = await createFixtureServer({ testMode: true });
       let posts = 0;
+      let actualId = "";
       try {
         const result = await runConformance({
           baseUrl: host.url,
@@ -439,8 +442,9 @@ for (const [clientMessageId, scenario] of [
             const sent = init?.body ? JSON.parse(init.body) : undefined;
             if (
               path.endsWith("/messages") &&
-              sent?.clientMessageId === clientMessageId
+              String(sent?.clientMessageId).startsWith(clientMessageId + "-")
             ) {
+              actualId = sent.clientMessageId;
               posts++;
               if (
                 (fault === "first-error" && posts === 1) ||
@@ -459,7 +463,7 @@ for (const [clientMessageId, scenario] of [
             ) {
               const copy = body.messages.find(
                 (message: Conversation["messages"][number]) =>
-                  message.clientMessageId === clientMessageId,
+                  message.clientMessageId === actualId,
               );
               if (copy)
                 body.messages.splice(body.messages.indexOf(copy) + 1, 0, {
@@ -535,6 +539,7 @@ for (const [clientMessageId, scenario] of [
       const poll = 20;
       const deadline = 120;
       let conversationPath = "";
+      let actualId = "";
       let content = "";
       let accepted = 0;
       let reads = 0;
@@ -567,8 +572,9 @@ for (const [clientMessageId, scenario] of [
               sentContent.set(sent.clientMessageId, sent.content);
             if (
               path.endsWith("/messages") &&
-              sent?.clientMessageId === clientMessageId
+              String(sent?.clientMessageId).startsWith(clientMessageId + "-")
             ) {
+              actualId = sent.clientMessageId;
               conversationPath = path.slice(0, -"/messages".length);
               content = sent.content;
               accepted = Date.now();
@@ -589,7 +595,7 @@ for (const [clientMessageId, scenario] of [
               }
               const copy = body.messages.find(
                 (message: Conversation["messages"][number]) =>
-                  message.clientMessageId === clientMessageId,
+                  message.clientMessageId === actualId,
               );
               if (
                 (mode === "delayed" && reads < 3) ||
@@ -597,7 +603,7 @@ for (const [clientMessageId, scenario] of [
               )
                 body.messages = body.messages.filter(
                   (message: Conversation["messages"][number]) =>
-                    message.clientMessageId !== clientMessageId,
+                    message.clientMessageId !== actualId,
                 );
               else if (
                 copy &&
@@ -634,10 +640,188 @@ for (const [clientMessageId, scenario] of [
         expect(content.length).toBeGreaterThan(0);
         expect(
           [...sentContent].filter(
-            ([id, text]) => id !== clientMessageId && text === content,
+            ([id, text]) => id !== actualId && text === content,
           ),
         ).toEqual([]);
       } finally {
         await host.close();
       }
     }, 20000);
+
+it("passes twice against one persistent host with store-wide reply deduplication", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  const stored = new Map<
+    string,
+    { input: string; result: { status: number; body: unknown } }
+  >();
+  const runIds: Set<string>[] = [];
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const ids = new Set<string>();
+      let token = "";
+      runIds.push(ids);
+      const result = await runConformance({
+        baseUrl: host.url,
+        clientIdPollMs: 10,
+        clientIdDeadlineMs: 500,
+        request: async (path, init) => {
+          const sent = init?.body ? JSON.parse(init.body) : undefined;
+          const id = sent?.clientReplyId;
+          if (
+            typeof sent?.clientMessageId === "string" &&
+            sent.clientMessageId.startsWith("compatibility-a-")
+          )
+            token = sent.clientMessageId.slice("compatibility-a-".length);
+          for (const value of [
+            id,
+            sent?.clientMessageId,
+            sent?.clientCreationId,
+            sent?.request?.requestId,
+          ])
+            if (typeof value === "string") ids.add(value);
+          const input = JSON.stringify([path, sent]);
+          if (typeof id === "string") {
+            ids.add(id);
+            expect(id.length).toBeLessThanOrEqual(128);
+            const prior = stored.get(id);
+            if (prior)
+              return prior.input === input
+                ? structuredClone(prior.result)
+                : { status: 409, body: { code: "refused" } };
+          }
+          const response = await fetch(host.url + path, init);
+          const result = {
+            status: response.status,
+            body: await response.json(),
+          };
+          if (typeof id === "string" && response.ok)
+            stored.set(id, { input, result: structuredClone(result) });
+          return result;
+        },
+      });
+      expect(result.failures).toEqual([]);
+      expect(token.length).toBeGreaterThan(0);
+      expect(
+        [...ids].every((id) => id.endsWith(token) && id.length <= 128),
+      ).toBe(true);
+    }
+    expect([...runIds[0]!].filter((id) => runIds[1]!.has(id))).toEqual([]);
+  } finally {
+    await host.close();
+  }
+}, 20000);
+
+it("passes a repaired host without inheriting a forbidden message from its previous run", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  const saved = new Map<string, Conversation["messages"][number]>();
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await runConformance({
+        baseUrl: host.url,
+        profile: "app-host",
+        clientIdPollMs: 10,
+        clientIdDeadlineMs: 500,
+        request: async (path, init) => {
+          const sent = init?.body ? JSON.parse(init.body) : undefined;
+          if (
+            attempt === 0 &&
+            path.includes("/form-") &&
+            path.endsWith("/messages")
+          )
+            saved.set(path.slice(0, -"/messages".length), {
+              id: "forbidden-saved",
+              role: "user",
+              clientMessageId: sent.clientMessageId,
+              content: sent.content,
+              blocks: [],
+              createdAt: 0,
+            });
+          const response = await fetch(host.url + path, init);
+          const body = await response.json();
+          const copy = saved.get(path);
+          if (copy && Array.isArray(body?.messages)) body.messages.push(copy);
+          return { status: response.status, body };
+        },
+      });
+      if (attempt === 0)
+        expect(result.failures).toContain("form refuses general replies");
+      else expect(result.failures).toEqual([]);
+    }
+  } finally {
+    await host.close();
+  }
+}, 20000);
+
+for (const [probe, failure] of [
+  ["form", "form refuses general replies"],
+  ["binding", "agreement binding"],
+  ["malformed", "agreement malformed id"],
+] as const)
+  it(`detects a stored ${probe} refusal without a client message id`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    const saved = new Map<string, Conversation["messages"][number]>();
+    try {
+      const result = await runConformance({
+        baseUrl: host.url,
+        profile: "app-host",
+        clientIdPollMs: 10,
+        clientIdDeadlineMs: 500,
+        request: async (path, init) => {
+          const sent = init?.body ? JSON.parse(init.body) : undefined;
+          const target =
+            path.endsWith("/messages") &&
+            (probe === "form"
+              ? path.includes("/form-")
+              : String(sent?.clientMessageId).startsWith(
+                  probe === "binding" ? "binding-a" : "malformed-a",
+                ));
+          if (target)
+            saved.set(path.slice(0, -"/messages".length), {
+              id: "forbidden-idless",
+              role: "user",
+              content: sent.content,
+              blocks: [],
+              createdAt: 0,
+            });
+          const response = await fetch(host.url + path, init);
+          const body = await response.json();
+          const copy = saved.get(path);
+          if (copy && Array.isArray(body?.messages)) body.messages.push(copy);
+          return { status: response.status, body };
+        },
+      });
+      expect(result.failures).toContain(failure);
+    } finally {
+      await host.close();
+    }
+  }, 20000);
+
+it("retries a transient 503 on the replay verification read", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  let target = "";
+  let reads = 0;
+  try {
+    const result = await runConformance({
+      baseUrl: host.url,
+      profile: "app-host",
+      clientIdPollMs: 10,
+      clientIdDeadlineMs: 500,
+      request: async (path, init) => {
+        const sent = init?.body ? JSON.parse(init.body) : undefined;
+        if (
+          path.endsWith("/messages") &&
+          String(sent?.clientMessageId).startsWith("replay-a")
+        )
+          target = path.slice(0, -"/messages".length);
+        if (path === target && init?.method !== "POST" && ++reads === 2)
+          return { status: 503, body: {} };
+        const response = await fetch(host.url + path, init);
+        return { status: response.status, body: await response.json() };
+      },
+    });
+    expect(reads).toBeGreaterThanOrEqual(3);
+    expect(result.failures).toEqual([]);
+  } finally {
+    await host.close();
+  }
+}, 20000);

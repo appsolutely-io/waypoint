@@ -404,6 +404,9 @@ for (const mediaType of [
       expect(result.skipped?.includes("drop then refetch stream")).toBe(
         !mediaType?.toLowerCase().startsWith("text/event-stream"),
       );
+      expect(result.skipped?.includes("client message ids stream")).toBe(
+        !mediaType?.toLowerCase().startsWith("text/event-stream"),
+      );
     } finally {
       await proxy.close();
       await host.close();

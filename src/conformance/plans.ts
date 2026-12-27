@@ -8,6 +8,7 @@ import { authenticateSession, authFailure } from "./auth";
 import type { PlanRecord, ImmediatePlan } from "../protocol/generated";
 import { createPlanRunner } from "../core/runner";
 import { PLAN_SCENARIOS } from "./scenarios";
+import { createConformanceRun, type ConformanceRun } from "./run-context";
 export async function runPlanConformance(
   rawRequest: HttpRequest,
   options?: ConformanceAuthOptions,
@@ -23,6 +24,7 @@ export async function runPlanSuite(
   rawRequest: HttpRequest,
   options: ConformanceAuthOptions | undefined,
   binding: { protocol: string; agreementId?: string },
+  context: ConformanceRun = createConformanceRun(),
 ): Promise<ConformanceResult> {
   const failures: string[] = [];
   const scenarios: string[] = [];
@@ -58,7 +60,7 @@ export async function runPlanSuite(
       const values = await request("/items/a", { headers });
       await post(replies, {
         kind: "plan.values",
-        clientReplyId: "values-a",
+        clientReplyId: context.id(`values-a-${mode}`),
         planId: "plan-a",
         steps: [{ stepId: "step-a", ...(values.body as object) }],
       });
@@ -73,7 +75,7 @@ export async function runPlanSuite(
       const confirmWith = (clientReplyId: string, extra: object) =>
         post(replies, {
           kind: "confirm",
-          clientReplyId,
+          clientReplyId: context.id(`${clientReplyId}-${mode}`),
           planId: "plan-a",
           digest: plan.digest,
           ...extra,

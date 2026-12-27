@@ -245,3 +245,63 @@ for (const skin of ["neutral", "antd"]) {
     }
   }
 }
+
+for (const skin of ["neutral", "antd"]) {
+  for (const shadow of [false, true]) {
+    for (const external of [false, true]) {
+      test(`suggestion focus distinguishes an ancestor from an external control: ${skin}, shadow=${shadow}, external=${external}`, async ({
+        page,
+      }) => {
+        await page.goto(`${path}?skin=${skin}${shadow ? "&shadow" : ""}`);
+        await page.evaluate(
+          ({ external }) => {
+            document.addEventListener(
+              "mousedown",
+              (event) => {
+                const target = event.composedPath()[0] as Element;
+                if (!target.closest("button")) return;
+                event.preventDefault();
+                const host = document.getElementById("root")!;
+                const root = host.shadowRoot ?? host;
+                const destination = external
+                  ? root.querySelector<HTMLInputElement>(
+                      'input[aria-label="Outside"]',
+                    )!
+                  : host;
+                destination.focus();
+              },
+              true,
+            );
+          },
+          { external },
+        );
+        const button = page.getByRole("button", {
+          name: "Suggested",
+          exact: true,
+        });
+        const field = page.getByRole("textbox", {
+          name: "Message",
+          exact: true,
+        });
+        await button.click();
+        await expect(field).toHaveValue("Suggested");
+        await expect
+          .poll(() => page.evaluate(() => window.suggestionFixture.state()))
+          .toEqual({ draft: "Suggested", sends: 0 });
+        if (external) {
+          await expect(
+            page.getByRole("textbox", { name: "Outside", exact: true }),
+          ).toBeFocused();
+        } else {
+          await expect(field).toBeFocused();
+          expect(
+            await field.evaluate((element: HTMLTextAreaElement) => [
+              element.selectionStart,
+              element.selectionEnd,
+            ]),
+          ).toEqual([9, 9]);
+        }
+      });
+    }
+  }
+}

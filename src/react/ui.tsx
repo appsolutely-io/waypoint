@@ -2521,8 +2521,16 @@ function ChatBody({
     return () => {
       const chat = chatFocus.value.root();
       const document = chat?.ownerDocument;
-      const active = document && deepActiveElement(document);
-      const nowhere = document && (!active || active === document.body);
+      const canFocusFromAncestor = (): boolean => {
+        const active = document && deepActiveElement(document);
+        return (
+          !!document &&
+          (!active ||
+            active === document.body ||
+            (!!chat && composedContains(active, chat)))
+        );
+      };
+      const nowhere = canFocusFromAncestor();
       const guard = {
         origin,
         owner,
@@ -2539,8 +2547,7 @@ function ChatBody({
               authorize: () =>
                 origin.valid &&
                 origin.owner === owner &&
-                (!deepActiveElement(document) ||
-                  deepActiveElement(document) === document.body),
+                canFocusFromAncestor(),
             })
           : focusFor(chatFocus.value, field.current, guard))
       )

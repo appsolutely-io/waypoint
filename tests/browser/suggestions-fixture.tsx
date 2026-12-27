@@ -43,7 +43,10 @@ window.suggestionFixture = {
   state: () => ({ draft: client.getSnapshot().draft, sends }),
 };
 await client.ready;
-createRoot(document.getElementById("root")!).render(
+const host = document.getElementById("root")!;
+host.tabIndex = -1;
+const mount = params.has("shadow") ? host.attachShadow({ mode: "open" }) : host;
+createRoot(mount).render(
   <>
     <input aria-label="Outside" />
     <WaypointChat

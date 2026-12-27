@@ -61,10 +61,38 @@ for (const [extension, module, condition] of [
     jsx: ts.JsxEmit.ReactJSX,
     types: [],
   };
+  const compilerHost = ts.createCompilerHost(options, true);
+  const declarationSources = new Map();
+  const host = {
+    ...compilerHost,
+    getSourceFile(
+      fileName,
+      languageVersionOrOptions,
+      onError,
+      shouldCreateNewSourceFile,
+    ) {
+      const mode =
+        typeof languageVersionOrOptions === "object"
+          ? languageVersionOrOptions.impliedNodeFormat
+          : undefined;
+      const key = `${fileName}:${mode}`;
+      if (declarationSources.has(key)) return declarationSources.get(key);
+      const source = compilerHost.getSourceFile(
+        fileName,
+        languageVersionOrOptions,
+        onError,
+        shouldCreateNewSourceFile,
+      );
+      // Installed declarations stay immutable across consumer compiler modes.
+      if (source?.isDeclarationFile) declarationSources.set(key, source);
+      return source;
+    },
+  };
   const check = (file, compilerOptions, oldProgram) => {
     const program = ts.createProgram({
       rootNames: [file],
       options: compilerOptions,
+      host,
       oldProgram,
     });
     const ownedSources = program.getSourceFiles().filter((source) => {

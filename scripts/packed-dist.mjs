@@ -115,7 +115,12 @@ export function checkPackedImports(root, packedPaths) {
       specifiers.add(
         relative(ref.fileName) ? ref.fileName : `./${ref.fileName}`,
       );
+    const unwrap = (node) => {
+      while (node && ts.isParenthesizedExpression(node)) node = node.expression;
+      return node;
+    };
     const literal = (node, kind) => {
+      node = unwrap(node);
       if (node && ts.isStringLiteralLike(node)) specifiers.add(node.text);
       else issues.add(`${file}: non-literal module specifier in ${kind}`);
     };
@@ -133,14 +138,24 @@ export function checkPackedImports(root, packedPaths) {
       if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument))
         literal(node.argument.literal, "import type");
       if (ts.isCallExpression(node)) {
-        const callee = node.expression;
+        const callee = unwrap(node.expression);
         const requireCall =
           ts.isIdentifier(callee) && callee.text === "require";
+        const access =
+          ts.isPropertyAccessExpression(callee) ||
+          ts.isElementAccessExpression(callee);
+        const receiver = access && unwrap(callee.expression);
+        const key = ts.isElementAccessExpression(callee)
+          ? unwrap(callee.argumentExpression)
+          : undefined;
+        const requires = ts.isPropertyAccessExpression(callee)
+          ? callee.name.text === "require"
+          : key && ts.isStringLiteralLike(key) && key.text === "require";
         const moduleRequire =
-          ts.isPropertyAccessExpression(callee) &&
-          ts.isIdentifier(callee.expression) &&
-          callee.expression.text === "module" &&
-          callee.name.text === "require";
+          receiver &&
+          ts.isIdentifier(receiver) &&
+          receiver.text === "module" &&
+          requires;
         if (
           callee.kind === ts.SyntaxKind.ImportKeyword ||
           requireCall ||

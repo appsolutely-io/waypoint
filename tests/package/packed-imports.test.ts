@@ -13,6 +13,32 @@ const cases: {
 }[] = [
   { file: "dist/index.js", code: 'import "classnames";', allowed: false },
   { file: "dist/index.cjs", code: 'require("argparse");', allowed: false },
+  ...['(require)(("argparse"))', 'module[("require")]( ("argparse") )'].flatMap(
+    (code) => [
+      { file: "dist/index.cjs", code, allowed: false },
+      {
+        file: "dist/index.cjs",
+        code,
+        allowed: true,
+        dependencies: { argparse: "1" },
+      },
+    ],
+  ),
+  ...[
+    "(require)",
+    'module["require"]',
+    '((module)["require"])',
+    "(module.require)",
+    "module[`require`]",
+  ].flatMap((callee) => [
+    { file: "dist/index.cjs", code: `${callee}("argparse");`, allowed: false },
+    {
+      file: "dist/index.cjs",
+      code: `${callee}("argparse");`,
+      allowed: true,
+      dependencies: { argparse: "1" },
+    },
+  ]),
   {
     file: "dist/index.d.ts",
     code: 'export type T=import("argparse").Value;',

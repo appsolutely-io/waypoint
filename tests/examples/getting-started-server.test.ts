@@ -14,11 +14,17 @@ import { createSseTransport } from "../../src/core/transports";
 import { createBrowserHttp } from "../../src/browser/http";
 import { createBrowserPlatform } from "../../src/browser/platform";
 import { once, getEventListeners } from "node:events";
-import { readFileSync, mkdtempSync, symlinkSync, rmSync } from "node:fs";
+import {
+  readFileSync,
+  writeFileSync,
+  mkdtempSync,
+  symlinkSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createServer as createViteServer } from "vite";
 import {
   createChatHandler,
@@ -1695,7 +1701,7 @@ it("prints bounded once-per-value Host and Origin refusal hints", async () => {
   expect(hostHint).toContain("allowedHosts");
 });
 
-it.each(["server.mjs", "request.mjs"])(
+it.each(["server.mjs", "request.mjs", "start.mjs"])(
   "keeps package type imports in declarations rather than unchecked %s",
   (file) => {
     const source = readFileSync(
@@ -1708,7 +1714,39 @@ it.each(["server.mjs", "request.mjs"])(
   },
 );
 
-it("runs the server directly through a symlinked folder", async () => {
+it.each(["extensionless", "eval", "stdin"])(
+  "imports the handler without listening from %s",
+  (mode) => {
+    const dir = mkdtempSync(join(tmpdir(), "chat-import-"));
+    const moduleUrl = new URL(
+      "../../examples/getting-started/server.mjs",
+      import.meta.url,
+    ).href;
+    const script = `import(${JSON.stringify(moduleUrl)}).then(() => { if (process.getActiveResourcesInfo().includes("TCPServerWrap")) throw new Error("Unexpected listener"); console.log("handler imported"); });`;
+    try {
+      writeFileSync(join(dir, "entry.js"), script);
+      const args =
+        mode === "extensionless"
+          ? [join(dir, "entry")]
+          : mode === "eval"
+            ? ["-e", script, "not-an-entry-file"]
+            : ["--input-type=module", "-"];
+      const result = spawnSync(process.execPath, args, {
+        input: mode === "stdin" ? script : undefined,
+        encoding: "utf8",
+        timeout: 5000,
+      });
+      expect(result.status, result.stderr || String(result.error ?? "")).toBe(
+        0,
+      );
+      expect(result.stdout).toContain("handler imported");
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  },
+);
+
+it("runs the server directly through a symlinked folder on its assigned port", async () => {
   const dir = mkdtempSync(join(tmpdir(), "chat-example-"));
   const link = join(dir, "example");
   symlinkSync(
@@ -1716,33 +1754,42 @@ it("runs the server directly through a symlinked folder", async () => {
     link,
     "dir",
   );
-  const child = spawn(process.execPath, [join(link, "server.mjs")], {
+  const child = spawn(process.execPath, [join(link, "start.mjs")], {
+    env: { ...process.env, PORT: "0" },
     stdio: ["ignore", "pipe", "pipe"],
   });
+  let stderr = "";
+  let stdout = "";
+  child.stderr.on("data", (data: Buffer) => {
+    stderr += data.toString();
+  });
   try {
-    await new Promise<void>((resolve, reject) => {
+    const base = await new Promise<string>((resolve, reject) => {
+      const fail = (message: string): void => {
+        clearTimeout(timer);
+        reject(new Error(`${message}\n${stderr}`));
+      };
       const timer = setTimeout(
-        () => reject(new Error("Server did not print readiness")),
+        () => fail("Server did not print readiness"),
         5000,
       );
       child.stdout.on("data", (data: Buffer) => {
-        if (data.toString().includes("Chat server:")) {
+        stdout += data.toString();
+        const match = /Chat server: (http:\/\/127\.0\.0\.1:\d+)\r?\n/.exec(
+          stdout,
+        );
+        if (match) {
           clearTimeout(timer);
-          resolve();
+          resolve(match[1]!);
         }
       });
-      child.once("error", (error) => {
-        clearTimeout(timer);
-        reject(error);
-      });
-      child.once("exit", (code) => {
-        clearTimeout(timer);
-        reject(new Error(`Server exited before readiness: ${code}`));
-      });
+      child.once("error", (error) => fail(error.message));
+      child.once("exit", (code) =>
+        fail(`Server exited before readiness: ${code}`),
+      );
     });
-    const response = await fetch(
-      "http://127.0.0.1:3001/conversations/getting-started",
-    );
+    expect(new URL(base).port).not.toBe("3001");
+    const response = await fetch(`${base}/conversations/getting-started`);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ id: CONVERSATION_ID });
   } finally {

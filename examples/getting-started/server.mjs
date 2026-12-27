@@ -1,4 +1,3 @@
-import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { setTimeout as pause } from "node:timers/promises";
@@ -9,8 +8,6 @@ import {
   Refusal,
   replyWait,
 } from "./request.mjs";
-import { fileURLToPath } from "node:url";
-import { realpathSync } from "node:fs";
 
 export const CONVERSATION_ID = "getting-started";
 const PROTOCOLS = ["1.2", "1.1", "1.0"];
@@ -374,24 +371,4 @@ export function createChatHandler({
       await Promise.allSettled(pending);
     },
   };
-}
-
-if (
-  process.argv[1] &&
-  realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])
-) {
-  const service = createChatHandler();
-  const server = createServer((req, res) => {
-    void service.handle(req, res);
-  });
-  const close = async () => {
-    await service.close();
-    server.close();
-    server.closeAllConnections();
-  };
-  process.once("SIGINT", close);
-  process.once("SIGTERM", close);
-  server.listen(3001, "127.0.0.1", () =>
-    console.log("Chat server: http://127.0.0.1:3001"),
-  );
 }

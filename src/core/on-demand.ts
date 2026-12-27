@@ -363,10 +363,11 @@ export function createOnDemand(context: OnDemandContext) {
         ...(versionIndex !== undefined && { versionIndex }),
       });
     },
-    // Edits or selects a message version, once per identical
-    // request while it is in flight. A regenerate reaches here only when the
-    // client found no way to ask for it again: it is refused under the same
-    // checks as an edit or a select.
+    // Edits or selects a message version. An identical request in flight is
+    // joined before any check. A form-fill conversation refuses both; the
+    // client sends no regenerate from one here. Elsewhere a regenerate reaches
+    // here only when the client found no way to ask for it again, and is
+    // refused.
     async version(
       scope: ScopeSignal,
       operation: "edit" | "select" | "regenerate",
@@ -377,6 +378,15 @@ export function createOnDemand(context: OnDemandContext) {
       await context.ready;
       if (!context.live() || scope.aborted) return false;
       const state = context.client.getSnapshot();
+      const key = JSON.stringify([
+        state.conversationId,
+        operation,
+        messageId,
+        content,
+        index,
+      ]);
+      const previous = versionAttempts.get(key);
+      if (previous?.active) return previous.active;
       const message = state.conversation?.messages.find(
         (message) => message.id === messageId,
       );
@@ -395,16 +405,7 @@ export function createOnDemand(context: OnDemandContext) {
         report({ code: "refused", id: "message-version" });
         return false;
       }
-      const key = JSON.stringify([
-        state.conversationId,
-        operation,
-        messageId,
-        content,
-        index,
-      ]);
       const messageKey = JSON.stringify([state.conversationId, messageId]);
-      const previous = versionAttempts.get(key);
-      if (previous?.active) return previous.active;
       const attempt: NonNullable<typeof previous> = previous ?? {
         id: context.readId(),
         messageKey,

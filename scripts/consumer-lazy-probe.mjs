@@ -65,7 +65,7 @@ if (phase === "core") {
   assert.ok(entries.size > 0, "No runtime files selected for packed checks");
   const domEntries = DOM_SOURCE_ENTRIES.map((source) => {
     const matches = [...entries].filter(
-      (entry) => dirname(entry) === "." && entry.startsWith(`${source}-`),
+      (entry) => /^(.*)-[A-Z0-9]{8}\.(?:js|cjs)$/.exec(entry)?.[1] === source,
     );
     assert.equal(
       matches.length,

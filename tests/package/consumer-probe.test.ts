@@ -60,7 +60,7 @@ it("the packed lazy probe discovers new entries and requires both formats", () =
     mkdirSync(`${root}/nested`);
     for (const extension of ["js", "cjs"]) {
       writeFileSync(
-        `${root}/markdown-fixture.${extension}`,
+        `${root}/markdown-ABCDEFGH.${extension}`,
         'document.createElement("i");',
       );
       writeFileSync(

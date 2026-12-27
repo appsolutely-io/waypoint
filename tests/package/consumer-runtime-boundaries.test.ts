@@ -9,7 +9,7 @@ it.each(["esm", "cjs"])(
     mkdirSync(".api-temp", { recursive: true });
     const root = mkdtempSync(".api-temp/runtime-boundaries-");
     const extension = format === "esm" ? "js" : "cjs";
-    const markdown = `${root}/markdown-fixture.${extension}`;
+    const markdown = `${root}/markdown-ABCDEFGH.${extension}`;
     const entry = `${root}/index.${extension}`;
     const noBrowser =
       'if (typeof window !== "undefined" || typeof document !== "undefined") throw new Error("Unexpected DOM in plain Node check");';
@@ -23,6 +23,10 @@ it.each(["esm", "cjs"])(
       writeFileSync(`${root}/package.json`, '{"type":"module"}');
       writeFileSync(entry, noBrowser);
       writeFileSync(markdown, 'document.createElement("i");');
+      writeFileSync(
+        `${root}/markdown-options-ABCDEFGH.${extension}`,
+        noBrowser,
+      );
       const clean = run();
       expect(clean.status, clean.stderr).toBe(0);
       writeFileSync(

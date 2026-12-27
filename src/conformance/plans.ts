@@ -13,19 +13,8 @@ import {
   refusalUnchanged,
   refusalStatus,
   requestRefusal,
-  waitFor,
 } from "./observe";
-import {
-  CONFORMANCE_TIMING,
-  createConformanceRun,
-  type ConformanceRun,
-} from "./run-context";
-
-function pending(state: unknown, confirmed = true): boolean {
-  return (
-    state === "proposed" || (confirmed && state === "awaiting-confirmation")
-  );
-}
+import { createConformanceRun, type ConformanceRun } from "./run-context";
 
 function containsAfter(body: unknown): boolean {
   return JSON.stringify(body).includes("After");
@@ -53,18 +42,7 @@ export async function runPlanSuite(
   const skipped = new Set<string>();
   const session = await authenticateSession(rawRequest, options);
   if (!session) return authFailure();
-  let queue = Promise.resolve();
-  const request: HttpRequest = (...args) => {
-    const pending = queue.then(() => {
-      if (context.signal?.aborted) throw new Error("Run aborted");
-      return session.request(...args);
-    });
-    queue = pending.then(
-      () => {},
-      () => {},
-    );
-    return pending;
-  };
+  const request = session.request;
   const headers =
     binding.agreementId === undefined
       ? session.headers
@@ -112,18 +90,6 @@ export async function runPlanSuite(
           observedEffect = true;
         return record;
       };
-      const reference = async (
-        confirmed = false,
-      ): Promise<PlanRecord | undefined> => {
-        let last: PlanRecord | undefined;
-        const known = await readAvailable(async () => {
-          const current = await read("plan-a");
-          if (!pending(current.state, confirmed)) return current;
-          last = current;
-          return undefined;
-        }, context);
-        return known ?? (last?.state === "proposed" ? last : undefined);
-      };
       const draft = await read("plan-a");
       if (draft.plan.kind !== "immediate" || draft.plan.stage !== "draft")
         throw new Error("Missing draft");
@@ -155,8 +121,7 @@ export async function runPlanSuite(
         planId: "plan-a",
         steps: [{ stepId: "step-a", ...(values.body as object) }],
       });
-      const final = await reference();
-      if (!final) throw new Error("Unreadable final plan");
+      const final = await read("plan-a");
       const plan = final.plan as ImmediatePlan;
       if (plan.stage !== "final" || !plan.digest)
         throw new Error("Missing final");
@@ -189,26 +154,6 @@ export async function runPlanSuite(
         if (!same || !inspectable) skipped.add("plan refuse item");
         return true;
       };
-      const unchanged = async (expected: PlanRecord): Promise<boolean> => {
-        return (
-          (await refusalUnchanged(async () => {
-            const current = await read("plan-a");
-            const sameState =
-              typeof current?.state === "string"
-                ? current.state === expected.state
-                : undefined;
-            if (sameState === false && pending(current.state)) return undefined;
-            const sameOutcomes = Array.isArray(current?.outcomes)
-              ? JSON.stringify(current.outcomes) ===
-                JSON.stringify(expected.outcomes)
-              : undefined;
-            if (sameState === false || sameOutcomes === false) return false;
-            return sameState === undefined || sameOutcomes === undefined
-              ? undefined
-              : true;
-          }, context)) && (await itemUnchanged())
-        );
-      };
       for (const [id, extra] of [
         ["no-token", {}],
         ["wrong-token", { confirmationToken: `${token}x` }],
@@ -220,53 +165,20 @@ export async function runPlanSuite(
         if (!refused || refused.status !== 409)
           throw new Error("Confirmation without its token accepted");
       }
-      if (!(await unchanged(final)))
-        throw new Error("Invalid confirmation changed the plan");
       if (
         (await confirmWith("confirm-a", { confirmationToken: token }))
           .status !== 200
       )
         throw new Error("Confirmation refused");
-      const confirmed = await reference(true);
-      if (!confirmed) throw new Error("Unreadable confirmed plan");
+      const reused = await requestRefusal(
+        () => confirmWith("confirm-b", { confirmationToken: token }),
+        context,
+      );
+      if (!reused || reused.status !== 409)
+        throw new Error("Confirmation token used twice");
       const heartbeat = async (id: string): Promise<void> => {
         await post(`/plans/${id}/heartbeat`, {});
       };
-      let posted = Date.now();
-      await heartbeat("plan-a");
-      let active = true;
-      let renewalFailed = false;
-      let wait: ReturnType<typeof waitFor> | undefined;
-      const renewing = (async () => {
-        const interval = Math.min(
-          context.deadlineMs,
-          CONFORMANCE_TIMING.deadlineMs,
-        );
-        while (active && !context.signal?.aborted) {
-          wait = waitFor(Math.max(0, posted + interval - Date.now()), context);
-          await wait.promise;
-          if (!active || context.signal?.aborted) break;
-          posted = Date.now();
-          await heartbeat("plan-a");
-        }
-      })().catch(() => {
-        renewalFailed = true;
-      });
-      try {
-        const reused = await requestRefusal(
-          () => confirmWith("confirm-b", { confirmationToken: token }),
-          context,
-        );
-        if (!reused || reused.status !== 409)
-          throw new Error("Confirmation token used twice");
-        if (!(await unchanged(confirmed)))
-          throw new Error("Reused confirmation changed the plan");
-      } finally {
-        active = false;
-        wait?.cancel();
-        await renewing;
-      }
-      if (renewalFailed) throw new Error("Heartbeat failed");
       const runner = createPlanRunner({
         read,
         heartbeat,

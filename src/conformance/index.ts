@@ -62,7 +62,9 @@ export interface ConformanceConfig extends ConformanceAuthOptions {
   /**
    * How long the whole run may take, in ms. At the limit the runner aborts
    * every request still open and returns what it found, failing with
-   * `run time limit`. Defaults to 600000 (previously 300000), guarding against a run that never ends rather than measuring speed.
+   * `run time limit`. Defaults to 600000, guarding against a run that never
+   * ends rather than measuring speed; bounded storage and refused-step checks
+   * can require repeated requests.
    */
   runTimeoutMs?: number;
   /**

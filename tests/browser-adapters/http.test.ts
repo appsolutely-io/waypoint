@@ -12,6 +12,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 it("preserves HTTP refusals and caller cancellation under the base path", async () => {
@@ -529,3 +530,30 @@ it("stops a real HTTP redirect without following or retrying", async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+it.each(["Etc/GMT+10", "Etc/GMT-8"])(
+  "parses asctime Retry-After in UTC under %s",
+  async (zone) => {
+    vi.stubEnv("TZ", zone);
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const [weekday, day, month, year, time] = new Date(Date.now() + 60000)
+      .toUTCString()
+      .split(" ");
+    const header = `${weekday!.slice(0, -1)} ${month} ${day} ${time} ${year}`;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response('{"status":503}', {
+            status: 503,
+            headers: { "Retry-After": header },
+          }),
+      ),
+    );
+    expect(
+      (await createBrowserHttp("https://example.test").request("/messages"))
+        .body,
+    ).toEqual({ status: 503, retryAfter: 60 });
+  },
+);

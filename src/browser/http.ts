@@ -30,7 +30,7 @@ function retryAfter(response: Response): number | undefined {
     return Number.isSafeInteger(seconds) ? seconds : undefined;
   }
   if (!HTTP_DATE.test(value)) return undefined;
-  const date = new Date(value);
+  const date = new Date(/GMT$/i.test(value) ? value : `${value} GMT`);
   if (!Number.isFinite(date.getTime())) return undefined;
   if (/^[a-z]+, \d{2}-[a-z]{3}-\d{2} /i.test(value)) {
     // RFC 9110 gives obsolete two-digit years a rolling fifty-year horizon.

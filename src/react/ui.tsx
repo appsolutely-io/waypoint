@@ -87,6 +87,7 @@ import {
 import { createPopupGenerations, PopupGenerations } from "./form-generation";
 import { confirmationOf } from "../core/confirmation";
 import { flowTabId } from "../core/flow-tabs";
+import { appendComposerText } from "../core/composer-text";
 import type {
   ReplyState,
   ReplyFailureRecord,
@@ -4759,9 +4760,7 @@ function ChatBody({
                         captured.text === now.draft
                           ? ""
                           : now.draft;
-                      const next = draft.trim()
-                        ? `${draft}${/\s$/.test(draft) ? "" : " "}${suggestion}`
-                        : suggestion;
+                      const next = appendComposerText(draft, suggestion);
                       suggestionInput.current = undefined;
                       const owner = chatFocus.value.owner();
                       const origin = chatFocus.value.originFor("suggestion");

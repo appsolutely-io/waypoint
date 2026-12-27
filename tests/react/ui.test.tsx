@@ -144,6 +144,148 @@ it.each(
     }
   },
 );
+it.each(
+  ["refused", "throws", "form"].flatMap((failure) =>
+    ["same", "conversation", "client"].flatMap((visit) =>
+      ["", " later"].map((suffix) => ({ failure, visit, suffix })),
+    ),
+  ),
+)(
+  "restores captured suggestion input after $failure in $visit with suffix=$suffix",
+  async ({ failure, visit, suffix }) => {
+    const checking = deferred<false>();
+    const delivery = deferred<{ id: string }>();
+    const base = config();
+    const beforeSend = vi.fn(() => checking.promise);
+    const send = vi.fn(() => delivery.promise);
+    const form = failure === "form";
+    const client = createWaypointClient({
+      ...base,
+      beforeSend: form ? undefined : beforeSend,
+      ...(form
+        ? {
+            formSession: createFormSession({
+              fields: [
+                { name: "title", label: "Title", tier: "low", value: "" },
+              ],
+              ids: () => "form-request",
+            }),
+          }
+        : {}),
+      transport: {
+        ...base.transport,
+        send,
+        negotiate: async () => ({
+          protocol: "1.1",
+          capabilities: form ? ["form-fill"] : [],
+        }),
+        read: async (id) => ({
+          protocol: "1.1",
+          id,
+          title: "Chat",
+          messages: [],
+          ...(form ? { mode: "form-fill" as const } : {}),
+        }),
+      },
+    });
+    const next = createWaypointClient(config({ accountId: "next-client" }));
+    try {
+      await Promise.all([client.ready, next.ready]);
+      await client.setDraft("Typed by a person");
+      const view = render(
+        <WaypointChat client={client} suggestions={["Suggested"]} />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() =>
+        expect(form ? send : beforeSend).toHaveBeenCalledTimes(1),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Suggested" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+        target: { value: "Suggested" + suffix },
+      });
+      if (visit === "conversation") {
+        await act(async () => {
+          await client.switchConversation("other");
+          await client.setDraft("Other input");
+        });
+      } else if (visit === "client") {
+        await next.setDraft("Other input");
+        view.rerender(
+          <WaypointChat client={next} suggestions={["Suggested"]} />,
+        );
+      }
+      await act(async () => {
+        if (form) delivery.reject({ code: "refused" });
+        else if (failure === "throws") checking.reject({ code: "refused" });
+        else checking.resolve(false);
+        await flush();
+      });
+      if (visit === "conversation") {
+        expect(client.getSnapshot().draft).toBe("Other input");
+        await act(async () => {
+          await client.switchConversation("conversation-a");
+        });
+      } else if (visit === "client") {
+        expect(next.getSnapshot().draft).toBe("Other input");
+      }
+      expect(client.getSnapshot().draft).toBe(
+        "Typed by a person Suggested" + suffix,
+      );
+      expect(client.getSnapshot().pending).toHaveLength(0);
+    } finally {
+      checking.resolve(false);
+      delivery.resolve({ id: "cleanup" });
+      client.dispose();
+      next.dispose();
+    }
+  },
+);
+
+it.each(["", "Replacement"])(
+  "keeps an explicit clear during a refused send before %s",
+  async (later) => {
+    const checking = deferred<false>();
+    const beforeSend = vi.fn(() => checking.promise);
+    const client = createWaypointClient(config({ beforeSend }));
+    try {
+      await client.ready;
+      await client.setDraft("Captured");
+      const sending = client.send();
+      await waitFor(() => expect(beforeSend).toHaveBeenCalledTimes(1));
+      await client.setDraft("");
+      if (later) await client.setDraft(later);
+      checking.resolve(false);
+      await sending;
+      expect(client.getSnapshot().draft).toBe(later);
+    } finally {
+      checking.resolve(false);
+      client.dispose();
+    }
+  },
+);
+
+it("restores captured input when leaving an unanswered send check", async () => {
+  const checking = deferred<false>();
+  const beforeSend = vi.fn(() => checking.promise);
+  const client = createWaypointClient(config({ beforeSend }));
+  try {
+    await client.ready;
+    await client.setDraft("Captured");
+    render(<WaypointChat client={client} suggestions={["Suggested"]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(beforeSend).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Suggested" }));
+    await act(async () => {
+      await client.switchConversation("other");
+      await client.switchConversation("conversation-a");
+    });
+    expect(client.getSnapshot().draft).toBe("Captured Suggested");
+  } finally {
+    checking.resolve(false);
+    client.dispose();
+  }
+});
+
 it("inserts consecutive suggestions using the current draft", async () => {
   const client = createWaypointClient(config());
   await client.ready;

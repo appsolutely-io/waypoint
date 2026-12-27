@@ -1,3 +1,4 @@
+import { appendComposerText } from "./composer-text";
 import {
   asProblem,
   ConversationReadError,
@@ -1756,6 +1757,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // These operations become visible only after their commit succeeds.
     committing: Operation[];
     draftEdits: number;
+    draftClears: number;
     writes: number;
     requests: number;
     hasRead: boolean;
@@ -1774,6 +1776,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       queued: [],
       committing: [],
       draftEdits: 0,
+      draftClears: 0,
       writes: 0,
       requests: 0,
       hasRead: false,
@@ -4260,6 +4263,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     async setDraft(draft) {
       if (isDisposed()) return;
       const owner = outbox;
+      if (!draft.trim()) owner.draftClears++;
       record(
         {
           kind: "draft",
@@ -4286,6 +4290,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const owner = outbox;
       const draftGeneration = draftVersion(view);
       const capturedEdits = owner.draftEdits;
+      const capturedClears = owner.draftClears;
       const ownedDraft = () =>
         owner === outbox
           ? view
@@ -4298,6 +4303,25 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           (current.draftWriter === writer ||
             draftVersion(current) === draftGeneration)
         );
+      };
+      const restoreDraft = () => {
+        if (
+          isDisposed() ||
+          !draft.trim() ||
+          owner.draftClears !== capturedClears
+        )
+          return;
+        const current = ownedDraft();
+        if (current.draft.startsWith(draft)) return;
+        record(
+          {
+            kind: "draft",
+            value: appendComposerText(draft, current.draft),
+            seen: draftVersion(current),
+          },
+          owner,
+        );
+        void persist(false, owner).catch(containAutomaticError);
       };
       const sources = view.draftAttachmentSources;
       // The message belongs to the conversation it was sent from, even when
@@ -4364,6 +4388,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           marked = true;
           update({ sending: true }, UNCONTAINED);
           owned = true;
+          let requested = false;
+          let accepted = false;
           try {
             const material = { text: draft, field: state.conversation?.field };
             const key = JSON.stringify([
@@ -4375,6 +4401,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               formRetry = { key, request: config.formSession.begin(material) };
             const request = formRetry.request;
             owner.requests++;
+            requested = true;
             await sendReply(
               undefined,
               {
@@ -4383,6 +4410,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
                 request,
               },
               () => {
+                accepted = true;
                 if (isDisposed()) return;
                 if (!scope.aborted) formRetry = undefined;
                 try {
@@ -4405,11 +4433,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               },
               undefined,
               () => {
-                owner.requests--;
-                releaseOutbox(owner);
+                try {
+                  if (!accepted) restoreDraft();
+                } finally {
+                  owner.requests--;
+                  releaseOutbox(owner);
+                }
               },
             );
           } finally {
+            if (!requested) restoreDraft();
             if (!scope.aborted && !isDisposed() && owner === outbox)
               update({ sending: false }, UNCONTAINED);
           }
@@ -4422,6 +4455,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         marked = true;
         update({ sending: true }, UNCONTAINED);
         owned = true;
+        owner.requests++;
       } finally {
         // Every early return above, and a throw, leave the gate this send
         // marked; a send that went on holds it as its own.
@@ -4429,6 +4463,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           update({ sending: false }, UNCONTAINED);
       }
       let handed = false;
+      let settled = false;
+      const settle = () => {
+        if (settled) return;
+        settled = true;
+        try {
+          if (!handed) restoreDraft();
+        } finally {
+          owner.requests--;
+          releaseOutbox(owner);
+        }
+      };
+      const detach = onAbort(scope, settle);
       try {
         const extensions: Record<string, unknown> = {};
         const hints: string[] = [];
@@ -4561,6 +4607,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         report({ code: "refused", id: "before-send" });
         return false;
       } finally {
+        detach();
+        settle();
         if (!handed && !scope.aborted) update({ sending: false }, UNCONTAINED);
       }
     },

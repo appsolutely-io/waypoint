@@ -749,6 +749,73 @@ it("reserves both message slots during a pending reply and preserves replay at c
   }
 });
 
+it("admits the final message pairs while earlier frames wait for a reader", async () => {
+  let entered!: () => void;
+  const admitted = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const host = await start((message) => {
+    if (message.clientMessageId === "failed-before-final")
+      throw new Error("Reply unavailable");
+    if (message.clientMessageId === "final-second") entered();
+    return { content: "Reply" };
+  });
+  for (let index = 0; index < 30; index++)
+    expect(
+      (await raw(host, messagePath, jsonHeaders, input(String(index)))).status,
+    ).toBe(200);
+  expect(
+    (await raw(host, messagePath, jsonHeaders, input("failed-before-final")))
+      .status,
+  ).toBe(503);
+  const req = httpRequest(
+    `${host.url}/conversations/${CONVERSATION_ID}/stream`,
+  );
+  const response = new Promise<IncomingMessage>((resolve) =>
+    req.on("response", (res) => {
+      res.pause();
+      resolve(res);
+    }),
+  );
+  req.on("error", () => {});
+  req.end();
+  const paused = await response;
+  const stream = [...host.streams][0]!;
+  stream.write(`: ${"x".repeat(8 * 1024 * 1024)}\n\n`);
+  const first = raw(host, messagePath, jsonHeaders, input("final-first"));
+  let second: ReturnType<typeof raw> | undefined;
+  try {
+    await vi.waitFor(() => expect(stream.listenerCount("drain")).toBe(1));
+    second = raw(host, messagePath, jsonHeaders, input("final-second"));
+    expect(
+      await Promise.race([admitted.then(() => true), second.then(() => false)]),
+    ).toBe(true);
+    paused.resume();
+    const results = await Promise.all([first, second]);
+    expect(results.map((result) => result.status)).toEqual([200, 200]);
+    expect(
+      (await raw(host, messagePath, jsonHeaders, input("overflow"))).status,
+    ).toBe(429);
+    expect(
+      await raw(host, messagePath, jsonHeaders, input("final-first")),
+    ).toEqual(results[0]);
+    const read = await raw(host, `/conversations/${CONVERSATION_ID}`, {});
+    const messages = (read.body as { messages: Message[] }).messages;
+    expect(messages).toHaveLength(64);
+    expect(
+      messages
+        .filter((message) => message.role === "user")
+        .slice(-2)
+        .map((message) => message.clientMessageId),
+    ).toEqual(["final-first", "final-second"]);
+  } finally {
+    paused.resume();
+    await Promise.all([first, second]);
+    paused.destroy();
+    req.destroy();
+  }
+});
+
 it("locks protocol for stored and pending messages and lets an empty conversation choose", async () => {
   let release!: (turn: Turn) => void;
   let held = false;

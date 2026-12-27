@@ -126,7 +126,7 @@ export function createChatHandler({
       messageId: message.id,
       status: message.status,
     });
-  const answerMessage = async (conversation, body) => {
+  const answerMessage = async (conversation, body, releaseReservation) => {
     const user = {
       id: randomUUID(),
       clientMessageId: body.clientMessageId,
@@ -153,10 +153,6 @@ export function createChatHandler({
       active.close();
       return { status: 409, body: turn.problem };
     }
-    conversation.messages.push(user);
-    await start(conversation, user);
-    await piece(conversation, { ...user, content: "" }, user.content);
-    await end(conversation, user);
     const assistant = {
       id: randomUUID(),
       role: "assistant",
@@ -165,7 +161,11 @@ export function createChatHandler({
       blocks: [],
       status: "writing",
     };
-    conversation.messages.push(assistant);
+    conversation.messages.push(user, assistant);
+    releaseReservation();
+    await start(conversation, user);
+    await piece(conversation, { ...user, content: "" }, user.content);
+    await end(conversation, user);
     await start(conversation, assistant);
     const streaming = typeof turn?.[Symbol.asyncIterator] === "function";
     const write = async () => {
@@ -364,12 +364,18 @@ export function createChatHandler({
               throw new Refusal(CAPACITY_STATUS, "full");
             conversation.protocol = body.protocol;
             conversation.reserved += MESSAGES_PER_TURN;
+            let ownsReservation = true;
+            const releaseReservation = () => {
+              if (!ownsReservation) return;
+              ownsReservation = false;
+              conversation.reserved -= MESSAGES_PER_TURN;
+            };
             conversation.receipts.set(body.clientMessageId, {
               request: body,
               result: track(
-                answerMessage(conversation, body).finally(() => {
-                  conversation.reserved -= MESSAGES_PER_TURN;
-                }),
+                answerMessage(conversation, body, releaseReservation).finally(
+                  releaseReservation,
+                ),
               ),
             });
           }

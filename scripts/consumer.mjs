@@ -59,11 +59,6 @@ for (const manager of ["npm", "pnpm"]) {
   );
   for (const format of ["esm", "cjs"]) {
     process.stdout.write(run("node", ["probe.mjs", format, name]));
-    run("node", [
-      resolve("scripts/consumer-lazy-probe.mjs"),
-      join(installedRoot, "dist"),
-      format,
-    ]);
   }
   process.stdout.write(
     execFileSync(
@@ -118,7 +113,7 @@ for (const manager of ["npm", "pnpm"]) {
     "--input-type=module",
     "-e",
     `import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';import {SUPPORTED_PROTOCOLS} from '${name}';assert.deepEqual(SUPPORTED_PROTOCOLS,['1.2','1.1','1.0']);for(const entry of ['react','hooks','messages','messages/en','messages/zh-Hans','skin-default','skin-antd','testing','schema.json','styles.css'])assert.ok(import.meta.resolve('${name}/'+entry));`,
+import {createHash} from 'node:crypto';import {SUPPORTED_PROTOCOLS} from '${name}';assert.deepEqual(SUPPORTED_PROTOCOLS,['1.2','1.1','1.0']);for(const entry of ${JSON.stringify(Object.keys(installed.exports).map((entry) => name + (entry === "." ? "" : entry.slice(1))))})assert.ok(import.meta.resolve(entry));`,
   ]);
   run("node", ["-e", `require('${name}');require('${name}/skin-default');`]);
   // A native host's text, with no UI peer installed: the formatter and the
@@ -154,14 +149,41 @@ import {createHash} from 'node:crypto';import {SUPPORTED_PROTOCOLS} from '${name
           "@testing-library/react@16",
         ],
   );
+  for (const format of ["esm", "cjs"])
+    process.stdout.write(
+      run(process.execPath, [
+        resolve("scripts/consumer-lazy-probe.mjs"),
+        join(installedRoot, "dist"),
+        format,
+      ]),
+    );
+  process.stdout.write(
+    run(process.execPath, [
+      resolve("scripts/consumer-types.mjs"),
+      dir,
+      resolve("node_modules/typescript/bin/tsc"),
+      join(installedRoot, "package.json"),
+    ]),
+  );
+  process.stdout.write(
+    run(process.execPath, [
+      "--import",
+      resolve("node_modules/tsx/dist/loader.mjs"),
+      resolve("scripts/consumer-cli-probe.mts"),
+      installedRoot,
+    ]),
+  );
+  const codeEntries = Object.entries(installed.exports)
+    .filter(([, entry]) => typeof entry === "object")
+    .map(([entry]) => name + (entry === "." ? "" : entry.slice(1)));
   run("node", [
     "--input-type=module",
     "-e",
-    `for(const entry of ['react','hooks','skin-default','skin-antd','testing'])await import('${name}/'+entry);const hooks=await import('${name}/hooks');for(const name of ['usePlanView','useBlockReply'])if(typeof hooks[name]!=='function')throw new Error(name);`,
+    `for(const entry of ${JSON.stringify(codeEntries)})await import(entry);const hooks=await import('${name}/hooks');for(const name of ['usePlanView','useBlockReply'])if(typeof hooks[name]!=='function')throw new Error(name);`,
   ]);
   run("node", [
     "-e",
-    `for(const entry of ['react','hooks','skin-default','skin-antd','testing'])require('${name}/'+entry);`,
+    `for(const entry of ${JSON.stringify(codeEntries)})require(entry);`,
   ]);
   process.stdout.write(
     manager + ": prebuilt exports install and load without lifecycle scripts\n",

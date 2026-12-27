@@ -45,27 +45,104 @@ it("the packed lazy probe discovers new entries and requires both formats", () =
   try {
     writeFileSync(`${root}/package.json`, '{"type":"module"}');
     writeFileSync(`${root}/index.d.ts`, "export {};");
-    writeFileSync(`${root}/index.js`, 'throw new Error("Eager entry");');
-    writeFileSync(`${root}/index.cjs`, 'throw new Error("Eager entry");');
+    writeFileSync(`${root}/index.js`, "export {};");
+    writeFileSync(`${root}/index.cjs`, "module.exports = {};");
+    writeFileSync(
+      `${root}/cli.js`,
+      'throw new Error("CLI must run separately");',
+    );
     writeFileSync(`${root}/shared-types.d.ts`, "export {};");
     for (const entry of ["flow-parser", "form-session", "extra-lazy"]) {
       writeFileSync(`${root}/${entry}.d.ts`, "export {};");
       writeFileSync(`${root}/${entry}.js`, `console.log("esm:${entry}");`);
       writeFileSync(`${root}/${entry}.cjs`, `console.log("cjs:${entry}");`);
     }
+    mkdirSync(`${root}/nested`);
+    for (const extension of ["js", "cjs"]) {
+      writeFileSync(
+        `${root}/nested/markdown.${extension}`,
+        'console.log("markdown chunk");',
+      );
+      writeFileSync(
+        `${root}/chunk-forms.${extension}`,
+        'console.log("forms chunk");',
+      );
+    }
     for (const format of ["esm", "cjs"]) {
       const result = run(format);
       expect(result.status, result.stderr).toBe(0);
-      expect(result.stdout.trim().split("\n").sort()).toEqual(
+      expect(
+        result.stdout
+          .trim()
+          .split("\n")
+          .filter((line) => !line.includes("packed runtime files loaded"))
+          .sort(),
+      ).toEqual(
         ["flow-parser", "form-session", "extra-lazy"]
           .map((entry) => `${format}:${entry}`)
+          .concat("markdown chunk", "forms chunk")
           .sort(),
+      );
+    }
+    for (const format of ["esm", "cjs"]) {
+      const extension = format === "esm" ? "js" : "cjs";
+      writeFileSync(
+        `${root}/nested/markdown.${extension}`,
+        'throw new Error("Broken packed Markdown");',
+      );
+      const broken = run(format);
+      expect(broken.status).toBe(1);
+      expect(broken.stderr).toContain("Broken packed Markdown");
+      writeFileSync(
+        `${root}/nested/markdown.${extension}`,
+        format === "esm" ? "export {};" : "module.exports = {};",
       );
     }
     rmSync(`${root}/extra-lazy.cjs`);
     const missing = run("cjs");
     expect(missing.status).toBe(1);
     expect(missing.stderr).toContain("extra-lazy.cjs");
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+});
+
+it("the installed CLI probe runs conformance and rejects a false success", async () => {
+  mkdirSync(".api-temp", { recursive: true });
+  const root = mkdtempSync(".api-temp/consumer-cli-");
+  try {
+    writeFileSync(
+      `${root}/package.json`,
+      JSON.stringify({
+        type: "module",
+        bin: { "waypoint-conformance": "./installed-cli.js" },
+      }),
+    );
+    const bundle = await build({
+      entryPoints: ["src/cli.ts"],
+      bundle: true,
+      format: "esm",
+      platform: "node",
+      write: false,
+      logLevel: "silent",
+    });
+    writeFileSync(`${root}/installed-cli.js`, bundle.outputFiles[0]!.contents);
+    const run = () =>
+      spawnSync(
+        process.execPath,
+        ["--import", "tsx", "scripts/consumer-cli-probe.mts", resolve(root)],
+        { encoding: "utf8" },
+      );
+    const result = run();
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(result.stdout).toContain("installed CLI conformance passed");
+    writeFileSync(
+      `${root}/installed-cli.js`,
+      "console.log(JSON.stringify({ passed: false }));",
+    );
+    const broken = run();
+    expect(broken.status).toBe(1);
+    expect(broken.stderr).toContain("Installed conformance command must pass");
   } finally {
     rmSync(root, { recursive: true });
   }

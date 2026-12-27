@@ -1,21 +1,41 @@
-import { existsSync, readdirSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
+import { JSDOM } from "jsdom";
 
 const root = process.argv[2];
 const format = process.argv[3];
+if (!["esm", "cjs"].includes(format)) throw new Error("Expected esm or cjs");
 const require = createRequire(import.meta.url);
-const entries = readdirSync(root)
-  .filter((file) => file.endsWith(".d.ts") && file !== "index.d.ts")
-  .map((file) => file.slice(0, -".d.ts".length))
-  .filter((entry) =>
-    ["js", "cjs"].some((extension) =>
-      existsSync(join(root, `${entry}.${extension}`)),
-    ),
-  );
-for (const entry of entries) {
-  const path = join(root, `${entry}.${format === "esm" ? "js" : "cjs"}`);
-  if (format === "esm") await import(pathToFileURL(path).href);
-  else require(path);
+const files = readdirSync(root, { recursive: true, encoding: "utf8" });
+const extension = format === "esm" ? ".js" : ".cjs";
+const entries = new Set([
+  ...files.filter((file) => file.endsWith(extension) && file !== "cli.js"),
+  ...files
+    .filter(
+      (file) =>
+        file.endsWith(".d.ts") &&
+        files.some(
+          (candidate) =>
+            candidate === file.replace(/\.d\.ts$/, ".js") ||
+            candidate === file.replace(/\.d\.ts$/, ".cjs"),
+        ),
+    )
+    .map((file) => file.replace(/\.d\.ts$/, extension)),
+]);
+const dom = new JSDOM("<!doctype html><html><body></body></html>");
+Object.assign(globalThis, {
+  window: dom.window,
+  document: dom.window.document,
+});
+try {
+  for (const entry of entries) {
+    const path = join(root, entry);
+    if (format === "esm") await import(pathToFileURL(path).href);
+    else require(path);
+  }
+  console.log(`${format}: ${entries.size} packed runtime files loaded`);
+} finally {
+  dom.window.close();
 }

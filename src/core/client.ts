@@ -611,8 +611,11 @@ export interface WaypointClient {
    * resolves `false` and reports nothing. Once the client is disposed or its
    * conversation left, a call made after that resolves `false`; one already
    * in flight still resolves with whether the port took it, and reports
-   * nothing. After a return, the same rating joins a request still in flight
-   * from before and resolves with its result, also without a report.
+   * nothing about the port. A failed load of the code behind this action is
+   * still reported, as `on-demand-load` in the conversation shown then, and
+   * the call resolves `false`. After a return, the same rating joins a
+   * request still in flight from before and resolves with its result, also
+   * without a report.
    */
   sendFeedback(
     messageId: string,

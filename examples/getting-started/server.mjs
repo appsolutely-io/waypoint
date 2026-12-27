@@ -98,6 +98,7 @@ export function createChatHandler({
       status: message.status,
     });
   const answerMessage = async (conversation, body) => {
+    // This demo stores no files; a host adding an upload port must keep and return file references.
     const user = {
       id: randomUUID(),
       clientMessageId: body.clientMessageId,

@@ -246,8 +246,8 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
           serverDeadline =
             retry === undefined ? 0 : Date.now() + retry * SECOND_MS;
           backoff = Math.min(backoff * 2, MAX_RETRY_MS);
-          onStatus("reconnecting");
           if (!stopped) schedule(delay);
+          onStatus("reconnecting");
         };
         const recover = (started: number): void => {
           if (refusedAt !== undefined && started > refusedAt)
@@ -260,12 +260,12 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
         const visible = (): void => {
           if (document.visibilityState === "visible") wake();
         };
+        onStatus("connecting");
         successes.add(recover);
         if (typeof window !== "undefined")
           window.addEventListener("online", wake);
         if (typeof document !== "undefined")
           document.addEventListener("visibilitychange", visible);
-        onStatus("connecting");
         void connect();
         return () => {
           stopped = true;

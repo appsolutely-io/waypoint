@@ -7,6 +7,7 @@ import {
 } from "../../src/core/client";
 import { createBrowserPlatform } from "../../src/browser/platform";
 import { createServer } from "node:http";
+import { spawnSync } from "node:child_process";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -1551,4 +1552,91 @@ it("unregisters the exact request-recovery callback on unsubscribe", async () =>
   ).toBe(true);
   if (!(registrations instanceof Set)) throw new Error("Missing recovery set");
   expect(registrations.has(callback)).toBe(false);
+});
+
+it("retries after a reconnecting callback throws once", () => {
+  const script = `
+    import { createBrowserHttp } from ${JSON.stringify(new URL("../../src/browser/http.ts", import.meta.url).href)};
+    let attempts = 0;
+    let thrown = 0;
+    Math.random = () => 0;
+    process.on("unhandledRejection", (error) => {
+      if (error instanceof Error && error.message === "expected callback failure") thrown++;
+      else { console.error("Unexpected rejection"); process.exitCode = 1; }
+    });
+    globalThis.fetch = async () => ++attempts === 1
+      ? new Response(null, { status: 503 })
+      : new Response(new ReadableStream(), { headers: { "Content-Type": "text/event-stream" } });
+    const deadline = setTimeout(() => {
+      stop();
+      console.log(JSON.stringify({ attempts, thrown, opened: false }));
+    }, 1200);
+    const stop = createBrowserHttp("https://example.test").stream.subscribe("/stream", () => {}, (status) => {
+      if (status === "reconnecting" && thrown === 0) throw new Error("expected callback failure");
+      if (status === "open") {
+        stop();
+        clearTimeout(deadline);
+        console.log(JSON.stringify({ attempts, thrown, opened: true }));
+      }
+    });
+  `;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      new URL("../../node_modules/tsx/dist/loader.mjs", import.meta.url).href,
+      "--input-type=module",
+      "-e",
+      script,
+    ],
+    { encoding: "utf8", timeout: 5000 },
+  );
+  expect(result.status, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout), result.stderr).toEqual({
+    attempts: 2,
+    thrown: 1,
+    opened: true,
+  });
+});
+
+it("does not retain subscriptions when the initial status callback throws", () => {
+  const add = vi.spyOn(Set.prototype, "add");
+  const target = new EventTarget();
+  const listen = vi.spyOn(target, "addEventListener");
+  vi.stubGlobal("window", target);
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  expect(() =>
+    createBrowserHttp("https://example.test").stream.subscribe(
+      "/stream",
+      vi.fn(),
+      () => {
+        throw new Error("initial callback failure");
+      },
+    ),
+  ).toThrow("initial callback failure");
+  expect(
+    add.mock.calls.some(
+      ([value]) => typeof value === "function" && value.name === "recover",
+    ),
+  ).toBe(false);
+  expect(listen).not.toHaveBeenCalled();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("clears the scheduled retry when reconnecting unsubscribes", async () => {
+  retryClock();
+  const fetcher = vi.fn(async () => new Response(null, { status: 503 }));
+  vi.stubGlobal("fetch", fetcher);
+  let stop = (): void => {};
+  stop = createBrowserHttp("https://example.test").stream.subscribe(
+    "/stream",
+    vi.fn(),
+    (status) => {
+      if (status === "reconnecting") stop();
+    },
+  );
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
 });

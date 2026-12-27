@@ -3658,8 +3658,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     JSON.stringify([state.conversationId, planId]);
   const recoveryGate = (plan: PlanRecord): GateDecision =>
     gateDecision(plan, adopted.get(gateKey(plan.id)), state.conversationId);
-  const remember = (plan: PlanRecord) => {
-    if (protectedPlan(plan)) preload();
+  const remember = (plan: PlanRecord, contained: boolean) => {
+    if (protectedPlan(plan)) preload(contained);
     if (plan.recovery) adopted.set(gateKey(plan.id), adoptedEntry(plan));
   };
   const adoptedRecord = (id: string) => adopted.get(gateKey(id))?.record;
@@ -3691,7 +3691,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // action; a failed load is retried by the next review, adoption or press.
   let loadFailed = false;
   let preloading: Promise<unknown> | undefined;
-  const preload = () =>
+  const preload = (contained = false) =>
     (preloading ??= import("./intent")
       .then(
         (module) => {
@@ -3722,7 +3722,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       )
       .finally(() => {
         loadFailed = !machine;
-        update({}, UNCONTAINED);
+        update({}, contained);
       }));
   const submitIntent = (
     record: PlanRecord,
@@ -3979,7 +3979,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (freed) update({}, contained);
       return false;
     }
-    remember(plan);
+    remember(plan, contained);
     if (readOnly(plan)) {
       const key = gateKey(plan.id);
       readOnlyEpoch.set(key, (readOnlyEpoch.get(key) ?? 0) + 1);

@@ -5,6 +5,7 @@ import {
   type WaypointClient,
 } from "../../src/core/client";
 import samples from "../protocol/samples.json";
+import { fresh, recordOf } from "../support/host-plans";
 import {
   createHttpTransport,
   type StreamPort,
@@ -33,6 +34,7 @@ async function streamClient(
   agreed: boolean,
   format: "sse" | "ndjson" | "signals" = "sse",
   extra: Partial<ClientConfig> = {},
+  capabilities: string[] = [],
 ) {
   const clock = createManualClock();
   const subscriptions: {
@@ -42,7 +44,7 @@ async function streamClient(
   }[] = [];
   let conversation: Conversation = {
     protocol: "1.0",
-    id: "conversation-a",
+    id: extra.conversationId ?? "conversation-a",
     title: "Chat",
     messages: [],
   };
@@ -54,7 +56,7 @@ async function streamClient(
           status: 200,
           body: {
             protocol: "1.0",
-            capabilities: [],
+            capabilities,
             ...(agreed ? { agreementId: "agreement" } : {}),
           },
         };
@@ -102,6 +104,97 @@ async function streamClient(
     },
   };
 }
+for (const origin of ["stream", "host", "joined"] as const)
+  it(`preserves intent preload ownership for ${origin} callers`, async () => {
+    vi.resetModules();
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    const loaded = deferred<void>();
+    vi.doMock("../../src/core/intent", async (original) => {
+      entered.resolve();
+      await release.promise;
+      const module = await original<typeof import("../../src/core/intent")>();
+      return {
+        ...module,
+        createIntentMachine: (
+          ...args: Parameters<typeof module.createIntentMachine>
+        ) => {
+          const machine = module.createIntentMachine(...args);
+          loaded.resolve();
+          return machine;
+        },
+      };
+    });
+    const record = recordOf(fresh());
+    const pendingIntent = deferred<never>();
+    const h = await streamClient(
+      false,
+      "sse",
+      {
+        conversationId: "c",
+        plans: {
+          read: async () => record,
+          request: async () => {},
+          heartbeat: async () => {},
+          intent: () => pendingIntent.promise,
+        },
+      },
+      ["plan-recovery"],
+    );
+    const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+    const preloadError = new Error("preload subscriber");
+    const directError = new Error("direct press subscriber");
+    const unhandled: unknown[] = [];
+    const note = (error: unknown): void => {
+      unhandled.push(error);
+    };
+    process.on("unhandledRejection", note);
+    let off = (): void => {};
+    try {
+      if (origin === "host") h.client.setPlan(record);
+      else h.frame({ type: "plan.final", plan: record });
+      await entered.promise;
+      expect(h.client.getSnapshot().plan?.id).toBe(record.id);
+      const pending = origin === "stream" ? undefined : h.client.declinePlan();
+      const rejected =
+        pending &&
+        expect(pending).rejects.toBe(
+          origin === "joined" ? directError : preloadError,
+        );
+      let failures = 0;
+      off = h.client.subscribe(() => {
+        failures++;
+        if (origin !== "joined" || failures === 2) off();
+        throw failures === 1 ? preloadError : directError;
+      });
+      const healthy = vi.fn();
+      h.client.subscribe(healthy);
+      release.resolve();
+      await loaded.promise;
+      if (rejected) await rejected;
+      await flush(16);
+      expect(failures).toBe(origin === "joined" ? 2 : 1);
+      expect(diagnostic.mock.calls).toEqual(
+        origin === "joined"
+          ? [
+              ["Waypoint subscribe failed", preloadError],
+              ["Waypoint subscribe failed", directError],
+            ]
+          : [["Waypoint subscribe failed", preloadError]],
+      );
+      expect(unhandled).toEqual([]);
+      if (origin === "stream") expect(healthy).toHaveBeenCalledOnce();
+      expect(h.client.getSnapshot().plan?.id).toBe(record.id);
+    } finally {
+      off();
+      release.resolve();
+      await flush();
+      process.off("unhandledRejection", note);
+      vi.doUnmock("../../src/core/intent");
+      vi.resetModules();
+    }
+  });
+
 for (const agreed of [false, true])
   it(`sends a stream tool result despite observer and subscriber failures, agreement=${agreed}`, async () => {
     const request = vi.fn(async () => ({ title: "Safe" }));

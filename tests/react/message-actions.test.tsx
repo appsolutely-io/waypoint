@@ -45,6 +45,7 @@ async function chat(
     locale?: string;
     /** Runs before every read; a throw fails it. */
     reading?: () => void;
+    form?: boolean;
     wrap?: (client: WaypointClient) => WaypointClient;
   } = {},
 ) {
@@ -53,10 +54,17 @@ async function chat(
     ...base,
     transport: {
       ...base.transport,
+      ...(options.form && {
+        negotiate: async () => ({
+          protocol: "1.1",
+          capabilities: ["form-fill"],
+        }),
+      }),
       read: async (id) => {
         options.reading?.();
         return {
-          protocol: "1.0",
+          ...(options.form && { mode: "form-fill" as const }),
+          protocol: options.form ? "1.1" : "1.0",
           id,
           title: "Chat",
           messages: structuredClone(options.shown ?? messages),
@@ -699,6 +707,33 @@ it.each(["library", "custom"] as const)(
     }
   },
 );
+it("shows the refusal of an edit in a form-fill conversation and keeps its text", async () => {
+  const edit = vi.fn(async () => {});
+  const client = await chat({
+    versions: { edit, select: async () => {}, regenerate: async () => {} },
+    form: true,
+  });
+  try {
+    const own = within(actionsOf("u1"));
+    fireEvent.click(own.getByRole("button", { name: "Edit" }));
+    fireEvent.change(own.getByRole("textbox"), {
+      target: { value: "Edited in a form" },
+    });
+    fireEvent.click(own.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(own.getByRole("status").textContent).toBe(
+        problemEnglish["chat.problem.refused"],
+      ),
+    );
+    expect(own.getByRole("textbox")).toHaveProperty(
+      "value",
+      "Edited in a form",
+    );
+    expect(edit).not.toHaveBeenCalled();
+  } finally {
+    client.dispose();
+  }
+});
 it("cancelling an edit keeps the message and returns focus to Edit", async () => {
   const edit = vi.fn(async () => {});
   const client = await chat({

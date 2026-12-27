@@ -240,6 +240,28 @@ it("form-fill mode reports no regenerate refusal", async () => {
   expect(client.getSnapshot().problem).toBeNull();
 });
 
+it("form-fill mode refuses a version selection and reports it", async () => {
+  const cfg = config();
+  cfg.transport.read = async () => ({
+    protocol: "1.0",
+    id: "conversation-a",
+    title: "Form",
+    mode: "form-fill",
+    messages: [{ ...assistant, versionIndex: 2, versionCount: 2 }],
+  });
+  const select = vi.fn();
+  cfg.versions = { regenerate: vi.fn(), edit: vi.fn(), select };
+  const client = createWaypointClient(cfg);
+  clients.push(client);
+  await client.ready;
+  await client.selectVersion(assistant.id, 1);
+  expect(select).not.toHaveBeenCalled();
+  expect(client.getSnapshot().problem).toEqual({
+    code: "refused",
+    id: "message-version",
+  });
+});
+
 it("Retry on an ended reply with only a retired failure record reports nothing", async () => {
   const failed = { ...assistant, status: "failed" as const };
   const h = harness([user, failed], {

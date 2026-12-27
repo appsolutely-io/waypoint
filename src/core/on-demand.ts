@@ -375,13 +375,14 @@ export function createOnDemand(context: OnDemandContext) {
       index?: number,
     ): Promise<boolean> {
       await context.ready;
-      if (!context.live() || context.formMode() || scope.aborted) return false;
+      if (!context.live() || scope.aborted) return false;
       const state = context.client.getSnapshot();
       const message = state.conversation?.messages.find(
         (message) => message.id === messageId,
       );
       if (
         operation === "regenerate" ||
+        context.formMode() ||
         !config.versions ||
         !message ||
         message.role === "notice" ||

@@ -4226,11 +4226,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (isDisposed()) return Promise.resolve();
       const attempt = recoverReply(() => regeneration(id));
       if (attempt) return attempt;
-      // Refused where edit and select are refused, under the same checks.
+      // Refused where edit and select are refused, under the same checks,
+      // except in a form-fill conversation, where it does nothing.
       const scope = conversationScope.signal;
-      return later((actions) => actions.version(scope, "regenerate", id)).then(
-        () => undefined,
-      );
+      return ready.then(async () => {
+        if (!formMode())
+          await later((actions) => actions.version(scope, "regenerate", id));
+      });
     },
     canRegenerate: (id) => negotiated && !isDisposed() && !!regeneration(id),
     selectVersion: (id, index) => {

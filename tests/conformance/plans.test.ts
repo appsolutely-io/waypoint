@@ -1450,4 +1450,59 @@ for (const lag of [20, 60, "forever"] as const)
     }
   });
 
+it("queues renewal behind a read longer than its interval", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  const real = sameOriginRequest(host.url);
+  let reused = false,
+    step = false,
+    delayed = false,
+    open = 0,
+    maximum = 0;
+  let longReads = 0;
+  let beatsDuringRead = 0;
+  try {
+    const result = await runPlanSuite(
+      async (path, init, options) => {
+        open++;
+        maximum = Math.max(maximum, open);
+        try {
+          const sent = init?.body ? JSON.parse(init.body) : undefined;
+          if (sent?.planScenario) {
+            reused = false;
+            step = false;
+            delayed = false;
+          }
+          if (String(sent?.clientReplyId).startsWith("confirm-b-"))
+            reused = true;
+          if (init?.method === "PATCH") step = true;
+          if (path === "/plans/plan-a/heartbeat" && delayed) beatsDuringRead++;
+          if (reused && !step && path === "/plans/plan-a" && !delayed) {
+            delayed = true;
+            longReads++;
+            try {
+              await new Promise((resolve) => setTimeout(resolve, 120));
+            } finally {
+              delayed = false;
+            }
+            reused = false;
+          }
+          return await real(path, init, options);
+        } finally {
+          open--;
+        }
+      },
+      undefined,
+      { protocol: "1.0" },
+      createConformanceRun({ deadlineMs: 50, pollMs: 5 }),
+    );
+    expect(maximum).toBe(1);
+    expect(beatsDuringRead).toBe(0);
+    expect(longReads).toBe(2);
+    expect(open).toBe(0);
+    expect(result.failures).toEqual([]);
+  } finally {
+    await host.close();
+  }
+});
+
 useFastConformance();

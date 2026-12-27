@@ -1464,60 +1464,80 @@ for (const lag of [1, 3, "forever"] as const)
       }
     });
 
-it("queues renewal behind a read longer than its interval", async () => {
-  const host = await createFixtureServer({ testMode: true });
-  const real = sameOriginRequest(host.url);
-  let reused = false,
-    step = false,
-    delayed = false,
-    open = 0,
-    maximum = 0;
-  let longReads = 0;
-  let beatsDuringRead = 0;
-  try {
-    const result = await runPlanSuite(
-      async (path, init, options) => {
-        open++;
-        maximum = Math.max(maximum, open);
-        try {
+for (const latency of [0, 60])
+  it(`queues renewal behind a read longer than its interval with ${latency} ms requests`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    const real = sameOriginRequest(host.url);
+    const controller = new AbortController();
+    let reused = false,
+      step = false,
+      delayed = false,
+      open = 0,
+      maximum = 0;
+    let longReads = 0;
+    let beatsDuringRead = 0;
+    let afterStop = 0;
+    let completed = false;
+    try {
+      const result = await runPlanSuite(
+        async (path, init, options) => {
+          if (controller.signal.aborted) afterStop++;
           const sent = init?.body ? JSON.parse(init.body) : undefined;
-          if (sent?.planScenario) {
-            reused = false;
-            step = false;
-            delayed = false;
+          if (sent?.planScenario === "refuse") {
+            controller.abort();
+            return { status: 200, body: {} };
           }
-          if (String(sent?.clientReplyId).startsWith("confirm-b-"))
-            reused = true;
-          if (init?.method === "PATCH") step = true;
-          if (path === "/plans/plan-a/heartbeat" && delayed) beatsDuringRead++;
-          if (reused && !step && path === "/plans/plan-a" && !delayed) {
-            delayed = true;
-            longReads++;
-            try {
-              await new Promise((resolve) => setTimeout(resolve, 120));
-            } finally {
-              delayed = false;
+          open++;
+          maximum = Math.max(maximum, open);
+          try {
+            if (latency)
+              await new Promise((resolve) => setTimeout(resolve, latency));
+            if (String(sent?.clientReplyId).startsWith("confirm-b-"))
+              reused = true;
+            if (init?.method === "PATCH") step = true;
+            if (path === "/plans/plan-a/heartbeat" && delayed)
+              beatsDuringRead++;
+            if (reused && !step && path === "/plans/plan-a" && !delayed) {
+              delayed = true;
+              longReads++;
+              try {
+                await new Promise((resolve) => setTimeout(resolve, 120));
+              } finally {
+                delayed = false;
+              }
+              reused = false;
             }
-            reused = false;
+            const answer = await real(path, init, options);
+            if (
+              path === "/plans/undo-a" &&
+              (answer.body as { state?: string })?.state === "completed"
+            )
+              completed = true;
+            return answer;
+          } finally {
+            open--;
           }
-          return await real(path, init, options);
-        } finally {
-          open--;
-        }
-      },
-      undefined,
-      { protocol: "1.0" },
-      createConformanceRun({ deadlineMs: 50, pollMs: 5 }),
-    );
-    expect(maximum).toBe(1);
-    expect(beatsDuringRead).toBe(0);
-    expect(longReads).toBe(2);
-    expect(open).toBe(0);
-    expect(result.failures).toEqual([]);
-  } finally {
-    await host.close();
-  }
-});
+        },
+        undefined,
+        { protocol: "1.0" },
+        createConformanceRun({
+          deadlineMs: 50,
+          pollMs: 5,
+          signal: controller.signal,
+        }),
+      );
+      expect(maximum).toBe(1);
+      expect(beatsDuringRead).toBe(0);
+      expect(longReads).toBe(1);
+      expect(open).toBe(0);
+      expect(completed).toBe(true);
+      expect(controller.signal.aborted).toBe(true);
+      expect(afterStop).toBe(0);
+      expect(result.failures).toEqual(["plan refuse"]);
+    } finally {
+      await host.close();
+    }
+  });
 
 it("preserves a pre-run renewal failure when later heartbeats recover", async () => {
   const host = await createFixtureServer({ testMode: true });

@@ -1543,4 +1543,76 @@ it("preserves a pre-run renewal failure when later heartbeats recover", async ()
   }
 });
 
+for (const [phase, earlier] of [
+  ["before acceptance", "proposed"],
+  ["after acceptance", "proposed"],
+  ["after acceptance", "awaiting-confirmation"],
+] as const)
+  for (const observation of [
+    "once",
+    "persistent",
+    "changed-state",
+    "changed-outcomes",
+  ] as const)
+    it(`judges ${observation} ${earlier} evidence ${phase} against its reference`, async () => {
+      const host = await createFixtureServer({ testMode: true });
+      const real = sameOriginRequest(host.url);
+      let armed = false;
+      let reads = 0;
+      const observed: number[] = [];
+      try {
+        const result = await runPlanSuite(
+          async (path, init, options) => {
+            const sent = init?.body ? JSON.parse(init.body) : undefined;
+            if (sent?.planScenario) {
+              if (armed) observed.push(reads);
+              armed = false;
+              reads = 0;
+            }
+            if (
+              String(sent?.clientReplyId).startsWith(
+                phase === "before acceptance" ? "wrong-token-" : "confirm-b-",
+              )
+            )
+              armed = true;
+            if (
+              (phase === "before acceptance" &&
+                String(sent?.clientReplyId).startsWith("confirm-a-")) ||
+              init?.method === "PATCH"
+            ) {
+              if (armed) observed.push(reads);
+              armed = false;
+            }
+            const answer = await real(path, init, options);
+            if (armed && path === "/plans/plan-a") {
+              reads++;
+              const record = answer.body as {
+                state: string;
+                outcomes: unknown[];
+              };
+              if (observation === "persistent" || reads === 1) {
+                if (observation === "changed-state") record.state = "cancelled";
+                else if (observation !== "changed-outcomes")
+                  record.state = earlier;
+                record.outcomes = [{ stepId: "older-step", status: 409 }];
+              }
+            }
+            return answer;
+          },
+          undefined,
+          { protocol: "1.0" },
+          createConformanceRun({ deadlineMs: 60, pollMs: 5 }),
+        );
+        if (armed) observed.push(reads);
+        expect(observed).toHaveLength(2);
+        if (observation.startsWith("changed")) expect(observed).toEqual([1, 1]);
+        else for (const count of observed) expect(count).toBeGreaterThan(1);
+        expect(result.failures).toEqual(
+          observation === "once" ? [] : ["plan run", "plan refuse"],
+        );
+      } finally {
+        await host.close();
+      }
+    });
+
 useFastConformance();

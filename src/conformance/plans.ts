@@ -21,6 +21,12 @@ import {
   type ConformanceRun,
 } from "./run-context";
 
+function pending(state: unknown, confirmed = true): boolean {
+  return (
+    state === "proposed" || (confirmed && state === "awaiting-confirmation")
+  );
+}
+
 function containsAfter(body: unknown): boolean {
   return JSON.stringify(body).includes("After");
 }
@@ -112,11 +118,7 @@ export async function runPlanSuite(
         let last: PlanRecord | undefined;
         const known = await readAvailable(async () => {
           const current = await read("plan-a");
-          if (
-            current.state !== "proposed" &&
-            (!confirmed || current.state !== "awaiting-confirmation")
-          )
-            return current;
+          if (!pending(current.state, confirmed)) return current;
           last = current;
           return undefined;
         }, context);
@@ -200,6 +202,7 @@ export async function runPlanSuite(
               typeof current?.state === "string"
                 ? current.state === expected.state
                 : undefined;
+            if (sameState === false && pending(current.state)) return undefined;
             const sameOutcomes = Array.isArray(current?.outcomes)
               ? JSON.stringify(current.outcomes) ===
                 JSON.stringify(expected.outcomes)

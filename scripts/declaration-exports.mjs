@@ -70,9 +70,18 @@ export function preserveTypeOnlyExports(entries, root = ".") {
         ) {
           for (const item of statement.exportClause.elements) {
             if (item.isTypeOnly) erased.add(item.name.text);
-            else erased.delete(item.name.text);
           }
         }
+      }
+      for (const symbol of checker.getExportsOfModule(module)) {
+        if (
+          symbol.declarations?.some(
+            (declaration) =>
+              declaration.getSourceFile() === source &&
+              !ts.isTypeOnlyImportOrExportDeclaration(declaration),
+          )
+        )
+          erased.delete(symbol.name);
       }
       const extension = format === "esm" ? "js" : "cjs";
       const output = metadata.outputs[`dist/${name}.${extension}`];

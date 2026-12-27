@@ -338,3 +338,137 @@ for (const accepted of ["edit", "select"] as const) {
     }
   });
 }
+
+it.each(
+  (["edit", "select"] as const).flatMap((previous) =>
+    (["edit", "select"] as const).map((accepted) => ({ previous, accepted })),
+  ),
+)(
+  "ends settled $previous attempts after an accepted $accepted of the same message",
+  async ({ previous, accepted }) => {
+    const calls: MessageVersionInput[] = [];
+    let changed = false;
+    const base = config();
+    const client = createWaypointClient({
+      ...base,
+      versions: {
+        edit: async (input) => {
+          calls.push(input);
+          if (input.content === "B") changed = true;
+          else if (!changed || input.messageId === "second")
+            throw { code: "unavailable" };
+        },
+        select: async (input) => {
+          calls.push(input);
+          if (input.index === 3) changed = true;
+          else if (!changed || input.messageId === "second")
+            throw { code: "unavailable" };
+        },
+        regenerate: async () => {},
+      },
+      transport: {
+        ...base.transport,
+        read: async (id) => ({
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages: ["first", "second"].map((messageId) => ({
+            id: messageId,
+            role: "user" as const,
+            content: "Original",
+            blocks: [],
+            createdAt: 1,
+            versionIndex: 2,
+            versionCount: 3,
+          })),
+        }),
+      },
+    });
+    const perform = (
+      operation: "edit" | "select",
+      id: string,
+      success = false,
+    ) =>
+      operation === "edit"
+        ? client.editMessage(id, success ? "B" : "A")
+        : client.selectVersion(id, success ? 3 : 1);
+    try {
+      await client.ready;
+      await perform(previous, "first");
+      const first = calls.at(-1)!.clientReplyId;
+      await perform(previous, "first");
+      expect(calls.at(-1)!.clientReplyId).toBe(first);
+      await perform(previous, "second");
+      const second = calls.at(-1)!.clientReplyId;
+      await perform(accepted, "first", true);
+      await perform(previous, "first");
+      expect(calls.at(-1)!.clientReplyId).not.toBe(first);
+      await perform(previous, "second");
+      expect(calls.at(-1)!.clientReplyId).toBe(second);
+    } finally {
+      client.dispose();
+    }
+  },
+);
+
+it.each(["edit", "select"] as const)(
+  "keeps an active select id after another %s succeeds",
+  async (accepted) => {
+    const waiting = deferred<void>();
+    const calls: MessageVersionInput[] = [];
+    let hold = true;
+    const base = config();
+    const client = createWaypointClient({
+      ...base,
+      versions: {
+        edit: async () => {},
+        select: async (input) => {
+          calls.push(input);
+          if (input.index === 1 && hold) await waiting.promise;
+        },
+        regenerate: async () => {},
+      },
+      transport: {
+        ...base.transport,
+        read: async (id) => ({
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages: [
+            {
+              id: "user",
+              role: "user" as const,
+              content: "Original",
+              versionIndex: 2,
+              versionCount: 3,
+              blocks: [],
+              createdAt: 1,
+            },
+          ],
+        }),
+      },
+    });
+    try {
+      await client.ready;
+      const unknown = client.selectVersion("user", 1);
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      if (accepted === "edit") await client.editMessage("user", "Changed");
+      else await client.selectVersion("user", 3);
+      const joined = client.selectVersion("user", 1);
+      await Promise.resolve();
+      expect(
+        calls.filter(
+          (input) => input.clientReplyId === calls[0]!.clientReplyId,
+        ),
+      ).toHaveLength(1);
+      waiting.reject({ code: "unavailable" });
+      await Promise.all([unknown, joined]);
+      hold = false;
+      await client.selectVersion("user", 1);
+      expect(calls.at(-1)!.clientReplyId).toBe(calls[0]!.clientReplyId);
+    } finally {
+      waiting.resolve();
+      client.dispose();
+    }
+  },
+);

@@ -1451,6 +1451,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     draftAttachmentSources: readonly string[];
     pending: readonly OutboxRow[];
     restored: readonly RestoredMessage[];
+    restoredEdits: readonly { id: string; operation: string }[];
   }
   type Operation =
     | {
@@ -1461,7 +1462,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         /** The restored messages whose files no longer bind the draft. */
         clearSources?: readonly string[];
       }
-    | { kind: "edit-restored"; id: string; seen: string; value: string }
+    | { kind: "edit-restored"; id: string; seen: string; operation: string }
     | { kind: "add"; row: OutboxRow }
     | { kind: "claim"; id: string; attempt: string }
     | { kind: "finish"; id: string; attempt: string; failure: Problem }
@@ -1478,11 +1479,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     draftAttachmentSources: [],
     pending: [],
     restored: [],
+    restoredEdits: [],
   };
   // A draft version names its revision and the client that wrote it, so an
   // edit chained on this client's own earlier edit does not match another
   // client's edit that happens to reach the same revision.
   const writer = Math.random().toString(36).slice(2);
+  let restoredEdit = 0;
   const draftVersion = (record: Outbox) =>
     `${record.draftRevision}:${record.draftWriter}`;
   const definite = (failure: Problem | null) =>
@@ -1525,12 +1528,28 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (isDisposed() && draftVersion(record) !== operation.seen)
         return record;
       const item = record.restored.find((item) => item.id === operation.id);
-      if (!item) return record;
+      if (
+        !item ||
+        record.restoredEdits.some(
+          (edit) => edit.operation === operation.operation,
+        )
+      )
+        return record;
       const sources =
         item.attachmentsUnavailable || item.files?.length
           ? [...new Set([...record.draftAttachmentSources, item.id])]
           : record.draftAttachmentSources;
-      return draftWith(record, operation.value, sources);
+      return draftWith(
+        {
+          ...record,
+          restoredEdits: [
+            ...record.restoredEdits,
+            { id: item.id, operation: operation.operation },
+          ],
+        },
+        [record.draft, item.content].filter(Boolean).join("\n\n"),
+        sources,
+      );
     }
     if (operation.kind === "add")
       return record.pending.some((row) => row.id === operation.row.id)
@@ -1540,6 +1559,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const next = {
         ...record,
         restored: record.restored.filter((item) => item.id !== operation.id),
+        restoredEdits: record.restoredEdits.filter(
+          (edit) => edit.id !== operation.id,
+        ),
       };
       return record.draftAttachmentSources.includes(operation.id)
         ? draftWith(
@@ -1709,6 +1731,21 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           };
         }),
       restored: restoredItems,
+      restoredEdits: Array.isArray(value?.restoredEdits)
+        ? value.restoredEdits.filter(
+            (entry): entry is { id: string; operation: string } => {
+              const edit = entry as {
+                id?: unknown;
+                operation?: unknown;
+              } | null;
+              return (
+                typeof edit?.id === "string" &&
+                typeof edit.operation === "string" &&
+                restoredItems.some((item) => item.id === edit.id)
+              );
+            },
+          )
+        : [],
     };
   };
   interface OutboxState {
@@ -4571,11 +4608,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     async editRestored(id) {
       const item = state.restored.find((restored) => restored.id === id);
       if (!item) return;
-      // Capture visible text once so a storage replay cannot append it again.
       record({
         kind: "edit-restored",
         id,
-        value: [state.draft, item.content].filter(Boolean).join("\n\n"),
+        operation: `${writer}:${++restoredEdit}`,
         ...editTime(),
       });
       await persist();

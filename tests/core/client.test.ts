@@ -992,3 +992,77 @@ for (const writeMode of ["set", "compareAndSet"] as const) {
     });
   }
 }
+
+it("appends restored text to a foreign draft read at commit time", async () => {
+  const storage = createMemoryStorage();
+  const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+  await storage.set(
+    key,
+    JSON.stringify({
+      revision: 1,
+      draft: "",
+      pending: [],
+      restored: [{ id: "restore", content: "Recovered" }],
+    }),
+  );
+  const client = createWaypointClient(config({ storage }));
+  const other = createWaypointClient(config({ storage }));
+  try {
+    await Promise.all([client.ready, other.ready]);
+    await other.setDraft("Typed elsewhere");
+    await client.editRestored("restore");
+    expect(client.getSnapshot().draft).toBe("Typed elsewhere\n\nRecovered");
+    expect(JSON.parse((await storage.get(key))!).draft).toBe(
+      "Typed elsewhere\n\nRecovered",
+    );
+  } finally {
+    client.dispose();
+    other.dispose();
+  }
+});
+
+it("recognizes an applied restored edit after another writer changed the draft", async () => {
+  const memory = createMemoryStorage();
+  const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+  await memory.set(
+    key,
+    JSON.stringify({
+      revision: 1,
+      draft: "",
+      pending: [],
+      restored: [{ id: "restore", content: "Recovered" }],
+    }),
+  );
+  let uncertain = true;
+  const storage = {
+    ...memory,
+    compareAndSet: async (
+      at: string,
+      expected: string | null,
+      value: string,
+    ) => {
+      const accepted = await memory.compareAndSet!(at, expected, value);
+      if (accepted && uncertain)
+        throw new Error("Synthetic write acknowledgement loss");
+      return accepted;
+    },
+  };
+  const client = createWaypointClient(config({ storage }));
+  const other = createWaypointClient(config({ storage: memory }));
+  try {
+    await Promise.all([client.ready, other.ready]);
+    await client.editRestored("restore");
+    await other.setDraft("Typed after restore");
+    uncertain = false;
+    await client.refresh();
+    expect(client.getSnapshot().draft).toBe("Typed after restore");
+    expect(JSON.parse((await memory.get(key))!).draft).toBe(
+      "Typed after restore",
+    );
+    await client.editRestored("restore");
+    expect(client.getSnapshot().draft).toBe("Typed after restore\n\nRecovered");
+  } finally {
+    client.dispose();
+    other.dispose();
+  }
+});

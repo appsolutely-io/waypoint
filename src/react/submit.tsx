@@ -1,7 +1,7 @@
 // A guarded Submit, shared by the lazy blocks and the flow parameter form:
 // focusable and described while it is unavailable.
 import { useId } from "react";
-import { context } from "./ui";
+import { context } from "./provider-context";
 export function Submit({
   disabled,
   blocked,

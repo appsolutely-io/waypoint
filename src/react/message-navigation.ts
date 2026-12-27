@@ -1,6 +1,6 @@
 import type { NavigationContext, NavigationInput } from "./navigation";
 import type { NavigationRequest } from "./navigation-requests";
-import { visible } from "./navigation";
+import { visible } from "./focus";
 import { deepActiveElement, moveFocus } from "./focus";
 import { messagePlacement, messageVisible } from "./navigation-position";
 

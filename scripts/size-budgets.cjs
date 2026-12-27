@@ -6,6 +6,7 @@
 // browsers; neither is checked.
 const { existsSync, readFileSync } = require("node:fs");
 const { dirname, join, posix, relative } = require("node:path");
+const { assertNoBareChunkImports } = require("./bare-chunk-imports.cjs");
 
 const pattern = (glob) =>
   new RegExp(
@@ -49,6 +50,7 @@ function withSharedChunks(budgets, { root = ".", dist, shared }) {
     return budgets;
   }
   const outputs = JSON.parse(readFileSync(file, "utf8")).outputs;
+  assertNoBareChunkImports(outputs, root);
   const all = [
     ...budgets,
     ...shared.map(({ source, ...budget }) => {

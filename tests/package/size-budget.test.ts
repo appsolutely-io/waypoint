@@ -26,13 +26,27 @@ const { checkSizeRuntime } = createRequire(import.meta.url)(
   "../../scripts/size-runtime.cjs",
 ) as { checkSizeRuntime(nodeVersion: string, command?: string): void };
 
-function loadSizeConfig(nodeVersion: string): void {
+type SizeBudget = {
+  name: string;
+  limit: string;
+  path: string;
+  gzip: boolean;
+  brotli: boolean;
+  ignore?: string[];
+};
+
+function loadSizeConfig(nodeVersion: string): SizeBudget[] {
   const file = resolve(".size-limit.cjs");
+  const module = { exports: [] as SizeBudget[] };
   runInNewContext(readFileSync(file, "utf8"), {
     process: { versions: { node: nodeVersion } },
-    require: createRequire(file),
-    module: { exports: {} },
+    require: (specifier: string) => {
+      expect(specifier).toBe("./scripts/size-budgets.cjs");
+      return { withSharedChunks: (budgets: SizeBudget[]) => budgets };
+    },
+    module,
   });
+  return module.exports;
 }
 
 it("the size configuration can be loaded under Node 26", () => {
@@ -64,10 +78,7 @@ it.each(["22.0.0", "22.12.0"])(
 it.each(["core with lazy recovery", "lazy intent client"])(
   "the production %s budget refuses an oversized reachable recovery payload",
   (name) => {
-    const budgets = createRequire(import.meta.url)("../../.size-limit.cjs") as {
-      name: string;
-      limit: string;
-    }[];
+    const budgets = loadSizeConfig(process.versions.node);
     const budget = budgets.find((check) => check.name === name)!;
     const root = mkdtempSync(resolve(tmpdir(), "waypoint-production-size-"));
     const run = () =>
@@ -88,7 +99,7 @@ it.each(["core with lazy recovery", "lazy intent client"])(
     try {
       writeFileSync(
         `${root}/.size-limit.cjs`,
-        `module.exports = require(${JSON.stringify(resolve(".size-limit.cjs"))})\n.filter(check => check.name === ${JSON.stringify(name)})\n.map(check => ({ ...check, path: "index.js" }));\n`,
+        `module.exports = ${JSON.stringify([{ ...budget, path: "index.js" }])};\n`,
       );
       writeFileSync(
         `${root}/index.js`,

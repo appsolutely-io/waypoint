@@ -280,7 +280,7 @@ it.each([false, true])(
       await waitFor(() =>
         expect(own.getByRole("status").textContent).toBe(
           problemEnglish[
-            reported ? "chat.problem.rateLimited" : "chat.problem.unavailable"
+            reported ? "chat.problem.rateLimited" : "chat.problem.inDoubt"
           ],
         ),
       );
@@ -325,7 +325,7 @@ it("does not unsuppress an edit problem when its retry reports no new problem", 
     fireEvent.click(own.getByRole("button", { name: "Send" }));
     await waitFor(() =>
       expect(own.getByRole("status").textContent).toBe(
-        problemEnglish["chat.problem.unavailable"],
+        problemEnglish["chat.problem.inDoubt"],
       ),
     );
     expect(client.getSnapshot().problem).toBe(problem);
@@ -523,6 +523,49 @@ it.each(["accepted-away", "failed-away", "newer-after-return"] as const)(
           "value",
           stage === "failed-away" ? "Submitted edit" : "Newer edit",
         );
+    } finally {
+      pending.resolve();
+      client.dispose();
+    }
+  },
+);
+it.each(["while away", "after the return"] as const)(
+  "says an edit's outcome is unconfirmed when its request fails %s",
+  async (stage) => {
+    const pending = heldAction();
+    const edit = vi.fn(() => pending.promise);
+    const client = await chat({
+      versions: { edit, select: async () => {}, regenerate: async () => {} },
+    });
+    const go = (id: string) =>
+      act(async () => {
+        await client.switchConversation(id);
+      });
+    try {
+      fireEvent.click(
+        within(actionsOf("u1")).getByRole("button", { name: "Edit" }),
+      );
+      fireEvent.change(within(actionsOf("u1")).getByRole("textbox"), {
+        target: { value: "Submitted edit" },
+      });
+      fireEvent.submit(actionsOf("u1").querySelector("form")!);
+      await waitFor(() => expect(edit).toHaveBeenCalledTimes(1));
+      await go("B");
+      if (stage === "after the return") await go("conversation-a");
+      await act(async () => {
+        pending.reject({ code: "unavailable" });
+      });
+      if (stage === "while away") await go("conversation-a");
+      const own = within(actionsOf("u1"));
+      await waitFor(() =>
+        expect(own.getByRole("status").textContent).toBe(
+          problemEnglish["chat.problem.inDoubt"],
+        ),
+      );
+      expect(own.getByRole("textbox")).toHaveProperty(
+        "value",
+        "Submitted edit",
+      );
     } finally {
       pending.resolve();
       client.dispose();

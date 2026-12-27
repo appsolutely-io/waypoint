@@ -145,7 +145,9 @@ export function MessageActions({
                   snapshot.problem &&
                   snapshot.problem !== previous
                     ? snapshot.problem
-                    : { code: "unavailable", id: message.id };
+                    : // Nothing was reported, as when the conversation was left
+                      // during the request: the host may have accepted it.
+                      { code: "in-doubt", id: message.id };
               }
             } catch (error) {
               failure = asProblem(error, message.id);

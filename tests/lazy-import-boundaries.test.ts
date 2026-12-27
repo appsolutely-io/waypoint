@@ -8,7 +8,10 @@ function cycles(files: ReadonlyMap<string, string>): string[][] {
   const loads: [string, string][] = [];
   const target = (file: string, specifier: string): string | undefined => {
     if (!specifier.startsWith(".")) return;
-    const base = normalize(join(dirname(file), specifier));
+    const base = normalize(join(dirname(file), specifier)).replace(
+      /\.jsx?$/,
+      "",
+    );
     const found = [
       base,
       `${base}.ts`,
@@ -51,6 +54,28 @@ function cycles(files: ReadonlyMap<string, string>): string[][] {
             exported.elements.length > 0 &&
             exported.elements.every((entry) => entry.isTypeOnly));
         if (!typeOnly && specifier && ts.isStringLiteral(specifier)) {
+          const resolved = target(file, specifier.text);
+          if (resolved) imports.push(resolved);
+        }
+      }
+      if (
+        ts.isImportEqualsDeclaration(node) &&
+        !node.isTypeOnly &&
+        ts.isExternalModuleReference(node.moduleReference)
+      ) {
+        const specifier = node.moduleReference.expression;
+        if (specifier && ts.isStringLiteralLike(specifier)) {
+          const resolved = target(file, specifier.text);
+          if (resolved) imports.push(resolved);
+        }
+      }
+      if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === "require"
+      ) {
+        const specifier = node.arguments[0];
+        if (specifier && ts.isStringLiteralLike(specifier)) {
           const resolved = target(file, specifier.text);
           if (resolved) imports.push(resolved);
         }
@@ -107,6 +132,10 @@ it.each([
   'export { value } from "./client";',
   'export * from "./client";',
   'export * as value from "./client";',
+  'import value = require("./client");',
+  'const value = require("./client");',
+  "const value = require(`./client`);",
+  'import { value } from "./client.js";',
 ])("detects an indirect runtime cycle through %s", (edge) => {
   expect(
     cycles(
@@ -126,6 +155,7 @@ it.each([
   'import { type Value } from "./client";',
   'export type { Value } from "./client";',
   'export { type Value } from "./client";',
+  'import type Value = require("./client");',
 ])("ignores erased dependencies: %s", (edge) => {
   expect(
     cycles(

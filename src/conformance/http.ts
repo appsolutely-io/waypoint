@@ -105,7 +105,15 @@ export function sameOriginRequest(baseUrl: string): HttpRequest {
       if (!REDIRECTS.has(response.status) || location === null)
         return {
           status: response.status,
-          body: await bodyOf(response, pathOf(url) ?? path),
+          // An unreadable body rejects, yet the host has answered.
+          body: await bodyOf(response, pathOf(url) ?? path).catch(
+            (cause: unknown) => {
+              throw Object.assign(
+                new Error("Conformance answer unreadable", { cause }),
+                { receivedStatus: response.status },
+              );
+            },
+          ),
         };
       const next = new URL(location, url);
       // Validate every hop before forwarding its credentials or request body.

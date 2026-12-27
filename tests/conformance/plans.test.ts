@@ -1,4 +1,6 @@
 import { FAST, useFastConformance } from "../support/conformance";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { it, expect } from "vitest";
 import { createFixtureServer } from "../../fixtures/server/index";
 import { runPlanConformance, runPlanSuite } from "../../src/conformance/plans";
@@ -1084,6 +1086,68 @@ for (const confirmation of ["no-token", "wrong-token", "confirm-b"])
       await host.close();
     }
   });
+
+for (const confirmation of ["no-token", "confirm-b"])
+  for (const first of ["empty 200", "empty 204", "dropped"] as const)
+    it(`judges a ${confirmation} confirmation answered ${first} and then 409`, async () => {
+      const host = await createFixtureServer({ testMode: true });
+      let sends = 0;
+      let answered = false;
+      const proxy = createServer((incoming, outgoing) => {
+        void (async () => {
+          const chunks: Buffer[] = [];
+          for await (const chunk of incoming) chunks.push(chunk as Buffer);
+          const body = Buffer.concat(chunks).toString();
+          const sent = body ? JSON.parse(body) : undefined;
+          if (sent?.planScenario) answered = false;
+          if (String(sent?.clientReplyId).startsWith(`${confirmation}-`)) {
+            sends++;
+            if (!answered) {
+              answered = true;
+              if (first === "dropped") incoming.socket.destroy();
+              else outgoing.writeHead(first === "empty 200" ? 200 : 204).end();
+              return;
+            }
+          }
+          const headers = new Headers();
+          for (const name of [
+            "content-type",
+            "cookie",
+            "x-csrf-token",
+            "waypoint-step",
+            "if-match",
+            "idempotency-key",
+          ]) {
+            const value = incoming.headers[name];
+            if (typeof value === "string") headers.set(name, value);
+          }
+          const response = await fetch(host.url + incoming.url, {
+            method: incoming.method,
+            headers,
+            body: body || undefined,
+          });
+          outgoing
+            .writeHead(response.status, { "Content-Type": "application/json" })
+            .end(await response.text());
+        })();
+      });
+      await new Promise<void>((resolve) =>
+        proxy.listen(0, "127.0.0.1", resolve),
+      );
+      const { port } = proxy.address() as AddressInfo;
+      try {
+        const result = await runPlanConformance(
+          sameOriginRequest(`http://127.0.0.1:${port}`),
+        );
+        expect(result.failures).toEqual(
+          first === "dropped" ? [] : ["plan run", "plan refuse"],
+        );
+        expect(sends).toBe(first === "dropped" ? 4 : 2);
+      } finally {
+        await new Promise((resolve) => proxy.close(resolve));
+        await host.close();
+      }
+    });
 
 it("starts the runner immediately after the confirmation replies", async () => {
   const host = await createFixtureServer({ testMode: true });

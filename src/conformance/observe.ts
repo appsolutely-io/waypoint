@@ -80,7 +80,12 @@ export function requestRefusal(
   return readAvailable(
     async () => {
       if (expired()) return undefined;
-      const response = await send();
+      const response = await send().catch((error: unknown) => {
+        const status = (error as { receivedStatus?: number } | null)
+          ?.receivedStatus;
+        if (status === undefined) throw error;
+        return { status, body: null };
+      });
       const refused = refusalStatus(response.status);
       return refused === undefined ? undefined : refused && response;
     },

@@ -72,18 +72,17 @@ function connect(): Promise<IDBDatabase> {
         db.close();
       });
       db.addEventListener("close", () => drop(db));
+      if (opening === pending) opening = undefined;
       resolve(db);
     });
     request.addEventListener("error", () => {
       cancel();
+      if (opening === pending) opening = undefined;
       reject(unavailable());
     });
   });
+  // Expiry cannot release a native request that may still be blocking the database.
   opening = pending;
-  const release = (): void => {
-    if (opening === pending) opening = undefined;
-  };
-  void pending.then(release, release);
   return pending;
 }
 
@@ -92,7 +91,7 @@ export function createBrowserStorage({
 }: BrowserStorageOptions): BrowserStorage {
   if (typeof scope !== "string" || !scope)
     throw new TypeError("A storage scope is required");
-  let binding: string | undefined;
+  let binding: { readonly generation: string | undefined } | undefined;
   let revoked = false;
   const platform = createBrowserPlatform();
   const check = (clearing: boolean): void => {
@@ -100,11 +99,7 @@ export function createBrowserStorage({
   };
   const run = async <T>(
     mode: IDBTransactionMode,
-    work: (
-      tx: IDBTransaction,
-      generation: string | undefined,
-      done: (value: T) => void,
-    ) => void,
+    work: (tx: IDBTransaction, done: (value: T) => void) => void,
     clearing = false,
   ): Promise<T> => {
     check(clearing);
@@ -150,7 +145,6 @@ export function createBrowserStorage({
     return new Promise<T>((resolve, reject) => {
       let ready = false;
       let value: T;
-      let nextBinding: string | undefined;
       let phase: "active" | "uncertain" | "settled" = "active";
       let cancel = (): void => {};
       const finish = (success: boolean): void => {
@@ -161,7 +155,6 @@ export function createBrowserStorage({
         tx.removeEventListener("complete", completed);
         tx.removeEventListener("abort", aborted);
         if (success && ready) {
-          if (!clearing) binding = nextBinding;
           resolve(value);
         } else reject(unavailable());
       };
@@ -192,16 +185,15 @@ export function createBrowserStorage({
         ready = true;
         value = result;
       };
-      const apply = (generation: string | undefined): void => {
+      const apply = (): void => {
         try {
-          nextBinding = generation;
-          work(tx, generation, done);
+          work(tx, done);
         } catch {
           abort();
         }
       };
       if (clearing) {
-        apply(undefined);
+        apply();
         return;
       }
       const request = tx.objectStore(STORAGE_GENERATIONS).get(scope);
@@ -212,20 +204,13 @@ export function createBrowserStorage({
             abort();
             return;
           }
-          if (
-            current !== undefined &&
-            binding !== undefined &&
-            binding !== current
-          ) {
+          // Observing absence must still reject a later clear's generation.
+          if (binding === undefined) binding = { generation: current };
+          if (current !== undefined && binding.generation !== current) {
             abort();
             return;
           }
-          let generation = current;
-          if (generation === undefined && mode === "readwrite") {
-            generation = platform.ids();
-            tx.objectStore(STORAGE_GENERATIONS).put(generation, scope);
-          }
-          apply(generation);
+          apply();
         } catch {
           abort();
         }
@@ -235,11 +220,7 @@ export function createBrowserStorage({
   const record = (key: string): [string, string] => [scope, key];
   return {
     get(key) {
-      return run<string | null>("readonly", (tx, generation, done) => {
-        if (generation === undefined) {
-          done(null);
-          return;
-        }
+      return run<string | null>("readonly", (tx, done) => {
         const request = tx.objectStore(STORAGE_RECORDS).get(record(key));
         request.addEventListener("success", () => {
           const value: unknown = request.result;
@@ -249,19 +230,19 @@ export function createBrowserStorage({
       });
     },
     set(key, value) {
-      return run<void>("readwrite", (tx, _generation, done) => {
+      return run<void>("readwrite", (tx, done) => {
         tx.objectStore(STORAGE_RECORDS).put(value, record(key));
         done(undefined);
       });
     },
     remove(key) {
-      return run<void>("readwrite", (tx, _generation, done) => {
+      return run<void>("readwrite", (tx, done) => {
         tx.objectStore(STORAGE_RECORDS).delete(record(key));
         done(undefined);
       });
     },
     compareAndSet(key, expected, value) {
-      return run<boolean>("readwrite", (tx, _generation, done) => {
+      return run<boolean>("readwrite", (tx, done) => {
         const store = tx.objectStore(STORAGE_RECORDS);
         const request = store.get(record(key));
         request.addEventListener("success", () => {
@@ -280,7 +261,7 @@ export function createBrowserStorage({
       revoked = true;
       return run<void>(
         "readwrite",
-        (tx, _generation, done) => {
+        (tx, done) => {
           tx.objectStore(STORAGE_RECORDS).delete(
             IDBKeyRange.bound([scope], [scope, []]),
           );

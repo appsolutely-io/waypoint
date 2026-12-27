@@ -63,6 +63,19 @@ test("a hung open times out and its late connection is adopted", async ({
     .toBe(true);
   await page.clock.runFor(5000);
   await state(page, "rejected");
+  await page.evaluate(() => {
+    const lab = window.storageLab;
+    lab.openCalls = 0;
+    indexedDB.open = () => {
+      lab.openCalls++;
+      throw new Error("No second open while the first is pending");
+    };
+    lab.observe(
+      Promise.all(Array.from({ length: 20 }, () => lab.port!.get("k"))),
+    );
+  });
+  await state(page, "rejected");
+  expect(await page.evaluate(() => window.storageLab.openCalls)).toBe(0);
   expect(
     await page.evaluate(async () => {
       const lab = window.storageLab;
@@ -98,6 +111,18 @@ test("get without a generation is readonly and creates no generation", async ({
       return [value, (await lab.raw(lab.generations, "scope")) ?? null, modes];
     }),
   ).toEqual([null, null, ["readonly", "readonly"]]);
+  expect(
+    await page.evaluate(async () => {
+      const create = window.storageLab.create;
+      const a = create({ scope: "empty-account" });
+      await a.get("k");
+      await create({ scope: "empty-account" }).clear();
+      return a.set("k", "must not return").then(
+        () => false,
+        () => true,
+      );
+    }),
+  ).toBe(true);
 });
 
 test("get binds an existing generation and returns the exact string", async ({
@@ -106,29 +131,29 @@ test("get binds an existing generation and returns the exact string", async ({
   expect(
     await page.evaluate(async () => {
       const lab = window.storageLab;
+      await lab.create({ scope: "scope" }).clear();
       await lab.create({ scope: "scope" }).set("k", "  exact\n");
       return lab.create({ scope: "scope" }).get("k");
     }),
   ).toBe("  exact\n");
 });
 
-test("a missing generation permits a previously bound handle to write again", async ({
-  page,
-}) => {
+test("ordinary writes never create a generation", async ({ page }) => {
   expect(
     await page.evaluate(async () => {
       const lab = window.storageLab;
       const port = lab.create({ scope: "scope" });
       await port.set("k", "old");
       const before = await lab.raw(lab.generations, "scope");
-      await lab.raw(lab.generations, "scope", "delete");
-      await port.set("k", "new");
+      await port.compareAndSet("k", "old", "new");
+      await port.remove("k");
       return [
+        before ?? null,
+        (await lab.raw(lab.generations, "scope")) ?? null,
         await port.get("k"),
-        before !== (await lab.raw(lab.generations, "scope")),
       ];
     }),
-  ).toEqual(["new", true]);
+  ).toEqual([null, null, null]);
 });
 
 test("a present different generation refuses a bound reader and writer", async ({
@@ -394,20 +419,35 @@ test("repeating a successful clear deletes new sign-in data too", async ({
   ).toBe(null);
 });
 
-test("an old tab can bind again after browser-wide eviction", async ({
+test("both previously bound handles can write after eviction without a new generation", async ({
   page,
 }) => {
   expect(
     await page.evaluate(async () => {
       const lab = window.storageLab;
-      const port = lab.create({ scope: "scope" });
-      await port.set("k", "old");
+      await lab.create({ scope: "scope" }).clear();
+      const a = lab.create({ scope: "scope" });
+      const b = lab.create({ scope: "scope" });
+      await a.get("a");
+      await b.get("b");
+      await lab.create({ scope: "scope" }).clear();
       await lab.erase();
-      const empty = await port.get("k");
-      await port.set("k", "rebound");
-      return [empty, await port.get("k")];
+      const writes = await Promise.all(
+        [a.set("a", "alpha"), b.set("b", "beta")].map((work) =>
+          work.then(
+            () => true,
+            () => false,
+          ),
+        ),
+      );
+      return [
+        ...writes,
+        await a.get("a"),
+        await a.get("b"),
+        (await lab.raw(lab.generations, "scope")) ?? null,
+      ];
     }),
-  ).toEqual([null, "rebound"]);
+  ).toEqual([true, true, "alpha", "beta", null]);
 });
 
 test("an active hung transaction aborts at its own deadline", async ({
@@ -486,6 +526,11 @@ test("an uncertain transaction without a terminal event rejects at the second bo
   await state(page, "pending");
   await page.clock.runFor(5000);
   await state(page, "rejected");
+  expect(
+    await page.evaluate(() =>
+      window.storageLab.raw(window.storageLab.records, ["scope", "k"]),
+    ),
+  ).toBe("written");
 });
 
 test("a clearly late deadline is rearmed once and not extended repeatedly", async ({
@@ -587,4 +632,36 @@ test("close drops the connection and waits for the transaction's own event", asy
   expect(await page.evaluate(() => window.storageLab.port!.get("k"))).toBe(
     "written",
   );
+});
+
+test("a late native open failure permits a fresh attempt", async ({ page }) => {
+  await page.evaluate(async () => {
+    const lab = window.storageLab;
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open(lab.database, 2);
+      request.onsuccess = () => {
+        request.result.close();
+        resolve();
+      };
+      request.onerror = () => reject(request.error);
+    });
+    lab.holdTerminal("open-error");
+  });
+  await page.clock.install();
+  await pendingWrite(page);
+  await expect
+    .poll(() => page.evaluate(() => window.storageLab.held.seen))
+    .toBe(true);
+  await page.clock.runFor(5000);
+  await state(page, "rejected");
+  expect(
+    await page.evaluate(async () => {
+      const lab = window.storageLab;
+      lab.held.release();
+      await lab.erase();
+      const port = lab.create({ scope: "scope" });
+      await port.set("k", "retry");
+      return port.get("k");
+    }),
+  ).toBe("retry");
 });

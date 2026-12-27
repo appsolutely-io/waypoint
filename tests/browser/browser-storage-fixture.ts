@@ -30,6 +30,7 @@ const lab = {
   port: undefined as ReturnType<typeof createBrowserStorage> | undefined,
   connection: undefined as IDBDatabase | undefined,
   held: { seen: false, release() {} } as Held,
+  openCalls: 0,
   async raw(
     store: string,
     key: IDBValidKey,
@@ -68,9 +69,11 @@ const lab = {
       request.onerror = () => reject(request.error);
     });
   },
-  holdTerminal(kind: "open" | "complete" | "abort"): void {
+  holdTerminal(kind: "open" | "open-error" | "complete" | "abort"): void {
     const prototype =
-      kind === "open" ? IDBOpenDBRequest.prototype : IDBTransaction.prototype;
+      kind === "open" || kind === "open-error"
+        ? IDBOpenDBRequest.prototype
+        : IDBTransaction.prototype;
     const original = prototype.addEventListener;
     let claimed = false;
     lab.held = { seen: false, release() {} };
@@ -80,7 +83,8 @@ const lab = {
       listener: EventListenerOrEventListenerObject | null,
       options?: boolean | AddEventListenerOptions,
     ): void {
-      const wanted = kind === "open" ? "success" : kind;
+      const wanted =
+        kind === "open" ? "success" : kind === "open-error" ? "error" : kind;
       if (type !== wanted || claimed || !listener) {
         if (listener) original.call(this, type, listener, options);
         return;

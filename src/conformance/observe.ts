@@ -1,9 +1,26 @@
-import type { ScopeSignal } from "../core/scope";
 import type { ConformanceRun } from "./run-context";
 
 declare const setTimeout: (callback: () => void, ms: number) => unknown;
+declare const clearTimeout: (timer: unknown) => void;
 
-type Timing = Pick<ConformanceRun, "pollMs" | "deadlineMs">;
+export function waitFor(
+  ms: number,
+  context: ConformanceRun,
+): { promise: Promise<void>; cancel(): void } {
+  const signal = context.signal;
+  let cancel = () => {};
+  const promise = new Promise<void>((resolve) => {
+    cancel = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
+      resolve();
+    };
+    const timer = setTimeout(cancel, ms);
+    if (signal?.aborted) cancel();
+    else signal?.addEventListener("abort", cancel, { once: true });
+  });
+  return { promise, cancel };
+}
 
 export async function allUnchanged(
   reads: readonly (() => Promise<boolean | undefined>)[],
@@ -19,32 +36,30 @@ export async function allUnchanged(
 
 export async function readAvailable<T>(
   read: () => Promise<T | undefined>,
-  timing: Timing,
+  context: ConformanceRun,
   posted = Date.now(),
-  signal?: ScopeSignal,
 ): Promise<T | undefined> {
   for (;;) {
-    if (signal?.aborted) return undefined;
-    const last = Date.now() - posted >= timing.deadlineMs;
+    if (context.signal?.aborted) return undefined;
+    const last = Date.now() - posted >= context.deadlineMs;
     const value = await read().catch(() => undefined);
+    if (context.signal?.aborted) return undefined;
     if (value !== undefined) return value;
-    if (last || signal?.aborted) return undefined;
+    if (last) return undefined;
     const wait = Math.min(
-      timing.pollMs,
-      Math.max(0, posted + timing.deadlineMs - Date.now()),
+      context.pollMs,
+      Math.max(0, posted + context.deadlineMs - Date.now()),
     );
-    await new Promise<void>((resolve) => setTimeout(resolve, wait));
+    await waitFor(wait, context).promise;
   }
 }
 
 export async function refusalUnchanged(
   read: () => Promise<boolean | undefined>,
-  timing: Timing,
-  signal?: ScopeSignal,
+  context: ConformanceRun,
 ): Promise<boolean> {
   const posted = Date.now();
-  if ((await readAvailable(read, timing, posted, signal)) !== true)
-    return false;
-  await new Promise<void>((resolve) => setTimeout(resolve, timing.pollMs));
-  return (await readAvailable(read, timing, posted, signal)) === true;
+  if ((await readAvailable(read, context, posted)) !== true) return false;
+  await waitFor(context.pollMs, context).promise;
+  return (await readAvailable(read, context, posted)) === true;
 }

@@ -45,12 +45,12 @@ export interface ConformanceConfig extends ConformanceAuthOptions {
   profile?: "admin-host" | "app-host";
   noStepUp?: boolean;
   /**
-   * How long the client id check waits for the posted message's stored
-   * copy, in ms from the post's response: a bound of the check, not of
-   * the protocol. Defaults to 5000.
+   * How long repeated reads wait for observable state, in ms from the
+   * checked action's response: a bound of the checks, not of the protocol.
+   * Defaults to 5000.
    */
   clientIdDeadlineMs?: number;
-  /** How often the client id check reads the conversation, in ms. Defaults to 250. */
+  /** Interval between repeated reads, in ms. Defaults to 250. */
   clientIdPollMs?: number;
   /**
    * How long the runner waits for any one HTTP request to answer, in

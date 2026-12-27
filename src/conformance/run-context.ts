@@ -1,3 +1,5 @@
+import type { ScopeSignal } from "../core/scope";
+
 export const CONFORMANCE_TIMING = { deadlineMs: 5000, pollMs: 250 } as const;
 
 export interface ConformanceRun {
@@ -5,12 +7,16 @@ export interface ConformanceRun {
   content(label: string): string;
   pollMs: number;
   deadlineMs: number;
+  signal?: ScopeSignal;
 }
 
 let serial = 0;
 
 export function createConformanceRun(
-  timing: { pollMs: number; deadlineMs: number } = CONFORMANCE_TIMING,
+  timing: Pick<
+    ConformanceRun,
+    "pollMs" | "deadlineMs" | "signal"
+  > = CONFORMANCE_TIMING,
 ): ConformanceRun {
   const token = `${Date.now().toString(36)}-${(++serial).toString(36)}-${Math.random().toString(36).slice(2)}`;
   return {

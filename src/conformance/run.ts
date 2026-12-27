@@ -3,7 +3,7 @@ import { supportsFormFill } from "../protocol/version";
 import { runPlanConformance, runPlanSuite } from "./plans";
 import { namesAppliedAnswer } from "./card-answer";
 import { messageReply } from "./message";
-import { readAvailable, refusalUnchanged } from "./observe";
+import { readAvailable, refusalUnchanged, waitFor } from "./observe";
 import { createConformanceRun, CONFORMANCE_TIMING } from "./run-context";
 import {
   CONVERSATION_ID_FAILURE,
@@ -128,8 +128,7 @@ export async function runConformance(
   ]);
   clearTimeout(limit);
   run.abort();
-  // Checks still running at the limit go on failing in the background; the
-  // result is what was found before it.
+  // Snapshot failures because aborted checks can still finish unwinding.
   const result = outcome ?? {
     passed: false,
     failures: [...failures, RUN_LIMIT],
@@ -170,7 +169,11 @@ async function runSuite(
       skipped: [],
     };
 
-  const context = createConformanceRun({ pollMs: poll, deadlineMs: deadline });
+  const context = createConformanceRun({
+    pollMs: poll,
+    deadlineMs: deadline,
+    signal: runSignal,
+  });
   const session = await authenticateSession(config.request, config);
   if (!session) return authFailure();
   const { request, headers } = session;
@@ -230,7 +233,6 @@ async function runSuite(
       },
       context,
       posted,
-      runSignal,
     );
   };
   const replayedOnce = async (
@@ -262,7 +264,7 @@ async function runSuite(
       posted,
     );
     if (copies?.length !== 1 || runSignal.aborted) return false;
-    await new Promise<void>((resolve) => setTimeout(resolve, poll));
+    await waitFor(poll, context).promise;
     if (runSignal.aborted) return false;
     return (
       (
@@ -435,21 +437,21 @@ async function runSuite(
       return { chunks: undefined, close };
     }
     runSignal.addEventListener("abort", stop, { once: true });
-    let timer: unknown;
+    const waiting = waitFor(deadline, context);
     const chunks = await Promise.race([
       Promise.resolve()
         .then(() =>
-          stream(streamPath(conversationId, agreementId), {
-            headers,
-            signal: controller.signal,
-          }),
+          controller.signal.aborted
+            ? undefined
+            : stream(streamPath(conversationId, agreementId), {
+                headers,
+                signal: controller.signal,
+              }),
         )
         .catch(() => undefined),
-      new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), deadline);
-      }),
+      waiting.promise.then(() => undefined),
     ]);
-    clearTimeout(timer);
+    waiting.cancel();
     if (!chunks) close();
     return { chunks, close };
   };
@@ -518,15 +520,18 @@ async function runSuite(
       async of(messageId: string, wait: number) {
         checkedId = messageId;
         const of = () => seen.filter((start) => start.messageId === messageId);
-        let timer: unknown;
-        if (chunks && !ended && !of().length)
-          await new Promise<void>((resolve) => {
-            arrived = () => {
-              if (of().length || ended) resolve();
-            };
-            timer = setTimeout(resolve, wait);
-          });
-        clearTimeout(timer);
+        if (chunks && !ended && !of().length) {
+          const waiting = waitFor(wait, context);
+          await Promise.race([
+            new Promise<void>((resolve) => {
+              arrived = () => {
+                if (of().length || ended) resolve();
+              };
+            }),
+            waiting.promise,
+          ]);
+          waiting.cancel();
+        }
         return of();
       },
       close: () => {
@@ -578,36 +583,24 @@ async function runSuite(
       });
       // A host that refuses the message has answered: nothing to read.
       if (sent.status < 200 || sent.status >= 300) return false;
-      const posted = Date.now();
-      for (;;) {
-        const last = Date.now() - posted >= deadline;
-        // A read that fails or has no messages is not yet an answer.
-        const read = await readBound(conversationPath(id)).catch(
-          () => undefined,
-        );
-        const messages = (read?.body as { messages?: unknown } | undefined)
-          ?.messages;
-        const copy =
-          read &&
-          read.status >= 200 &&
+      const copy = await readAvailable(async () => {
+        const read = await readBound(conversationPath(id));
+        const messages = (read.body as { messages?: unknown } | null)?.messages;
+        return read.status >= 200 &&
           read.status < 300 &&
           Array.isArray(messages)
-            ? (messages as Message[]).find(
-                (message) => message?.clientMessageId === clientMessageId,
-              )
-            : undefined;
-        if (copy)
-          return (
-            copy.content === "" &&
-            (copy.attachments ?? []).some(
-              (attachment) => attachment?.id === reference.id,
+          ? (messages as Message[]).find(
+              (message) => message?.clientMessageId === clientMessageId,
             )
-          );
-        if (last || runSignal.aborted) return false;
-        const wait = Math.min(poll, posted + deadline - Date.now());
-        if (wait > 0)
-          await new Promise<void>((resolve) => setTimeout(resolve, wait));
-      }
+          : undefined;
+      }, context);
+      return (
+        copy !== undefined &&
+        copy.content === "" &&
+        (copy.attachments ?? []).some(
+          (attachment) => attachment?.id === reference.id,
+        )
+      );
     });
   } else
     skipped.push(
@@ -699,36 +692,28 @@ async function runSuite(
       JSON.stringify(replay.body) === JSON.stringify(first.body) &&
       (refused(changed) || changed.status === 422) &&
       refused(other) &&
-      (await refusalUnchanged(
-        async () => {
-          const read = await readBound(conversationPath(id));
-          const messages = (read.body as Conversation | null)?.messages;
-          if (read.status !== 200 || !Array.isArray(messages)) return undefined;
-          const card = messages
-            .flatMap((message) => message.blocks)
-            .find((block) => block.id === cardId);
-          return (
-            card?.answered === true && namesAppliedAnswer(card.answer, applied)
-          );
-        },
-        context,
-        runSignal,
-      ))
+      (await refusalUnchanged(async () => {
+        const read = await readBound(conversationPath(id));
+        const messages = (read.body as Conversation | null)?.messages;
+        if (read.status !== 200 || !Array.isArray(messages)) return undefined;
+        const card = messages
+          .flatMap((message) => message.blocks)
+          .find((block) => block.id === cardId);
+        return (
+          card?.answered === true && namesAppliedAnswer(card.answer, applied)
+        );
+      }, context))
     );
   });
   const absentMessage = (content: string) =>
-    refusalUnchanged(
-      async () => {
-        const after = await readBound(conversationPath(id));
-        const messages = (after.body as Conversation | null)?.messages;
-        if (after.status !== 200 || !Array.isArray(messages)) return undefined;
-        return !messages.some(
-          (message) => message.role === "user" && message.content === content,
-        );
-      },
-      context,
-      runSignal,
-    );
+    refusalUnchanged(async () => {
+      const after = await readBound(conversationPath(id));
+      const messages = (after.body as Conversation | null)?.messages;
+      if (after.status !== 200 || !Array.isArray(messages)) return undefined;
+      return !messages.some(
+        (message) => message.role === "user" && message.content === content,
+      );
+    }, context);
   await check("agreement binding", async () => {
     const bound = await control("/negotiate", {
       supported: SUPPORTED_PROTOCOLS,
@@ -924,19 +909,15 @@ async function runSuite(
         messageId: reply.id,
         versionIndex: version + 1,
       });
-      const untouched = await refusalUnchanged(
-        async () => {
-          const current = await read();
-          return (
-            current?.id === reply.id &&
-            current.status === "writing" &&
-            current.content === reply.content &&
-            (current.versionIndex ?? 1) === version
-          );
-        },
-        context,
-        runSignal,
-      );
+      const untouched = await refusalUnchanged(async () => {
+        const current = await read();
+        return (
+          current?.id === reply.id &&
+          current.status === "writing" &&
+          current.content === reply.content &&
+          (current.versionIndex ?? 1) === version
+        );
+      }, context);
       if (!untouched) return false;
       const stop = {
         kind: "stop",

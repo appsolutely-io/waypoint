@@ -1,0 +1,166 @@
+import { expect, it, vi } from "vitest";
+import {
+  readAvailable,
+  refusalUnchanged,
+  waitFor,
+} from "../../src/conformance/observe";
+import { createConformanceRun } from "../../src/conformance/run-context";
+import { runConformance as runLoadedConformance } from "../../src/conformance/run";
+
+for (const phase of ["retry", "verification"] as const)
+  it(`aborts the ${phase} wait from its run context without a timer`, async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    let reads = 0;
+    const context = createConformanceRun({
+      pollMs: 250,
+      deadlineMs: 1000,
+      signal: controller.signal,
+    });
+    try {
+      const pending =
+        phase === "retry"
+          ? readAvailable(async () => {
+              reads++;
+              return undefined;
+            }, context)
+          : refusalUnchanged(async () => {
+              reads++;
+              return true;
+            }, context);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads).toBe(1);
+      expect(vi.getTimerCount()).toBe(1);
+      controller.abort();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(await pending).toBe(phase === "retry" ? undefined : false);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(reads).toBe(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      controller.abort();
+      await vi.runAllTimersAsync();
+      vi.useRealTimers();
+    }
+  });
+
+for (const phase of ["poll", "stream"] as const)
+  it(`runTimeoutMs ends ${phase} waiting without later requests or timers`, async () => {
+    vi.useFakeTimers();
+    const conversations = new Map<
+      string,
+      {
+        id: string;
+        messages: Record<string, unknown>[];
+      }
+    >();
+    let calls = 0;
+    let reads = 0;
+    let opened = 0;
+    const limit = phase === "poll" ? 50 : 1000;
+    try {
+      const pending = runLoadedConformance({
+        baseUrl: "https://example.test",
+        profile: "app-host",
+        runTimeoutMs: limit,
+        clientIdPollMs: 100,
+        clientIdDeadlineMs: 500,
+        request: async (path, init) => {
+          calls++;
+          if (path === "/__conformance/session")
+            return { status: 200, body: { headers: {} } };
+          if (path === "/negotiate")
+            return {
+              status: 200,
+              body: {
+                protocol: "1.0",
+                capabilities: ["client-message-ids"],
+              },
+            };
+          if (path === "/__conformance/script")
+            return { status: 200, body: {} };
+          if (path === "/conversations" && init?.method === "POST") {
+            const id = `timer-${conversations.size}`;
+            const conversation = { id, messages: [] };
+            conversations.set(`/conversations/${id}`, conversation);
+            return { status: 200, body: conversation };
+          }
+          const conversation = conversations.get(
+            path.replace(/\/messages$/, ""),
+          );
+          if (!conversation) return { status: 404, body: {} };
+          if (init?.method === "POST") {
+            const sent: { clientMessageId: string; content: string } =
+              JSON.parse(init.body ?? "{}");
+            let message = conversation.messages.find(
+              (value) => value.clientMessageId === sent.clientMessageId,
+            );
+            if (!message) {
+              message = {
+                ...sent,
+                id: `message-${conversation.messages.length}`,
+                role: "user",
+                content: sent.content,
+                blocks: [],
+                version: 1,
+                status: "done",
+              };
+              conversation.messages.push(message);
+            }
+            return { status: 200, body: { id: message.id } };
+          }
+          reads++;
+          return {
+            status: 200,
+            body:
+              phase === "poll"
+                ? { ...conversation, messages: [] }
+                : conversation,
+          };
+        },
+        ...(phase === "stream"
+          ? {
+              stream: async () => {
+                opened++;
+                return new Promise<AsyncIterable<string>>(() => {});
+              },
+            }
+          : {}),
+      });
+      await vi.advanceTimersByTimeAsync(limit);
+      const result = await pending;
+      expect(result.failures).toContain("run time limit");
+      expect(reads).toBeGreaterThan(0);
+      if (phase === "stream") expect(opened).toBeGreaterThan(0);
+      const atEnd = calls;
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(calls).toBe(atEnd);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      await vi.runAllTimersAsync();
+      vi.useRealTimers();
+    }
+  });
+
+it("settles an already aborted wait without retaining a timer", async () => {
+  vi.useFakeTimers();
+  try {
+    const controller = new AbortController();
+    controller.abort();
+    const waiting = waitFor(
+      250,
+      createConformanceRun({
+        pollMs: 250,
+        deadlineMs: 1000,
+        signal: controller.signal,
+      }),
+    );
+    expect(vi.getTimerCount()).toBe(0);
+    await waiting.promise;
+    waiting.cancel();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});

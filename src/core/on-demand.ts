@@ -170,7 +170,6 @@ export function createOnDemand(context: OnDemandContext) {
     {
       id: string;
       editOf?: string;
-      obsolete?: boolean;
       problem?: Problem;
       active?: Promise<boolean>;
     }
@@ -403,7 +402,6 @@ export function createOnDemand(context: OnDemandContext) {
       const attempt = previous ?? {
         id: context.readId(),
         editOf: operation === "edit" ? editOf : undefined,
-        obsolete: false,
         problem: undefined as Problem | undefined,
       };
       versionAttempts.set(key, attempt);
@@ -433,10 +431,8 @@ export function createOnDemand(context: OnDemandContext) {
           accepted = true;
           versionAttempts.delete(key);
           for (const [otherKey, other] of versionAttempts)
-            if (other.editOf === editOf) {
-              other.obsolete = true;
-              if (!other.active) versionAttempts.delete(otherKey);
-            }
+            if (other.editOf === editOf && !other.active)
+              versionAttempts.delete(otherKey);
           if (
             editing &&
             !scope.aborted &&
@@ -457,8 +453,6 @@ export function createOnDemand(context: OnDemandContext) {
         return accepted;
       })().finally(() => {
         delete attempt.active;
-        if (attempt.obsolete && versionAttempts.get(key) === attempt)
-          versionAttempts.delete(key);
       });
       return attempt.active;
     },

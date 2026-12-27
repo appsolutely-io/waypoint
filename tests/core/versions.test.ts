@@ -4,7 +4,7 @@ import {
   versionWalk,
   type MessageVersionInput,
 } from "../../src/core/client";
-import { config } from "../support/client";
+import { config, deferred } from "../support/client";
 import type { Conversation } from "../../src/protocol/generated";
 it("replays a failed edit id but retires it after another edit is accepted", async () => {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -275,3 +275,66 @@ it("edit, regenerate and version selection use host operations and refetch autho
   });
   client.dispose();
 });
+
+for (const accepted of ["edit", "select"] as const) {
+  it(`keeps an overlapping unknown edit id after another ${accepted} is accepted`, async () => {
+    const calls: (MessageVersionInput & { content: string })[] = [];
+    const requests: ReturnType<typeof deferred<void>>[] = [];
+    const base = config();
+    const client = createWaypointClient({
+      ...base,
+      versions: {
+        edit: (input) => {
+          calls.push(input);
+          const request = deferred<void>();
+          requests.push(request);
+          return request.promise;
+        },
+        select: async () => {},
+        regenerate: async () => {},
+      },
+      transport: {
+        ...base.transport,
+        read: async (id) => ({
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages: [
+            {
+              id: "user",
+              role: "user" as const,
+              content: "Original",
+              versionCount: 2,
+              versionIndex: 1,
+              blocks: [],
+              createdAt: 1,
+            },
+          ],
+        }),
+      },
+    });
+    try {
+      await client.ready;
+      const first =
+        accepted === "edit" ? client.editMessage("user", "A") : undefined;
+      if (first) await vi.waitFor(() => expect(calls).toHaveLength(1));
+      const unknown = client.editMessage("user", "B");
+      const index = accepted === "edit" ? 1 : 0;
+      await vi.waitFor(() => expect(calls).toHaveLength(index + 1));
+      if (first) {
+        requests[0]!.resolve();
+        expect(await first).toBe(true);
+      } else await client.selectVersion("user", 2);
+      requests[index]!.reject(new Error("Response lost"));
+      expect(await unknown).toBe(false);
+      const retry = client.editMessage("user", "B");
+      await vi.waitFor(() => expect(calls).toHaveLength(index + 2));
+      expect(calls[index + 1]!.clientReplyId).toBe(calls[index]!.clientReplyId);
+      requests[index + 1]!.resolve();
+      expect(await retry).toBe(true);
+    } finally {
+      for (const request of requests) request.resolve();
+      client.dispose();
+    }
+  });
+}

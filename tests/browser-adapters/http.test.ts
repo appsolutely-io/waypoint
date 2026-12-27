@@ -1770,3 +1770,48 @@ it("does not reuse a successful request after an accepted stream closes", async 
     await vi.advanceTimersByTimeAsync(1);
   }
 });
+
+it("closes a throwing chunk attempt before reopening and leaves none after unsubscribe", async () => {
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  const live = new Set<import("node:http").ServerResponse>();
+  const previous: number[] = [];
+  let attempts = 0;
+  let chunks = 0;
+  const server = createServer((_req, res) => {
+    previous.push(live.size);
+    attempts++;
+    live.add(res);
+    res.on("close", () => live.delete(res));
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(": chunk\n\n");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("No address");
+  let stop = (): void => {};
+  try {
+    stop = createBrowserHttp(
+      `http://127.0.0.1:${address.port}`,
+    ).stream.subscribe(
+      "/stream",
+      () => {
+        chunks++;
+        throw new Error("Chunk observer failed");
+      },
+      (status) => {
+        if (status === "open" && attempts === 3) stop();
+      },
+    );
+    await vi.waitFor(() => expect(attempts).toBe(3), { timeout: 4000 });
+    expect(previous).toEqual([0, 0, 0]);
+    expect(chunks).toBe(2);
+    await vi.waitFor(() => expect(live.size).toBe(0));
+  } finally {
+    stop();
+    const closed = new Promise<void>((resolve) =>
+      server.close(() => resolve()),
+    );
+    server.closeAllConnections();
+    await closed;
+  }
+});

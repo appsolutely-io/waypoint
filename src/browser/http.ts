@@ -173,6 +173,7 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
               signal: attempt.signal,
               credentials: COOKIE_CREDENTIALS,
               redirect: "manual",
+              cache: "no-store",
             });
             if (stopped) {
               await response.body?.cancel();

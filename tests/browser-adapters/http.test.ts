@@ -1640,3 +1640,22 @@ it("clears the scheduled retry when reconnecting unsubscribes", async () => {
   expect(fetcher).toHaveBeenCalledTimes(1);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it("requests event streams without an HTTP cache", async () => {
+  const fetcher = vi.fn(async () => new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetcher);
+  const stop = createBrowserHttp("https://example.test").stream.subscribe(
+    "/stream",
+    vi.fn(),
+    vi.fn(),
+  );
+  try {
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+    expect(fetcher).toHaveBeenCalledWith(
+      new URL("https://example.test/stream"),
+      expect.objectContaining({ cache: "no-store" }),
+    );
+  } finally {
+    stop();
+  }
+});

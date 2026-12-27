@@ -79,7 +79,7 @@ export function MessageVersionActions({ data }: PartProps) {
               defaultProblemText(
                 problem && problem !== previous
                   ? problem
-                  : { code: "unavailable", id: message.id },
+                  : { code: "in-doubt", id: message.id },
                 format,
               ).text,
             );

@@ -203,7 +203,7 @@ describe("message versions are the host's controls", () => {
         await waitFor(() =>
           expect(own.getByRole("status").textContent).toBe(
             problemEnglish[
-              reported ? "chat.problem.rateLimited" : "chat.problem.unavailable"
+              reported ? "chat.problem.rateLimited" : "chat.problem.inDoubt"
             ],
           ),
         );

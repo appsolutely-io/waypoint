@@ -51,6 +51,11 @@ export function codeExports(manifest) {
         return [];
       }
       assert.ok(conditions && typeof conditions === "object", message);
+      for (const condition of Object.keys(conditions))
+        assert.ok(
+          condition === "import" || condition === "require",
+          `Code export ${entry} has unsupported condition ${condition}; only import and require are supported`,
+        );
       for (const format of ["import", "require"]) {
         assert.equal(typeof conditions[format]?.types, "string", message);
         assert.equal(typeof conditions[format]?.default, "string", message);

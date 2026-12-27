@@ -181,6 +181,29 @@ const cases: {
   },
   { file: "dist/index.js", code: 'import "./missing.js";', allowed: false },
 ];
+it.each(["default", "browser", "node", "types"])(
+  "rejects unsupported code export condition %s",
+  (condition) => {
+    expect(() =>
+      packed.codeExports({
+        name: "fixture",
+        exports: {
+          "./entry": {
+            import: { types: "./dist/index.d.ts", default: "./dist/index.js" },
+            require: {
+              types: "./dist/index.d.cts",
+              default: "./dist/index.cjs",
+            },
+            [condition]: "./dist/index.js",
+          },
+        },
+      }),
+    ).toThrow(
+      `Code export ./entry has unsupported condition ${condition}; only import and require are supported`,
+    );
+  },
+);
+
 it.each(cases)(
   "checks packed specifiers: $file $code",
   ({ file, code, allowed, dependencies, peerDependencies, extra, bin }) => {

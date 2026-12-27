@@ -1,10 +1,329 @@
-import { it, expect, describe } from "vitest";
+import { it, expect, describe, vi } from "vitest";
 import {
   createWaypointClient,
   createMemoryStorage,
 } from "../../src/core/client";
-import { config, createManualClock, flush } from "../support/client";
+import { config, createManualClock, deferred, flush } from "../support/client";
 
+for (const mode of ["none", "failed"] as const) {
+  describe(`conversation retention with ${mode} storage`, () => {
+    function fixture() {
+      const memory = createMemoryStorage();
+      let broken = mode === "failed";
+      const storage =
+        mode === "none"
+          ? undefined
+          : {
+              ...memory,
+              compareAndSet: async (
+                key: string,
+                expected: string | null,
+                value: string,
+              ) => {
+                if (broken) throw new Error("Synthetic write failure");
+                return memory.compareAndSet!(key, expected, value);
+              },
+            };
+      return {
+        storage,
+        memory,
+        fail: (value: boolean) => {
+          broken = value;
+        },
+      };
+    }
+    it("retains each draft, failed-write notice and an explicit clear", async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const client = createWaypointClient(
+        config({ storage: fixture().storage }),
+      );
+      try {
+        await client.ready;
+        await client.setDraft("First draft");
+        await client.switchConversation("other");
+        await client.setDraft("Other draft");
+        await client.switchConversation("conversation-a");
+        expect(client.getSnapshot().draft).toBe("First draft");
+        expect(client.getSnapshot().problem?.id).toBe(
+          mode === "failed" ? "storage-write" : undefined,
+        );
+        await client.setDraft("");
+        await client.switchConversation("other");
+        expect(client.getSnapshot().draft).toBe("Other draft");
+        await client.switchConversation("conversation-a");
+        expect(client.getSnapshot().draft).toBe("");
+      } finally {
+        client.dispose();
+        error.mockRestore();
+      }
+    });
+    for (const stage of ["queued", "failed", "in-flight"] as const) {
+      it(`retains a ${stage} message without automatically resending`, async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const f = fixture();
+        f.fail(false);
+        const held = new Promise<{ id: string }>(() => {});
+        const send = vi.fn(async () => {
+          if (stage === "failed") throw { code: "refused" };
+          return held;
+        });
+        const base = config({ storage: f.storage });
+        const client = createWaypointClient({
+          ...base,
+          transport: { ...base.transport, send },
+        });
+        try {
+          await client.ready;
+          await client.setDraft("Unsent message");
+          if (stage === "queued") f.fail(true);
+          await client.send();
+          if (stage !== "queued") await flush();
+          const row = client.getSnapshot().pending[0]!;
+          expect(row.content).toBe("Unsent message");
+          if (stage === "failed") expect(row.failure?.code).toBe("refused");
+          f.fail(true);
+          await client.setDraft("New input");
+          const calls = send.mock.calls.length;
+          await client.switchConversation("other");
+          await client.setDraft("Other input");
+          await client.switchConversation("conversation-a");
+          await flush();
+          expect(client.getSnapshot().draft).toBe("New input");
+          expect(client.getSnapshot().pending).toHaveLength(1);
+          expect(client.getSnapshot().pending[0]).toMatchObject({
+            id: row.id,
+            content: row.content,
+          });
+          if (stage === "in-flight")
+            expect(client.getSnapshot().pending[0]?.failure?.code).toBe(
+              "in-doubt",
+            );
+          expect(send).toHaveBeenCalledTimes(calls);
+        } finally {
+          client.dispose();
+          error.mockRestore();
+        }
+      });
+    }
+    it("keeps unsettled rows in two conversations separate", async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const base = config({ storage: fixture().storage });
+      const client = createWaypointClient({
+        ...base,
+        transport: {
+          ...base.transport,
+          send: async () => {
+            throw { code: "refused" };
+          },
+        },
+      });
+      try {
+        await client.ready;
+        await client.setDraft("First row");
+        await client.send();
+        await flush();
+        await client.switchConversation("other");
+        await client.setDraft("Second row");
+        await client.send();
+        await flush();
+        await client.switchConversation("conversation-a");
+        expect(client.getSnapshot().pending.map((row) => row.content)).toEqual([
+          "First row",
+        ]);
+        await client.switchConversation("other");
+        expect(client.getSnapshot().pending.map((row) => row.content)).toEqual([
+          "Second row",
+        ]);
+      } finally {
+        client.dispose();
+        error.mockRestore();
+      }
+    });
+    it("drops a retained row acknowledged by the next conversation read", async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const base = config({ storage: fixture().storage });
+      let acknowledged: string | undefined;
+      const client = createWaypointClient({
+        ...base,
+        transport: {
+          ...base.transport,
+          send: async () => {
+            throw { code: "refused" };
+          },
+          read: async (id) => ({
+            protocol: "1.0",
+            id,
+            title: "Chat",
+            messages:
+              id === "conversation-a" && acknowledged
+                ? [
+                    {
+                      id: "stored-message",
+                      role: "user",
+                      content: "Received",
+                      clientMessageId: acknowledged,
+                      blocks: [],
+                      createdAt: 1,
+                    },
+                  ]
+                : [],
+          }),
+        },
+      });
+      try {
+        await client.ready;
+        await client.setDraft("Received");
+        await client.send();
+        await flush();
+        const row = client.getSnapshot().pending[0]!;
+        await client.switchConversation("other");
+        acknowledged = row.id;
+        await client.switchConversation("conversation-a");
+        expect(client.getSnapshot().pending).toEqual([]);
+      } finally {
+        client.dispose();
+        error.mockRestore();
+      }
+    });
+  });
+}
+it.each(["local", "foreign"])(
+  "adopts a newer foreign draft over a retained %s base",
+  async (baseWriter) => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const memory = createMemoryStorage();
+    let broken = false;
+    const storage = {
+      ...memory,
+      compareAndSet: async (
+        key: string,
+        expected: string | null,
+        value: string,
+      ) => {
+        if (broken) throw new Error("Synthetic write failure");
+        return memory.compareAndSet!(key, expected, value);
+      },
+    };
+    const client = createWaypointClient(config({ storage }));
+    const other = createWaypointClient(config({ storage: memory }));
+    try {
+      await Promise.all([client.ready, other.ready]);
+      await (baseWriter === "local" ? client : other).setDraft("Saved");
+      await client.switchConversation("other");
+      await client.switchConversation("conversation-a");
+      broken = true;
+      await client.setDraft("Unwritten local");
+      await client.switchConversation("other");
+      await other.setDraft("Newer foreign");
+      broken = false;
+      await client.switchConversation("conversation-a");
+      expect(client.getSnapshot().draft).toBe("Newer foreign");
+      const reload = createWaypointClient(config({ storage: memory }));
+      try {
+        await reload.ready;
+        expect(reload.getSnapshot().draft).toBe("Newer foreign");
+      } finally {
+        reload.dispose();
+      }
+    } finally {
+      client.dispose();
+      other.dispose();
+      error.mockRestore();
+    }
+  },
+);
+it("preserves restored attachment requirements while an unsaved draft is retained", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const memory = createMemoryStorage();
+  await memory.set(
+    JSON.stringify(["waypoint", "account-a", "conversation-a"]),
+    JSON.stringify({
+      revision: 1,
+      draftRevision: 1,
+      draftWriter: "seed",
+      draft: "",
+      draftAttachmentSources: [],
+      pending: [],
+      restored: [{ id: "restored", content: "Original", files: ["file.txt"] }],
+    }),
+  );
+  const client = createWaypointClient(
+    config({
+      storage: {
+        ...memory,
+        compareAndSet: async () => {
+          throw new Error("Synthetic write failure");
+        },
+      },
+    }),
+  );
+  try {
+    await client.ready;
+    await client.editRestored("restored");
+    await client.switchConversation("other");
+    await client.switchConversation("conversation-a");
+    expect(client.getSnapshot().draft).toBe("Original");
+    expect(client.getSnapshot().draftAttachmentsUnavailable).toBe(true);
+    await client.discardRestored("restored");
+    await client.switchConversation("other");
+    await client.switchConversation("conversation-a");
+    expect(client.getSnapshot().draft).toBe("Original");
+    expect(client.getSnapshot().draftAttachmentsUnavailable).toBe(false);
+  } finally {
+    client.dispose();
+    error.mockRestore();
+  }
+});
+it("shows retained input before hydration and keeps newer typing over a late read", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const memory = createMemoryStorage();
+  const gate = deferred<void>();
+  let broken = false;
+  let hold = false;
+  const storage = {
+    ...memory,
+    get: async (key: string) => {
+      const value = await memory.get(key);
+      if (
+        hold &&
+        key === JSON.stringify(["waypoint", "account-a", "conversation-a"])
+      ) {
+        hold = false;
+        await gate.promise;
+      }
+      return value;
+    },
+    compareAndSet: async (
+      key: string,
+      expected: string | null,
+      value: string,
+    ) => {
+      if (broken) throw new Error("Synthetic write failure");
+      return memory.compareAndSet!(key, expected, value);
+    },
+  };
+  const client = createWaypointClient(config({ storage }));
+  try {
+    await client.ready;
+    await client.setDraft("Saved");
+    broken = true;
+    await client.setDraft("Retained");
+    await client.switchConversation("other");
+    hold = true;
+    const returning = client.switchConversation("conversation-a");
+    await flush();
+    expect(client.getSnapshot().draft).toBe("Retained");
+    broken = false;
+    await client.setDraft("Typed during hydration");
+    gate.resolve();
+    await returning;
+    expect(client.getSnapshot().draft).toBe("Typed during hydration");
+  } finally {
+    gate.resolve();
+    client.dispose();
+    error.mockRestore();
+  }
+});
 it("exposes the injected clock without replacing its method receiver", async () => {
   const manual = createManualClock(100);
   const clock = {

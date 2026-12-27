@@ -3,7 +3,62 @@ import {
   createWaypointClient,
   type TransportEvent,
 } from "../../src/core/client";
-import { config } from "../support/client";
+import { config, deferred, flush } from "../support/client";
+it.each(["accepted", "unconfirmed", "new-input"])(
+  "retains the right form composer text after %s",
+  async (stage) => {
+    const { createFormSession } = await import("../../src/core/form-session");
+    const session = createFormSession({
+      fields: [{ name: "title", label: "Title", tier: "low", value: "" }],
+      ids: () => "form-request",
+    });
+    const delivery = deferred<{ id: string }>();
+    const base = config({ formSession: session });
+    const send = vi.fn(() => delivery.promise);
+    const client = createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        negotiate: async () => ({
+          protocol: "1.1",
+          capabilities: ["form-fill"],
+        }),
+        read: async (id) => ({
+          protocol: "1.1",
+          id,
+          title: "Form",
+          messages: [],
+          mode: "form-fill",
+        }),
+        send,
+      },
+    });
+    try {
+      await client.ready;
+      await client.setDraft("Captured form input");
+      const pending = client.send();
+      await flush();
+      expect(send).toHaveBeenCalledTimes(1);
+      if (stage === "unconfirmed") await client.switchConversation("other");
+      if (stage === "new-input") await client.setDraft("Newer input");
+      delivery.resolve({ id: "accepted" });
+      await pending;
+      if (stage !== "unconfirmed") await client.switchConversation("other");
+      await client.switchConversation("conversation-a");
+      expect(client.getSnapshot().draft).toBe(
+        stage === "accepted"
+          ? ""
+          : stage === "new-input"
+            ? "Newer input"
+            : "Captured form input",
+      );
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      delivery.resolve({ id: "accepted" });
+      client.dispose();
+    }
+  },
+);
 it("reopened form mode refuses reads, plans and flows at core entry points", async () => {
   const cfg = config();
   let deliver: (e: TransportEvent) => void = () => {};

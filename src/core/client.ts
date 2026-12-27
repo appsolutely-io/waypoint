@@ -1720,6 +1720,36 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const landed = new WeakSet<Operation>();
   const inFlight = new Set<string>();
   let view = empty;
+  const retainedOutboxes = new Map<
+    string,
+    { stored: Outbox; queued: Operation[] }
+  >();
+  let carriedDraft:
+    | {
+        revision: number;
+        writer: string;
+        operations: ReadonlySet<Operation>;
+      }
+    | undefined;
+  const reconcileDraft = (
+    read: Outbox,
+    operations: Operation[],
+  ): Operation[] => {
+    const carried = carriedDraft;
+    if (
+      !carried ||
+      read.draftRevision < carried.revision ||
+      (read.draftRevision === carried.revision &&
+        read.draftWriter === carried.writer) ||
+      read.draftWriter === writer
+    )
+      return operations;
+    return operations.filter(
+      (operation) =>
+        !carried.operations.has(operation) ||
+        (operation.kind !== "draft" && operation.kind !== "edit-restored"),
+    );
+  };
   const livePendingIds = new Set<string>();
   let pendingRestoration = { visit: 0, ids: [] as readonly string[] };
   const containAutomaticError = () => {
@@ -1879,7 +1909,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             // A store that returns an older record than this client wrote
             // has lost writes; build on what this client last stored.
             if (read.revision < stored.revision) read = stored;
-            next = batch.reduce(applyOperation, read);
+            next = reconcileDraft(read, batch).reduce(applyOperation, read);
             return next === read && read !== stored ? null : { ...next };
           });
         else {
@@ -1895,6 +1925,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       stored = { ...next, revision: committed ?? next.revision };
       for (const operation of batch) landed.add(operation);
       queued = queued.filter((operation) => !batch.includes(operation));
+      carriedDraft = undefined;
       if (!isDisposed()) derive({}, contained);
     });
     storageWrites = work.catch(() => {});
@@ -1917,6 +1948,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           .map((row) => row.id)
           .filter((id) => !livePendingIds.has(id)),
       };
+      queued = reconcileDraft(loaded, queued);
       stored = loaded;
       derive();
     } catch {
@@ -4097,6 +4129,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       );
     },
     async setDraft(draft) {
+      if (isDisposed()) return;
       record({
         kind: "draft",
         value: draft,
@@ -4201,7 +4234,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             ) {
               if (!scope.aborted) {
                 formRetry = undefined;
-                if (state.draft === draft) update({ draft: "" }, UNCONTAINED);
+                if (state.draft === draft) {
+                  record({ kind: "draft", value: "", ...editTime() });
+                  await persist();
+                }
               }
             }
           } finally {
@@ -5004,6 +5040,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       failureMemory.clear();
       replySteps.clear();
       actionCode?.dispose();
+      retainedOutboxes.clear();
+      carriedDraft = undefined;
       held?.clear();
       close();
       listeners.clear();
@@ -5377,9 +5415,25 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     runner = makeRunner();
     inFlight.clear();
     if (!sameConversation) {
+      if (
+        queued.length ||
+        (!config.storage &&
+          (view.draft || view.pending.length || view.restored.length))
+      )
+        retainedOutboxes.set(storedKey, { stored, queued });
+      else retainedOutboxes.delete(storedKey);
       storedKey = key(id);
-      stored = empty;
-      queued = [];
+      const retained = retainedOutboxes.get(storedKey);
+      retainedOutboxes.delete(storedKey);
+      stored = retained?.stored ?? empty;
+      queued = retained?.queued ?? [];
+      carriedDraft = retained
+        ? {
+            revision: stored.draftRevision,
+            writer: stored.draftWriter,
+            operations: new Set(queued),
+          }
+        : undefined;
     }
     update(
       {
@@ -5398,7 +5452,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     );
     derive();
     const scope = conversationScope.signal;
-    if (!sameConversation) await hydrate(id, scope);
+    if (sameConversation && queued.length) await persist();
+    if (!sameConversation) {
+      await hydrate(id, scope);
+      if (!scope.aborted && !isDisposed() && carriedDraft) await persist();
+    }
     if (isDisposed() || scope.aborted)
       return { kind: "superseded", conversationId: id };
     if (negotiated) {

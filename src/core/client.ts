@@ -4616,7 +4616,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           (queuedOp) => queuedOp !== operation,
         );
         try {
-          if (!scope.aborted && !isDisposed() && owner === outbox)
+          if (!isDisposed())
             update(
               { withdrawing: state.withdrawing.filter((w) => w !== id) },
               UNCONTAINED,

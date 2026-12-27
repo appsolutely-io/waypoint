@@ -1299,3 +1299,88 @@ it.each(
     }
   },
 );
+
+it("releases only the withdrawn id after navigation and a failed write", async () => {
+  const memory = createMemoryStorage();
+  const reading = deferred<void>();
+  const releaseRead = deferred<void>();
+  const writing = deferred<void>();
+  const releaseFailure = deferred<void>();
+  let holdRead = false;
+  let failWithdrawal = false;
+  let id = "";
+  const storage = {
+    ...memory,
+    get: async (key: string) => {
+      if (holdRead) {
+        holdRead = false;
+        reading.resolve();
+        await releaseRead.promise;
+      }
+      return memory.get(key);
+    },
+    compareAndSet: async (
+      key: string,
+      expected: string | null,
+      value: string,
+    ) => {
+      const record = JSON.parse(value);
+      if (
+        failWithdrawal &&
+        !record.pending.some((row: { id: string }) => row.id === id)
+      ) {
+        failWithdrawal = false;
+        writing.resolve();
+        await releaseFailure.promise;
+        throw new Error("Synthetic withdrawal failure");
+      }
+      return memory.compareAndSet!(key, expected, value);
+    },
+  };
+  const base = config({ storage });
+  const client = createWaypointClient({
+    ...base,
+    transport: {
+      ...base.transport,
+      send: async () => {
+        throw { code: "refused" };
+      },
+    },
+  });
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await client.ready;
+    await client.setDraft("Withdraw me");
+    await client.send();
+    await vi.waitFor(() =>
+      expect(client.getSnapshot().pending[0]?.failure?.code).toBe("refused"),
+    );
+    id = client.getSnapshot().pending[0]!.id;
+    holdRead = true;
+    const switching = client.switchConversation("other");
+    await reading.promise;
+    failWithdrawal = true;
+    const withdrawing = client.withdraw(id);
+    expect(client.getSnapshot().withdrawing).toEqual([id]);
+    releaseRead.resolve();
+    await writing.promise;
+    await vi.waitFor(() =>
+      expect(client.getSnapshot().conversation?.id).toBe("other"),
+    );
+    releaseFailure.resolve();
+    await Promise.all([withdrawing, switching]);
+    expect(client.getSnapshot().withdrawing).toEqual([]);
+    expect(client.getSnapshot().problem).toBeNull();
+    expect(client.getSnapshot().draft).toBe("");
+    await client.switchConversation("conversation-a");
+    expect(client.getSnapshot().pending[0]?.id).toBe(id);
+    await client.withdraw(id);
+    expect(client.getSnapshot().pending).toEqual([]);
+    expect(client.getSnapshot().restored[0]?.content).toBe("Withdraw me");
+  } finally {
+    releaseRead.resolve();
+    releaseFailure.resolve();
+    client.dispose();
+    error.mockRestore();
+  }
+});

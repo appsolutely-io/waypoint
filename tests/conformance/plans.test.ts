@@ -1274,3 +1274,125 @@ for (const stale of [1, 2, "forever"] as const)
       await host.close();
     }
   });
+
+for (const outcome of ["healthy", "reused-change", "abort"] as const)
+  it(`renews confirmed plans without overlapping requests for ${outcome}`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    const real = sameOriginRequest(host.url);
+    const controller = new AbortController();
+    let confirmedAt = 0,
+      lastBeat = 0,
+      changed = false,
+      open = 0,
+      maximum = 0,
+      beats = 0;
+    const gaps: number[] = [];
+    try {
+      const result = await runPlanSuite(
+        async (path, init, options) => {
+          open++;
+          maximum = Math.max(maximum, open);
+          try {
+            const sent = init?.body ? JSON.parse(init.body) : undefined;
+            if (sent?.planScenario) {
+              confirmedAt = 0;
+              lastBeat = 0;
+              changed = false;
+            }
+            if (confirmedAt)
+              await new Promise((resolve) => setTimeout(resolve, 12));
+            const answer = await real(path, init, options);
+            if (sent?.kind === "confirm" && answer.status === 200)
+              confirmedAt = lastBeat = Date.now();
+            if (confirmedAt && path === "/plans/plan-a/heartbeat") {
+              gaps.push(Date.now() - lastBeat);
+              lastBeat = Date.now();
+              beats++;
+              if (outcome === "abort") controller.abort();
+            }
+            if (
+              confirmedAt &&
+              String(sent?.clientReplyId).startsWith("confirm-b-") &&
+              outcome === "reused-change"
+            )
+              changed = true;
+            const record = answer.body as { state?: string };
+            if (
+              path === "/plans/plan-a" &&
+              record?.state === "running" &&
+              (changed || (confirmedAt && Date.now() - lastBeat > 110))
+            )
+              record.state = "needs-attention";
+            return answer;
+          } finally {
+            open--;
+          }
+        },
+        undefined,
+        { protocol: "1.0" },
+        createConformanceRun({
+          deadlineMs: 80,
+          pollMs: 70,
+          signal: controller.signal,
+        }),
+      );
+      expect(maximum).toBe(1);
+      expect(open).toBe(0);
+      expect(beats).toBeGreaterThan(0);
+      expect(gaps.every((gap) => gap <= 110)).toBe(true);
+      if (outcome === "healthy") expect(result.failures).toEqual([]);
+      else expect(result.failures).toContain("plan run");
+      const ended = beats;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(beats).toBe(ended);
+      if (outcome === "abort") expect(controller.signal.aborted).toBe(true);
+    } finally {
+      await host.close();
+    }
+  });
+
+for (const reply of [500, "reject"] as const)
+  it(`uses the runner heartbeat adapter semantics for ${reply}`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    const real = sameOriginRequest(host.url);
+    let reused = false,
+      step = false,
+      beats = 0;
+    const beforeReuse: number[] = [];
+    try {
+      const result = await runPlanSuite(
+        async (path, init, options) => {
+          const sent = init?.body ? JSON.parse(init.body) : undefined;
+          if (sent?.planScenario) {
+            reused = false;
+            step = false;
+            beats = 0;
+          }
+          if (String(sent?.clientReplyId).startsWith("confirm-b-")) {
+            beforeReuse.push(beats);
+            reused = true;
+          }
+          if (init?.method === "PATCH") step = true;
+          if (path === "/plans/plan-a/heartbeat") {
+            beats++;
+            if (reply === "reject" && reused && !step)
+              throw new Error("Heartbeat transport refused");
+            if (reply === 500) return { status: 500, body: {} };
+          }
+          return real(path, init, options);
+        },
+        undefined,
+        { protocol: "1.0" },
+        createConformanceRun({
+          deadlineMs: reply === 500 ? 300 : 40,
+          pollMs: 25,
+        }),
+      );
+      expect(beforeReuse).toEqual([1, 1]);
+      expect(result.failures).toEqual(
+        reply === 500 ? [] : ["plan run", "plan refuse"],
+      );
+    } finally {
+      await host.close();
+    }
+  });

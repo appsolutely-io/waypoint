@@ -13,8 +13,13 @@ import {
   refusalUnchanged,
   refusalStatus,
   requestRefusal,
+  waitFor,
 } from "./observe";
-import { createConformanceRun, type ConformanceRun } from "./run-context";
+import {
+  CONFORMANCE_TIMING,
+  createConformanceRun,
+  type ConformanceRun,
+} from "./run-context";
 
 function containsAfter(body: unknown): boolean {
   return JSON.stringify(body).includes("After");
@@ -42,7 +47,18 @@ export async function runPlanSuite(
   const skipped = new Set<string>();
   const session = await authenticateSession(rawRequest, options);
   if (!session) return authFailure();
-  const { request } = session;
+  let queue = Promise.resolve();
+  const request: HttpRequest = (...args) => {
+    const pending = queue.then(() => {
+      if (context.signal?.aborted) throw new Error("Run aborted");
+      return session.request(...args);
+    });
+    queue = pending.then(
+      () => {},
+      () => {},
+    );
+    return pending;
+  };
   const headers =
     binding.agreementId === undefined
       ? session.headers
@@ -210,19 +226,47 @@ export async function runPlanSuite(
         throw new Error("Confirmation refused");
       const confirmed = await reference("awaiting-confirmation");
       if (!confirmed) throw new Error("Unreadable confirmed plan");
-      const reused = await requestRefusal(
-        () => confirmWith("confirm-b", { confirmationToken: token }),
-        context,
-      );
-      if (!reused || reused.status !== 409)
-        throw new Error("Confirmation token used twice");
-      if (!(await unchanged(confirmed)))
-        throw new Error("Reused confirmation changed the plan");
+      const heartbeat = async (id: string): Promise<void> => {
+        await post(`/plans/${id}/heartbeat`, {});
+      };
+      let posted = Date.now();
+      await heartbeat("plan-a");
+      let active = true;
+      let renewalFailed = false;
+      let wait: ReturnType<typeof waitFor> | undefined;
+      const renewing = (async () => {
+        const interval = Math.min(
+          context.deadlineMs,
+          CONFORMANCE_TIMING.deadlineMs,
+        );
+        while (active && !context.signal?.aborted) {
+          wait = waitFor(Math.max(0, posted + interval - Date.now()), context);
+          await wait.promise;
+          if (!active || context.signal?.aborted) break;
+          posted = Date.now();
+          await heartbeat("plan-a");
+        }
+      })().catch(() => {
+        renewalFailed = true;
+      });
+      try {
+        const reused = await requestRefusal(
+          () => confirmWith("confirm-b", { confirmationToken: token }),
+          context,
+        );
+        if (!reused || reused.status !== 409)
+          throw new Error("Confirmation token used twice");
+        if (!(await unchanged(confirmed)))
+          throw new Error("Reused confirmation changed the plan");
+      } finally {
+        active = false;
+        wait?.cancel();
+        await renewing;
+      }
+      if (renewalFailed) throw new Error("Heartbeat failed");
       const runner = createPlanRunner({
         read,
-        heartbeat: async (id) => {
-          await post(`/plans/${id}/heartbeat`, {});
-        },
+        heartbeat,
         request: async (canonical, context) => {
           const result = await request(canonical.path, {
             method: canonical.method,

@@ -1532,8 +1532,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (isDisposed() && draftVersion(record) !== operation.seen)
         return record;
       const item = record.restored.find((item) => item.id === operation.id);
+      // Another tab removed the item before this edit was written. Its text is
+      // not added, but the version advances as it did in this client's view,
+      // so a clear chained on the edit still matches.
+      if (!item)
+        return draftVersion(record) === operation.seen
+          ? draftWith(record, record.draft)
+          : record;
       if (
-        !item ||
         record.restoredEdits.some(
           (edit) => edit.operation === operation.operation,
         )

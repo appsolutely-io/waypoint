@@ -1067,6 +1067,194 @@ it("recognizes an applied restored edit after another writer changed the draft",
   }
 });
 
+describe("restored text whose item another tab removed before its write", () => {
+  const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+  async function editing(mode: "failed" | "slow" | "landed", seed = {}) {
+    const memory = createMemoryStorage();
+    await memory.set(
+      key,
+      JSON.stringify({
+        revision: 1,
+        draft: "Typed",
+        draftRevision: 3,
+        draftWriter: "seed",
+        pending: [],
+        restored: [{ id: "restored", content: "Recovered" }],
+        ...seed,
+      }),
+    );
+    const release = deferred<void>();
+    const entered = deferred<void>();
+    let armed = false;
+    const storage = {
+      ...memory,
+      compareAndSet: async (
+        at: string,
+        expected: string | null,
+        value: string,
+      ) => {
+        if (armed && mode === "slow") {
+          entered.resolve();
+          await release.promise;
+        }
+        if (armed && mode === "landed")
+          await memory.compareAndSet!(at, expected, value);
+        if (armed && mode !== "slow")
+          throw new Error("Synthetic write failure");
+        return memory.compareAndSet!(at, expected, value);
+      },
+    };
+    const sent: string[] = [];
+    const base = config({ storage });
+    const client = createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        send: async (reply) => {
+          if (reply.kind === "message") sent.push(reply.content);
+          return { id: reply.clientReplyId };
+        },
+      },
+    });
+    const other = createWaypointClient(config({ storage: memory }));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await Promise.all([client.ready, other.ready]);
+    armed = true;
+    const edited = client.editRestored("restored");
+    if (mode === "slow") await entered.promise;
+    else await edited;
+    expect(client.getSnapshot().draft).toBe("Typed\n\nRecovered");
+    return {
+      memory,
+      client,
+      other,
+      sent,
+      raw: () => memory.get(key),
+      saved: async () => JSON.parse((await memory.get(key))!),
+      resume: () => {
+        armed = false;
+        release.resolve();
+      },
+      replay: async () => {
+        armed = false;
+        release.resolve();
+        await edited;
+        await client.switchConversation("other");
+        await client.switchConversation("conversation-a");
+        await flush();
+      },
+      end: () => {
+        release.resolve();
+        client.dispose();
+        other.dispose();
+        error.mockRestore();
+      },
+    };
+  }
+  for (const mode of ["failed", "slow"] as const) {
+    it(`clears accepted text after a ${mode} write`, async () => {
+      const f = await editing(mode);
+      try {
+        await f.other.discardRestored("restored");
+        if (mode === "failed") f.resume();
+        const sending = f.client.send();
+        await flush();
+        f.resume();
+        expect(await sending).toBe(true);
+        await vi.waitFor(() => expect(f.sent).toHaveLength(1));
+        await vi.waitFor(() =>
+          expect(f.client.getSnapshot().sending).toBe(false),
+        );
+        await flush();
+        expect(f.sent).toEqual(["Typed\n\nRecovered"]);
+        expect(f.client.getSnapshot().draft).toBe("");
+        expect((await f.saved()).draft).toBe("");
+      } finally {
+        f.end();
+      }
+    });
+    it(`keeps the stored text without a send after a ${mode} write`, async () => {
+      const f = await editing(mode);
+      try {
+        await f.other.discardRestored("restored");
+        await f.replay();
+        expect((await f.saved()).draft).toBe("Typed");
+        expect(f.client.getSnapshot().draft).toBe("Typed");
+      } finally {
+        f.end();
+      }
+    });
+    it(`keeps another tab's newer draft after a ${mode} write and a send`, async () => {
+      const f = await editing(mode);
+      try {
+        await f.other.setDraft("Foreign");
+        await f.other.discardRestored("restored");
+        const foreign = await f.saved();
+        if (mode === "failed") f.resume();
+        const sending = f.client.send();
+        await flush();
+        f.resume();
+        expect(await sending).toBe(true);
+        await vi.waitFor(() => expect(f.sent).toHaveLength(1));
+        await flush();
+        expect(await f.saved()).toMatchObject({
+          draft: "Foreign",
+          draftRevision: foreign.draftRevision,
+          draftWriter: foreign.draftWriter,
+        });
+        expect(f.client.getSnapshot().draft).toBe("Foreign");
+      } finally {
+        f.end();
+      }
+    });
+    it(`brings no text back into a cleared record after a ${mode} write`, async () => {
+      // A record without a revision does not outrank the cleared one.
+      const f = await editing(mode, { revision: undefined });
+      try {
+        await f.memory.remove(key);
+        await f.replay();
+        const raw = await f.raw();
+        expect(raw ?? "").not.toMatch(/Typed|Recovered/);
+        expect(f.client.getSnapshot().draft).toBe("");
+      } finally {
+        f.end();
+      }
+    });
+    it(`brings no text back into a record started after a clear (${mode} write)`, async () => {
+      const f = await editing(mode);
+      await f.memory.remove(key);
+      const next = createWaypointClient(config({ storage: f.memory }));
+      try {
+        await next.ready;
+        await next.setDraft("New session");
+        await f.replay();
+        expect((await f.saved()).draft).toBe("New session");
+        expect(await f.raw()).not.toMatch(/Typed|Recovered/);
+      } finally {
+        next.dispose();
+        f.end();
+      }
+    });
+  }
+  it("does not apply a landed edit again after its acknowledgement was lost", async () => {
+    const f = await editing("landed");
+    try {
+      const landed = await f.saved();
+      expect(landed.draft).toBe("Typed\n\nRecovered");
+      await f.other.discardRestored("restored");
+      await f.replay();
+      expect(await f.saved()).toMatchObject({
+        draft: "Typed\n\nRecovered",
+        draftRevision: landed.draftRevision,
+        draftWriter: landed.draftWriter,
+      });
+      expect(f.client.getSnapshot().draft).toBe("Typed\n\nRecovered");
+    } finally {
+      f.end();
+    }
+  });
+});
+
 for (const outcome of ["success", "failure"] as const) {
   it(`publishes the settled upload after leaving and returning (${outcome})`, async () => {
     const storage = createMemoryStorage();

@@ -955,7 +955,6 @@ async function runSuite(
       const older = plain ? await read(plain) : undefined;
       return (
         other.status < 500 &&
-        untouched &&
         (!older ||
           (older.status === "failed" &&
             older.content === context.content("Partial answer"))) &&

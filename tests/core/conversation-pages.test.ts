@@ -193,7 +193,7 @@ for (const older of [false, true])
     }
   });
 
-it("releases history loading when its initial publication throws", async () => {
+it("finishes history loading when a subscriber throws", async () => {
   const h = setup();
   const client = createWaypointClient(h.cfg);
   try {
@@ -202,10 +202,9 @@ it("releases history loading when its initial publication throws", async () => {
     const off = client.subscribe(() => {
       if (client.getSnapshot().history?.loading) throw error;
     });
-    await expect(async () => client.loadOlder()).rejects.toBe(error);
+    await expect(client.loadOlder()).resolves.toBe(true);
     off();
     expect(client.getSnapshot().history?.loading).toBe(false);
-    expect(await client.loadOlder()).toBe(true);
     expect(h.readPage).toHaveBeenCalledTimes(2);
   } finally {
     client.dispose();

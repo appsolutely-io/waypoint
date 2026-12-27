@@ -113,89 +113,98 @@ async function hostChat(
 
 for (const method of ["reply", "replyOutcome"] as const)
   for (const adoptUser of [false, true])
-    it(`keeps both tool turns when ${method} preparation fails ${adoptUser ? "after adopting a streamed user" : "during a concurrent tool call"}`, async () => {
-      const pending = new Map<string, (value: unknown) => void>();
-      const request = vi.fn((call: ToolCall) =>
-        call.id === "warmup"
-          ? Promise.resolve({ title: "Warm" })
-          : new Promise<unknown>((resolve) => {
-              pending.set(call.id, resolve);
-            }),
-      );
-      const { client, frame, send, replace } = await hostChat(undefined, {
-        reads: { manifest: [samples.ManifestEntry as ManifestEntry], request },
-      });
-      let off = () => {};
-      try {
-        const tool = (id: string) =>
-          frame({ type: "tool.call", call: { ...samples.ToolCall, id } });
-        tool("warmup");
-        await vi.waitFor(() =>
-          expect(client.getSnapshot().toolSteps).toEqual([
-            { id: "warmup", status: "done" },
-          ]),
+    it(`preserves reentrant tool ownership when ${method} publishes ${adoptUser ? "after adopting a streamed user" : "during a concurrent tool call"}`, async () => {
+      const run = async (throwing: boolean) => {
+        const pending = new Map<string, (value: unknown) => void>();
+        const request = vi.fn((call: ToolCall) =>
+          call.id === "warmup"
+            ? Promise.resolve({ title: "Warm" })
+            : new Promise<unknown>((resolve) => {
+                pending.set(call.id, resolve);
+              }),
         );
-        tool("prior");
-        await vi.waitFor(() => expect(pending.has("prior")).toBe(true));
-        const original = new Error("concurrent-preparation");
-        let armed = true;
-        off = client.subscribe(() => {
-          if (!armed) return;
-          armed = false;
-          if (adoptUser)
-            frame({
-              type: "message.start",
-              messageId: "another-user",
-              role: "user",
-            });
-          tool("concurrent");
-          replace(client.getSnapshot().conversation!);
-          expect(client.getSnapshot().toolSteps).toEqual([
-            { id: "concurrent", status: "running" },
-          ]);
-          throw original;
+        const { client, frame, send, replace } = await hostChat(undefined, {
+          reads: {
+            manifest: [samples.ManifestEntry as ManifestEntry],
+            request,
+          },
         });
-        await expect(
-          client[method]({
-            kind: "message",
-            clientReplyId: "unsent",
-            clientMessageId: "unsent",
-            content: "New question",
-          }),
-        ).rejects.toBe(original);
-        off();
-        const expected = [
-          { id: "warmup", status: "done" },
-          { id: "prior", status: "running" },
-          { id: "concurrent", status: "running" },
-        ];
-        expect(client.getSnapshot().toolSteps).toEqual(expected);
-        await vi.waitFor(() => expect(pending.has("concurrent")).toBe(true));
-        pending.get("prior")!({ title: "Prior done" });
-        pending.get("concurrent")!({ title: "Concurrent done" });
-        await vi.waitFor(() =>
-          expect(client.getSnapshot().toolSteps).toEqual(
-            expected.map((step) => ({ ...step, status: "done" })),
-          ),
-        );
-        expect(send).toHaveBeenCalledTimes(3);
-        for (let call = 1; call <= 3; call++)
+        let off = () => {};
+        try {
+          const tool = (id: string) =>
+            frame({ type: "tool.call", call: { ...samples.ToolCall, id } });
+          tool("warmup");
+          await vi.waitFor(() =>
+            expect(client.getSnapshot().toolSteps).toEqual([
+              { id: "warmup", status: "done" },
+            ]),
+          );
+          tool("prior");
+          await vi.waitFor(() => expect(pending.has("prior")).toBe(true));
+          const original = new Error("concurrent-preparation");
+          let armed = true;
+          off = client.subscribe(() => {
+            if (!armed) return;
+            armed = false;
+            if (adoptUser)
+              frame({
+                type: "message.start",
+                messageId: "another-user",
+                role: "user",
+              });
+            tool("concurrent");
+            replace(client.getSnapshot().conversation!);
+            expect(client.getSnapshot().toolSteps).toEqual([
+              { id: "concurrent", status: "running" },
+            ]);
+            if (throwing) throw original;
+          });
+          await expect(
+            client[method]({
+              kind: "message",
+              clientReplyId: "unsent",
+              clientMessageId: "unsent",
+              content: "New question",
+            }),
+          ).resolves.toEqual(method === "reply" ? true : { accepted: true });
+          off();
+          const expected = [{ id: "concurrent", status: "running" }];
+          expect(client.getSnapshot().toolSteps).toEqual(expected);
+          await vi.waitFor(() => expect(pending.has("concurrent")).toBe(true));
+          pending.get("prior")!({ title: "Prior done" });
+          pending.get("concurrent")!({ title: "Concurrent done" });
+          await vi.waitFor(() =>
+            expect(client.getSnapshot().toolSteps).toEqual(
+              expected.map((step) => ({ ...step, status: "done" })),
+            ),
+          );
+          expect(send).toHaveBeenCalledTimes(4);
           expect(send).toHaveBeenNthCalledWith(
-            call,
-            expect.objectContaining({ kind: "tool-result" }),
+            2,
+            expect.objectContaining({ kind: "message" }),
             expect.any(String),
             undefined,
           );
-        expect(client.getSnapshot().problem).toBeNull();
-      } finally {
-        off();
-        for (const release of pending.values()) release({});
-        client.dispose();
-      }
+          for (const call of [1, 3, 4])
+            expect(send).toHaveBeenNthCalledWith(
+              call,
+              expect.objectContaining({ kind: "tool-result" }),
+              expect.any(String),
+              undefined,
+            );
+          expect(client.getSnapshot().problem).toBeNull();
+          return client.getSnapshot();
+        } finally {
+          off();
+          for (const release of pending.values()) release({});
+          client.dispose();
+        }
+      };
+      expect(await run(true)).toEqual(await run(false));
     });
 
 for (const method of ["reply", "replyOutcome"] as const)
-  it(`restores prior reply steps when unsent ${method} preparation fails`, async () => {
+  it(`starts new reply steps when a ${method} subscriber throws`, async () => {
     const { client, step, send, replace } = await hostChat();
     try {
       step({ id: "existing", label: "Existing work", status: "running" });
@@ -217,18 +226,15 @@ for (const method of ["reply", "replyOutcome"] as const)
         clientMessageId: "next",
         content: "Next question",
       } as const;
-      await expect(client[method](message)).rejects.toBe(original);
-      off();
-      expect(send).not.toHaveBeenCalled();
-      expect(client.getSnapshot().toolSteps).toEqual(before.toolSteps);
-      expect(client.getSnapshot().replyState).toBe(before.replyState);
-      await client.refresh();
-      expect(client.getSnapshot().toolSteps).toEqual(before.toolSteps);
       send.mockImplementationOnce(async () => {
         expect(client.getSnapshot().toolSteps).toEqual([]);
         return { id: "sent" };
       });
-      await client[method](message);
+      await expect(client[method](message)).resolves.toEqual(
+        method === "reply" ? true : { accepted: true },
+      );
+      off();
+      expect(client.getSnapshot().sending).toBe(false);
       expect(send).toHaveBeenCalledOnce();
     } finally {
       client.dispose();

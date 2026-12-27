@@ -92,7 +92,7 @@ it("does not hide a later heartbeat reusing a handled synchronous error", async 
     });
     expect(() =>
       client.report({ code: "refused", id: "handled-publication" }),
-    ).toThrow(original);
+    ).not.toThrow();
     await Promise.resolve();
     failHeartbeat = true;
     await clock.advance(10000);
@@ -194,7 +194,7 @@ for (const callback of [
   "storage.get",
   "flowSource.list",
 ] as const)
-  it(`reports each failed ${callback} invocation when a subscriber error propagates`, async () => {
+  it(`reports each failed ${callback} invocation despite a nested subscriber failure`, async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const original = new Error("nested subscriber");
     let armed = false;
@@ -255,19 +255,16 @@ for (const callback of [
       await client.send();
     } else if (callback === "transport.read") await client.refresh();
     else if (callback === "storage.get") await client.setDraft("stored");
-    else await client.loadFlows().catch(() => {});
+    else await client.loadFlows();
     expect(armed).toBe(false);
-    expect(error.mock.calls).toEqual([
-      [message("subscribe"), original],
-      [message(callback), original],
-    ]);
+    expect(error.mock.calls).toEqual([[message("subscribe"), original]]);
     for (const [, value] of error.mock.calls) expect(value).toBe(original);
     await client.setDraft("usable");
     expect(client.getSnapshot().draft).toBe("usable");
   });
 
 for (const mode of ["sync", "after-await", "finally"] as const)
-  it(`reports both failed invocations when beforeSend propagates a subscriber error (${mode})`, async () => {
+  it(`reports only the failing subscriber when beforeSend publishes (${mode})`, async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const original = new Error("propagated subscriber failure");
     const problemId = "propagating-publication";
@@ -298,18 +295,15 @@ for (const mode of ["sync", "after-await", "finally"] as const)
       off();
       throw original;
     });
-    expect(await client.send()).toBe(false);
+    expect(await client.send()).toBe(true);
     await flush();
     expect(beforeSend).toHaveBeenCalledOnce();
     expect(reentered).toBe(mode === "finally");
-    expect(error.mock.calls).toEqual([
-      [message("subscribe"), original],
-      [message("beforeSend"), original],
-    ]);
+    expect(error.mock.calls).toEqual([[message("subscribe"), original]]);
     for (const [, value] of error.mock.calls) expect(value).toBe(original);
     await client.setDraft("usable");
     expect(client.getSnapshot().draft).toBe("usable");
-    expect(error).toHaveBeenCalledTimes(2);
+    expect(error).toHaveBeenCalledTimes(1);
   });
 
 for (const callback of ["beforeSend", "contributions.evaluate"] as const)
@@ -479,12 +473,8 @@ it("reports each failed subscriber invocation even when it reuses an Error", asy
   const off = client.subscribe(() => {
     throw original;
   });
-  expect(() => client.report({ code: "refused", id: "first" })).toThrow(
-    original,
-  );
-  expect(() => client.report({ code: "refused", id: "second" })).toThrow(
-    original,
-  );
+  expect(() => client.report({ code: "refused", id: "first" })).not.toThrow();
+  expect(() => client.report({ code: "refused", id: "second" })).not.toThrow();
   off();
   expect(error.mock.calls).toEqual([
     [message("subscribe"), original],
@@ -616,7 +606,7 @@ for (const unavailable of [
   "not callable",
   "throwing method",
 ] as const)
-  it(`gives the caller the original error with console ${unavailable}`, async () => {
+  it(`contains the subscriber error with console ${unavailable}`, async () => {
     const client = create(config());
     await client.ready;
     const original = new Error("subscriber");
@@ -642,9 +632,7 @@ for (const unavailable of [
     } finally {
       vi.unstubAllGlobals();
     }
-    // A subscriber error propagates to the caller of the publication; a
-    // broken diagnostic sink must not replace it.
-    expect(thrown).toBe(original);
+    expect(thrown).toBeUndefined();
     if (unavailable === "throwing method") expect(sink).toHaveBeenCalledOnce();
     expect(client.getSnapshot().problem?.id).toBe("original");
     await client.setDraft("usable");

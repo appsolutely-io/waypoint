@@ -959,7 +959,7 @@ describe("sign-in retry during a successful read", () => {
       }
     });
 
-  it("keeps normal error propagation for a client call a subscriber makes during the retry", async () => {
+  it("completes a nested client call when its subscriber throws during retry", async () => {
     const diagnostics = vi.spyOn(console, "error").mockImplementation(() => {});
     const h = await protectedHost();
     let client: Awaited<ReturnType<typeof h.open>> | undefined;
@@ -1004,7 +1004,8 @@ describe("sign-in retry during a successful read", () => {
       const result = await client.refresh();
       expect(result).toMatchObject({ kind: "loaded" });
       expect(client.getSnapshot().problem?.id).not.toBe("conversation-read");
-      expect(await nested).toBe(nestedFailure);
+      expect(await nested).toBe("resolved");
+      expect(client.getSnapshot().draft).toBe("nested");
       await until(
         () => client!.getSnapshot().intentOverlays["plan-p"] === undefined,
       );
@@ -1015,7 +1016,7 @@ describe("sign-in retry during a successful read", () => {
     }
   });
 
-  it("a subscriber error during a user's own press still propagates", async () => {
+  it("a subscriber error does not fail the user's own press", async () => {
     const diagnostics = vi.spyOn(console, "error").mockImplementation(() => {});
     const h = await protectedHost();
     let client: Awaited<ReturnType<typeof h.open>> | undefined;
@@ -1030,7 +1031,7 @@ describe("sign-in retry during a successful read", () => {
         off();
         throw original;
       });
-      await expect(client.declinePlan()).rejects.toBe(original);
+      await expect(client.declinePlan()).resolves.toBeUndefined();
       expect(diagnostics.mock.calls).toEqual([[subscriber, original]]);
       await client.setDraft("usable");
       expect(client.getSnapshot().draft).toBe("usable");

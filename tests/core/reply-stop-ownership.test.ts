@@ -2507,11 +2507,11 @@ it.each([
   },
 );
 
-it("sends a Stop whose press made a subscriber throw, and tells the caller of the error", async () => {
+it("sends a Stop whose subscriber throws and returns its pending promise", async () => {
   const h = await lazyWriter();
   h.holdChunk();
   throwOnce(h, () => h.client.isStoppingReply());
-  expect(() => h.client.stopReply()).toThrow("subscriber");
+  expect(() => h.client.stopReply()).not.toThrow();
   expect(h.client.isStoppingReply()).toBe(true);
   const again = h.client.stopReply();
   await releaseChunk();

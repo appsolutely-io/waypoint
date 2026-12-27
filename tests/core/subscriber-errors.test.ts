@@ -105,7 +105,7 @@ async function streamClient(
   };
 }
 for (const origin of ["stream", "host", "joined", "review"] as const)
-  it(`preserves intent preload ownership for ${origin} callers`, async () => {
+  it(`contains intent preload and direct press errors for ${origin} callers`, async () => {
     vi.resetModules();
     const entered = deferred<void>();
     const release = deferred<void>();
@@ -160,7 +160,7 @@ for (const origin of ["stream", "host", "joined", "review"] as const)
       );
       const direct = origin === "host" || origin === "joined";
       const pending = direct ? h.client.declinePlan() : undefined;
-      const rejected = pending && expect(pending).rejects.toBe(directError);
+      const settled = pending?.then(() => "resolved");
       let failures = 0;
       off = h.client.subscribe(() => {
         failures++;
@@ -171,7 +171,11 @@ for (const origin of ["stream", "host", "joined", "review"] as const)
       h.client.subscribe(healthy);
       release.resolve();
       await loaded.promise;
-      if (rejected) await rejected;
+      await vi.waitFor(() => expect(failures).toBe(direct ? 2 : 1));
+      if (settled) {
+        h.client.dispose();
+        expect(await settled).toBe("resolved");
+      }
       await flush(16);
       expect(failures).toBe(direct ? 2 : 1);
       expect(diagnostic.mock.calls).toEqual(
@@ -346,9 +350,9 @@ for (const streamFirst of [false, true])
       off();
       throw original;
     });
-    expect(() => client.report({ code: "refused", id: "direct" })).toThrow(
-      original,
-    );
+    expect(() =>
+      client.report({ code: "refused", id: "direct" }),
+    ).not.toThrow();
   });
 
 function throwing(client: WaypointClient, always: boolean) {

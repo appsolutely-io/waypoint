@@ -1040,9 +1040,9 @@ for (const agreed of [false, true])
         false,
         () => h.client.getSnapshot().problem?.id === "conversation-read",
       );
-      const checked = streamFirst
-        ? expect(direct).rejects.toBe(failure.original)
-        : expect(direct).resolves.toMatchObject({ kind: "unavailable" });
+      const checked = expect(direct).resolves.toMatchObject({
+        kind: "unavailable",
+      });
       older.resolve(structuredClone(h.conversation));
       await flush();
       newer.reject(new Error("read unavailable"));
@@ -1075,7 +1075,7 @@ for (const agreed of [false, true])
       failure.verify();
     });
     for (const trigger of ["direct", "timer"] as const)
-      it(`finishes ${trigger} startup retry with its existing callback result, agreement=${agreed}, always=${always}`, async () => {
+      it(`finishes ${trigger} startup retry with its own result, agreement=${agreed}, always=${always}`, async () => {
         const h = harness(agreed, false, true);
         await h.client.ready;
         expect(h.subscriptions).toHaveLength(0);
@@ -1083,7 +1083,7 @@ for (const agreed of [false, true])
         const failure = h.arm(always);
         if (trigger === "direct")
           await expect(h.client.refresh()).resolves.toMatchObject({
-            kind: "unavailable",
+            kind: "loaded",
           });
         else await h.clock.advance(60000);
         expect(h.subscriptions).toHaveLength(1);
@@ -1206,7 +1206,10 @@ for (const always of [false, true]) {
       h.state.failRead = false;
       const failure = h.arm(always);
       if (retry === "online") h.online();
-      else expect(() => h.client.refresh()).toThrow(failure.original);
+      else
+        await expect(h.client.refresh()).resolves.toMatchObject({
+          kind: "loaded",
+        });
       await h.clock.advance(60000);
       expect(h.subscriptions).toHaveLength(2);
       h.frame({

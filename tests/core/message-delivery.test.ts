@@ -208,109 +208,114 @@ for (const source of ["transport", "storage", "upload"] as const)
 
 for (const method of ["reply", "replyOutcome"] as const)
   for (const replaced of [false, true])
-    it(`preserves current entries when ${method} preparation ${replaced ? "replaces an accepted id" : "adds a new id"} and a stream arrives`, async () => {
-      const base = config();
-      let receive!: (event: TransportEvent) => void;
-      let firstStored = false;
-      const send = vi.fn(
-        async (reply: Parameters<typeof base.transport.send>[0]) => {
-          if (reply.clientReplyId === "second") firstStored = true;
-          return { id: reply.clientReplyId };
-        },
-      );
-      const client = track(
-        createWaypointClient({
-          ...base,
-          transport: {
-            ...base.transport,
-            negotiate: async () => ({
-              protocol: "1.2",
-              capabilities: ["client-message-ids"],
-            }),
-            read: async (id) => ({
-              protocol: "1.2",
-              id,
-              title: "Chat",
-              messages: firstStored
-                ? [
-                    {
-                      id: "stored-first",
-                      clientMessageId: "first",
-                      role: "user" as const,
-                      content: "First",
-                      blocks: [],
-                      createdAt: 0,
-                    },
-                  ]
-                : [],
-            }),
-            send,
-            subscribe: (_id, listener) => {
-              receive = listener;
-              return () => {};
+    it(`preserves current entries when ${method} publication ${replaced ? "replaces an accepted id" : "adds a new id"} and a stream arrives`, async () => {
+      const run = async (throwing: boolean) => {
+        const base = config();
+        let receive!: (event: TransportEvent) => void;
+        let firstStored = false;
+        const send = vi.fn(
+          async (reply: Parameters<typeof base.transport.send>[0]) => {
+            if (reply.clientReplyId === "second") firstStored = true;
+            return { id: reply.clientReplyId };
+          },
+        );
+        const client = track(
+          createWaypointClient({
+            ...base,
+            transport: {
+              ...base.transport,
+              negotiate: async () => ({
+                protocol: "1.2",
+                capabilities: ["client-message-ids"],
+              }),
+              read: async (id) => ({
+                protocol: "1.2",
+                id,
+                title: "Chat",
+                messages: firstStored
+                  ? [
+                      {
+                        id: "stored-first",
+                        clientMessageId: "first",
+                        role: "user" as const,
+                        content: "First",
+                        blocks: [],
+                        createdAt: 0,
+                      },
+                    ]
+                  : [],
+              }),
+              send,
+              subscribe: (_id, listener) => {
+                receive = listener;
+                return () => {};
+              },
             },
-          },
-        }),
-      );
-      await client.ready;
-      const direct = (id: string) =>
-        ({
-          kind: "message",
-          clientReplyId: id,
-          clientMessageId: id,
-          content: id,
-        }) as const;
-      await client.reply(direct("first"));
-      await client.reply(direct("second"));
-      expect(
-        client
-          .getSnapshot()
-          .awaitedReplies?.map((entry) => [entry.id, entry.status]),
-      ).toEqual([
-        ["first", "stored"],
-        ["second", "sent"],
-      ]);
-      const id = replaced ? "second" : "new";
-      const original = new Error("entry-preparation");
-      let armed = true;
-      const off = client.subscribe(() => {
-        if (
-          !armed ||
-          !client
+          }),
+        );
+        await client.ready;
+        const direct = (id: string) =>
+          ({
+            kind: "message",
+            clientReplyId: id,
+            clientMessageId: id,
+            content: id,
+          }) as const;
+        await client.reply(direct("first"));
+        await client.reply(direct("second"));
+        expect(
+          client
             .getSnapshot()
-            .awaitedReplies?.some(
-              (entry) => entry.id === id && entry.status === "sending",
-            )
-        )
-          return;
-        armed = false;
-        receive({
-          type: "frame",
-          frame: {
-            type: "message.start",
-            protocol: "1.2",
-            sequence: 1,
-            messageId: "streamed-second",
-            clientMessageId: "second",
-            role: "user",
-          },
+            .awaitedReplies?.map((entry) => [entry.id, entry.status]),
+        ).toEqual([
+          ["first", "stored"],
+          ["second", "sent"],
+        ]);
+        const id = replaced ? "second" : "new";
+        const original = new Error("entry-preparation");
+        let armed = true;
+        const off = client.subscribe(() => {
+          if (
+            !armed ||
+            !client
+              .getSnapshot()
+              .awaitedReplies?.some(
+                (entry) => entry.id === id && entry.status === "sending",
+              )
+          )
+            return;
+          armed = false;
+          receive({
+            type: "frame",
+            frame: {
+              type: "message.start",
+              protocol: "1.2",
+              sequence: 1,
+              messageId: "streamed-second",
+              clientMessageId: "second",
+              role: "user",
+            },
+          });
+          expect(client.getSnapshot().conversation?.messages.at(-1)?.id).toBe(
+            "streamed-second",
+          );
+          if (throwing) throw original;
         });
-        throw original;
-      });
-      await expect(client[method](direct(id))).rejects.toBe(original);
-      off();
-      expect(send).toHaveBeenCalledTimes(2);
-      expect(client.getSnapshot().awaitedReplies).toEqual([
-        expect.objectContaining({
-          id: "second",
-          status: "sent",
-          streamedAs: "streamed-second",
-        }),
-      ]);
-      expect(client.getSnapshot().conversation?.messages.at(-1)?.id).toBe(
-        "streamed-second",
-      );
-      expect(client.getSnapshot().problem).toBeNull();
+        await expect(client[method](direct(id))).resolves.toEqual(
+          method === "reply" ? true : { accepted: true },
+        );
+        off();
+        expect(send).toHaveBeenCalledTimes(3);
+        expect(client.getSnapshot().awaitedReplies).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ id, status: "sent" }),
+          ]),
+        );
+
+        expect(client.getSnapshot().problem).toBeNull();
+        return client.getSnapshot();
+      };
+      expect(await run(true)).toEqual(await run(false));
     });
 
 for (const method of ["send", "retry"] as const)
@@ -404,7 +409,7 @@ for (const method of ["send", "retry"] as const)
       });
 
 for (const continuous of [false, true])
-  it(`releases withdraw ownership after ${continuous ? "continuous" : "one"} subscriber error and allows another withdraw`, async () => {
+  it(`finishes withdrawal despite ${continuous ? "continuous" : "one"} subscriber error and allows another withdraw`, async () => {
     const base = config();
     const client = track(
       createWaypointClient({
@@ -437,13 +442,13 @@ for (const continuous of [false, true])
         throw cleanup;
       }
     });
-    await expect(client.withdraw(id)).rejects.toBe(original);
+    await expect(client.withdraw(id)).resolves.toBeUndefined();
     off();
     expect(client.getSnapshot().withdrawing).toEqual([]);
-    expect(client.getSnapshot().pending.map((row) => row.id)).toEqual([id]);
+    expect(client.getSnapshot().pending).toEqual([]);
+    const restored = client.getSnapshot().restored;
     await client.setDraft("Unrelated edit");
-    expect(client.getSnapshot().pending.map((row) => row.id)).toEqual([id]);
-    expect(client.getSnapshot().restored).toEqual([]);
+    expect(client.getSnapshot().restored).toEqual(restored);
     await client.withdraw(id);
     expect(client.getSnapshot().withdrawing).toEqual([]);
     expect(client.getSnapshot().pending).toEqual([]);
@@ -455,7 +460,7 @@ for (const continuous of [false, true])
 for (const method of ["reply", "replyOutcome"] as const)
   for (const echoes of [false, true])
     for (const continuous of [false, true])
-      it(`cleans unsent ${method} preparation after ${continuous ? "continuous" : "one"} subscriber error ${echoes ? "with" : "without"} client message ids`, async () => {
+      it(`completes ${method} despite ${continuous ? "continuous" : "one"} subscriber error ${echoes ? "with" : "without"} client message ids`, async () => {
         const base = config();
         const manual = createManualClock(60_000);
         const send = vi.fn(base.transport.send);
@@ -480,7 +485,6 @@ for (const method of ["reply", "replyOutcome"] as const)
           }),
         );
         await client.ready;
-        const before = client.getSnapshot();
         const original = new Error("preparation-subscriber");
         const cleanup = new Error("cleanup-subscriber");
         let failures = 0;
@@ -496,35 +500,24 @@ for (const method of ["reply", "replyOutcome"] as const)
           if (!continuous && failures) return;
           throw failures++ ? cleanup : original;
         });
-        await expect(client[method](message)).rejects.toBe(original);
-        off();
-        expect(failures).toBeGreaterThan(0);
-        if (continuous) expect(failures).toBeGreaterThan(1);
-        expect(send).not.toHaveBeenCalled();
-        expect(client.getSnapshot()).toMatchObject({
-          pending: before.pending,
-          replyState: before.replyState,
-          sending: before.sending,
-          toolSteps: before.toolSteps,
-          problem: before.problem,
-        });
-        expect(client.getSnapshot().awaitedReplies).toEqual(
-          before.awaitedReplies,
-        );
-        expect(client.getSnapshot().replying).toBe(before.replying);
-        await manual.advance(60_000);
-        expect(client.getSnapshot().replyState).toBe(before.replyState);
-        expect(client.getSnapshot().awaitedReplies).toEqual(
-          before.awaitedReplies,
-        );
         await expect(client[method](message)).resolves.toEqual(
           method === "reply" ? true : { accepted: true },
         );
+        off();
+        expect(failures).toBeGreaterThan(0);
+        if (continuous) expect(failures).toBeGreaterThan(1);
+        expect(send).toHaveBeenCalledOnce();
+        expect(client.getSnapshot().pending).toEqual([]);
+        expect(client.getSnapshot().sending).toBe(false);
+        expect(client.getSnapshot().problem).toBeNull();
+        if (echoes)
+          expect(client.getSnapshot().awaitedReplies?.[0]?.status).toBe("sent");
+        await manual.advance(60_000);
         expect(send).toHaveBeenCalledOnce();
       });
 
 for (const method of ["reply", "replyOutcome"] as const)
-  it(`preserves the original ${method} gate publication error when cleanup also throws`, async () => {
+  it(`completes ${method} when gate and cleanup subscribers throw`, async () => {
     const base = config();
     const send = vi.fn(base.transport.send);
     const client = track(
@@ -541,21 +534,20 @@ for (const method of ["reply", "replyOutcome"] as const)
       }),
     );
     await client.ready;
-    const before = client.getSnapshot();
     const original = new Error("gate-publication");
     const cleanup = new Error("gate-cleanup");
     let failures = 0;
     const off = client.subscribe(() => {
       throw failures++ ? cleanup : original;
     });
-    await expect(client[method](message)).rejects.toBe(original);
+    await expect(client[method](message)).resolves.toEqual(
+      method === "reply" ? true : { accepted: true },
+    );
     off();
-    expect(failures).toBe(2);
-    expect(send).not.toHaveBeenCalled();
-    expect(client.getSnapshot().replyState).toBe(before.replyState);
+    expect(failures).toBeGreaterThan(1);
+    expect(client.getSnapshot().sending).toBe(false);
     expect(client.getSnapshot().replying).toBe(false);
-    expect(client.getSnapshot().awaitedReplies).toEqual(before.awaitedReplies);
-    await client[method](message);
+    expect(client.getSnapshot().awaitedReplies?.[0]?.status).toBe("sent");
     expect(send).toHaveBeenCalledOnce();
   });
 
@@ -591,7 +583,9 @@ for (const method of ["reply", "replyOutcome"] as const)
         thrown = true;
         throw original;
       });
-      await expect(client[method](message)).rejects.toBe(original);
+      await expect(client[method](message)).resolves.toEqual(
+        method === "reply" ? true : { accepted: true },
+      );
       off();
       expect(thrown).toBe(true);
       expect(send).toHaveBeenCalledOnce();
@@ -643,7 +637,7 @@ for (const reply of [
   },
   { kind: "stop", clientReplyId: "stop", messageId: "assistant" },
 ] as const satisfies readonly ReplyInput[])
-  it(`releases an undispatched ${reply.kind} reply after observer publication fails`, async () => {
+  it(`delivers a ${reply.kind} reply despite observer publication failures`, async () => {
     const base = config();
     const send = vi.fn(base.transport.send);
     const client = track(
@@ -668,7 +662,6 @@ for (const reply of [
       }),
     );
     await client.ready;
-    const before = client.getSnapshot();
     const detach = client.on((event) => {
       if (event.type === "reply") throw new Error("observer");
     });
@@ -676,14 +669,12 @@ for (const reply of [
     const off = client.subscribe(() => {
       throw original;
     });
-    await expect(client.reply(reply)).rejects.toBe(original);
+    await expect(client.reply(reply)).resolves.toBe(true);
     off();
     detach();
-    expect(send).not.toHaveBeenCalled();
-    expect(client.getSnapshot().awaitedReplies).toEqual(before.awaitedReplies);
-    expect(client.getSnapshot().replyState).toBe(before.replyState);
-    expect(client.getSnapshot().problem).toBe(before.problem);
-    await expect(client.reply(reply)).resolves.toBe(true);
+    expect(client.getSnapshot().observerFailures).toBe(1);
+    expect(client.getSnapshot().sending).toBe(false);
+    expect(client.getSnapshot().problem).toBeNull();
     expect(send).toHaveBeenCalledOnce();
   });
 
@@ -918,7 +909,9 @@ for (const method of ["reply", "replyOutcome"] as const)
       thrown = true;
       throw new Error("subscriber");
     });
-    await expect(client[method](message)).rejects.toThrow("subscriber");
+    await expect(client[method](message)).resolves.toEqual(
+      method === "reply" ? true : { accepted: true },
+    );
     expect(client.getSnapshot().problem).toBeNull();
     expect(client.getSnapshot().awaitedReplies?.[0]?.status).toBe("sent");
   });
@@ -1119,10 +1112,7 @@ for (const echoes of [false, true])
       expect(failures).toBeGreaterThan(0);
       if (scenario.startsWith("queued")) {
         expect(output).toEqual({
-          outcomes: [
-            "first error",
-            scenario === "queued failures" ? "second error" : "resolved",
-          ],
+          outcomes: ["resolved", "resolved"],
           recovery: "resolved",
           durableDraft: "third",
           restoredDraft: "third",
@@ -1190,11 +1180,8 @@ for (const mode of ["ordinary", "attachment-only", "form-fill"] as const)
     const off = client.subscribe(() => {
       if (client.getSnapshot().sending) throw error;
     });
-    await expect(client.send(files)).rejects.toBe(error);
+    await expect(client.send(files)).resolves.toBe(true);
     off();
-    expect(client.getSnapshot().sending).toBe(false);
-    expect(send).not.toHaveBeenCalled();
-    expect(await client.send(files)).toBe(true);
     await flush(20);
     expect(send).toHaveBeenCalledOnce();
     expect(client.getSnapshot().sending).toBe(false);

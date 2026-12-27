@@ -12,69 +12,61 @@ import { spawnSync } from "node:child_process";
 
 it.each([
   {
-    source: 'export {live} from "./core"; export type {hidden} from "./core";',
-    erased: true,
-  },
-  { source: 'export {live,hidden} from "./core";', erased: false },
-  {
-    source: 'export {live,hidden} from "./core"; export type * from "./core";',
-    erased: false,
+    runtime: ["live"],
+    declaration: 'export {live, hidden} from "./shared.js";',
+    expected: 'export {live, type hidden} from "./shared.js";',
   },
   {
-    source: 'export type * from "./core"; export {live,hidden} from "./core";',
-    erased: false,
+    runtime: ["live", "hidden"],
+    declaration: 'export {live, hidden} from "./shared.js";',
+    expected: 'export {live, hidden} from "./shared.js";',
   },
   {
-    source:
-      'export const hidden = 1; export {live} from "./core"; export type * from "./core";',
-    erased: false,
+    runtime: ["live"],
+    declaration: 'export {live, type hidden} from "./shared.js";',
+    expected: 'export {live, type hidden} from "./shared.js";',
   },
-])("preserves source value intent: $source", ({ source, erased }) => {
-  mkdirSync(".api-temp", { recursive: true });
-  const root = mkdtempSync(".api-temp/declaration-exports-");
-  try {
-    mkdirSync(`${root}/src`);
-    mkdirSync(`${root}/dist`);
-    writeFileSync(
-      `${root}/src/core.ts`,
-      "export const live=1; export function hidden() {};",
-    );
-    writeFileSync(`${root}/src/facade.ts`, source);
-    for (const [format, extension, declaration] of [
-      ["esm", "js", "ts"],
-      ["cjs", "cjs", "cts"],
-    ]) {
-      writeFileSync(
-        `${root}/dist/metafile-${format}.json`,
-        JSON.stringify({
-          outputs: { [`dist/facade.${extension}`]: { exports: ["live"] } },
-        }),
+  {
+    runtime: [],
+    declaration: 'export type {hidden} from "./shared.js";',
+    expected: 'export type {hidden} from "./shared.js";',
+  },
+])(
+  "corrects declarations from runtime exports: $declaration",
+  ({ runtime, declaration, expected }) => {
+    mkdirSync(".api-temp", { recursive: true });
+    const root = mkdtempSync(".api-temp/declaration-exports-");
+    try {
+      mkdirSync(`${root}/dist`);
+      for (const [format, ext, types] of [
+        ["esm", "js", "ts"],
+        ["cjs", "cjs", "cts"],
+      ]) {
+        writeFileSync(
+          `${root}/dist/metafile-${format}.json`,
+          JSON.stringify({
+            outputs: { [`dist/facade.${ext}`]: { exports: runtime } },
+          }),
+        );
+        writeFileSync(`${root}/dist/facade.d.${types}`, declaration);
+      }
+      const result = spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import {preserveTypeOnlyExports} from ${JSON.stringify(pathToFileURL(resolve("scripts/declaration-exports.mjs")).href)}; preserveTypeOnlyExports({facade:"source-not-required.ts"},process.argv[1]);`,
+          resolve(root),
+        ],
+        { encoding: "utf8" },
       );
-      writeFileSync(
-        `${root}/dist/facade.d.${declaration}`,
-        'export { live, hidden } from "./shared.js";',
-      );
-    }
-    const result = spawnSync(
-      process.execPath,
-      [
-        "--input-type=module",
-        "-e",
-        `import { preserveTypeOnlyExports } from ${JSON.stringify(pathToFileURL(resolve("scripts/declaration-exports.mjs")).href)}; preserveTypeOnlyExports({facade:"src/facade.ts"},process.argv[1]);`,
-        resolve(root),
-      ],
-      { encoding: "utf8" },
-    );
-    expect(result.status, result.stderr).toBe(erased ? 0 : 1);
-    if (erased) {
+      expect(result.status, result.stderr).toBe(0);
       for (const extension of ["ts", "cts"])
-        expect(
-          readFileSync(`${root}/dist/facade.d.${extension}`, "utf8"),
-        ).toContain("live, type hidden");
-    } else {
-      expect(result.stderr).toContain("Source value export missing at runtime");
+        expect(readFileSync(`${root}/dist/facade.d.${extension}`, "utf8")).toBe(
+          expected,
+        );
+    } finally {
+      rmSync(root, { recursive: true });
     }
-  } finally {
-    rmSync(root, { recursive: true });
-  }
-});
+  },
+);

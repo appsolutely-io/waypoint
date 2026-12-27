@@ -41,6 +41,14 @@ const cases: {
     expected: [],
   },
   {
+    name: "middle type-only star",
+    files: {
+      "entry.ts": 'export {K} from "./middle";',
+      "middle.ts": 'export type * from "./core";',
+    },
+    expected: [],
+  },
+  {
     name: "class through two modules",
     files: {
       "entry.ts": 'export {K} from "./middle";',

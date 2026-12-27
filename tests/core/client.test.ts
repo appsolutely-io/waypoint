@@ -324,6 +324,36 @@ it("shows retained input before hydration and keeps newer typing over a late rea
     error.mockRestore();
   }
 });
+it("does not clear a same-spelling new draft after send middleware waits", async () => {
+  const storage = createMemoryStorage();
+  const gate = deferred<void>();
+  const base = config({ storage, beforeSend: () => gate.promise });
+  const client = createWaypointClient(base);
+  try {
+    await client.ready;
+    await client.setDraft("A");
+    const sending = client.send();
+    await flush();
+    await client.setDraft("B");
+    await client.setDraft("A");
+    gate.resolve();
+    expect(await sending).toBe(true);
+    expect(client.getSnapshot().draft).toBe("A");
+    await client.switchConversation("other");
+    await client.switchConversation("conversation-a");
+    expect(client.getSnapshot().draft).toBe("A");
+    const reload = createWaypointClient(base);
+    try {
+      await reload.ready;
+      expect(reload.getSnapshot().draft).toBe("A");
+    } finally {
+      reload.dispose();
+    }
+  } finally {
+    gate.resolve();
+    client.dispose();
+  }
+});
 it("exposes the injected clock without replacing its method receiver", async () => {
   const manual = createManualClock(100);
   const clock = {

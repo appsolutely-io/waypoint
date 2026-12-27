@@ -4160,6 +4160,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       // messages whose files it carries; text typed while it is checked
       // stays in the draft.
       const draft = state.draft;
+      const draftGeneration = draftVersion(view);
+      const ownsDraft = () => draftVersion(view) === draftGeneration;
       const sources = view.draftAttachmentSources;
       // The message belongs to the conversation it was sent from, even when
       // a check below waits.
@@ -4244,7 +4246,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             ) {
               if (!scope.aborted) {
                 formRetry = undefined;
-                if (state.draft === draft) {
+                if (ownsDraft()) {
                   record({ kind: "draft", value: "", ...editTime() });
                   await persist();
                 }
@@ -4380,11 +4382,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         });
         record({
           kind: "draft",
-          value: state.draft === draft ? "" : state.draft,
+          value: ownsDraft() ? "" : state.draft,
           // The restored messages captured with the draft went out with
           // this one when the draft is unchanged, or had no text of their
           // own to keep; any edited in meanwhile keep their files.
-          clearSources: state.draft === draft || !draft.trim() ? sources : [],
+          clearSources: ownsDraft() || !draft.trim() ? sources : [],
           ...editTime(),
         });
         emit({

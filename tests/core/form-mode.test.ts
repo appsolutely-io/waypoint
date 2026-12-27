@@ -1,19 +1,25 @@
 import { it, expect, vi } from "vitest";
 import {
   createWaypointClient,
+  createMemoryStorage,
   type TransportEvent,
 } from "../../src/core/client";
 import { config, deferred, flush } from "../support/client";
-it.each(["accepted", "unconfirmed", "new-input"])(
-  "retains the right form composer text after %s",
-  async (stage) => {
+it.each(
+  ["accepted", "unconfirmed", "new-input", "same-input"].flatMap((stage) =>
+    [false, true].map((saved) => ({ stage, saved })),
+  ),
+)(
+  "retains the right form composer text after $stage with storage=$saved",
+  async ({ stage, saved }) => {
     const { createFormSession } = await import("../../src/core/form-session");
     const session = createFormSession({
       fields: [{ name: "title", label: "Title", tier: "low", value: "" }],
       ids: () => "form-request",
     });
     const delivery = deferred<{ id: string }>();
-    const base = config({ formSession: session });
+    const storage = saved ? createMemoryStorage() : undefined;
+    const base = config({ formSession: session, storage });
     const send = vi.fn(() => delivery.promise);
     const client = createWaypointClient({
       ...base,
@@ -40,7 +46,9 @@ it.each(["accepted", "unconfirmed", "new-input"])(
       await flush();
       expect(send).toHaveBeenCalledTimes(1);
       if (stage === "unconfirmed") await client.switchConversation("other");
-      if (stage === "new-input") await client.setDraft("Newer input");
+      if (stage === "new-input" || stage === "same-input")
+        await client.setDraft("Newer input");
+      if (stage === "same-input") await client.setDraft("Captured form input");
       delivery.resolve({ id: "accepted" });
       await pending;
       if (stage !== "unconfirmed") await client.switchConversation("other");
@@ -53,6 +61,15 @@ it.each(["accepted", "unconfirmed", "new-input"])(
             : "Captured form input",
       );
       expect(send).toHaveBeenCalledTimes(1);
+      if (saved) {
+        const reload = createWaypointClient(base);
+        try {
+          await reload.ready;
+          expect(reload.getSnapshot().draft).toBe(client.getSnapshot().draft);
+        } finally {
+          reload.dispose();
+        }
+      }
     } finally {
       delivery.resolve({ id: "accepted" });
       client.dispose();

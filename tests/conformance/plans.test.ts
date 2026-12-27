@@ -1505,4 +1505,42 @@ it("queues renewal behind a read longer than its interval", async () => {
   }
 });
 
+it("preserves a pre-run renewal failure when later heartbeats recover", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  const real = sameOriginRequest(host.url);
+  let reused = false,
+    failed = false;
+  let injected = 0,
+    recovered = 0;
+  try {
+    const result = await runPlanSuite(
+      async (path, init, options) => {
+        const sent = init?.body ? JSON.parse(init.body) : undefined;
+        if (sent?.planScenario) {
+          reused = false;
+          failed = false;
+        }
+        if (String(sent?.clientReplyId).startsWith("confirm-b-")) reused = true;
+        if (path === "/plans/plan-a/heartbeat" && reused) {
+          if (!failed) {
+            failed = true;
+            injected++;
+            throw new Error("Pre-run renewal refused");
+          }
+          recovered++;
+        }
+        return real(path, init, options);
+      },
+      undefined,
+      { protocol: "1.0" },
+      createConformanceRun({ deadlineMs: 40, pollMs: 25 }),
+    );
+    expect(result.failures).toEqual(["plan run", "plan refuse"]);
+    expect(injected).toBe(2);
+    expect(recovered).toBe(0);
+  } finally {
+    await host.close();
+  }
+});
+
 useFastConformance();

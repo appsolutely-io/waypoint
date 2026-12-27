@@ -201,6 +201,7 @@ void [CONVERSATION_ID, service.handle, service.close()];
     "-e",
     "const {createChatHandler}=await import('./getting-started/server.mjs');await createChatHandler().close();",
   ]);
+  run(process.execPath, [resolve("scripts/consumer-example-probe.mjs"), dir]);
   // A native host's text, with no UI peer installed: the formatter and the
   // locale it imports, in both module systems.
   run("node", [

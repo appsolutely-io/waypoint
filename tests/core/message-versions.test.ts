@@ -28,7 +28,7 @@ it("releases version ownership after a synchronous failure and throwing problem 
   });
   await expect(h.client.editMessage("u", "Edited")).rejects.toBe(error);
   off();
-  await expect(h.client.editMessage("u", "Edited")).resolves.toBeUndefined();
+  await expect(h.client.editMessage("u", "Edited")).resolves.toBe(true);
   expect(h.versions.edit).toHaveBeenCalledTimes(2);
 });
 

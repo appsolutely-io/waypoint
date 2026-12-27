@@ -1240,7 +1240,7 @@ export interface HttpInit {
     method?: string;
 }
 
-// @public (undocumented)
+// @public
 export type HttpRequest = (path: string, init?: HttpInit, options?: HttpRequestOptions) => Promise<HttpResult>;
 
 // @public

@@ -4359,7 +4359,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           marked = true;
           update({ sending: true }, UNCONTAINED);
           owned = true;
-          owner.requests++;
           try {
             const material = { text: draft, field: state.conversation?.field };
             const key = JSON.stringify([
@@ -4370,6 +4369,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             if (formRetry?.key !== key)
               formRetry = { key, request: config.formSession.begin(material) };
             const request = formRetry.request;
+            owner.requests++;
             await sendReply(
               undefined,
               {

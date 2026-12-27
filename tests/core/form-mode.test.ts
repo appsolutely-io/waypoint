@@ -513,3 +513,43 @@ it("keeps an accepted form clear and its failed write in the origin while away",
     error.mockRestore();
   }
 });
+
+it("keeps form input recoverable when creating its request throws", async () => {
+  const { createFormSession } = await import("../../src/core/form-session");
+  const session = createFormSession({
+    fields: [{ name: "title", label: "Title", tier: "low", value: "" }],
+    ids: () => "request",
+  });
+  vi.spyOn(session, "begin").mockImplementationOnce(() => {
+    throw new Error("Synthetic begin failure");
+  });
+  const base = config({ formSession: session, storage: createMemoryStorage() });
+  const client = createWaypointClient({
+    ...base,
+    transport: {
+      ...base.transport,
+      negotiate: async () => ({ protocol: "1.1", capabilities: ["form-fill"] }),
+      read: async (id) => ({
+        protocol: "1.1",
+        id,
+        title: "Form",
+        messages: [],
+        mode: "form-fill",
+      }),
+    },
+  });
+  try {
+    await client.ready;
+    await client.setDraft("Captured form text");
+    await expect(client.send()).rejects.toThrow("Synthetic begin failure");
+    expect(client.getSnapshot().sending).toBe(false);
+    expect(client.getSnapshot().draft).toBe("Captured form text");
+    await client.switchConversation("other");
+    await client.switchConversation("conversation-a");
+    expect(client.getSnapshot().draft).toBe("Captured form text");
+    await client.send();
+    expect(client.getSnapshot().draft).toBe("");
+  } finally {
+    client.dispose();
+  }
+});

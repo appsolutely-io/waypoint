@@ -2020,3 +2020,12 @@ it.each([
     ]);
   },
 );
+
+it.each(["*", "*.example.test", "example.test:*"])(
+  "requires an exact allowedHost instead of %s",
+  (host) => {
+    expect(() => createChatHandler({ allowedHosts: [host] })).toThrow(
+      "allowedHosts must contain exact host authorities without a scheme or path",
+    );
+  },
+);

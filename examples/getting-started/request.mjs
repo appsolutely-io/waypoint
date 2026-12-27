@@ -19,7 +19,7 @@ export class Refusal extends Error {
 export function createRequestChecks(allowedHosts, allowedOrigins) {
   const hosts = new Set(allowedHosts.map((host) => host.toLowerCase()));
   const hostUrl = (value) => {
-    if (!value || /[/\\?#@\s\u007f-\u009f]/.test(value)) throw new Error();
+    if (!value || /[*/\\?#@\s\u007f-\u009f]/.test(value)) throw new Error();
     return new URL(`http://${value}`);
   };
   for (const value of hosts) {
@@ -27,7 +27,7 @@ export function createRequestChecks(allowedHosts, allowedOrigins) {
       hostUrl(value);
     } catch {
       throw new Error(
-        "allowedHosts must contain host authorities without a scheme or path",
+        "allowedHosts must contain exact host authorities without a scheme or path",
       );
     }
   }

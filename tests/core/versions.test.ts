@@ -4,7 +4,7 @@ import {
   versionWalk,
   type MessageVersionInput,
 } from "../../src/core/client";
-import { config, deferred } from "../support/client";
+import { config, deferred, flush } from "../support/client";
 import type { Conversation } from "../../src/protocol/generated";
 it("replays a failed edit id but retires it after another edit is accepted", async () => {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -595,6 +595,64 @@ it("keeps an active selection id when a regenerate succeeds", async () => {
     expect(calls.at(-1)!.clientReplyId).toBe(calls[0]!.clientReplyId);
   } finally {
     waiting.resolve();
+    client.dispose();
+  }
+});
+
+it("starts a new accepted edit while its earlier refresh is held", async () => {
+  const calls: MessageVersionInput[] = [];
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  let hold = false;
+  const base = config();
+  const client = createWaypointClient({
+    ...base,
+    versions: {
+      edit: async (input) => {
+        calls.push(input);
+      },
+      select: async () => {},
+      regenerate: async () => {},
+    },
+    transport: {
+      ...base.transport,
+      read: async (id) => {
+        if (hold) {
+          entered.resolve();
+          await release.promise;
+        }
+        return {
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages: [
+            {
+              id: "user",
+              role: "user",
+              content: "Original",
+              blocks: [],
+              createdAt: 0,
+            },
+          ],
+        };
+      },
+    },
+  });
+  try {
+    await client.ready;
+    hold = true;
+    const first = client.editMessage("user", "Changed");
+    await entered.promise;
+    const second = client.editMessage("user", "Changed");
+    await flush(20);
+    hold = false;
+    release.resolve();
+    expect(await first).toBe(true);
+    expect(await second).toBe(true);
+    expect(await client.editMessage("user", "Changed")).toBe(true);
+    expect(new Set(calls.map((input) => input.clientReplyId)).size).toBe(3);
+  } finally {
+    release.resolve();
     client.dispose();
   }
 });

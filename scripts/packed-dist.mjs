@@ -68,6 +68,47 @@ export function codeExports(manifest) {
   return entries;
 }
 
+const unwrap = (node) => {
+  while (node && ts.isParenthesizedExpression(node)) node = node.expression;
+  return node;
+};
+const loaderShape = (node, bindings = new Map(), depth = 0) => {
+  node = unwrap(node);
+  if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
+    bindings = new Map(bindings);
+    depth++;
+    node.parameters.forEach((parameter, index) => {
+      if (ts.isIdentifier(parameter.name))
+        bindings.set(parameter.name.text, `${depth}:${index}`);
+    });
+  }
+  const children = [];
+  ts.forEachChild(node, (child) => {
+    children.push(loaderShape(child, bindings, depth));
+  });
+  return [
+    node.kind,
+    ts.isIdentifier(node)
+      ? (bindings.get(node.text) ?? node.text)
+      : children.length
+        ? null
+        : (node.text ?? node.getText()),
+    children,
+  ];
+};
+const shimTemplate = `(x => typeof require !== "undefined" ? require : typeof Proxy !== "undefined" ? new Proxy(x, {get: (a, b) => (typeof require !== "undefined" ? require : a)[b]}) : x)(function(x) {if (typeof require !== "undefined") return require.apply(this, arguments); throw Error('Dynamic require of "' + x + '" is not supported');});`;
+const shimShapes = new Set(
+  [shimTemplate, shimTemplate.replaceAll('!== "undefined"', '< "u"')].map(
+    (code) =>
+      JSON.stringify(
+        loaderShape(
+          ts.createSourceFile("shim.js", code, ts.ScriptTarget.Latest, true)
+            .statements[0].expression,
+        ),
+      ),
+  ),
+);
+
 export function checkPackedImports(root, packedPaths) {
   const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   const declared = new Set([
@@ -115,9 +156,39 @@ export function checkPackedImports(root, packedPaths) {
       specifiers.add(
         relative(ref.fileName) ? ref.fileName : `./${ref.fileName}`,
       );
-    const unwrap = (node) => {
-      while (node && ts.isParenthesizedExpression(node)) node = node.expression;
-      return node;
+    const shims = new Set();
+    const loaders = new Set(["require"]);
+    for (const statement of source.statements) {
+      if (!ts.isVariableStatement(statement)) continue;
+      for (const node of statement.declarationList.declarations) {
+        const initializer = node.initializer && unwrap(node.initializer);
+        if (
+          ts.isIdentifier(node.name) &&
+          initializer &&
+          ts.isCallExpression(initializer) &&
+          ts.isArrowFunction(unwrap(initializer.expression)) &&
+          shimShapes.has(JSON.stringify(loaderShape(initializer)))
+        ) {
+          shims.add(node);
+          loaders.add(node.name.text);
+        }
+      }
+    }
+    const directLoaderCall = (node) => {
+      let expression = node;
+      while (
+        expression.parent &&
+        ts.isParenthesizedExpression(expression.parent)
+      )
+        expression = expression.parent;
+      const parent = expression.parent;
+      return (
+        parent &&
+        ts.isCallExpression(parent) &&
+        parent.expression === expression &&
+        parent.arguments.length === 1 &&
+        ts.isStringLiteralLike(unwrap(parent.arguments[0]))
+      );
     };
     const literal = (node, kind) => {
       node = unwrap(node);
@@ -125,6 +196,29 @@ export function checkPackedImports(root, packedPaths) {
       else issues.add(`${file}: non-literal module specifier in ${kind}`);
     };
     const visit = (node) => {
+      if (shims.has(node)) return;
+      if (ts.isIdentifier(node) && node.text === "createRequire")
+        issues.add(`${file}: unsupported module loader createRequire`);
+      if (
+        ts.isPropertyAccessExpression(node) &&
+        ts.isMetaProperty(unwrap(node.expression)) &&
+        unwrap(node.expression).keywordToken === ts.SyntaxKind.ImportKeyword &&
+        node.name.text === "resolve"
+      )
+        issues.add(`${file}: unsupported module loader import.meta.resolve`);
+      if (ts.isIdentifier(node) && loaders.has(node.text)) {
+        const parent = node.parent;
+        const metadata =
+          (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+          ("name" in parent &&
+            parent.name === node &&
+            !ts.isShorthandPropertyAssignment(parent)) ||
+          (ts.isBindingElement(parent) && parent.propertyName === node);
+        if (!metadata && !directLoaderCall(node))
+          issues.add(
+            `${file}: unsupported module loader ${node.text}; expected a direct call with one literal`,
+          );
+      }
       if (
         (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
         node.moduleSpecifier
@@ -139,8 +233,7 @@ export function checkPackedImports(root, packedPaths) {
         literal(node.argument.literal, "import type");
       if (ts.isCallExpression(node)) {
         const callee = unwrap(node.expression);
-        const requireCall =
-          ts.isIdentifier(callee) && callee.text === "require";
+        const requireCall = ts.isIdentifier(callee) && loaders.has(callee.text);
         const access =
           ts.isPropertyAccessExpression(callee) ||
           ts.isElementAccessExpression(callee);

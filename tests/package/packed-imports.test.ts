@@ -2,6 +2,9 @@ import { expect, it } from "vitest";
 import * as packed from "../../scripts/packed-dist.mjs";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 
+const shim =
+  'var load=(e=>typeof require<"u"?require:typeof Proxy<"u"?new Proxy(e,{get:(r,o)=>(typeof require<"u"?require:r)[o]}):e)(function(e){if(typeof require<"u")return require.apply(this,arguments);throw Error(\'Dynamic require of "\'+e+\'" is not supported\')});';
+
 const cases: {
   file: string;
   code: string;
@@ -11,6 +14,46 @@ const cases: {
   extra?: Record<string, string>;
   bin?: Record<string, string>;
 }[] = [
+  ...[
+    'const load = require; load("argparse");',
+    '(0, require)("argparse");',
+    'require.resolve("argparse");',
+    'require("argparse", "extra");',
+    'import {createRequire as load} from "node:module";',
+    "module.createRequire(import.meta.url);",
+    'import.meta.resolve("argparse");',
+  ].map((code) => ({
+    file: "dist/cli.js",
+    code,
+    allowed: false,
+    bin: { tool: "./dist/cli.js" },
+    dependencies: { argparse: "1" },
+  })),
+  ...[false, true].flatMap((allowed) => [
+    {
+      file: "dist/index.js",
+      code: `${shim} load("argparse");`,
+      allowed,
+      dependencies: allowed ? { argparse: "1" } : undefined,
+    },
+    {
+      file: "dist/index.js",
+      code: `${shim.replaceAll('<"u"', '!=="undefined"')} load("argparse");`,
+      allowed,
+      dependencies: allowed ? { argparse: "1" } : undefined,
+    },
+  ]),
+  {
+    file: "dist/index.js",
+    code: `${shim.replace("return require.apply", "return other.apply")} load("argparse");`,
+    allowed: false,
+    dependencies: { argparse: "1" },
+  },
+  {
+    file: "dist/index.js",
+    code: `${shim} const indirect=load;`,
+    allowed: false,
+  },
   { file: "dist/index.js", code: 'import "classnames";', allowed: false },
   { file: "dist/index.cjs", code: 'require("argparse");', allowed: false },
   ...['(require)(("argparse"))', 'module[("require")]( ("argparse") )'].flatMap(

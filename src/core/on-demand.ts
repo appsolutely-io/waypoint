@@ -65,13 +65,9 @@ export function observeReplyFailure(
       if (message.role === "assistant") messageId = message.id;
     }
   const message = conversation.messages.find((entry) => entry.id === messageId);
-  const status =
-    conversation.replyStatus === "failed" ||
-    conversation.replyStatus === "unavailable"
-      ? conversation.replyStatus
-      : message?.status === "failed" || message?.status === "unavailable"
-        ? message.status
-        : old?.status;
+  const status = [conversation.replyStatus, message?.status, old?.status].find(
+    (status) => status === "failed" || status === "unavailable",
+  );
   if (!status) return;
   if (messageId)
     for (const [id, record] of memory)
@@ -182,8 +178,7 @@ export function createOnDemand(context: OnDemandContext) {
   let preparation = 0;
   const feedbackAttempts = new Map<string, Promise<boolean>>();
   const replyReplay = new Map<string, string>();
-  const retireVersions = (conversationId: string, messageId: string) => {
-    const messageKey = JSON.stringify([conversationId, messageId]);
+  const retireVersions = (messageKey: string) => {
     for (const [key, attempt] of versionAttempts)
       if (attempt.messageKey === messageKey && !attempt.active)
         versionAttempts.delete(key);
@@ -273,7 +268,9 @@ export function createOnDemand(context: OnDemandContext) {
           return "refused";
         }
         if (request.kind === "regenerate")
-          retireVersions(input.conversationId, input.messageId);
+          retireVersions(
+            JSON.stringify([input.conversationId, input.messageId]),
+          );
         hooks?.onAccepted?.();
         asked?.();
         await context.refresh();
@@ -407,10 +404,9 @@ export function createOnDemand(context: OnDemandContext) {
       const messageKey = JSON.stringify([state.conversationId, messageId]);
       const previous = versionAttempts.get(key);
       if (previous?.active) return previous.active;
-      const attempt = previous ?? {
+      const attempt: NonNullable<typeof previous> = previous ?? {
         id: context.readId(),
         messageKey,
-        problem: undefined as Problem | undefined,
       };
       versionAttempts.set(key, attempt);
       const input = {
@@ -437,12 +433,11 @@ export function createOnDemand(context: OnDemandContext) {
             () => scope.aborted,
           );
           accepted = true;
-          versionAttempts.delete(key);
-          retireVersions(input.conversationId, input.messageId);
+          delete attempt.active;
+          retireVersions(messageKey);
           if (
             editing &&
             !scope.aborted &&
-            attempt.problem &&
             context.state().problem === attempt.problem
           )
             context.update({ problem: null });

@@ -1757,7 +1757,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     draftEdits: number;
     writes: number;
     requests: number;
+    hasRead: boolean;
     carriedDraft?: {
+      hasRead: boolean;
       revision: number;
       writer: string;
       operations: ReadonlySet<Operation>;
@@ -1773,6 +1775,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       draftEdits: 0,
       writes: 0,
       requests: 0,
+      hasRead: false,
     };
     outboxes.set(at, owner);
     return owner;
@@ -1807,6 +1810,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const carried = owner.carriedDraft;
     if (
       !carried ||
+      !carried.hasRead ||
       read.draftRevision < carried.revision ||
       (read.draftRevision === carried.revision &&
         read.draftWriter === carried.writer) ||
@@ -2008,6 +2012,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           (operation) => !batch.includes(operation),
         );
         owner.carriedDraft = undefined;
+        owner.hasRead = true;
         const shown = outboxes.get(owner.key);
         if (
           shown &&
@@ -2015,6 +2020,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           shown.stored.revision <= owner.stored.revision
         ) {
           shown.stored = owner.stored;
+          shown.hasRead = true;
           derive({}, contained, shown);
         }
         derive({}, contained, owner);
@@ -2033,7 +2039,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         () => config.storage?.get(owner.key),
         () => token.aborted,
       );
-      if (!raw || token.aborted || owner !== outbox || isDisposed()) return;
+      if (token.aborted || owner !== outbox || isDisposed()) return;
+      if (!raw) {
+        owner.hasRead = true;
+        return;
+      }
       const loaded = readOutbox(JSON.parse(raw) as StoredRecord);
       // A record older than one this client already observed is not loaded.
       if (loaded.revision < owner.stored.revision) return;
@@ -2045,6 +2055,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       };
       owner.queued = reconcileDraft(loaded, owner.queued, owner);
       owner.stored = loaded;
+      owner.hasRead = true;
       derive({}, false, owner);
     } catch {
       if (!token.aborted && owner === outbox && !isDisposed())
@@ -5609,6 +5620,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       outbox = retained ?? makeOutbox(at);
       if (retained)
         retained.carriedDraft = {
+          hasRead: retained.hasRead,
           revision: retained.stored.draftRevision,
           writer: retained.stored.draftWriter,
           operations: new Set(retained.queued),

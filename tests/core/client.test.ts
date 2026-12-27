@@ -1117,3 +1117,67 @@ for (const outcome of ["success", "failure"] as const) {
     }
   });
 }
+
+for (const read of ["failed", "retired"] as const) {
+  it(`retains text typed without a successful storage read (${read})`, async () => {
+    const memory = createMemoryStorage();
+    const key = JSON.stringify(["waypoint", "account-a", "other"]);
+    await memory.set(
+      key,
+      JSON.stringify({
+        revision: 10,
+        draftRevision: 10,
+        draftWriter: "foreign",
+        draft: "Old saved",
+        pending: [],
+        restored: [],
+      }),
+    );
+    const waiting = deferred<void>();
+    let broken = true;
+    let first = true;
+    const storage = {
+      ...memory,
+      get: async (at: string) => {
+        if (at === key && broken) {
+          if (read === "failed") throw new Error("Synthetic read failure");
+          if (first) {
+            first = false;
+            await waiting.promise;
+          }
+        }
+        return memory.get(at);
+      },
+      compareAndSet: async (
+        at: string,
+        expected: string | null,
+        value: string,
+      ) => {
+        if (broken) throw new Error("Synthetic write failure");
+        return memory.compareAndSet!(at, expected, value);
+      },
+    };
+    const client = createWaypointClient(config({ storage }));
+    try {
+      await client.ready;
+      const visit = client.switchConversation("other");
+      await vi.waitFor(() =>
+        expect(client.getSnapshot().conversationId).toBe("other"),
+      );
+      if (read === "failed") await visit;
+      await client.setDraft("New locally typed text");
+      await client.switchConversation("conversation-a");
+      waiting.resolve();
+      await visit;
+      broken = false;
+      await client.switchConversation("other");
+      expect(client.getSnapshot().draft).toBe("New locally typed text");
+      expect(JSON.parse((await memory.get(key))!).draft).toBe(
+        "New locally typed text",
+      );
+    } finally {
+      waiting.resolve();
+      client.dispose();
+    }
+  });
+}

@@ -2,11 +2,19 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import ts from "typescript";
 import { expect, it } from "vitest";
+import manifest from "../package.json";
 
 function cycles(files: ReadonlyMap<string, string>): string[][] {
   const edges = new Map<string, string[]>();
   const loads: [string, string][] = [];
   const target = (file: string, specifier: string): string | undefined => {
+    if (
+      specifier === manifest.name ||
+      specifier.startsWith(`${manifest.name}/`)
+    )
+      throw new Error(
+        `Package self-import is not supported: ${file}: ${specifier}`,
+      );
     if (!specifier.startsWith(".")) return;
     const base = normalize(join(dirname(file), specifier)).replace(
       /\.jsx?$/,
@@ -54,6 +62,17 @@ function cycles(files: ReadonlyMap<string, string>): string[][] {
             exported.elements.length > 0 &&
             exported.elements.every((entry) => entry.isTypeOnly));
         if (!typeOnly && specifier && ts.isStringLiteral(specifier)) {
+          if (
+            ["node:module", "module"].includes(specifier.text) &&
+            bindings &&
+            ts.isNamedImports(bindings) &&
+            bindings.elements.some(
+              (entry) =>
+                !entry.isTypeOnly &&
+                (entry.propertyName ?? entry.name).text === "createRequire",
+            )
+          )
+            throw new Error(`createRequire is not supported: ${file}`);
           const resolved = target(file, specifier.text);
           if (resolved) imports.push(resolved);
         }
@@ -68,6 +87,22 @@ function cycles(files: ReadonlyMap<string, string>): string[][] {
           const resolved = target(file, specifier.text);
           if (resolved) imports.push(resolved);
         }
+      }
+      if (ts.isCallExpression(node)) {
+        const call = node.expression;
+        if (
+          (ts.isIdentifier(call) && call.text === "createRequire") ||
+          (ts.isPropertyAccessExpression(call) &&
+            call.name.text === "createRequire")
+        )
+          throw new Error(`createRequire is not supported: ${file}`);
+        if (
+          ts.isPropertyAccessExpression(call) &&
+          ts.isIdentifier(call.expression) &&
+          call.expression.text === "module" &&
+          call.name.text === "require"
+        )
+          throw new Error(`module.require is not supported: ${file}`);
       }
       if (
         ts.isCallExpression(node) &&
@@ -88,7 +123,7 @@ function cycles(files: ReadonlyMap<string, string>): string[][] {
         if (specifier && ts.isStringLiteralLike(specifier)) {
           const resolved = target(file, specifier.text);
           if (resolved) loads.push([file, resolved]);
-        }
+        } else throw new Error(`Non-literal dynamic import: ${file}`);
       }
       ts.forEachChild(node, visit);
     };
@@ -180,4 +215,34 @@ it("reports the shortest React cycle once per loaded module", () => {
       ]),
     ),
   ).toEqual([["react/ui.tsx", "react/panel.tsx", "react/ui.tsx"]]);
+});
+
+it.each([
+  ["import(specifier)", "Non-literal dynamic import"],
+  [
+    'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+    "createRequire is not supported",
+  ],
+  [
+    'import { createRequire as localRequire } from "node:module";',
+    "createRequire is not supported",
+  ],
+  ['module.require("./lazy")', "module.require is not supported"],
+  [
+    `import { value } from "${manifest.name}";`,
+    "Package self-import is not supported",
+  ],
+  [
+    `import { value } from "${manifest.name}/react";`,
+    "Package self-import is not supported",
+  ],
+])("refuses module loading the guard cannot resolve: %s", (text, message) => {
+  expect(() =>
+    cycles(
+      new Map([
+        ["core/client.ts", text],
+        ["core/lazy.ts", "export {};"],
+      ]),
+    ),
+  ).toThrow(message);
 });

@@ -7,6 +7,25 @@ import {
   createTestPlatform,
 } from "../../src/testing/transport";
 import { awaitedHost, flush } from "../support/awaited";
+import { lazyChunk, type Chunk } from "../../src/react/chunks";
+
+const { requested } = vi.hoisted(() => ({ requested: vi.fn() }));
+vi.mock("../../src/react/chunks", async (importOriginal) => {
+  const chunks =
+    await importOriginal<typeof import("../../src/react/chunks")>();
+  return {
+    ...chunks,
+    lazyChunk<Module>(load: () => Promise<Module>): Chunk<Module> {
+      const chunk = chunks.lazyChunk(load);
+      const request = chunk.request.bind(chunk);
+      vi.spyOn(chunk, "request").mockImplementation((again?: boolean) => {
+        requested();
+        request(again);
+      });
+      return chunk;
+    },
+  };
+});
 
 // Every DOM global throws while `render` runs.
 function withoutBrowser<T>(render: () => T): T {
@@ -87,10 +106,7 @@ it("renders a chat with a send in flight without touching browser globals, and w
 });
 
 it("server rendering Markdown never requests the browser-only Markdown chunk", async () => {
-  const requested = vi.fn(() => {
-    throw new Error("SSR requested browser-only Markdown");
-  });
-  vi.doMock("../../src/react/markdown", requested);
+  requested.mockClear();
   const h = awaitedHost({
     messages: [
       {
@@ -110,10 +126,19 @@ it("server rendering Markdown never requests the browser-only Markdown chunk", a
     expect(html).toContain('data-message-id="markdown-message"');
     expect(html).toContain("Loading");
     expect(html).not.toContain("<strong>Server text</strong>");
-    await new Promise<void>((resolve) => setImmediate(resolve));
     expect(requested).not.toHaveBeenCalled();
   } finally {
     h.client.dispose();
-    vi.doUnmock("../../src/react/markdown");
   }
+});
+
+it("records a lazy request synchronously during server rendering", () => {
+  const chunk = lazyChunk(() => Promise.resolve({}));
+  function RequestDuringRender() {
+    chunk.request();
+    return null;
+  }
+  requested.mockClear();
+  renderToString(<RequestDuringRender />);
+  expect(requested).toHaveBeenCalledTimes(1);
 });

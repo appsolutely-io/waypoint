@@ -34,6 +34,12 @@ it("every code export compiles in CommonJS node16 and ESM consumers", () => {
         );
         mkdirSync(dirname(file), { recursive: true });
         writeFileSync(file, "export declare const value: string;");
+        writeFileSync(
+          join(installed, runtime),
+          runtime.endsWith(".cjs")
+            ? 'exports.value = "example";'
+            : 'export const value = "example";',
+        );
       }
     }
     const result = spawnSync(
@@ -65,8 +71,8 @@ it("every code export compiles in CommonJS node16 and ESM consumers", () => {
       { encoding: "utf8" },
     );
     expect(mismatch.status).toBe(1);
-    expect(mismatch.stdout).toContain("TS1479");
-    expect(mismatch.stdout).toContain(`${manifest.name}/hooks`);
+    expect(mismatch.stderr).toContain("TS1479");
+    expect(mismatch.stderr).toContain(`${manifest.name}/hooks`);
   } finally {
     rmSync(root, { recursive: true });
   }

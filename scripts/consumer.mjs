@@ -147,6 +147,8 @@ import {createHash} from 'node:crypto';import {SUPPORTED_PROTOCOLS} from '${name
           "react-dom@19",
           "antd@5",
           "@testing-library/react@16",
+          "@types/react@19",
+          "@types/react-dom@19",
         ]
       : [
           "add",
@@ -155,6 +157,8 @@ import {createHash} from 'node:crypto';import {SUPPORTED_PROTOCOLS} from '${name
           "react-dom@19",
           "antd@5",
           "@testing-library/react@16",
+          "@types/react@19",
+          "@types/react-dom@19",
         ],
   );
   for (const format of ["esm", "cjs"])

@@ -58,6 +58,8 @@ export interface BrowserHttp {
 }
 
 export function createBrowserHttp(baseUrl: string): BrowserHttp {
+  let requestsStarted = 0;
+  const successes = new Set<(started: number) => void>();
   const resolve = (path: string): URL => {
     const refuse = (): never => {
       throw new Error("Browser URL refused");
@@ -91,12 +93,14 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
   };
   return {
     async request(path, init, options) {
+      const started = ++requestsStarted;
       const response = await fetch(resolve(path), {
         ...init,
         signal: options?.signal as AbortSignal | undefined,
         credentials: COOKIE_CREDENTIALS,
         redirect: "error",
       });
+      if (response.ok) for (const recover of successes) recover(started);
       if (eventStream(response) || (response.ok && isStreamPath(path))) {
         await response.body?.cancel();
         return { status: response.status, body: null };
@@ -132,6 +136,9 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
         let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
         let timer: ReturnType<typeof setTimeout> | undefined;
         let backoff = STREAM_RETRY_MS;
+        let running = false;
+        let refusedAt: number | undefined;
+        let serverWait = false;
         const schedule = (delay: number): void => {
           const deadline = Date.now() + delay;
           const wait = (): void => {
@@ -142,11 +149,17 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
           };
           timer = setTimeout(wait, Math.min(delay, MAX_TIMER_MS));
         };
-        const connect = async (): Promise<void> => {
+        const connect = async (recovering = false): Promise<void> => {
+          if (stopped || running) return;
+          running = true;
+          clearTimeout(timer);
+          timer = undefined;
+          refusedAt = undefined;
           const attempt = new AbortController();
           controller = attempt;
           let retry: number | undefined;
           try {
+            if (recovering) onStatus("reconnecting");
             const response = await fetch(url, {
               headers: { Accept: EVENT_STREAM },
               signal: attempt.signal,
@@ -163,6 +176,8 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
                 response.status !== RATE_LIMITED_STATUS &&
                 !(response.status >= 500 && response.status <= 599)
               ) {
+                if (response.status === 401 || response.status === 403)
+                  refusedAt = requestsStarted;
                 onStatus("unavailable");
                 return;
               }
@@ -200,20 +215,42 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
             reader?.releaseLock();
             reader = undefined;
             attempt.abort();
+            running = false;
           }
           if (stopped) return;
-          const delay =
-            retry === undefined
-              ? backoff * (0.5 + Math.random() / 2)
-              : retry * SECOND_MS;
+          const delay = Math.max(
+            backoff * (0.5 + Math.random() / 2),
+            (retry ?? 0) * SECOND_MS,
+          );
+          serverWait = retry !== undefined;
           backoff = Math.min(backoff * 2, MAX_RETRY_MS);
           onStatus("reconnecting");
           if (!stopped) schedule(delay);
         };
+        const recover = (started: number): void => {
+          if (refusedAt !== undefined && started > refusedAt)
+            void connect(true);
+        };
+        const wake = (): void => {
+          if (timer !== undefined && !serverWait) void connect();
+        };
+        const visible = (): void => {
+          if (document.visibilityState === "visible") wake();
+        };
+        successes.add(recover);
+        if (typeof window !== "undefined")
+          window.addEventListener("online", wake);
+        if (typeof document !== "undefined")
+          document.addEventListener("visibilitychange", visible);
         onStatus("connecting");
         void connect();
         return () => {
           stopped = true;
+          successes.delete(recover);
+          if (typeof window !== "undefined")
+            window.removeEventListener("online", wake);
+          if (typeof document !== "undefined")
+            document.removeEventListener("visibilitychange", visible);
           clearTimeout(timer);
           controller?.abort();
           void reader?.cancel().catch(() => {});

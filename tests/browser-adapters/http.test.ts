@@ -557,3 +557,331 @@ it.each(["Etc/GMT+10", "Etc/GMT-8"])(
     ).toEqual({ status: 503, retryAfter: 60 });
   },
 );
+
+it.each([429, 503])(
+  "floors zero and past Retry-After on %s at the attempt backoff",
+  async (status) => {
+    for (const header of ["0", new Date(0).toUTCString()]) {
+      retryClock();
+      vi.setSystemTime(100000);
+      const fetcher = vi.fn(
+        async () =>
+          new Response("", { status, headers: { "Retry-After": header } }),
+      );
+      vi.stubGlobal("fetch", fetcher);
+      const stop = createBrowserHttp("https://example.test").stream.subscribe(
+        "/stream",
+        vi.fn(),
+        vi.fn(),
+      );
+      try {
+        await vi.advanceTimersByTimeAsync(499);
+        expect(fetcher).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(fetcher).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(999);
+        expect(fetcher).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(fetcher).toHaveBeenCalledTimes(3);
+      } finally {
+        stop();
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+      }
+    }
+  },
+);
+
+it.each([401, 403])(
+  "recovers a real unbound client with refresh after stream %s",
+  async (status) => {
+    const { createChatHandler } =
+      await import("../../examples/getting-started/server.mjs");
+    let signedIn = false;
+    let attempts = 0;
+    const service = createChatHandler({
+      reply: () => ({ content: "Recovered reply" }),
+    });
+    const server = createServer((req, res) => {
+      if (req.url?.endsWith("/stream")) {
+        attempts++;
+        if (!signedIn) {
+          res.writeHead(status);
+          res.end();
+          return;
+        }
+      }
+      void service.handle(req, res);
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("No address");
+    const http = createBrowserHttp(`http://127.0.0.1:${address.port}`);
+    const client = createWaypointClient({
+      accountId: "account",
+      conversationId: "getting-started",
+      platform: createBrowserPlatform(),
+      storage: createMemoryStorage(),
+      transport: createSseTransport(http.request, http.stream),
+    });
+    try {
+      await client.ready;
+      await vi.waitFor(() =>
+        expect(client.getSnapshot().status).toBe("unavailable"),
+      );
+      signedIn = true;
+      await client.refresh();
+      await vi.waitFor(() => expect(client.getSnapshot().status).toBe("open"), {
+        timeout: 1000,
+      });
+      expect(attempts).toBe(2);
+      await client.setDraft("After sign-in");
+      expect(await client.send()).toBe(true);
+      await vi.waitFor(() =>
+        expect(client.getSnapshot().conversation?.messages).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              role: "assistant",
+              content: "Recovered reply",
+              status: "completed",
+            }),
+          ]),
+        ),
+      );
+    } finally {
+      client.dispose();
+      await service.close();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  },
+);
+
+it("does not let reconnect reads loop a repeatedly refused stream", async () => {
+  retryClock();
+  let attempts = 0;
+  const http = createBrowserHttp("https://example.test");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: URL) => {
+      if (url.pathname === "/stream") {
+        attempts++;
+        return new Response("", { status: 401 });
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+      return new Response("{}");
+    }),
+  );
+  const reads: Promise<unknown>[] = [];
+  const stop = http.stream.subscribe("/stream", vi.fn(), (status) => {
+    if (status === "reconnecting") reads.push(http.request("/conversation"));
+  });
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const explicit = http.request("/conversation");
+    await vi.advanceTimersByTimeAsync(10);
+    await explicit;
+    await vi.advanceTimersByTimeAsync(10000);
+    await Promise.all(reads);
+    expect(attempts).toBe(2);
+  } finally {
+    stop();
+  }
+});
+
+it("does not reopen from a read started before refusal or overlap successful reads", async () => {
+  let finishRead!: () => void;
+  let finishStream!: () => void;
+  let attempts = 0;
+  const http = createBrowserHttp("https://example.test");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: URL) => {
+      if (url.pathname === "/early")
+        await new Promise<void>((resolve) => {
+          finishRead = resolve;
+        });
+      if (url.pathname === "/stream") {
+        if (++attempts > 1)
+          await new Promise<void>((resolve) => {
+            finishStream = resolve;
+          });
+        return new Response("", { status: 403 });
+      }
+      return new Response("{}");
+    }),
+  );
+  const early = http.request("/early");
+  const statuses = vi.fn();
+  const stop = http.stream.subscribe("/stream", vi.fn(), statuses);
+  try {
+    await vi.waitFor(() =>
+      expect(statuses).toHaveBeenCalledWith("unavailable"),
+    );
+    finishRead();
+    await early;
+    expect(attempts).toBe(1);
+    await Promise.all([http.request("/late"), http.request("/late")]);
+    expect(attempts).toBe(2);
+    finishStream();
+    await vi.waitFor(() =>
+      expect(
+        statuses.mock.calls.filter(([s]) => s === "unavailable"),
+      ).toHaveLength(2),
+    );
+    await Promise.resolve();
+    expect(attempts).toBe(2);
+  } finally {
+    finishStream?.();
+    stop();
+  }
+});
+
+it.each([204, 404, 200])(
+  "successful requests cannot reopen terminal response %s",
+  async (status) => {
+    let attempts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: URL) => {
+        if (url.pathname !== "/stream") return new Response("{}");
+        attempts++;
+        return new Response(status === 204 ? null : "", { status });
+      }),
+    );
+    const http = createBrowserHttp("https://example.test");
+    const statuses = vi.fn();
+    const stop = http.stream.subscribe("/stream", vi.fn(), statuses);
+    try {
+      await vi.waitFor(() =>
+        expect(statuses).toHaveBeenCalledWith("unavailable"),
+      );
+      await http.request("/read");
+      expect(attempts).toBe(1);
+    } finally {
+      stop();
+    }
+  },
+);
+
+it.each(["online", "visibilitychange"])(
+  "shortens only plain backoff on %s and removes listeners",
+  async (event) => {
+    for (const header of [undefined, "60", "0"]) {
+      retryClock();
+      const windowTarget = new EventTarget();
+      const documentTarget = Object.assign(new EventTarget(), {
+        visibilityState: "visible",
+      });
+      vi.stubGlobal("window", windowTarget);
+      vi.stubGlobal("document", documentTarget);
+      const target = event === "online" ? windowTarget : documentTarget;
+      const remove = vi.spyOn(target, "removeEventListener");
+      const fetcher = vi.fn(
+        async () =>
+          new Response("", {
+            status: 503,
+            headers: header === undefined ? {} : { "Retry-After": header },
+          }),
+      );
+      vi.stubGlobal("fetch", fetcher);
+      const stop = createBrowserHttp("https://example.test").stream.subscribe(
+        "/stream",
+        vi.fn(),
+        vi.fn(),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      target.dispatchEvent(new Event(event));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetcher).toHaveBeenCalledTimes(header === undefined ? 2 : 1);
+      stop();
+      expect(remove).toHaveBeenCalled();
+      target.dispatchEvent(new Event(event));
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(fetcher).toHaveBeenCalledTimes(header === undefined ? 2 : 1);
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  },
+);
+
+it("decodes a multi-byte character split inside its UTF-8 bytes", async () => {
+  const bytes = new TextEncoder().encode("data: \u96ea\n\n");
+  const split = new TextEncoder().encode("data: ").length + 1;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(bytes.slice(0, split));
+              controller.enqueue(bytes.slice(split));
+            },
+          }),
+          { headers: { "Content-Type": "text/event-stream" } },
+        ),
+    ),
+  );
+  const chunks: string[] = [];
+  const stop = createBrowserHttp("https://example.test").stream.subscribe(
+    "/stream",
+    (chunk) => chunks.push(chunk),
+    vi.fn(),
+  );
+  try {
+    await vi.waitFor(() => expect(chunks.join("")).toBe("data: \u96ea\n\n"));
+  } finally {
+    stop();
+  }
+});
+
+it("accepts the two-digit RFC 850 year with its rolling horizon", async () => {
+  retryClock();
+  vi.setSystemTime(Date.UTC(2049, 0, 1));
+  const date = new Date(Date.now() + 60000);
+  const [day, number, month, year, time] = date.toUTCString().split(" ");
+  const weekday = new Intl.DateTimeFormat("en-US", {
+    weekday: "long",
+    timeZone: "UTC",
+  }).format(date);
+  const header = `${weekday}, ${number}-${month}-${year!.slice(-2)} ${time} GMT`;
+  void day;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response('{"code":"unavailable"}', {
+          status: 503,
+          headers: { "Retry-After": header },
+        }),
+    ),
+  );
+  expect(
+    (await createBrowserHttp("https://example.test").request("/read")).body,
+  ).toEqual({ code: "unavailable", retryAfter: 60 });
+});
+
+it("ignores Retry-After on 502 and uses attempt backoff", async () => {
+  retryClock();
+  const fetcher = vi.fn(
+    async () =>
+      new Response("", { status: 502, headers: { "Retry-After": "60" } }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  const stop = createBrowserHttp("https://example.test").stream.subscribe(
+    "/stream",
+    vi.fn(),
+    vi.fn(),
+  );
+  try {
+    await vi.advanceTimersByTimeAsync(499);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+  }
+});

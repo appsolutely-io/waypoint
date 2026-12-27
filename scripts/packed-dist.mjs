@@ -1,5 +1,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
+import { isBuiltin } from "node:module";
+import ts from "typescript";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 
@@ -64,4 +66,155 @@ export function codeExports(manifest) {
   );
   assert.ok(entries.length > 0, "No code exports selected");
   return entries;
+}
+
+export function checkPackedImports(root, packedPaths) {
+  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  const declared = new Set([
+    ...Object.keys(manifest.dependencies ?? {}),
+    ...Object.keys(manifest.peerDependencies ?? {}),
+  ]);
+  const available = new Set(packedPaths);
+  const modules = new Map();
+  const issues = new Set();
+  const relative = (specifier) => /^\.\.?(?:\/|$)/.test(specifier);
+  const declaration = (file) => /\.d\.(?:ts|cts)$/.test(file);
+  const resolveRelative = (file, specifier) => {
+    const base = posix.normalize(
+      posix.join(posix.dirname(file), specifier.split(/[?#]/)[0]),
+    );
+    const typed = base.replace(/\.cjs$/, ".d.cts").replace(/\.js$/, ".d.ts");
+    return [
+      ...(declaration(file) ? [typed] : []),
+      base,
+      ...[
+        ".js",
+        ".cjs",
+        ".d.ts",
+        ".d.cts",
+        "/index.js",
+        "/index.cjs",
+        "/index.d.ts",
+        "/index.d.cts",
+      ].map((ext) => base + ext),
+    ].find((name) => available.has(name));
+  };
+  for (const file of packedPaths.filter((file) =>
+    /\.(?:js|cjs|d\.ts|d\.cts)$/.test(file),
+  )) {
+    const source = ts.createSourceFile(
+      file,
+      readFileSync(join(root, file), "utf8"),
+      ts.ScriptTarget.Latest,
+      true,
+    );
+    const specifiers = new Set(
+      source.typeReferenceDirectives.map((ref) => ref.fileName),
+    );
+    for (const ref of source.referencedFiles)
+      specifiers.add(
+        relative(ref.fileName) ? ref.fileName : `./${ref.fileName}`,
+      );
+    const literal = (node, kind) => {
+      if (node && ts.isStringLiteralLike(node)) specifiers.add(node.text);
+      else issues.add(`${file}: non-literal module specifier in ${kind}`);
+    };
+    const visit = (node) => {
+      if (
+        (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+        node.moduleSpecifier
+      )
+        literal(node.moduleSpecifier, "import/export");
+      if (
+        ts.isImportEqualsDeclaration(node) &&
+        ts.isExternalModuleReference(node.moduleReference)
+      )
+        literal(node.moduleReference.expression, "import equals");
+      if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument))
+        literal(node.argument.literal, "import type");
+      if (ts.isCallExpression(node)) {
+        const callee = node.expression;
+        const requireCall =
+          ts.isIdentifier(callee) && callee.text === "require";
+        const moduleRequire =
+          ts.isPropertyAccessExpression(callee) &&
+          ts.isIdentifier(callee.expression) &&
+          callee.expression.text === "module" &&
+          callee.name.text === "require";
+        if (
+          callee.kind === ts.SyntaxKind.ImportKeyword ||
+          requireCall ||
+          moduleRequire
+        )
+          literal(node.arguments[0], "import/require");
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    modules.set(file, specifiers);
+  }
+  const nodeRoots =
+    typeof manifest.bin === "string"
+      ? [manifest.bin]
+      : Object.values(manifest.bin ?? {});
+  const nodeEntries = new Set(
+    nodeRoots.map((file) => file.replace(/^\.\//, "")),
+  );
+  const portableRoots = [];
+  for (const { conditions } of codeExports(manifest))
+    for (const condition of Object.values(conditions)) {
+      const runtime = condition.default.replace(/^\.\//, "");
+      const types = condition.types.replace(/^\.\//, "");
+      if (nodeEntries.has(runtime)) nodeEntries.add(types);
+      else portableRoots.push(runtime, types);
+    }
+  const reachable = (roots) => {
+    const seen = new Set();
+    const pending = [...roots];
+    for (const file of pending) {
+      if (seen.has(file)) continue;
+      seen.add(file);
+      for (const specifier of modules.get(file) ?? [])
+        if (relative(specifier)) {
+          const target = resolveRelative(file, specifier);
+          if (target) pending.push(target);
+        }
+    }
+    return seen;
+  };
+  const nodeFiles = reachable(nodeEntries);
+  const portableFiles = reachable(portableRoots);
+  for (const [file, specifiers] of modules)
+    for (const specifier of specifiers) {
+      if (relative(specifier)) {
+        if (!resolveRelative(file, specifier))
+          issues.add(`${file}: unresolved relative module ${specifier}`);
+        continue;
+      }
+      if (isBuiltin(specifier)) {
+        if (!nodeFiles.has(file) || portableFiles.has(file))
+          issues.add(
+            `${file}: Node builtin module outside Node entry ${specifier}`,
+          );
+        continue;
+      }
+      if (
+        specifier === manifest.name ||
+        specifier.startsWith(`${manifest.name}/`)
+      )
+        continue;
+      const parts = specifier.split("/");
+      const name = parts[0].startsWith("@")
+        ? parts.slice(0, 2).join("/")
+        : parts[0];
+      const types = name.startsWith("@")
+        ? `@types/${name.slice(1).replace("/", "__")}`
+        : `@types/${name}`;
+      if (!declared.has(name) && !(declaration(file) && declared.has(types)))
+        issues.add(`${file}: undeclared module ${specifier}`);
+    }
+  if (issues.size)
+    throw new Error(
+      `Packed module contract failed:\n${[...issues].sort().join("\n")}`,
+    );
 }

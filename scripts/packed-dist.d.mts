@@ -14,3 +14,7 @@ export declare function codeExports(manifest: {
   name: string;
   exports?: Record<string, unknown>;
 }): CodeExport[];
+export declare function checkPackedImports(
+  root: string,
+  packedPaths: readonly string[],
+): void;

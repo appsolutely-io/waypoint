@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { dirname, resolve, join } from "node:path";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { checkPackedDist } from "./packed-dist.mjs";
+import { checkPackedDist, checkPackedImports } from "./packed-dist.mjs";
 import { withConsumerRoot } from "./consumer-root.mjs";
 
 function checkConsumers(root) {
@@ -17,6 +17,16 @@ function checkConsumers(root) {
     ),
   );
   const tarball = join(root, output[0].filename);
+  const unpacked = join(root, "packed");
+  mkdirSync(unpacked, { recursive: true });
+  execFileSync("tar", ["-xzf", tarball, "-C", unpacked]);
+  checkPackedImports(
+    join(unpacked, "package"),
+    output[0].files.map((file) => file.path),
+  );
+  console.log(
+    "Packed module specifiers match declared dependencies and entry roles",
+  );
   for (const manager of ["npm", "pnpm"]) {
     const dir = join(root, manager);
     mkdirSync(dir, { recursive: true });

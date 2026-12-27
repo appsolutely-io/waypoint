@@ -1,0 +1,167 @@
+import { expect, it } from "vitest";
+import * as packed from "../../scripts/packed-dist.mjs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+
+const cases: {
+  file: string;
+  code: string;
+  allowed: boolean;
+  dependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
+  extra?: Record<string, string>;
+  bin?: Record<string, string>;
+}[] = [
+  { file: "dist/index.js", code: 'import "classnames";', allowed: false },
+  { file: "dist/index.cjs", code: 'require("argparse");', allowed: false },
+  {
+    file: "dist/index.d.ts",
+    code: 'export type T=import("argparse").Value;',
+    allowed: false,
+  },
+  {
+    file: "dist/index.d.cts",
+    code: 'import A = require("argparse");',
+    allowed: false,
+  },
+  ...["argparse", "argparse/subpath"].flatMap((name) => [
+    {
+      file: "dist/index.js",
+      code: `import "${name}";`,
+      allowed: true,
+      dependencies: { argparse: "1" },
+    },
+    {
+      file: "dist/index.cjs",
+      code: `require("${name}");`,
+      allowed: true,
+      dependencies: { argparse: "1" },
+    },
+    {
+      file: "dist/index.d.ts",
+      code: `export type T=import("${name}").Value;`,
+      allowed: true,
+      dependencies: { argparse: "1" },
+    },
+  ]),
+  {
+    file: "dist/index.js",
+    code: 'export {x} from "react/jsx-runtime";',
+    allowed: true,
+    peerDependencies: { react: "19" },
+  },
+  {
+    file: "dist/index.js",
+    code: 'import "argparse";',
+    allowed: false,
+    dependencies: { "js-yaml": "4" },
+  },
+  {
+    file: "dist/index.d.ts",
+    code: 'import type {Value} from "argparse";',
+    allowed: true,
+    dependencies: { "@types/argparse": "1" },
+  },
+  {
+    file: "dist/index.d.ts",
+    code: '/// <reference types="argparse" />',
+    allowed: true,
+    peerDependencies: { "@types/argparse": "1" },
+  },
+  {
+    file: "dist/index.js",
+    code: 'import "argparse";',
+    allowed: false,
+    dependencies: { "@types/argparse": "1" },
+  },
+  {
+    file: "dist/index.d.ts",
+    code: 'import type {X} from "@scope/library/subpath";',
+    allowed: true,
+    dependencies: { "@types/scope__library": "1" },
+  },
+  { file: "dist/index.js", code: 'import "node:fs";', allowed: false },
+  {
+    file: "dist/cli.js",
+    code: 'import "node:fs";',
+    allowed: true,
+    bin: { tool: "./dist/cli.js" },
+  },
+  {
+    file: "dist/cli.js",
+    code: 'import "./chunk.js";',
+    allowed: true,
+    bin: { tool: "./dist/cli.js" },
+    extra: { "dist/chunk.js": 'import "node:fs";' },
+  },
+  {
+    file: "dist/index.js",
+    code: 'import "./chunk.js";',
+    allowed: false,
+    bin: { tool: "./dist/cli.js" },
+    extra: {
+      "dist/cli.js": 'import "./chunk.js";',
+      "dist/chunk.js": 'import "node:fs";',
+    },
+  },
+  { file: "dist/index.js", code: 'import "fixture/subpath";', allowed: true },
+  {
+    file: "dist/index.js",
+    code: 'import "./chunk.js";',
+    allowed: true,
+    extra: { "dist/chunk.js": "export {};" },
+  },
+  { file: "dist/index.js", code: 'import "./missing.js";', allowed: false },
+];
+it.each(cases)(
+  "checks packed specifiers: $file $code",
+  ({ file, code, allowed, dependencies, peerDependencies, extra, bin }) => {
+    mkdirSync(".api-temp", { recursive: true });
+    const root = mkdtempSync(".api-temp/packed-imports-");
+    const files = {
+      "dist/index.js": "export {};",
+      "dist/index.cjs": "module.exports={};",
+      "dist/index.d.ts": "export {};",
+      "dist/index.d.cts": "export {};",
+      ...extra,
+      [file]: code,
+    };
+    try {
+      mkdirSync(`${root}/dist`);
+      mkdirSync(`${root}/node_modules/argparse`, { recursive: true });
+      writeFileSync(
+        `${root}/node_modules/argparse/index.js`,
+        "module.exports={};",
+      );
+      writeFileSync(
+        `${root}/package.json`,
+        JSON.stringify({
+          name: "fixture",
+          dependencies,
+          peerDependencies,
+          devDependencies: { argparse: "1" },
+          bin,
+          exports: {
+            ".": {
+              import: {
+                default: "./dist/index.js",
+                types: "./dist/index.d.ts",
+              },
+              require: {
+                default: "./dist/index.cjs",
+                types: "./dist/index.d.cts",
+              },
+            },
+          },
+        }),
+      );
+      for (const [name, text] of Object.entries(files))
+        writeFileSync(`${root}/${name}`, text);
+      const check = (): void =>
+        packed.checkPackedImports(root, Object.keys(files));
+      if (allowed) expect(check).not.toThrow();
+      else expect(check).toThrow(/dist\/.*:.*(module|specifier)/);
+    } finally {
+      rmSync(root, { recursive: true });
+    }
+  },
+);

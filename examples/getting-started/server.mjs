@@ -12,6 +12,8 @@ const PIECE_PAUSE_MS = 40;
 const MAX_CONVERSATIONS = 16;
 const MAX_TITLE_LENGTH = 120;
 const MAX_MESSAGES = 64;
+const MESSAGES_PER_TURN = 2;
+const CAPACITY_STATUS = 429;
 const MAX_RECEIPTS = MAX_MESSAGES;
 const MAX_STREAMS = 4;
 const MAX_WRITABLE_BYTES = MAX_BODY_BYTES;
@@ -311,7 +313,7 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
     if (!card || card.answered || !action)
       return { status: 409, body: { code: "refused" } };
     if (conversation.answers.size >= MAX_RECEIPTS)
-      return { status: 429, body: { code: "refused" } };
+      return { status: CAPACITY_STATUS, body: { code: "refused" } };
     card.answered = true;
     card.answer = {
       kind: "action",
@@ -363,7 +365,8 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
                 body.title.length > MAX_TITLE_LENGTH))
           )
             throw new Refusal(400);
-          if (conversations.size >= MAX_CONVERSATIONS) throw new Refusal(429);
+          if (conversations.size >= MAX_CONVERSATIONS)
+            throw new Refusal(CAPACITY_STATUS);
           const conversation = make(
             randomUUID(),
             body.protocol,
@@ -389,7 +392,7 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
         }
         if (req.method === "GET" && route[2] === "stream") {
           if (conversation.listeners.size >= MAX_STREAMS)
-            throw new Refusal(429);
+            throw new Refusal(CAPACITY_STATUS);
           res.writeHead(200, {
             "Content-Type": "text/event-stream",
             "Cache-Control": "no-store",
@@ -421,17 +424,19 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
           if (!previous) {
             if (
               conversation.receipts.size >= MAX_RECEIPTS ||
-              conversation.messages.length + conversation.reserved + 2 >
+              conversation.messages.length +
+                conversation.reserved +
+                MESSAGES_PER_TURN >
                 MAX_MESSAGES
             )
-              throw new Refusal(429);
+              throw new Refusal(CAPACITY_STATUS);
             conversation.protocol = body.protocol;
-            conversation.reserved += 2;
+            conversation.reserved += MESSAGES_PER_TURN;
             conversation.receipts.set(body.clientMessageId, {
               request: body,
               result: track(
                 answerMessage(conversation, body).finally(() => {
-                  conversation.reserved -= 2;
+                  conversation.reserved -= MESSAGES_PER_TURN;
                 }),
               ),
             });

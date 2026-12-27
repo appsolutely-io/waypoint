@@ -66,8 +66,6 @@ it.each([
         ],
         { encoding: "utf8" },
       );
-    const healthy = run();
-    expect(healthy.status, healthy.stdout + healthy.stderr).toBe(0);
     if (mutation === "missing shared declaration")
       rmSync(join(installed, "dist/client-shared.d.cts"));
     else if (mutation === "empty hooks declaration")

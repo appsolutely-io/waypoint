@@ -104,7 +104,7 @@ async function streamClient(
     },
   };
 }
-for (const origin of ["stream", "host", "joined"] as const)
+for (const origin of ["stream", "host", "joined", "review"] as const)
   it(`preserves intent preload ownership for ${origin} callers`, async () => {
     vi.resetModules();
     const entered = deferred<void>();
@@ -151,20 +151,20 @@ for (const origin of ["stream", "host", "joined"] as const)
     process.on("unhandledRejection", note);
     let off = (): void => {};
     try {
-      if (origin === "host") h.client.setPlan(record);
+      if (origin === "review") h.client.keepChangesReview();
+      else if (origin === "host") h.client.setPlan(record);
       else h.frame({ type: "plan.final", plan: record });
       await entered.promise;
-      expect(h.client.getSnapshot().plan?.id).toBe(record.id);
-      const pending = origin === "stream" ? undefined : h.client.declinePlan();
-      const rejected =
-        pending &&
-        expect(pending).rejects.toBe(
-          origin === "joined" ? directError : preloadError,
-        );
+      expect(h.client.getSnapshot().plan?.id).toBe(
+        origin === "review" ? undefined : record.id,
+      );
+      const direct = origin === "host" || origin === "joined";
+      const pending = direct ? h.client.declinePlan() : undefined;
+      const rejected = pending && expect(pending).rejects.toBe(directError);
       let failures = 0;
       off = h.client.subscribe(() => {
         failures++;
-        if (origin !== "joined" || failures === 2) off();
+        if (!direct || failures === 2) off();
         throw failures === 1 ? preloadError : directError;
       });
       const healthy = vi.fn();
@@ -173,9 +173,9 @@ for (const origin of ["stream", "host", "joined"] as const)
       await loaded.promise;
       if (rejected) await rejected;
       await flush(16);
-      expect(failures).toBe(origin === "joined" ? 2 : 1);
+      expect(failures).toBe(direct ? 2 : 1);
       expect(diagnostic.mock.calls).toEqual(
-        origin === "joined"
+        direct
           ? [
               ["Waypoint subscribe failed", preloadError],
               ["Waypoint subscribe failed", directError],
@@ -183,8 +183,10 @@ for (const origin of ["stream", "host", "joined"] as const)
           : [["Waypoint subscribe failed", preloadError]],
       );
       expect(unhandled).toEqual([]);
-      if (origin === "stream") expect(healthy).toHaveBeenCalledOnce();
-      expect(h.client.getSnapshot().plan?.id).toBe(record.id);
+      expect(healthy).toHaveBeenCalled();
+      expect(h.client.getSnapshot().plan?.id).toBe(
+        origin === "review" ? undefined : record.id,
+      );
     } finally {
       off();
       release.resolve();

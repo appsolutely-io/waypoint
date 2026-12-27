@@ -1021,6 +1021,10 @@ describe("sign-in retry during a successful read", () => {
     let client: Awaited<ReturnType<typeof h.open>> | undefined;
     try {
       client = await h.open();
+      await until(() => {
+        const review = client!.keepChangesReview();
+        return !("disabled" in review) || review.disabled !== "loading";
+      });
       const original = new Error("press subscriber");
       const off = client.subscribe(() => {
         off();

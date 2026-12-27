@@ -78,6 +78,84 @@ function setup() {
     },
   };
 }
+for (const always of [false, true])
+  it(`renews a refused older-page read despite background subscriber errors, always=${always}`, async () => {
+    const h = setup();
+    const subscriptions: ((event: TransportEvent) => void)[] = [];
+    let negotiations = 0;
+    let refuse = true;
+    h.cfg.transport.negotiate = async () => ({
+      protocol: "1.0",
+      capabilities: [],
+      agreementId: `agreement-${++negotiations}`,
+    });
+    h.cfg.transport.subscribe = (_id, listener) => {
+      subscriptions.push(listener);
+      return () => {};
+    };
+    h.cfg.transport.readPage = async (id, input) => {
+      if (input.cursor && refuse) {
+        refuse = false;
+        throw { code: "agreement-expired", id: "older-read" };
+      }
+      return h.readPage(id, input);
+    };
+    const diagnostics = vi.spyOn(console, "error").mockImplementation(() => {});
+    const unhandled: unknown[] = [];
+    const note = (error: unknown): void => {
+      unhandled.push(error);
+    };
+    process.on("unhandledRejection", note);
+    const client = createWaypointClient(h.cfg);
+    try {
+      await client.ready;
+      const original = new Error("snapshot subscriber");
+      let failures = 0;
+      client.subscribe(() => {
+        if (negotiations > 1 && (always || failures === 0)) {
+          failures++;
+          throw original;
+        }
+      });
+      const healthy = vi.fn();
+      client.subscribe(healthy);
+      await client.loadOlder();
+      await flush(20);
+      expect(subscriptions).toHaveLength(2);
+      subscriptions.at(-1)!({
+        type: "frame",
+        frame: {
+          type: "message.start",
+          protocol: "1.0",
+          sequence: 1,
+          messageId: "after-renewal",
+          role: "assistant",
+        },
+      });
+      expect(client.getSnapshot().conversation?.messages.at(-1)?.id).toBe(
+        "after-renewal",
+      );
+      expect(failures).toBeGreaterThan(0);
+      expect(healthy).toHaveBeenCalled();
+      expect(
+        diagnostics.mock.calls.filter(
+          ([name]) => name === "Waypoint subscribe failed",
+        ),
+      ).toEqual(
+        Array.from({ length: failures }, () => [
+          "Waypoint subscribe failed",
+          original,
+        ]),
+      );
+      expect(unhandled).toEqual([]);
+    } finally {
+      client.dispose();
+      await flush();
+      process.off("unhandledRejection", note);
+      diagnostics.mockRestore();
+    }
+  });
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => {

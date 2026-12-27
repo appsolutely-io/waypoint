@@ -182,7 +182,9 @@ A host that answers with the capability but returns the copy without the id brea
 
 ## Host callback failures
 
-A snapshot subscriber's exception during a stream event or its continuation is reported and contained: remaining subscribers run, state processing finishes, and later frames still arrive. This also applies to an adapter that delivers `open` synchronously during subscription. A frame the client cannot process remains a stream failure and uses the normal unavailable or recovery path. Directly requested reply and storage changes retain the caller exception policies described above.
+A snapshot subscriber's exception is reported and contained when no direct application caller awaits that publication: stream events and their continuations, timers, platform callbacks, automatic startup, and background work started without awaiting it, including work started by a direct call. Remaining subscribers run and the client's work finishes, so connections and later frames remain available. Publications made synchronously in a direct call or awaited by it keep the caller exception policies described above; connection work finishes before the exception reaches the caller. This includes an adapter delivering `open` synchronously during subscription. A frame the client cannot process remains a stream failure; other queued frames are still processed before normal unavailable or recovery handling.
+
+Overlapping conversation reads retain the publication policy of the read that owns the result. If a direct `refresh()` joins a newer stream read that fails, it resolves with `unavailable`, even when a subscriber throws during that read. If the newer failed read belongs to the direct caller, that caller still receives its subscriber exception.
 
 Every function the application hands to the client (the ports in its configuration, plus the subscribers and observers it registers) can throw or reject. Calls whose failures propagate directly to the application without core containment are outside the reporting rule. For failures it contains, the client applies the same rule to all callbacks:
 

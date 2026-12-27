@@ -310,7 +310,7 @@ export interface IntentContext {
 export interface IntentMachine {
   // A deferred press (made while the chunk loaded) is decided now and
   // delivered with the rest of its batch.
-  press(press: IntentPress, deferred?: boolean): void;
+  press(press: IntentPress, deferred?: boolean, contained?: boolean): void;
   // The core's entry point: the same press, positional, settled when its
   // delivery settles. Only the runner's automatic Stop has a cause other
   // than the user, and only Leave needs a capability beyond plan recovery.
@@ -322,6 +322,7 @@ export interface IntentMachine {
     // The press time of a press made while the chunk loaded: it is
     // delivered with the rest of its batch, within its own budget.
     pressedAt?: number,
+    contained?: boolean,
   ): Promise<void>;
   status(planId: string): Promise<void>;
   retryAt(planId: string, now: number): number | undefined;
@@ -550,7 +551,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       end();
       owner.abort();
       if (authorized)
-        context.report({ code: "unavailable", id: "plan-read" }, UNCONTAINED);
+        context.report({ code: "unavailable", id: "plan-read" }, true);
     };
     const timer = clock.setTimeout(expire, INTENT_BUDGET_MS);
     onAbort(scope, stop);
@@ -569,7 +570,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
           (owned) =>
             owned &&
             !scope.aborted &&
-            context.report(readProblem(error, "plan-read"), UNCONTAINED),
+            context.report(readProblem(error, "plan-read"), true),
         ),
     );
   };
@@ -641,7 +642,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
     publish(contained);
     const expire = () => {
       end();
-      fail(live, "timeout", "uncertain");
+      fail(live, "timeout", "uncertain", true);
       factualRead(planId, live.scope);
       settleAll(waiters);
     };
@@ -682,15 +683,18 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
           // Resolved: the notice copies the reply's own facts.
           const { slotVersion, ...facts } = reply;
           retire(planId, live);
-          syncAlert(true);
-          context.publish({
-            intentNotice: { ...facts, resolvedSlotVersion: slotVersion },
-          });
-          publish();
+          syncAlert(true, contained);
+          context.publish(
+            {
+              intentNotice: { ...facts, resolvedSlotVersion: slotVersion },
+            },
+            contained,
+          );
+          publish(contained);
         } else {
           end();
-          context.report({ code: "unavailable", id: "intent" }, UNCONTAINED);
-          fail(live, "connection-lost", "uncertain");
+          context.report({ code: "unavailable", id: "intent" }, contained);
+          fail(live, "connection-lost", "uncertain", contained);
         }
         factualRead(planId, live.scope);
         settleAll(waiters);
@@ -703,9 +707,10 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
         const status =
           typeof error === "object" && error ? error.status : undefined;
         if (status === 401) {
-          fail(live, "sign-in", "not-sent");
-          context.report({ code: "sign-in", id: "intent" }, UNCONTAINED);
-        } else if (status === 403) fail(live, "forbidden", "not-sent");
+          fail(live, "sign-in", "not-sent", contained);
+          context.report({ code: "sign-in", id: "intent" }, contained);
+        } else if (status === 403)
+          fail(live, "forbidden", "not-sent", contained);
         else if (status === 429) {
           const seconds =
             // Only a whole number of seconds, as the Retry-After header has.
@@ -735,7 +740,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
                 // A renderer can observe clock recovery during its render.
                 void Promise.resolve().then(() => {
                   if (lives.get(planId) === live && live.retryWait === wait)
-                    publish();
+                    publish(true);
                 });
               }
               if (live.retryTimer !== undefined || notified) return;
@@ -757,7 +762,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
                   return;
                 }
                 notified = true;
-                syncAlert();
+                syncAlert(false, true);
               };
               live.retryTimer = clock.setTimeout(
                 notify,
@@ -788,10 +793,10 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
             checkingClock = true;
             live.retryTimer = clock.setTimeout(recheck, RETRY_CLOCK_RECHECK_MS);
           }
-          fail(live, "rate-limited", "not-sent");
+          fail(live, "rate-limited", "not-sent", contained);
         } else {
           // The request may have left: the outcome is unknown.
-          fail(live, "connection-lost", "uncertain");
+          fail(live, "connection-lost", "uncertain", contained);
           factualRead(planId, live.scope);
         }
         settleAll(waiters);
@@ -808,23 +813,24 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
           planId,
           live,
           deadlines.get(planId) ?? clockNow() + INTENT_BUDGET_MS,
+          true,
         );
     }
     deferredPlans.clear();
     deadlines.clear();
   };
-  const press = (item: IntentPress, deferred = false) => {
+  const press = (item: IntentPress, deferred = false, contained = false) => {
     const planId = item.captured.record.id;
     if (item.scope.aborted) return item.done();
     if (item.capability && !allowed(item.capability)) {
-      context.report({ code: "unavailable", id: item.capability }, UNCONTAINED);
+      context.report({ code: "unavailable", id: item.capability }, contained);
       return item.done();
     }
     const request = buildIntent(captureFrom(item.captured), item.cause);
     const live = lives.get(planId);
     if (live && live.overlay.kind === request.kind) {
       if (semantic(live.overlay.request) !== semantic(request)) {
-        context.report({ code: "refused", id: "intentPending" }, UNCONTAINED);
+        context.report({ code: "refused", id: "intentPending" }, contained);
         return item.done();
       }
       // The same intent: join it.
@@ -834,7 +840,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       return;
     }
     if (live && RANK[request.kind] <= RANK[live.overlay.kind]) {
-      context.report({ code: "refused", id: "intentPending" }, UNCONTAINED);
+      context.report({ code: "refused", id: "intentPending" }, contained);
       return item.done();
     }
     // The replacing intent carries the plan on: the shown alert stays until
@@ -862,8 +868,8 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       if (!deferredPlans.size) void Promise.resolve().then(flush);
       deferredPlans.add(planId);
       deadlines.set(planId, item.startedAt + INTENT_BUDGET_MS);
-      publish();
-    } else attempt(planId, next, item.startedAt + INTENT_BUDGET_MS);
+      publish(contained);
+    } else attempt(planId, next, item.startedAt + INTENT_BUDGET_MS, contained);
   };
   const onScopeEnd = (planId: string, live: Live) => {
     live.scope.addEventListener(
@@ -879,7 +885,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
   };
   return {
     press,
-    submit: (record, kind, cause, ownRun, pressedAt) =>
+    submit: (record, kind, cause, ownRun, pressedAt, contained = false) =>
       new Promise<void>((done) =>
         press(
           {
@@ -897,6 +903,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
             done,
           },
           pressedAt !== undefined,
+          contained,
         ),
       ),
     retryAt(planId, now) {

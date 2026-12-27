@@ -89,7 +89,7 @@ it("contains an unawaited acknowledgement callback error after another storage w
 });
 
 for (const source of ["transport", "storage", "upload"] as const)
-  it(`reports automatic ${source} failures before the late callback handler`, () => {
+  it(`reports automatic ${source} failures and contains late subscriber failures`, () => {
     const result = spawnSync(
       process.execPath,
       [
@@ -191,7 +191,7 @@ for (const source of ["transport", "storage", "upload"] as const)
     const output = JSON.parse(result.stdout);
     expect(output.operationalCalls).toBe(0);
     expect(output.callbackThrown).toBe(true);
-    expect(output.callbackCalls).toBeGreaterThan(0);
+    expect(output.callbackCalls).toBe(0);
     expect(output.unhandled).toEqual([]);
     expect(output.sending).toBe(false);
     expect(output.failure).toBe(
@@ -397,17 +397,10 @@ for (const method of ["send", "retry"] as const)
         expect(output.failures).toBeGreaterThan(0);
         expect(output.unhandled).toEqual([]);
         expect(output.before.sending).toBe(false);
-        expect(output.sends).toBe(phase === "claim" ? 0 : 1);
-        if (phase === "claim") {
-          expect(output.before.pending).toEqual([
-            expect.objectContaining({ failure: "unavailable" }),
-          ]);
-          expect(output.reload).toEqual(output.before.pending);
-        } else {
-          expect(output.readsAfterAcceptance).toBe(1);
-          expect(output.before.pending).toEqual([]);
-          expect(output.reload).toEqual([]);
-        }
+        expect(output.sends).toBe(1);
+        expect(output.readsAfterAcceptance).toBe(1);
+        expect(output.before.pending).toEqual([]);
+        expect(output.reload).toEqual([]);
       });
 
 for (const continuous of [false, true])
@@ -1099,14 +1092,8 @@ for (const echoes of [false, true])
             open: durable.pending.flatMap(row => row.open),
             failure: client.getSnapshot().pending[0]?.failure?.code ?? null };
           let recovery;
-          if (scenario === "acceptance") {
-            recovery = await client.setDraft("second").then(() => "resolved", () => "rejected");
-            await client.send();
-          } else {
-            const id = client.getSnapshot().pending[0]?.id;
-            if (!id) throw new Error("unsent row was lost");
-            await client.retry(id);
-          }
+          recovery = await client.setDraft("second").then(() => "resolved", () => "rejected");
+          await client.send();
           await flush(40);
           const restored = createWaypointClient(settings);
           await restored.ready;
@@ -1145,17 +1132,10 @@ for (const echoes of [false, true])
         expect(output.admitted).toBe(true);
         expect(output.before.sending).toBe(false);
         expect(output.before.open).toEqual([]);
-        expect(output.before.contents).toEqual(
-          scenario === "acceptance" ? ["first"] : [],
-        );
-        if (scenario !== "acceptance")
-          expect(output.before.failure).toBe("unavailable");
-        expect(output.recovery).toBe(
-          scenario === "acceptance" ? "resolved" : "retry",
-        );
-        expect(output.contents).toEqual(
-          scenario === "acceptance" ? ["first", "second"] : ["first"],
-        );
+        expect(output.before.contents).toEqual(["first"]);
+        expect(output.before.failure).toBeNull();
+        expect(output.recovery).toBe("resolved");
+        expect(output.contents).toEqual(["first", "second"]);
         expect(output.sending).toBe(false);
         expect(output.pending).toEqual([]);
         expect(output.restoredPending).toEqual([]);

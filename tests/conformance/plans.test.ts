@@ -2,6 +2,11 @@ import { it, expect } from "vitest";
 import { createFixtureServer } from "../../fixtures/server/index";
 import { runPlanConformance, runPlanSuite } from "../../src/conformance/plans";
 import { createConformanceRun } from "../../src/conformance/run-context";
+import { runConformance } from "../../src/conformance/index";
+import {
+  sameOriginRequest,
+  sameOriginStream,
+} from "../../src/conformance/http";
 it("runs planning values, digest confirmation, refusal and undo over HTTP", async () => {
   const host = await createFixtureServer({ testMode: true });
   try {
@@ -324,6 +329,8 @@ for (const phase of ["confirmation", "reused-token", "step"] as const)
     let reads = 0;
     let mode = "";
     let unavailable = false;
+    let changed = false;
+    let shown = false;
     const target = phase === "step" ? 2 : 1;
     try {
       const result = await runPlanConformance(async (path, init) => {
@@ -332,6 +339,7 @@ for (const phase of ["confirmation", "reused-token", "step"] as const)
           mode = sent.planScenario;
           armed = false;
           reads = 0;
+          changed = false;
         }
         if (
           phase !== "step" &&
@@ -356,18 +364,22 @@ for (const phase of ["confirmation", "reused-token", "step"] as const)
           ++reads === target
         ) {
           unavailable = true;
+          changed = true;
           return { status: 503, body };
         }
         if (
           armed &&
-          reads === target &&
+          changed &&
           path === "/items/a" &&
           (init?.method ?? "GET") === "GET"
-        )
+        ) {
+          shown = true;
           body.rows.a.title = "After";
+        }
         return { status: response.status, body };
       });
       expect(unavailable).toBe(true);
+      expect(shown).toBe(true);
       expect(result.failures).toContain(
         phase === "step" ? "plan refuse" : "plan run",
       );
@@ -931,8 +943,9 @@ for (const target of [
       const selected = target === "confirmation run" ? "run" : "refuse";
       let mode = "";
       let armed = false;
-      let itemReads = 0;
-      let laterPlanReads = 0;
+      let inspected = 0;
+      let planReads = 0;
+      let pendingReadback = target === "step";
       let transientReplies = 0;
       try {
         const result = await runPlanSuite(
@@ -942,8 +955,8 @@ for (const target of [
             if (path === "/__conformance/script") {
               mode = sent.planScenario;
               armed = false;
-              itemReads = 0;
-              laterPlanReads = 0;
+              planReads = 0;
+              pendingReadback = target === "step";
             }
             if (
               mode === selected &&
@@ -953,27 +966,25 @@ for (const target of [
             )
               armed = true;
             if (target !== "step" && method === "PATCH") armed = false;
-            if (armed && path === "/items/a" && method === "GET") itemReads++;
-            const planAfterItem =
-              armed &&
-              path === "/plans/plan-a" &&
-              method === "GET" &&
-              itemReads > 0;
-            if (planAfterItem) laterPlanReads++;
+            if (armed && path === "/items/a" && method === "GET") inspected++;
+            if (armed && path === "/plans/plan-a" && method === "GET") {
+              if (pendingReadback) pendingReadback = false;
+              else planReads++;
+            }
             const response = await fetch(host.url + path, init);
             const body = await response.json();
             if (armed && path === "/plans/plan-a" && method === "GET") {
-              if (
-                typeof fault === "number" &&
-                planAfterItem &&
-                laterPlanReads === 1
-              ) {
+              if (typeof fault === "number" && planReads === 2) {
                 transientReplies++;
                 return { status: fault, body: {} };
               }
-              if (fault === "plan changed" && planAfterItem)
+              if (fault === "plan changed" && planReads === 2)
                 body.state = "completed";
-              if (fault === "item changed" && transientReplies === 0) {
+              if (
+                fault === "item changed" &&
+                planReads > 0 &&
+                transientReplies === 0
+              ) {
                 transientReplies++;
                 return { status: 503, body: {} };
               }
@@ -996,14 +1007,94 @@ for (const target of [
         if (typeof fault === "number" || fault === "item changed")
           expect(transientReplies).toBe(1);
         expect(result.skipped).toEqual(
-          typeof fault === "number" || fault === "plan changed"
-            ? ["plan refuse item"]
-            : [],
+          typeof fault === "number" ? ["plan refuse item"] : [],
         );
+        if (fault === "plan changed") expect(inspected).toBe(0);
       } finally {
         await host.close();
       }
     });
+
+it("keeps HTTP request calls sequential throughout a complete run", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  const send = sameOriginRequest(host.url);
+  let open = 0;
+  let maximum = 0;
+  try {
+    const result = await runConformance({
+      baseUrl: host.url,
+      request: async (...args) => {
+        open++;
+        maximum = Math.max(maximum, open);
+        try {
+          return await send(...args);
+        } finally {
+          open--;
+        }
+      },
+      stream: sameOriginStream(host.url),
+      clientIdDeadlineMs: 100,
+      clientIdPollMs: 5,
+    });
+    expect(result.failures).toEqual([]);
+    expect(result.scenarios).toEqual(
+      expect.arrayContaining(["optimistic replay", "plan run", "plan refuse"]),
+    );
+    expect(maximum).toBe(1);
+    expect(open).toBe(0);
+  } finally {
+    await host.close();
+  }
+});
+
+it("starts the item deadline after the complete plan observation", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  let refusing = false;
+  let armed = false;
+  let planReads = 0;
+  let itemReads = 0;
+  let planFinished = false;
+  let itemBeforePlan = false;
+  try {
+    const result = await runPlanSuite(
+      async (path, init) => {
+        const sent = init?.body ? JSON.parse(init.body) : undefined;
+        const method = init?.method ?? "GET";
+        if (path === "/__conformance/script") {
+          refusing = sent.planScenario === "refuse";
+          armed = false;
+        }
+        if (refusing && path === "/items/a" && method === "PATCH") armed = true;
+        const lastPlanRead =
+          armed &&
+          path === "/plans/plan-a" &&
+          method === "GET" &&
+          ++planReads === 3;
+        if (lastPlanRead)
+          await new Promise((resolve) => setTimeout(resolve, 30));
+        const response = await fetch(host.url + path, init);
+        const body = await response.json();
+        if (lastPlanRead) planFinished = true;
+        if (armed && path === "/items/a" && method === "GET") {
+          itemBeforePlan ||= !planFinished;
+          if (++itemReads === 1) return { status: 503, body: {} };
+          body.rows.a.title = "After";
+        }
+        return { status: response.status, body };
+      },
+      undefined,
+      { protocol: "1.0" },
+      createConformanceRun({ pollMs: 5, deadlineMs: 20 }),
+    );
+    expect(planFinished).toBe(true);
+    expect(itemBeforePlan).toBe(false);
+    expect(itemReads).toBe(2);
+    expect(result.failures).toEqual(["plan refuse"]);
+    expect(result.skipped).not.toContain("plan refuse item");
+  } finally {
+    await host.close();
+  }
+});
 
 it("shares the refusal item deadline across both observations", async () => {
   const host = await createFixtureServer({ testMode: true });

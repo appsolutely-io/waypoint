@@ -155,8 +155,8 @@ export async function runPlanSuite(
         return true;
       };
       const unchanged = async (expected: PlanRecord): Promise<boolean> => {
-        const checks = await Promise.all([
-          refusalUnchanged(async () => {
+        return (
+          (await refusalUnchanged(async () => {
             const current = await read("plan-a");
             const sameState =
               typeof current?.state === "string"
@@ -170,10 +170,8 @@ export async function runPlanSuite(
             return sameState === undefined || sameOutcomes === undefined
               ? undefined
               : true;
-          }, context),
-          itemUnchanged(),
-        ]);
-        return checks.every(Boolean);
+          }, context)) && (await itemUnchanged())
+        );
       };
       for (const [id, extra] of [
         ["no-token", {}],
@@ -229,8 +227,8 @@ export async function runPlanSuite(
         if (mode === "run" && (await read("plan-a")).state !== "completed")
           throw new Error("Not completed");
         if (mode === "refuse") {
-          const checks = await Promise.all([
-            refusalUnchanged(async () => {
+          if (
+            !(await refusalUnchanged(async () => {
               if (observedEffect || refusedSteps.size === 0) return false;
               const current = await read("plan-a").catch(() => undefined);
               if (observedEffect) return false;
@@ -238,10 +236,9 @@ export async function runPlanSuite(
                 Array.isArray(current?.outcomes)
                 ? true
                 : undefined;
-            }, context),
-            itemUnchanged(),
-          ]);
-          if (!checks.every(Boolean))
+            }, context)) ||
+            !(await itemUnchanged())
+          )
             throw new Error("Refused step changed the plan or item");
         }
         if (mode === "run") {

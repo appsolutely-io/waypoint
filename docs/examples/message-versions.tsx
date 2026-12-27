@@ -101,7 +101,7 @@ export function MessageVersionActions({ data }: PartProps) {
             setEditing(event.target.value);
           }}
         />
-        {failure ? <p role="status">{failure}</p> : null}
+        <p role="status">{failure ?? ""}</p>
         <button type="submit" aria-disabled={busy || !editing.trim()}>
           Send
         </button>

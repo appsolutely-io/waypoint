@@ -138,6 +138,8 @@ describe("message versions are the host's controls", () => {
     try {
       const own = within(screen.getByText("Hello").closest("article")!);
       fireEvent.click(own.getByRole("button", { name: "Edit" }));
+      const status = own.getByRole("status");
+      expect(status.textContent).toBe("");
       fireEvent.change(own.getByRole("textbox", { name: "Edit message" }), {
         target: { value: "Recoverable example edit" },
       });

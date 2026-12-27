@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readdirSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
+import buildEntries from "./build-entries.json" with { type: "json" };
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -47,13 +48,18 @@ const withoutDOM = () => {
   );
 };
 if (phase === "core") {
-  const core = [...entries].filter(
-    (entry) =>
-      dirname(entry) === "." &&
-      files.includes(entry.replace(/\.c?js$/, ".d.ts")),
-  );
+  assert.ok(entries.size > 0, "No runtime files selected for core");
+  const core = Object.keys(buildEntries)
+    .filter((name) => !name.includes("/"))
+    .map((name) => name + extension);
   assert.ok(core.length > 0, "No runtime files selected for core");
   for (const entry of core) {
+    const name = entry.slice(0, -extension.length);
+    assert.ok(
+      files.includes(`${name}.d.${format === "esm" ? "ts" : "cts"}`),
+      `Missing core declaration: ${name}`,
+    );
+    assert.ok(files.includes(entry), `Missing core runtime file: ${entry}`);
     withoutDOM();
     await load(entry);
     withoutDOM();

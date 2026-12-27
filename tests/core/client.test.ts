@@ -919,3 +919,76 @@ describe("conversation-owned outbox writes", () => {
     },
   );
 });
+
+for (const writeMode of ["set", "compareAndSet"] as const) {
+  for (const recovery of ["refresh", "return"] as const) {
+    it(`replays one restored-text press once after a ${writeMode} landed then threw (${recovery})`, async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const memory = createMemoryStorage();
+      const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+      await memory.set(
+        key,
+        JSON.stringify({
+          revision: 1,
+          draftRevision: 1,
+          draftWriter: "seed",
+          draft: "Existing",
+          draftAttachmentSources: [],
+          pending: [],
+          restored: [{ id: "restored", content: "Recovered", files: [] }],
+        }),
+      );
+      let uncertain = true;
+      const storage = {
+        get: memory.get,
+        remove: memory.remove,
+        set: async (at: string, value: string) => {
+          await memory.set(at, value);
+          if (uncertain) throw new Error("Synthetic failure after writing");
+        },
+        ...(writeMode === "compareAndSet"
+          ? {
+              compareAndSet: async (
+                at: string,
+                expected: string | null,
+                value: string,
+              ) => {
+                const accepted = await memory.compareAndSet!(
+                  at,
+                  expected,
+                  value,
+                );
+                if (accepted && uncertain)
+                  throw new Error("Synthetic failure after writing");
+                return accepted;
+              },
+            }
+          : {}),
+      };
+      const client = createWaypointClient(config({ storage }));
+      const text = "Existing\n\nRecovered";
+      const saved = async () =>
+        (JSON.parse((await memory.get(key))!) as { draft: string }).draft;
+      try {
+        await client.ready;
+        await client.editRestored("restored");
+        expect(await saved()).toBe(text);
+        expect(client.getSnapshot().draft).toBe(text);
+        if (recovery === "return") await client.switchConversation("other");
+        uncertain = false;
+        if (recovery === "return") {
+          expect(client.getSnapshot().draft).toBe("");
+          await client.switchConversation("conversation-a");
+        } else await client.refresh();
+        expect(client.getSnapshot().draft).toBe(text);
+        expect(await saved()).toBe(text);
+        await client.editRestored("restored");
+        expect(client.getSnapshot().draft).toBe(`${text}\n\nRecovered`);
+        expect(await saved()).toBe(`${text}\n\nRecovered`);
+      } finally {
+        client.dispose();
+        error.mockRestore();
+      }
+    });
+  }
+}

@@ -1460,7 +1460,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         /** The restored messages whose files no longer bind the draft. */
         clearSources?: readonly string[];
       }
-    | { kind: "edit-restored"; id: string; seen: string }
+    | { kind: "edit-restored"; id: string; seen: string; value: string }
     | { kind: "add"; row: OutboxRow }
     | { kind: "claim"; id: string; attempt: string }
     | { kind: "finish"; id: string; attempt: string; failure: Problem }
@@ -1526,11 +1526,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         item.attachmentsUnavailable || item.files?.length
           ? [...new Set([...record.draftAttachmentSources, item.id])]
           : record.draftAttachmentSources;
-      return draftWith(
-        record,
-        [record.draft, item.content].filter(Boolean).join("\n\n"),
-        sources,
-      );
+      return draftWith(record, operation.value, sources);
     }
     if (operation.kind === "add")
       return record.pending.some((row) => row.id === operation.row.id)
@@ -4536,7 +4532,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     async editRestored(id) {
       const item = state.restored.find((restored) => restored.id === id);
       if (!item) return;
-      record({ kind: "edit-restored", id, ...editTime() });
+      // Capture visible text once so a storage replay cannot append it again.
+      record({
+        kind: "edit-restored",
+        id,
+        value: [state.draft, item.content].filter(Boolean).join("\n\n"),
+        ...editTime(),
+      });
       await persist();
     },
     async discardRestored(id) {

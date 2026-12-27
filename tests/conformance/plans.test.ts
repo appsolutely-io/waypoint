@@ -827,3 +827,127 @@ it("keeps Undo inspection skipped when an initially dirty item becomes clean", a
     await host.close();
   }
 });
+
+for (const target of [
+  "confirmation run",
+  "confirmation refuse",
+  "step refuse",
+] as const)
+  for (const fault of [
+    "403",
+    "500",
+    "503 then clean",
+    "503 then After",
+    "After then unreadable",
+    "plan changed",
+    "plan unreadable",
+  ] as const)
+    it(`handles ${fault} item inspection after refused ${target}`, async () => {
+      const host = await createFixtureServer({ testMode: true });
+      let mode = "";
+      let armed = false;
+      let reads = 0;
+      let totalReads = 0;
+      const step = target === "step refuse";
+      const selected = target === "confirmation run" ? "run" : "refuse";
+      try {
+        const result = await runPlanSuite(
+          async (path, init) => {
+            const sent = init?.body ? JSON.parse(init.body) : undefined;
+            const method = init?.method ?? "GET";
+            if (path === "/__conformance/script") {
+              mode = sent.planScenario;
+              armed = false;
+              reads = 0;
+            }
+            if (!step && String(sent?.clientReplyId).startsWith("confirm-a-"))
+              armed = false;
+            if (
+              mode === selected &&
+              (step
+                ? path === "/items/a" && method === "PATCH"
+                : String(sent?.clientReplyId).startsWith("wrong-token-"))
+            )
+              armed = true;
+            const response = await fetch(host.url + path, init);
+            const body = await response.json();
+            if (armed && path === "/plans/plan-a" && method === "GET") {
+              if (fault === "plan changed") body.state = "completed";
+              if (fault === "plan unreadable") return { status: 503, body: {} };
+            }
+            if (armed && path === "/items/a" && method === "GET") {
+              reads++;
+              totalReads++;
+              if (fault === "403" || fault === "500")
+                return { status: Number(fault), body: {} };
+              if (
+                fault === "plan changed" ||
+                fault === "plan unreadable" ||
+                (fault.startsWith("503") && reads === 1) ||
+                (fault === "After then unreadable" && reads > 1)
+              )
+                return { status: 503, body: {} };
+              if (
+                fault === "503 then After" ||
+                fault === "After then unreadable"
+              )
+                body.rows.a.title = "After";
+            }
+            return { status: response.status, body };
+          },
+          undefined,
+          { protocol: "1.0" },
+          createConformanceRun({ pollMs: 5, deadlineMs: 50 }),
+        );
+        const passes = ["403", "500", "503 then clean"].includes(fault);
+        expect(result.failures).toEqual(passes ? [] : ["plan " + selected]);
+        if (fault === "403" || fault === "500") {
+          expect(totalReads).toBeGreaterThan(1);
+          expect(result.skipped).toContain("plan refuse item");
+        }
+        if (fault === "503 then clean") {
+          expect(totalReads).toBeGreaterThan(1);
+          expect(result.skipped).not.toContain("plan refuse item");
+        }
+      } finally {
+        await host.close();
+      }
+    });
+
+it("shares the refusal item deadline across both observations", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1800);
+  let refusing = false;
+  let armed = false;
+  try {
+    const result = await runPlanSuite(
+      async (path, init) => {
+        const sent = init?.body ? JSON.parse(init.body) : undefined;
+        if (path === "/__conformance/script") {
+          refusing = sent.planScenario === "refuse";
+          armed = false;
+        }
+        if (refusing && path === "/items/a" && init?.method === "PATCH")
+          armed = true;
+        if (armed && path === "/items/a" && (init?.method ?? "GET") === "GET")
+          return { status: 500, body: {} };
+        const response = await fetch(host.url + path, init);
+        return { status: response.status, body: await response.json() };
+      },
+      undefined,
+      { protocol: "1.0" },
+      createConformanceRun({
+        pollMs: 5,
+        deadlineMs: 1000,
+        signal: controller.signal,
+      }),
+    );
+    expect(result.failures).toEqual([]);
+    expect(result.skipped).toContain("plan refuse item");
+    expect(controller.signal.aborted).toBe(false);
+  } finally {
+    clearTimeout(timer);
+    await host.close();
+  }
+});

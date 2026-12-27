@@ -138,16 +138,17 @@ export async function runPlanSuite(
           digest: plan.digest,
           ...extra,
         });
-      const itemUnchanged = async (): Promise<boolean | undefined> => {
-        const item = await readItem();
-        if (item === false || (item !== undefined && !cleanItem)) {
+      const itemUnchanged = async (started: number): Promise<boolean> => {
+        const item = await readAvailable(readItem, context, started);
+        if (item === undefined || item === false || !cleanItem) {
           skipped.add("plan refuse item");
           return true;
         }
-        return item?.unchanged;
+        return item.unchanged;
       };
-      const unchanged = (expected: PlanRecord) =>
-        refusalUnchanged(
+      const unchanged = (expected: PlanRecord) => {
+        const started = Date.now();
+        return refusalUnchanged(
           () =>
             allUnchanged([
               async () => {
@@ -165,10 +166,11 @@ export async function runPlanSuite(
                   ? undefined
                   : true;
               },
-              itemUnchanged,
+              () => itemUnchanged(started),
             ]),
           context,
         );
+      };
       for (const [id, extra] of [
         ["no-token", {}],
         ["wrong-token", { confirmationToken: `${token}x` }],
@@ -222,26 +224,28 @@ export async function runPlanSuite(
         }
         if (mode === "run" && (await read("plan-a")).state !== "completed")
           throw new Error("Not completed");
-        if (
-          mode === "refuse" &&
-          !(await refusalUnchanged(
-            () =>
-              allUnchanged([
-                async () => {
-                  if (observedEffect || refusedSteps.size === 0) return false;
-                  const current = await read("plan-a").catch(() => undefined);
-                  if (observedEffect) return false;
-                  return typeof current?.state === "string" &&
-                    Array.isArray(current?.outcomes)
-                    ? true
-                    : undefined;
-                },
-                itemUnchanged,
-              ]),
-            context,
-          ))
-        )
-          throw new Error("Refused step changed the plan or item");
+        if (mode === "refuse") {
+          const started = Date.now();
+          if (
+            !(await refusalUnchanged(
+              () =>
+                allUnchanged([
+                  async () => {
+                    if (observedEffect || refusedSteps.size === 0) return false;
+                    const current = await read("plan-a").catch(() => undefined);
+                    if (observedEffect) return false;
+                    return typeof current?.state === "string" &&
+                      Array.isArray(current?.outcomes)
+                      ? true
+                      : undefined;
+                  },
+                  () => itemUnchanged(started),
+                ]),
+              context,
+            ))
+          )
+            throw new Error("Refused step changed the plan or item");
+        }
         if (mode === "run") {
           await post("/plans/plan-a/stop", {});
           await runner.run(

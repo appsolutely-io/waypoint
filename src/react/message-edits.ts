@@ -4,7 +4,7 @@ import type { Problem } from "../protocol/generated";
 export interface MessageEdit {
   text: string;
   generation: object;
-  pending?: object;
+  pending?: boolean;
   failure?: Problem;
 }
 

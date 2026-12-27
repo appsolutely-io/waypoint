@@ -132,11 +132,10 @@ export function MessageActions({
             client.getSnapshot().conversationId === conversation;
           act(async () => {
             const previous = client.getSnapshot().problem;
-            const attempt = {};
             memory.set(editKey, {
               ...draft,
               failure: undefined,
-              pending: attempt,
+              pending: true,
             });
             let failure: Problem | undefined;
             let accepted = false;

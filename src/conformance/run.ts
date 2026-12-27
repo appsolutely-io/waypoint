@@ -355,14 +355,15 @@ async function runSuite(
   const created = await post("/conversations", { title: "Fixture" }).catch(
     () => undefined,
   );
-  if (!created)
+  const createdId = (created?.body as { id?: unknown } | null | undefined)?.id;
+  if (typeof createdId !== "string")
     return {
       passed: false,
       failures: [...failures, "conversation creation"],
       scenarios,
       skipped,
     };
-  const id = (created.body as { id: string }).id;
+  const id = createdId;
   await check("optimistic replay", async () => {
     return replayedOnce(
       id,

@@ -18,6 +18,8 @@ import {
 import { createConformanceRun, type ConformanceRun } from "./run-context";
 
 function containsAfter(body: unknown): boolean {
+  // Without a body nothing was seen; the read counts as unreadable.
+  if (body === null) throw new Error("Unreadable item");
   return JSON.stringify(body).includes("After");
 }
 

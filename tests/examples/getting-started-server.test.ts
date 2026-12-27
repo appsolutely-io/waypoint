@@ -1985,3 +1985,38 @@ it("yields provider pieces to I/O while pacing only the demo echo", () => {
   expect(value.echo.pauses).toBeGreaterThan(0);
   expect(value.echo.yields).toBe(value.echo.pauses);
 });
+
+it.each([
+  [undefined, 3001],
+  ["", 3001],
+  [" ", 3001],
+  ["\t", 3001],
+  ["0", 0],
+  ["4321", 4321],
+] as const)(
+  "uses the intended listen port for PORT=%s without binding it",
+  (value, expected) => {
+    const script = `
+      import { createRequire, syncBuiltinESMExports } from "node:module";
+      const http = createRequire(import.meta.url)("node:http");
+      const ports = [];
+      http.createServer = () => ({
+        listen(port, _host, ready) { ports.push(port); ready(); },
+        address() { return { port: ports.at(-1) }; },
+      });
+      syncBuiltinESMExports();
+      ${value === undefined ? "delete process.env.PORT;" : `process.env.PORT = ${JSON.stringify(value)};`}
+      await import(${JSON.stringify(new URL("../../examples/getting-started/start.mjs", import.meta.url).href)});
+      console.log(JSON.stringify(ports));
+    `;
+    const result = spawnSync(
+      process.execPath,
+      ["--input-type=module", "-e", script],
+      { encoding: "utf8", timeout: 5000 },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout.trim().split("\n").at(-1)!)).toEqual([
+      expected,
+    ]);
+  },
+);

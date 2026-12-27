@@ -1,7 +1,11 @@
 import { it, expect } from "vitest";
 import { createFixtureServer } from "../../fixtures/server/index";
 import { runConformance } from "../../src/conformance/index";
-import type { Conversation, Reply } from "../../src/protocol/generated";
+import type {
+  Conversation,
+  Message,
+  Reply,
+} from "../../src/protocol/generated";
 import type {
   ConformanceStream,
   HttpRequest,
@@ -1001,3 +1005,60 @@ for (const scenario of ["card", "stop"] as const)
       await host.close();
     }
   });
+
+for (const scenario of ["agreement binding", "agreement malformed id"] as const)
+  for (const storage of ["changed", "empty", "without-id"] as const)
+    it(`detects refused ${scenario} storage with ${storage} text or identity`, async () => {
+      const host = await createFixtureServer({ testMode: true });
+      let sent: { clientMessageId: string; content: string } | undefined;
+      let parent = "";
+      try {
+        const result = await runConformance({
+          baseUrl: host.url,
+          clientIdPollMs: 5,
+          clientIdDeadlineMs: 100,
+          request: async (path, init) => {
+            const value = init?.body ? JSON.parse(init.body) : undefined;
+            const response = await fetch(host.url + path, init);
+            const body = await response.json();
+            const prefix =
+              scenario === "agreement binding" ? "binding-a-" : "malformed-a-";
+            if (
+              String(value?.clientMessageId).startsWith(prefix) &&
+              response.status >= 400
+            ) {
+              sent = value;
+              parent = path.slice(0, -"/messages".length);
+            }
+            if (
+              sent &&
+              path === parent &&
+              (init?.method ?? "GET") === "GET" &&
+              response.status === 200
+            ) {
+              const stored: Message = {
+                id: "refused-copy",
+                role: "user",
+                blocks: [],
+                createdAt: Date.now(),
+                content:
+                  storage === "changed"
+                    ? sent.content + "\n"
+                    : storage === "empty"
+                      ? ""
+                      : sent.content,
+                ...(storage === "without-id"
+                  ? {}
+                  : { clientMessageId: sent.clientMessageId }),
+              };
+              body.messages.unshift(stored);
+            }
+            return { status: response.status, body };
+          },
+        });
+        expect(sent).toBeDefined();
+        expect(result.failures).toEqual([scenario]);
+      } finally {
+        await host.close();
+      }
+    });

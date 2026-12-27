@@ -1,4 +1,4 @@
-import type { ReplyMessage } from "../protocol/generated";
+import type { Message, ReplyMessage } from "../protocol/generated";
 
 export function messageReply(
   protocol: string,
@@ -10,4 +10,15 @@ export function messageReply(
     protocol,
     clientReplyId: `message-${value.clientMessageId}`,
   };
+}
+
+export function isStoredMessage(
+  message: Pick<Message, "role" | "clientMessageId" | "content">,
+  sent: Pick<ReplyMessage, "clientMessageId" | "content">,
+): boolean {
+  return (
+    message.role === "user" &&
+    (message.clientMessageId === sent.clientMessageId ||
+      message.content === sent.content)
+  );
 }

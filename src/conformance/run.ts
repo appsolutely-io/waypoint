@@ -2,7 +2,7 @@ import { runFormFillConformance, runFormFillSuite } from "./form-fill";
 import { supportsFormFill } from "../protocol/version";
 import { runPlanConformance, runPlanSuite } from "./plans";
 import { namesAppliedAnswer } from "./card-answer";
-import { messageReply } from "./message";
+import { isStoredMessage, messageReply } from "./message";
 import { readAvailable, refusalUnchanged, waitFor } from "./observe";
 import { createConformanceRun, CONFORMANCE_TIMING } from "./run-context";
 import {
@@ -16,6 +16,7 @@ import type {
   Conversation,
   FrameMessageStart,
   Message,
+  ReplyMessage,
   Problem,
 } from "../protocol/generated";
 import { decodeFrames } from "../core/frame-decoder";
@@ -712,14 +713,14 @@ async function runSuite(
       }, context))
     );
   });
-  const absentMessage = (content: string) =>
+  const absentMessage = (
+    sent: Pick<ReplyMessage, "clientMessageId" | "content">,
+  ) =>
     refusalUnchanged(async () => {
       const after = await readBound(conversationPath(id));
       const messages = (after.body as Conversation | null)?.messages;
       if (after.status !== 200 || !Array.isArray(messages)) return undefined;
-      return !messages.some(
-        (message) => message.role === "user" && message.content === content,
-      );
+      return !messages.some((message) => isStoredMessage(message, sent));
     }, context);
   await check("agreement binding", async () => {
     const bound = await control("/negotiate", {
@@ -735,19 +736,16 @@ async function runSuite(
     const read = await request(conversationPath(id), {
       headers: unknown,
     });
+    const forbidden = messageReply(protocol, {
+      clientMessageId: context.id("binding-a"),
+      content: context.content("Unknown agreement request"),
+    });
     const refused = await request(conversationPath(id, "messages"), {
       method: "POST",
       headers: unknown,
-      body: JSON.stringify(
-        messageReply(protocol, {
-          clientMessageId: context.id("binding-a"),
-          content: context.content("Unknown agreement request"),
-        }),
-      ),
+      body: JSON.stringify(forbidden),
     });
-    const unchanged = await absentMessage(
-      context.content("Unknown agreement request"),
-    );
+    const unchanged = await absentMessage(forbidden);
     const valid = await request(conversationPath(id), {
       headers: { ...headers, "Waypoint-Agreement": answer.agreementId },
     });
@@ -775,20 +773,19 @@ async function runSuite(
     const readRefused = await request(conversationPath(id), {
       headers: presenting(MALFORMED_AGREEMENT),
     });
+    const forbidden = messageReply(protocol, {
+      clientMessageId: context.id("malformed-a"),
+      content: context.content("Malformed agreement request"),
+    });
     const sendRefused = await request(conversationPath(id, "messages"), {
       method: "POST",
       headers: presenting(MALFORMED_AGREEMENT),
-      body: JSON.stringify(
-        messageReply(protocol, {
-          clientMessageId: context.id("malformed-a"),
-          content: context.content("Malformed agreement request"),
-        }),
-      ),
+      body: JSON.stringify(forbidden),
     });
     return (
       readRefused.status === 400 &&
       sendRefused.status === 400 &&
-      (await absentMessage(context.content("Malformed agreement request")))
+      (await absentMessage(forbidden))
     );
   });
   await check("agreement bound stream", async () => {

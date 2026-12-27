@@ -7,7 +7,7 @@ import type {
 import { authenticateSession, authFailure } from "./auth";
 import type { Conversation, BlockFormFill } from "../protocol/generated";
 import { FORM_SCENARIOS } from "./scenarios";
-import { messageReply } from "./message";
+import { isStoredMessage, messageReply } from "./message";
 import {
   allUnchanged,
   readAvailable,
@@ -277,10 +277,7 @@ export async function runFormFillSuite(
       accepted.status < 300 &&
       !!refused &&
       (refused.body as { code?: string } | null)?.code === "refused" &&
-      (await absent(
-        (message) =>
-          message.role === "user" && message.content === forbidden.content,
-      ))
+      (await absent((message) => isStoredMessage(message, forbidden)))
     );
   });
   return { passed: failures.length === 0, failures, scenarios, skipped: [] };

@@ -486,3 +486,59 @@ for (const scenario of ["sensitive", "wrongSubject", "general"] as const)
         await host.close();
       }
     });
+
+for (const storage of ["changed", "empty", "without-id"] as const)
+  it(`detects refused general form message storage with ${storage} text or identity`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    let sent: { clientMessageId: string; content: string } | undefined;
+    let parent = "";
+    try {
+      const result = await runFormFillSuite(
+        async (path, init) => {
+          const value = init?.body ? JSON.parse(init.body) : undefined;
+          const response = await fetch(host.url + path, init);
+          const body = await response.json();
+          if (
+            String(value?.clientMessageId).startsWith(
+              "form-general-message-",
+            ) &&
+            response.status >= 400
+          ) {
+            sent = value;
+            parent = path.slice(0, -"/messages".length);
+          }
+          if (
+            sent &&
+            path === parent &&
+            (init?.method ?? "GET") === "GET" &&
+            response.status === 200
+          ) {
+            body.messages.unshift({
+              id: "refused-copy",
+              role: "user",
+              blocks: [],
+              createdAt: Date.now(),
+              content:
+                storage === "changed"
+                  ? sent.content + "\n"
+                  : storage === "empty"
+                    ? ""
+                    : sent.content,
+              ...(storage === "without-id"
+                ? {}
+                : { clientMessageId: sent.clientMessageId }),
+            });
+          }
+          return { status: response.status, body };
+        },
+        undefined,
+        "1.1",
+        undefined,
+        createConformanceRun({ pollMs: 5, deadlineMs: 100 }),
+      );
+      expect(sent).toBeDefined();
+      expect(result.failures).toEqual([FORM_SCENARIOS.general]);
+    } finally {
+      await host.close();
+    }
+  });

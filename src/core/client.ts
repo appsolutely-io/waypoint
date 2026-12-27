@@ -1460,6 +1460,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         value: string;
         seen: string;
         unchanged?: boolean;
+        /** The version below the first unwritten edit of a restored message. */
+        base?: string;
         /** The restored messages whose files no longer bind the draft. */
         clearSources?: readonly string[];
       }
@@ -1511,18 +1513,17 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // The draft is ordered by commit, not by any clock: each applied edit
     // advances the record's persisted draft revision, and the later commit
     // wins. Once this client is disposed, its edit lands only if nobody
-    // changed the draft since the revision it last saw.
+    // else changed the draft since the revision it last saw.
     if (operation.kind === "draft") {
       const sources = record.draftAttachmentSources.filter(
         (id) => !operation.clearSources?.includes(id),
       );
+      const version = draftVersion(record);
       if (
-        (!operation.unchanged ||
-          draftVersion(record) === operation.seen ||
-          record.draftWriter === writer) &&
-        (!isDisposed() ||
-          draftVersion(record) === operation.seen ||
-          (operation.unchanged && record.draftWriter === writer))
+        version === operation.seen ||
+        version === operation.base ||
+        record.draftWriter === writer ||
+        !(operation.unchanged || isDisposed())
       )
         return draftWith(record, operation.value, sources);
       // Sent files stop binding the draft even when another writer kept its text.
@@ -1534,14 +1535,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (isDisposed() && draftVersion(record) !== operation.seen)
         return record;
       const item = record.restored.find((item) => item.id === operation.id);
-      // Another tab removed the item before this edit was written. Its text is
-      // not added, but the version advances as it did in this client's view,
-      // so a clear chained on the edit still matches.
-      if (!item)
-        return draftVersion(record) === operation.seen
-          ? draftWith(record, record.draft)
-          : record;
       if (
+        !item ||
         record.restoredEdits.some(
           (edit) => edit.operation === operation.operation,
         )
@@ -1908,6 +1903,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (applyOperation(before, operation).draft !== before.draft)
         owner.draftEdits++;
     }
+    // Another tab may discard the item of an unwritten edit, which then leaves
+    // the stored version as it was. A draft chained on it still applies there.
+    if (operation.kind === "draft")
+      operation.base = owner.queued.find(
+        (queued) => queued.kind === "edit-restored",
+      )?.seen;
     owner.queued.push(operation);
     derive({}, owner);
   };

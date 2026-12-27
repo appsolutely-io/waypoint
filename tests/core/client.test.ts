@@ -1116,7 +1116,23 @@ describe("restored text whose item another tab removed before its write", () => 
         },
       },
     });
-    const other = createWaypointClient(config({ storage: memory }));
+    // The other tab's own storage and send check, open unless a test closes them.
+    const elsewhere: {
+      write?: () => Promise<void>;
+      check?: () => Promise<void>;
+    } = {};
+    const other = createWaypointClient(
+      config({
+        storage: {
+          ...memory,
+          compareAndSet: async (at, expected, value) => {
+            await elsewhere.write?.();
+            return memory.compareAndSet!(at, expected, value);
+          },
+        },
+        beforeSend: async () => elsewhere.check?.(),
+      }),
+    );
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await Promise.all([client.ready, other.ready]);
     armed = true;
@@ -1128,6 +1144,7 @@ describe("restored text whose item another tab removed before its write", () => 
       memory,
       client,
       other,
+      elsewhere,
       sent,
       raw: () => memory.get(key),
       saved: async () => JSON.parse((await memory.get(key))!),
@@ -1178,7 +1195,11 @@ describe("restored text whose item another tab removed before its write", () => 
       try {
         await f.other.discardRestored("restored");
         await f.replay();
-        expect((await f.saved()).draft).toBe("Typed");
+        expect(await f.saved()).toMatchObject({
+          draft: "Typed",
+          draftRevision: 3,
+          draftWriter: "seed",
+        });
         expect(f.client.getSnapshot().draft).toBe("Typed");
       } finally {
         f.end();
@@ -1207,6 +1228,72 @@ describe("restored text whose item another tab removed before its write", () => 
         f.end();
       }
     });
+    it(`keeps the other tab's unwritten draft across a return after a ${mode} write`, async () => {
+      const f = await editing(mode);
+      try {
+        await f.other.discardRestored("restored");
+        f.elsewhere.write = () =>
+          Promise.reject(new Error("Synthetic write failure"));
+        await f.other.setDraft("Typed elsewhere");
+        await f.other.switchConversation("other");
+        await f.replay();
+        f.elsewhere.write = undefined;
+        await f.other.switchConversation("conversation-a");
+        await flush();
+        expect(f.other.getSnapshot().draft).toBe("Typed elsewhere");
+        expect((await f.saved()).draft).toBe("Typed elsewhere");
+      } finally {
+        f.end();
+      }
+    });
+    it(`lands the disposed other tab's slow draft after a ${mode} write`, async () => {
+      const f = await editing(mode);
+      const entered = deferred<void>();
+      const release = deferred<void>();
+      try {
+        await f.other.discardRestored("restored");
+        f.elsewhere.write = () => {
+          entered.resolve();
+          return release.promise;
+        };
+        const typing = f.other.setDraft("Typed elsewhere");
+        await entered.promise;
+        f.other.dispose();
+        await f.replay();
+        release.resolve();
+        await typing;
+        expect((await f.saved()).draft).toBe("Typed elsewhere");
+      } finally {
+        release.resolve();
+        f.end();
+      }
+    });
+    it(`clears the other tab's accepted text after a ${mode} write`, async () => {
+      const f = await editing(mode);
+      const entered = deferred<void>();
+      const release = deferred<void>();
+      try {
+        await f.other.discardRestored("restored");
+        f.elsewhere.check = () => {
+          entered.resolve();
+          return release.promise;
+        };
+        const sending = f.other.send();
+        await entered.promise;
+        await f.replay();
+        release.resolve();
+        expect(await sending).toBe(true);
+        await vi.waitFor(() =>
+          expect(f.other.getSnapshot().sending).toBe(false),
+        );
+        await flush();
+        expect(f.other.getSnapshot().draft).toBe("");
+        expect(await f.saved()).toMatchObject({ draft: "", pending: [] });
+      } finally {
+        release.resolve();
+        f.end();
+      }
+    });
     it(`brings no text back into a cleared record after a ${mode} write`, async () => {
       // A record without a revision does not outrank the cleared one.
       const f = await editing(mode, { revision: undefined });
@@ -1232,6 +1319,47 @@ describe("restored text whose item another tab removed before its write", () => 
         expect(await f.raw()).not.toMatch(/Typed|Recovered/);
       } finally {
         next.dispose();
+        f.end();
+      }
+    });
+  }
+  for (const removed of ["before typing", "after typing"] as const) {
+    it(`keeps text typed after a slow write when disposed and the item is removed ${removed}`, async () => {
+      const f = await editing("slow");
+      try {
+        if (removed === "before typing")
+          await f.other.discardRestored("restored");
+        const typing = f.client.setDraft("Typed later");
+        if (removed === "after typing")
+          await f.other.discardRestored("restored");
+        await flush();
+        f.client.dispose();
+        f.resume();
+        await typing;
+        expect((await f.saved()).draft).toBe("Typed later");
+      } finally {
+        f.end();
+      }
+    });
+  }
+  for (const removed of ["restored", "second"] as const) {
+    it(`keeps text typed after two slow edits when disposed and only ${removed} is removed`, async () => {
+      const f = await editing("slow", {
+        restored: [
+          { id: "restored", content: "Recovered" },
+          { id: "second", content: "Another" },
+        ],
+      });
+      try {
+        const second = f.client.editRestored("second");
+        await f.other.discardRestored(removed);
+        const typing = f.client.setDraft("Typed later");
+        await flush();
+        f.client.dispose();
+        f.resume();
+        await Promise.all([second, typing]);
+        expect((await f.saved()).draft).toBe("Typed later");
+      } finally {
         f.end();
       }
     });

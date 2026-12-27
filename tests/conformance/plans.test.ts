@@ -1147,7 +1147,8 @@ for (const confirmation of ["no-token", "wrong-token", "confirm-b"])
     }
   });
 
-type Answer = "empty 200" | "empty 204" | "broken 409" | "dropped";
+type Answer =
+  "empty 200" | "empty 204" | "applied 204" | "broken 409" | "dropped";
 // Forwards to a host over real HTTP, except where `answerOf` names an answer.
 async function answeringProxy(
   target: string,
@@ -1170,9 +1171,9 @@ async function answeringProxy(
             "Content-Length": 100,
           })
           .write("{", () => incoming.socket.end());
-      else if (answer)
+      else if (answer && answer !== "applied 204")
         outgoing.writeHead(answer === "empty 200" ? 200 : 204).end();
-      if (answer) return;
+      if (answer && answer !== "applied 204") return;
       const headers = new Headers();
       for (const name of [
         "content-type",
@@ -1190,9 +1191,12 @@ async function answeringProxy(
         headers,
         body: body || undefined,
       });
-      outgoing
-        .writeHead(response.status, { "Content-Type": "application/json" })
-        .end(await response.text());
+      const text = await response.text();
+      if (answer) outgoing.writeHead(204).end();
+      else
+        outgoing
+          .writeHead(response.status, { "Content-Type": "application/json" })
+          .end(text);
     })();
   });
   await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
@@ -1260,23 +1264,25 @@ for (const [answer, failures] of [
     }
   });
 
-it("fails the plan run when its step gets an empty success", async () => {
-  const host = await createFixtureServer({ testMode: true });
-  let mode: unknown;
-  const proxy = await answeringProxy(host.url, (sent, incoming) => {
-    mode = sent?.planScenario ?? mode;
-    return mode === "run" && incoming.method === "PATCH"
-      ? "empty 204"
-      : undefined;
+for (const [answer, applied, failures] of [
+  ["empty 204", "never applied", ["plan run"]],
+  ["applied 204", "applied", []],
+] as const)
+  it(`judges a plan run whose step was answered 204 and ${applied}`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    let mode: unknown;
+    const proxy = await answeringProxy(host.url, (sent, incoming) => {
+      mode = sent?.planScenario ?? mode;
+      return mode === "run" && incoming.method === "PATCH" ? answer : undefined;
+    });
+    try {
+      const result = await runPlanConformance(sameOriginRequest(proxy.url));
+      expect(result.failures).toEqual(failures);
+    } finally {
+      await proxy.close();
+      await host.close();
+    }
   });
-  try {
-    const result = await runPlanConformance(sameOriginRequest(proxy.url));
-    expect(result.failures).toEqual(["plan run"]);
-  } finally {
-    await proxy.close();
-    await host.close();
-  }
-});
 
 it("fails both plan scenarios when a confirmation without its token gets 400", async () => {
   const host = await createFixtureServer({ testMode: true });

@@ -1,6 +1,7 @@
 import { it, expect } from "vitest";
 import { createFixtureServer } from "../../fixtures/server/index";
 import { runFormFillConformance } from "../../src/conformance/form-fill";
+import type { HttpInit } from "../../src/conformance/index";
 for (const fault of [
   undefined,
   "form-mode",
@@ -159,3 +160,62 @@ for (const status of [400, 403, 409, 422, 499])
       await host.close();
     }
   });
+
+for (const [subject, status] of [
+  ["another", 403],
+  ["another", 404],
+  ["another", 500],
+  ["form-fixture-a", 403],
+  ["form-fixture-a", 500],
+] as const)
+  it(`judges subject-list HTTP ${status} for ${subject === "another" ? "an inaccessible other subject" : "the root subject"}`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    let denied = 0;
+    try {
+      const result = await runFormFillConformance(async (path, init) => {
+        if (path === `/conversations?subject=${subject}`) {
+          denied++;
+          return { status, body: {} };
+        }
+        const response = await fetch(host.url + path, init);
+        return { status: response.status, body: await response.json() };
+      });
+      expect(denied).toBeGreaterThan(0);
+      if (subject === "another" && status < 500)
+        expect(result.failures).toEqual([]);
+      else
+        expect(result.failures).toContain("form rejects wrong-subject child");
+    } finally {
+      await host.close();
+    }
+  });
+
+it("detects a refused but stored wrong-subject child on every run against the same store", async () => {
+  const host = await createFixtureServer({
+    testMode: true,
+    fault: "form-parent",
+  });
+  const attempts: string[] = [];
+  const storedIds: string[] = [];
+  try {
+    const request = async (path: string, init?: HttpInit) => {
+      const sent = init?.body ? JSON.parse(init.body) : undefined;
+      const response = await fetch(host.url + path, init);
+      const body = await response.json();
+      if (sent?.parentConversationId && sent?.subject?.key === "another") {
+        attempts.push(sent.clientCreationId);
+        storedIds.push(body.id);
+        return { status: 400, body: {} };
+      }
+      return { status: response.status, body };
+    };
+    for (let run = 0; run < 2; run++) {
+      const result = await runFormFillConformance(request);
+      expect(result.failures).toEqual(["form rejects wrong-subject child"]);
+    }
+    expect(new Set(attempts).size).toBe(2);
+    expect(new Set(storedIds).size).toBe(2);
+  } finally {
+    await host.close();
+  }
+});

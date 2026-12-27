@@ -31,6 +31,8 @@ export const DROP_STREAM_SCENARIO = "drop then refetch stream";
 export const CLIENT_ID_SCENARIO = "client message ids";
 /** The content of the client id check's message, posted by no other check. */
 export const CLIENT_ID_CHECK_CONTENT = "Client id check";
+export const COMPATIBILITY_REPLAY_CONTENT = "Compatibility replay check";
+export const OPTIMISTIC_REPLAY_CONTENT = "Optimistic replay check";
 /**
  * Posts a message with empty content and a stored file, and reads until
  * the stored copy carries the file. It needs client-message-ids too, to

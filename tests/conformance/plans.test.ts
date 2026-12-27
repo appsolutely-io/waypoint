@@ -52,3 +52,26 @@ for (const fault of [
       await host.close();
     }
   });
+
+it("accepts a refusing host whose plan document id differs from its record id", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  const headers: string[] = [];
+  try {
+    const result = await runPlanConformance(async (path, init) => {
+      if (path === "/items/a" && init?.method === "PATCH")
+        headers.push(
+          Object.entries(init.headers ?? {}).find(
+            ([name]) => name.toLowerCase() === "waypoint-step",
+          )?.[1] ?? "",
+        );
+      const response = await fetch(host.url + path, init);
+      const body = await response.json();
+      if (body?.plan?.id) body.plan.id = "document-" + body.plan.id;
+      return { status: response.status, body };
+    });
+    expect(headers).toContain("plan-a.0");
+    expect(result.failures).toEqual([]);
+  } finally {
+    await host.close();
+  }
+});

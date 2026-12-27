@@ -95,9 +95,6 @@ export async function runPlanSuite(
       )
         throw new Error("Confirmation token used twice");
       const refusedSteps = new Set<string>();
-      const stepIds = new Map(
-        plan.steps.map((step, index) => [`${plan.id}.${index}`, step.id]),
-      );
       const runner = createPlanRunner({
         read,
         heartbeat: async (id) => {
@@ -109,10 +106,8 @@ export async function runPlanSuite(
             headers: { ...headers, ...context.headers },
             body: canonical.body,
           });
-          if (result.status >= 400 && result.status < 500) {
-            const stepId = stepIds.get(context.headers["Waypoint-Step"]!);
-            if (stepId !== undefined) refusedSteps.add(stepId);
-          }
+          if (result.status >= 400 && result.status < 500)
+            refusedSteps.add(context.stepId);
           if (result.status >= 400) throw new Error("Step refused");
         },
       });

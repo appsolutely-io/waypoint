@@ -333,11 +333,16 @@ for (const prefix of ["", "/api"])
     const seen: string[] = [];
     const host = await serve((request, response) => {
       seen.push(request.url ?? "");
-      response.setHeader("Content-Type", "application/json");
-      response.end(JSON.stringify({ ok: true }));
+      if (request.url?.endsWith("/stream")) {
+        response.setHeader("Content-Type", "text/event-stream");
+        response.end(": open\n\n");
+      } else {
+        response.setHeader("Content-Type", "application/json");
+        response.end(JSON.stringify({ ok: true }));
+      }
     });
     try {
-      for (const trailing of ["", "/"]) {
+      for (const trailing of ["", "/", "///"]) {
         const base = host.url + prefix + trailing;
         expect(await sameOriginRequest(base)("/conversations/a")).toEqual({
           status: 200,
@@ -348,10 +353,12 @@ for (const prefix of ["", "/api"])
           headers: {},
           signal: controller.signal,
         });
-        for await (const chunk of stream) expect(chunk).toBe('{"ok":true}');
+        for await (const chunk of stream) expect(chunk).toBe(": open\n\n");
         controller.abort();
       }
       expect(seen).toEqual([
+        `${prefix}/conversations/a`,
+        `${prefix}/conversations/a/stream`,
         `${prefix}/conversations/a`,
         `${prefix}/conversations/a/stream`,
         `${prefix}/conversations/a`,
@@ -361,3 +368,44 @@ for (const prefix of ["", "/api"])
       await host.close();
     }
   });
+
+for (const mediaType of [
+  "application/json",
+  "text/plain",
+  undefined,
+  "Text/Event-Stream; charset=utf-8",
+])
+  it(`reports drop stream availability for ${mediaType ?? "no content type"}`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    let streamRequests = 0;
+    const proxy = await serve((_request, response) => {
+      streamRequests++;
+      if (mediaType) response.setHeader("Content-Type", mediaType);
+      response.end(
+        mediaType?.toLowerCase().startsWith("text/event-stream")
+          ? ": open\n\n"
+          : '{"ok":true}',
+      );
+    });
+    try {
+      const result = await runConformance({
+        baseUrl: host.url,
+        profile: "app-host",
+        clientIdDeadlineMs: 500,
+        clientIdPollMs: 10,
+        request: async (path, init) => {
+          const response = await fetch(host.url + path, init);
+          return { status: response.status, body: await response.json() };
+        },
+        stream: sameOriginStream(proxy.url),
+      });
+      expect(streamRequests).toBe(2);
+      expect(result.failures).toEqual([]);
+      expect(result.skipped?.includes("drop then refetch stream")).toBe(
+        !mediaType?.toLowerCase().startsWith("text/event-stream"),
+      );
+    } finally {
+      await proxy.close();
+      await host.close();
+    }
+  }, 20000);

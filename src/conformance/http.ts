@@ -33,7 +33,7 @@ export function sameOriginStream(baseUrl: string): ConformanceStream {
       signal: init.signal as AbortSignal,
       redirect: "error",
     });
-    if (!response.ok || !response.body) {
+    if (!response.ok || !response.body || !isEventStream(response)) {
       await response.body?.cancel();
       throw new Error("Conformance stream unavailable");
     }

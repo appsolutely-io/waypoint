@@ -184,6 +184,7 @@ export async function runFormFillSuite(
           `/conversations?subject=${encodeURIComponent(key)}`,
           { headers },
         );
+        if (key === otherSubject && deliberateRefusal(result.status)) continue;
         if (result.status !== 200 || !Array.isArray(result.body))
           throw new Error("Missing subject list");
         for (const conversation of result.body as Conversation[])
@@ -194,7 +195,7 @@ export async function runFormFillSuite(
     const before = await listedIds();
     const refused = await post("/conversations", {
       ...create,
-      clientCreationId: "form-child-wrong",
+      clientCreationId: `form-child-wrong-${Math.random().toString(36).slice(2)}`,
       parentConversationId: root.id,
       field: "title",
       subject: { ...subject, key: otherSubject },

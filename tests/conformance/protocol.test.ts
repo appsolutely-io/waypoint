@@ -518,3 +518,126 @@ for (const mode of ["missing", "rejects", "held", "opens"] as const)
       await host.close();
     }
   }, 20000);
+
+for (const [clientMessageId, scenario] of [
+  ["compatibility-a", "unbound 1.0 compatibility"],
+  ["replay-a", "optimistic replay"],
+] as const)
+  for (const mode of [
+    "delayed",
+    "at-bound",
+    "without-ids",
+    "duplicate-without-id",
+    "late-duplicate",
+  ] as const)
+    it(`${scenario} judges ${mode} storage by the scenario's own user content`, async () => {
+      const host = await createFixtureServer({ testMode: true });
+      const poll = 20;
+      const deadline = 120;
+      let conversationPath = "";
+      let content = "";
+      let accepted = 0;
+      let reads = 0;
+      let phaseEnded = false;
+      let observedReads = 0;
+      let lastObserved = 0;
+      let firstRead = 0;
+      const sentContent = new Map<string, string>();
+      try {
+        const result = await runConformance({
+          baseUrl: host.url,
+          profile: "app-host",
+          clientIdDeadlineMs: deadline,
+          clientIdPollMs: poll,
+          request: async (path, init) => {
+            const sent = init?.body ? JSON.parse(init.body) : undefined;
+            if (
+              !phaseEnded &&
+              accepted &&
+              (clientMessageId === "compatibility-a"
+                ? path === "/negotiate"
+                : path === "/__conformance/script")
+            ) {
+              phaseEnded = true;
+              observedReads = reads;
+            }
+            const response = await fetch(host.url + path, init);
+            const body = await response.json();
+            if (path.endsWith("/messages") && sent?.clientMessageId)
+              sentContent.set(sent.clientMessageId, sent.content);
+            if (
+              path.endsWith("/messages") &&
+              sent?.clientMessageId === clientMessageId
+            ) {
+              conversationPath = path.slice(0, -"/messages".length);
+              content = sent.content;
+              accepted = Date.now();
+            }
+            if (path === "/negotiate" && mode === "without-ids")
+              body.capabilities = body.capabilities.filter(
+                (value: string) => value !== "client-message-ids",
+              );
+            if (
+              path === conversationPath &&
+              init?.method !== "POST" &&
+              Array.isArray(body?.messages)
+            ) {
+              if (!phaseEnded) {
+                reads++;
+                lastObserved = Date.now() - accepted;
+                if (reads === 1) firstRead = Date.now();
+              }
+              const copy = body.messages.find(
+                (message: Conversation["messages"][number]) =>
+                  message.clientMessageId === clientMessageId,
+              );
+              if (
+                (mode === "delayed" && reads < 3) ||
+                (mode === "at-bound" && Date.now() - accepted < deadline)
+              )
+                body.messages = body.messages.filter(
+                  (message: Conversation["messages"][number]) =>
+                    message.clientMessageId !== clientMessageId,
+                );
+              else if (
+                copy &&
+                (mode === "duplicate-without-id" ||
+                  (mode === "late-duplicate" && Date.now() - firstRead >= poll))
+              )
+                body.messages.splice(body.messages.indexOf(copy) + 1, 0, {
+                  ...copy,
+                  id: copy.id + "-extra",
+                  clientMessageId: undefined,
+                });
+              if (mode === "without-ids")
+                body.messages = body.messages.map(
+                  (message: Conversation["messages"][number]) => ({
+                    ...message,
+                    clientMessageId: undefined,
+                  }),
+                );
+            }
+            return { status: response.status, body };
+          },
+        });
+        if (mode === "duplicate-without-id" || mode === "late-duplicate")
+          expect(result.failures).toContain(scenario);
+        else {
+          expect(result.failures).toEqual([]);
+          if (mode === "delayed")
+            expect(observedReads).toBeGreaterThanOrEqual(4);
+          if (mode === "at-bound")
+            expect(lastObserved).toBeGreaterThanOrEqual(deadline);
+          if (mode === "without-ids")
+            expect(result.scenarios).not.toContain("client message ids");
+        }
+        expect(content.length).toBeGreaterThan(0);
+        expect(
+          [...sentContent].filter(
+            ([id, text]) => id !== clientMessageId && text === content,
+          ),
+        ).toEqual([]);
+      } finally {
+        await host.close();
+      }
+    }, 20000);

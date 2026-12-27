@@ -28,6 +28,8 @@ import type {
 import {
   CAPABILITY_SCENARIOS,
   CLIENT_ID_CHECK_CONTENT,
+  COMPATIBILITY_REPLAY_CONTENT,
+  OPTIMISTIC_REPLAY_CONTENT,
   ATTACHMENT_ONLY_SCENARIO,
   CLIENT_ID_SCENARIO,
   CONFORMANCE_CAPABILITIES,
@@ -192,6 +194,40 @@ async function runSuite(
     value: Parameters<typeof messageReply>[1],
   ) => post(path, messageReply(protocol, value));
   const readBound = (path: string) => request(path, { headers: bound });
+  const readUserMessages = async (
+    conversationId: string,
+    content: string,
+    read: typeof readBound,
+  ): Promise<Message[] | undefined> => {
+    const result = await read(conversationPath(conversationId)).catch(
+      () => undefined,
+    );
+    const messages = (result?.body as { messages?: unknown } | null)?.messages;
+    return result &&
+      result.status >= 200 &&
+      result.status < 300 &&
+      Array.isArray(messages)
+      ? (messages as Message[]).filter(
+          (message) => message?.role === "user" && message.content === content,
+        )
+      : undefined;
+  };
+  const waitForUserMessages = async (
+    conversationId: string,
+    content: string,
+    read: typeof readBound,
+    posted: number,
+  ): Promise<Message[] | undefined> => {
+    for (let next = posted; ; next += poll) {
+      const last = Date.now() - posted >= deadline;
+      const copies = await readUserMessages(conversationId, content, read);
+      if (copies?.length) return copies;
+      if (last || runSignal.aborted) return undefined;
+      const wait = Math.min(next + poll, posted + deadline) - Date.now();
+      if (wait > 0)
+        await new Promise<void>((resolve) => setTimeout(resolve, wait));
+    }
+  };
   const replayedOnce = async (
     conversationId: string,
     value: ReturnType<typeof messageReply>,
@@ -213,15 +249,18 @@ async function runSuite(
       firstId !== nextId
     )
       return false;
-    const stored = await read(conversationPath(conversationId));
-    const messages = (stored.body as Partial<Conversation> | null)?.messages;
+    const copies = await waitForUserMessages(
+      conversationId,
+      value.content,
+      read,
+      Date.now(),
+    );
+    if (copies?.length !== 1 || runSignal.aborted) return false;
+    await new Promise<void>((resolve) => setTimeout(resolve, poll));
+    if (runSignal.aborted) return false;
     return (
-      stored.status >= 200 &&
-      stored.status < 300 &&
-      Array.isArray(messages) &&
-      messages.filter(
-        (message) => message?.clientMessageId === value.clientMessageId,
-      ).length === 1
+      (await readUserMessages(conversationId, value.content, read))?.length ===
+      1
     );
   };
   const check = async (name: string, run: () => Promise<boolean>) => {
@@ -246,7 +285,7 @@ async function runSuite(
       conversationId,
       messageReply("1.0", {
         clientMessageId: "compatibility-a",
-        content: "Request",
+        content: COMPATIBILITY_REPLAY_CONTENT,
       }),
       control,
       (path) => request(path, { headers }),
@@ -302,7 +341,7 @@ async function runSuite(
       id,
       messageReply(protocol, {
         clientMessageId: "replay-a",
-        content: "Request",
+        content: OPTIMISTIC_REPLAY_CONTENT,
       }),
       post,
       readBound,
@@ -367,6 +406,37 @@ async function runSuite(
       ),
     );
   });
+  const openStream = async (conversationId: string) => {
+    const stream = config.stream;
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    const close = () => {
+      runSignal.removeEventListener("abort", stop);
+      controller.abort();
+    };
+    if (!stream || runSignal.aborted) {
+      close();
+      return { chunks: undefined, close };
+    }
+    runSignal.addEventListener("abort", stop, { once: true });
+    let timer: unknown;
+    const chunks = await Promise.race([
+      Promise.resolve()
+        .then(() =>
+          stream(streamPath(conversationId, agreementId), {
+            headers,
+            signal: controller.signal,
+          }),
+        )
+        .catch(() => undefined),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), deadline);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (!chunks) close();
+    return { chunks, close };
+  };
   await check("drop then refetch", async () => {
     await control("/__conformance/script", {
       turns: [{ content: "Authoritative after drop" }],
@@ -375,36 +445,9 @@ async function runSuite(
       clientMessageId: "drop-a",
       content: "Request",
     });
-    // A client opens the stream, which then drops: the stream is opened and
-    // closed as soon as it answers, never read to an end it does not have.
-    // One that has not answered within the deadline is given up, as the
-    // client id check gives it up.
-    if (config.stream) {
-      const controller = new AbortController();
-      const stop = () => controller.abort();
-      runSignal.addEventListener("abort", stop, { once: true });
-      let timer: unknown;
-      const opened = await Promise.race([
-        Promise.resolve()
-          .then(() =>
-            config.stream!(streamPath(id, agreementId), {
-              headers,
-              signal: controller.signal,
-            }),
-          )
-          .then(
-            () => true,
-            () => false,
-          ),
-        new Promise<boolean>((resolve) => {
-          timer = setTimeout(() => resolve(false), deadline);
-        }),
-      ]);
-      if (!opened) skipped.push(DROP_STREAM_SCENARIO);
-      clearTimeout(timer);
-      runSignal.removeEventListener("abort", stop);
-      controller.abort();
-    } else skipped.push(DROP_STREAM_SCENARIO);
+    const opened = await openStream(id);
+    if (!opened.chunks) skipped.push(DROP_STREAM_SCENARIO);
+    opened.close();
     const read = await readBound(conversationPath(id));
     return (read.body as Conversation).messages.some(
       (message) => message.content === "Authoritative after drop",
@@ -413,32 +456,9 @@ async function runSuite(
   // The user starts the conversation stream carries, kept from before the
   // check's post; none when no stream was given or it cannot be opened.
   const userStarts = async (conversationId: string) => {
-    const path = streamPath(conversationId, agreementId);
     const seen: Partial<FrameMessageStart>[] = [];
-    const controller = new AbortController();
-    const stop = () => controller.abort();
-    runSignal.addEventListener("abort", stop, { once: true });
-    const close = () => {
-      runSignal.removeEventListener("abort", stop);
-      controller.abort();
-    };
+    const { chunks, close } = await openStream(conversationId);
     let arrived = () => {};
-    // A stream that has not answered within the deadline (a proxy may
-    // hold it until it ends) counts as one that cannot be opened.
-    let timer: unknown;
-    const chunks = await Promise.race([
-      config
-        .stream?.(path, {
-          headers,
-          signal: controller.signal,
-        })
-        .catch(() => undefined),
-      new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), deadline);
-      }),
-    ]);
-    clearTimeout(timer);
-    if (!chunks) close();
     if (chunks)
       void (async () => {
         for await (const frame of decodeFrames(chunks, "sse")) {
@@ -543,41 +563,22 @@ async function runSuite(
       clientMessageId,
       content: CLIENT_ID_CHECK_CONTENT,
     });
-    const posted = Date.now();
-    for (let next = posted; ; next += poll) {
-      const issued = Date.now();
-      const last = issued - posted >= deadline;
-      // A read that fails, has no messages or rejects is not yet an
-      // answer: the host may store the copy later.
-      const read = await readBound(conversationPath(id)).catch(() => undefined);
-      const messages = (read?.body as { messages?: unknown } | undefined)
-        ?.messages;
-      const copy =
-        read &&
-        read.status >= 200 &&
-        read.status < 300 &&
-        Array.isArray(messages)
-          ? (messages as Message[]).find(
-              (message) =>
-                message?.role === "user" &&
-                message.content === CLIENT_ID_CHECK_CONTENT,
-            )
-          : undefined;
-      // Every user start streamed for the copy carries the id too.
-      if (copy)
-        return (
-          copy.clientMessageId === clientMessageId &&
-          (await starts.of(copy.id, poll)).every(
-            (start) => start.clientMessageId === clientMessageId,
-          )
-        );
-      if (last || runSignal.aborted) return false;
-      // The last read is made at the deadline, not one poll before it.
-      const wait = Math.min(next + poll, posted + deadline) - Date.now();
-      if (wait > 0)
-        await new Promise<void>((resolve) => setTimeout(resolve, wait));
-    }
+    const copies = await waitForUserMessages(
+      id,
+      CLIENT_ID_CHECK_CONTENT,
+      readBound,
+      Date.now(),
+    );
+    const copy = copies?.[0];
+    return (
+      copy !== undefined &&
+      copy.clientMessageId === clientMessageId &&
+      (await starts.of(copy.id, poll)).every(
+        (start) => start.clientMessageId === clientMessageId,
+      )
+    );
   }
+
   await check("one answer per card", async () => {
     await control("/__conformance/script", {
       turns: [

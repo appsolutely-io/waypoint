@@ -1659,3 +1659,42 @@ it("requests event streams without an HTTP cache", async () => {
     stop();
   }
 });
+
+it("does not reuse a successful request after an accepted stream closes", async () => {
+  retryClock();
+  let attempts = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: URL) => {
+      if (url.pathname === "/conversation") return new Response("{}");
+      const attempt = ++attempts;
+      await new Promise<void>((resolve) => setTimeout(resolve, 1));
+      return attempt === 1
+        ? new Response(null, { status: 401 })
+        : new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.close();
+              },
+            }),
+            {
+              headers: { "Content-Type": "text/event-stream" },
+            },
+          );
+    }),
+  );
+  const status = vi.fn();
+  const http = createBrowserHttp("https://example.test");
+  const stop = http.stream.subscribe("/stream", vi.fn(), status);
+  try {
+    await vi.advanceTimersByTimeAsync(1);
+    expect(status).toHaveBeenLastCalledWith("unavailable");
+    await http.request("/conversation");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(status).toHaveBeenCalledWith("open");
+    expect(attempts).toBe(2);
+  } finally {
+    stop();
+    await vi.advanceTimersByTimeAsync(1);
+  }
+});

@@ -26,12 +26,10 @@ const MAX_RECEIPTS = MAX_MESSAGES;
 const MAX_STREAMS = 4;
 const MAX_WRITABLE_BYTES = 1024 * 1024;
 
-/** @param {import('@appsolutely-io/waypoint').Message} message */
 async function* echo(message) {
   yield* `Echo: ${message.content}`.split(/(?<=\s)/);
 }
 
-/** @param {{ allowedHosts?: readonly string[], allowedOrigins?: readonly string[], reply?: (message: import('@appsolutely-io/waypoint').Message, context: { signal: AbortSignal }) => unknown }} options */
 export function createChatHandler({
   reply = echo,
   allowedHosts = [],

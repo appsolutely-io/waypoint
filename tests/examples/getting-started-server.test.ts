@@ -14,6 +14,7 @@ import { createSseTransport } from "../../src/core/transports";
 import { createBrowserHttp } from "../../src/browser/http";
 import { createBrowserPlatform } from "../../src/browser/platform";
 import { once, getEventListeners } from "node:events";
+import { readFileSync } from "node:fs";
 import { createServer as createViteServer } from "vite";
 import {
   createChatHandler,
@@ -1694,3 +1695,16 @@ it("prints bounded once-per-value Host and Origin refusal hints", async () => {
   expect(hostHint).toContain(JSON.stringify('phone-"quoted".test'));
   expect(hostHint).toContain("allowedHosts");
 });
+
+it.each(["server.mjs", "request.mjs"])(
+  "keeps package type imports in declarations rather than unchecked %s",
+  (file) => {
+    const source = readFileSync(
+      new URL(`../../examples/getting-started/${file}`, import.meta.url),
+      "utf8",
+    );
+    expect(/import\s*\(\s*["']@appsolutely-io\/waypoint/.test(source)).toBe(
+      false,
+    );
+  },
+);

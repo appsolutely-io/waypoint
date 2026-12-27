@@ -3,6 +3,7 @@ import { copyFile, mkdir, access } from "node:fs/promises";
 import { removeBareChunkImports } from "./bare-chunk-imports.cjs";
 import { preserveTypeOnlyExports } from "./declaration-exports.mjs";
 import buildEntries from "./build-entries.json" with { type: "json" };
+import { checkCommonJS } from "./commonjs-syntax.mjs";
 const entry = { ...buildEntries };
 for (const part of ["react", "hooks", "skin-default", "skin-antd", "testing"]) {
   try {
@@ -37,6 +38,7 @@ await build({
 });
 preserveTypeOnlyExports(entry);
 removeBareChunkImports();
+checkCommonJS("dist");
 await build({
   entry: { cli: "src/cli.ts" },
   format: ["esm"],

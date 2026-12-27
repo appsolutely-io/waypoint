@@ -1,0 +1,99 @@
+import type { HttpResult } from "./index";
+import type { ConformanceRun } from "./run-context";
+
+declare const setTimeout: (callback: () => void, ms: number) => unknown;
+declare const clearTimeout: (timer: unknown) => void;
+
+export function waitFor(
+  ms: number,
+  context: ConformanceRun,
+): { promise: Promise<void>; cancel(): void } {
+  const signal = context.signal;
+  let cancel = () => {};
+  const promise = new Promise<void>((resolve) => {
+    cancel = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
+      resolve();
+    };
+    const timer = setTimeout(cancel, ms);
+    if (signal?.aborted) cancel();
+    else signal?.addEventListener("abort", cancel, { once: true });
+  });
+  return { promise, cancel };
+}
+
+export async function allUnchanged(
+  reads: readonly (() => Promise<boolean | undefined>)[],
+): Promise<boolean | undefined> {
+  let readable = true;
+  for (const read of reads) {
+    const value = await read().catch(() => undefined);
+    if (value === false) return false;
+    if (value === undefined) readable = false;
+  }
+  return readable ? true : undefined;
+}
+
+export async function readAvailable<T>(
+  read: () => Promise<T | undefined>,
+  context: ConformanceRun,
+  posted = Date.now(),
+): Promise<T | undefined> {
+  for (;;) {
+    if (context.signal?.aborted) return undefined;
+    const last = Date.now() - posted >= context.deadlineMs;
+    const value = await read().catch(() => undefined);
+    if (context.signal?.aborted) return undefined;
+    if (value !== undefined) return value;
+    if (last) return undefined;
+    const wait = Math.min(
+      context.pollMs,
+      Math.max(0, posted + context.deadlineMs - Date.now()),
+    );
+    await waitFor(wait, context).promise;
+  }
+}
+
+export async function refusalUnchanged(
+  read: () => Promise<boolean | undefined>,
+  context: ConformanceRun,
+): Promise<boolean> {
+  const posted = Date.now();
+  if ((await readAvailable(read, context, posted)) !== true) return false;
+  await waitFor(context.pollMs, context).promise;
+  return (await readAvailable(read, context, posted)) === true;
+}
+
+export function refusalStatus(status?: number): boolean | undefined {
+  return status === undefined || [401, 408, 425, 429].includes(status)
+    ? undefined
+    : status >= 400 && status < 500;
+}
+
+/** The status an answer had when only its body could not be read. */
+export function receivedStatus(error: unknown): number | undefined {
+  return (error as { receivedStatus?: number } | null)?.receivedStatus;
+}
+
+export function requestRefusal(
+  send: () => Promise<HttpResult>,
+  context: ConformanceRun,
+): Promise<HttpResult | false | undefined> {
+  const posted = Date.now();
+  const expired = () => Date.now() - posted >= context.deadlineMs;
+  return readAvailable(
+    async () => {
+      if (expired()) return undefined;
+      const response = await send().catch((error: unknown) => {
+        const status = receivedStatus(error);
+        if (status === undefined) throw error;
+        return { status, body: null };
+      });
+      const refused = refusalStatus(response.status);
+      return refused === undefined ? undefined : refused && response;
+    },
+    context,
+    posted,
+  );
+}

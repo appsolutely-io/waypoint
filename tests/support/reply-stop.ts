@@ -25,9 +25,11 @@ import {
   flush,
   type Deferred,
 } from "./client";
-// Stop runs through the optional client actions; loaded here, a press reaches
-// the transport within a few turns, as it does once a client has used them.
+// Stop runs through the optional client actions and version-display; loaded
+// here, a press reaches the transport within a few turns, as it does once a
+// client has used them.
 import "../../src/core/on-demand";
+import "../../src/core/version-display";
 
 export { deferred, flush, type Deferred };
 

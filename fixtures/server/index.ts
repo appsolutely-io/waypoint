@@ -4,7 +4,7 @@ import { createFormFixture, type FormFault } from "./form-fill";
 import { createPlanFixture } from "./plans";
 import { createProtectedFixture } from "./protected";
 import { MAX_INTENT_BODY_BYTES } from "../../src/host/plan-intents";
-import { CLIENT_ID_CHECK_CONTENT } from "../../src/conformance/scenarios";
+import { isClientIdCheckContent } from "../../src/conformance/scenarios";
 import {
   createServer,
   type IncomingMessage,
@@ -585,7 +585,7 @@ export async function createFixtureServer(options: {
           replyOverdueFor: message.id,
           replyOverdueVersion: 1,
         });
-      const check = message.content === CLIENT_ID_CHECK_CONTENT;
+      const check = isClientIdCheckContent(message.content);
       if (check) readsAfterCheck.set(conversation.id, 0);
       if (!check || options.fault !== "no-store")
         conversation.messages.push(message);
@@ -749,7 +749,7 @@ export async function createFixtureServer(options: {
             !(
               read === 1 &&
               options.fault === "store-late" &&
-              message.content === CLIENT_ID_CHECK_CONTENT
+              isClientIdCheckContent(message.content)
             ),
         )
         .map((message) =>
@@ -757,7 +757,7 @@ export async function createFixtureServer(options: {
             ? { ...message, status: status(message.status) }
             : read > 0 &&
                 options.fault === "no-client-id-read" &&
-                message.content === CLIENT_ID_CHECK_CONTENT
+                isClientIdCheckContent(message.content)
               ? { ...message, clientMessageId: undefined }
               : message,
         ),

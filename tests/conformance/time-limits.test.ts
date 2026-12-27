@@ -1,4 +1,6 @@
-import { expect, it } from "vitest";
+import { FAST } from "../support/conformance";
+import { expect, it, vi } from "vitest";
+import { runConformance as runLoadedConformance } from "../../src/conformance/run";
 import { createServer, type ServerResponse } from "node:http";
 import { createFixtureServer } from "../../fixtures/server/index";
 import {
@@ -23,6 +25,7 @@ it("ends a request the host never answers at the request limit, aborting it", as
   try {
     // Long enough for the fixture's answers on a loaded machine.
     const result = await runConformance({
+      ...FAST,
       baseUrl: host.url,
       profile: "app-host",
       requestTimeoutMs: 2000,
@@ -52,12 +55,16 @@ it("ends the run at the run limit with what it found so far", async () => {
   const inFlight: (HttpRequestOptions["signal"] | undefined)[] = [];
   try {
     const result = await runConformance({
+      ...FAST,
       baseUrl: host.url,
       profile: "app-host",
-      runTimeoutMs: 3000,
+      runTimeoutMs: 1500,
       requestTimeoutMs: 60000,
       request: async (path, init, options) => {
-        if (path !== "/negotiate") return request(path, init);
+        if (path !== "/negotiate") {
+          await new Promise((resolve) => setTimeout(resolve, 60));
+          return request(path, init);
+        }
         // Held, inside the request limit, until the runner aborts it.
         inFlight.push(options?.signal);
         return new Promise(() => {});
@@ -84,6 +91,7 @@ it.each([
   async (limits) => {
     let requests = 0;
     const result = await runConformance({
+      ...FAST,
       baseUrl: "http://127.0.0.1:9",
       request: async () => {
         requests++;
@@ -127,6 +135,7 @@ it("opens a conversation stream that never ends without waiting for its body", a
   const host = await createFixtureServer({ testMode: true });
   try {
     const result = await runConformance({
+      ...FAST,
       baseUrl: host.url,
       profile: "app-host",
       requestTimeoutMs: 3000,
@@ -151,5 +160,107 @@ it("opens a conversation stream that never ends without waiting for its body", a
     expect(result.passed, result.failures.join(", ")).toBe(true);
   } finally {
     await host.close();
+  }
+});
+
+for (const phase of ["first create", "negotiate", "stop"] as const)
+  it(`snapshots only prior findings when ${phase} never answers`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    const request = fetchRequest(host.url);
+    const runTimeoutMs = 60000;
+    let blocked = false;
+    let endRun = () => {};
+    const real = globalThis.setTimeout;
+    // The run limit passes once the request is reached, however slow the way.
+    const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      callback: () => void,
+      ms?: number,
+    ) => {
+      if (ms === runTimeoutMs) endRun = callback;
+      return real(callback, ms);
+    }) as typeof setTimeout);
+    try {
+      const result = await runConformance({
+        ...FAST,
+        baseUrl: host.url,
+        profile: "app-host",
+        runTimeoutMs,
+        requestTimeoutMs: 120000,
+        clientIdPollMs: 5,
+        clientIdDeadlineMs: 100,
+        request: async (path, init) => {
+          const sent = init?.body
+            ? (JSON.parse(init.body) as {
+                title?: string;
+                kind?: string;
+                clientReplyId?: string;
+              })
+            : undefined;
+          if (
+            (phase === "first create" && sent?.title === "Compatibility") ||
+            (phase === "negotiate" && path === "/negotiate") ||
+            (phase === "stop" &&
+              sent?.kind === "stop" &&
+              sent.clientReplyId?.startsWith("stop-a"))
+          ) {
+            blocked = true;
+            real(endRun, 20);
+            return new Promise(() => {});
+          }
+          const answer = await request(path, init);
+          if (phase === "stop" && sent?.title === "Compatibility")
+            answer.status = 500;
+          if (phase === "stop" && path === "/negotiate")
+            answer.body.capabilities = answer.body.capabilities.filter(
+              (name: string) => name === "reply-stop",
+            );
+          return answer;
+        },
+      });
+      expect(blocked).toBe(true);
+      expect(result.failures).toEqual(
+        phase === "stop"
+          ? ["unbound 1.0 compatibility", "run time limit"]
+          : ["run time limit"],
+      );
+      if (phase === "first create") {
+        expect(result.scenarios).toEqual(["unbound 1.0 compatibility"]);
+        expect(result.skipped).toEqual([]);
+      } else if (phase === "negotiate") {
+        expect(result.scenarios).toEqual([
+          "unbound 1.0 compatibility",
+          "negotiation",
+        ]);
+        expect(result.skipped).toEqual([]);
+      } else expect(result.scenarios.at(-1)).toBe("reply stop");
+      const snapshot = structuredClone(result);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(result).toEqual(snapshot);
+    } finally {
+      timers.mockRestore();
+      await host.close();
+    }
+  });
+
+it("the default run limit allows ten minutes before ending an unfinished run", async () => {
+  vi.useFakeTimers();
+  try {
+    let returned = false;
+    const pending = runLoadedConformance({
+      baseUrl: "https://example.test",
+      requestTimeoutMs: 900000,
+      request: () => new Promise(() => {}),
+    }).then((result) => {
+      returned = true;
+      return result;
+    });
+    await vi.advanceTimersByTimeAsync(599999);
+    expect(returned).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const result = await pending;
+    expect(result.failures).toEqual(["run time limit"]);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
   }
 });

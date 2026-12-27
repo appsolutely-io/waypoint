@@ -7,6 +7,15 @@ import type {
 import { authenticateSession, authFailure } from "./auth";
 import type { Conversation, BlockFormFill } from "../protocol/generated";
 import { FORM_SCENARIOS } from "./scenarios";
+import { isStoredMessage, messageReply } from "./message";
+import {
+  allUnchanged,
+  readAvailable,
+  refusalUnchanged,
+  refusalStatus,
+  requestRefusal,
+} from "./observe";
+import { createConformanceRun, type ConformanceRun } from "./run-context";
 export async function runFormFillConformance(
   rawRequest: HttpRequest,
   options?: ConformanceAuthOptions,
@@ -22,6 +31,7 @@ export async function runFormFillSuite(
   options: ConformanceAuthOptions | undefined,
   protocol: string,
   agreementId?: string,
+  context: ConformanceRun = createConformanceRun(),
 ): Promise<ConformanceResult> {
   const failures: string[] = [],
     scenarios: string[] = [];
@@ -49,7 +59,7 @@ export async function runFormFillSuite(
     }
   };
   const subject = {
-    key: "form-fixture-a",
+    key: context.id("form-fixture-a"),
     resource: "items",
     label: "Item",
     route: "/items/new",
@@ -59,7 +69,7 @@ export async function runFormFillSuite(
     mode: "form-fill",
     title: "Form fixture",
     subject,
-    clientCreationId: "form-create-a",
+    clientCreationId: context.id("form-create-a"),
   };
   let root: Conversation;
   try {
@@ -85,8 +95,8 @@ export async function runFormFillSuite(
   await check(FORM_SCENARIOS.filtering, async () => {
     await post("/conversations", {
       ...create,
-      subject: { ...subject, key: "form-fixture-b" },
-      clientCreationId: "form-create-b",
+      subject: { ...subject, key: context.id("form-fixture-b") },
+      clientCreationId: context.id("form-create-b"),
     });
     const result = await request(`/conversations?subject=${subject.key}`, {
       headers,
@@ -100,18 +110,24 @@ export async function runFormFillSuite(
   });
   const fill = {
     kind: "form-fill",
-    clientReplyId: "form-fill-a",
     request: {
-      requestId: "form-request-a",
       text: "Draft",
       references: ["https://example.test/reference"],
       attachments: ["private-image"],
       fields: [{ name: "title", label: "Title", tier: "low", value: "" }],
     },
   };
-  const checkFill = async (id: string) => {
-    const first = await post(conversationPath(id, "replies"), fill);
-    const second = await post(conversationPath(id, "replies"), fill);
+  const checkFill = async (id: string, scope: "root" | "child") => {
+    const currentFill = {
+      ...fill,
+      clientReplyId: context.id(`form-fill-${scope}`),
+      request: {
+        ...fill.request,
+        requestId: context.id(`form-request-${scope}`),
+      },
+    };
+    const first = await post(conversationPath(id, "replies"), currentFill);
+    const second = await post(conversationPath(id, "replies"), currentFill);
     const value = (await read(id)).body as Conversation;
     const blocks = value.messages
       .flatMap((message) => message.blocks)
@@ -119,10 +135,12 @@ export async function runFormFillSuite(
     const block = blocks[0];
     return (
       first.status === 200 &&
+      second.status === 200 &&
+      typeof (first.body as { id?: unknown } | null)?.id === "string" &&
       (first.body as { id: string }).id ===
-        (second.body as { id: string }).id &&
+        (second.body as { id?: unknown } | null)?.id &&
       blocks.length === 1 &&
-      block?.body.requestId === fill.request.requestId &&
+      block?.body.requestId === currentFill.request.requestId &&
       Object.keys(block.body.values).join() === "title" &&
       ["valid", "invalid"].includes(
         block.body.values.title!.validation.status,
@@ -130,77 +148,136 @@ export async function runFormFillSuite(
       Array.isArray(block.body.values.title!.validation.messages)
     );
   };
-  await check(FORM_SCENARIOS.validation, () => checkFill(root.id));
-  await check(
-    FORM_SCENARIOS.sensitive,
-    async () =>
-      (
-        await post(conversationPath(root.id, "replies"), {
-          ...fill,
-          clientReplyId: "forbidden",
-          request: {
-            ...fill.request,
-            fields: [
-              { name: "secret", tier: "sensitive", label: "Secret", value: "" },
-            ],
-          },
-        })
-      ).status >= 400,
-  );
+  await check(FORM_SCENARIOS.validation, () => checkFill(root.id, "root"));
+  const refuse = (path: string, body: unknown) =>
+    requestRefusal(() => post(path, body), context);
+  const absent = (
+    contains: (message: Conversation["messages"][number]) => boolean,
+  ) =>
+    refusalUnchanged(async () => {
+      const after = await read(root.id);
+      const messages = (after.body as Conversation | null)?.messages;
+      if (after.status !== 200 || !Array.isArray(messages)) return undefined;
+      return !messages.some(contains);
+    }, context);
+  await check(FORM_SCENARIOS.sensitive, async () => {
+    const requestId = context.id("form-forbidden-request");
+    const refused = await refuse(conversationPath(root.id, "replies"), {
+      ...fill,
+      clientReplyId: context.id("forbidden"),
+      request: {
+        ...fill.request,
+        requestId,
+        fields: [
+          { name: "secret", tier: "sensitive", label: "Secret", value: "" },
+        ],
+      },
+    });
+    return (
+      !!refused &&
+      (await absent((message) =>
+        message.blocks.some(
+          (block) =>
+            block.type === "form.fill" &&
+            (block as BlockFormFill).body.requestId === requestId,
+        ),
+      ))
+    );
+  });
+  let childId: string | undefined;
   await check(FORM_SCENARIOS.child, async () => {
     const child = (
       await post("/conversations", {
         ...create,
-        clientCreationId: "form-child-a",
+        clientCreationId: context.id("form-child-a"),
         parentConversationId: root.id,
         field: "title",
       })
     ).body as Conversation;
+    if (typeof child.id === "string") childId = child.id;
     return (
       child.parentConversationId === root.id &&
       child.mode === "form-fill" &&
       child.subject?.key === subject.key &&
-      (await checkFill(child.id))
+      (await checkFill(child.id, "child"))
     );
   });
-  await check(
-    FORM_SCENARIOS.wrongSubject,
-    async () =>
-      (
-        await post("/conversations", {
-          ...create,
-          clientCreationId: "form-child-wrong",
-          parentConversationId: root.id,
-          field: "title",
-          subject: { ...subject, key: "another" },
-        })
-      ).status >= 400,
-  );
+  await check(FORM_SCENARIOS.wrongSubject, async () => {
+    const otherSubject = context.id("another");
+    const listedIds = async (
+      allowed?: ReadonlySet<string>,
+    ): Promise<Set<string> | false | undefined> => {
+      const ids = new Set<string>();
+      const clean = await allUnchanged(
+        [subject.key, otherSubject].map((key) => async () => {
+          const result = await request(
+            `/conversations?subject=${encodeURIComponent(key)}`,
+            { headers },
+          );
+          if (key === otherSubject && refusalStatus(result.status) === true)
+            return true;
+          if (result.status !== 200 || !Array.isArray(result.body))
+            return undefined;
+          let readable = true;
+          for (const conversation of result.body as Conversation[]) {
+            if (typeof conversation?.id !== "string") {
+              readable = false;
+              continue;
+            }
+            if (allowed && !allowed.has(conversation.id)) return false;
+            ids.add(conversation.id);
+          }
+          return readable ? true : undefined;
+        }),
+      );
+      return clean === true ? ids : clean;
+    };
+    const before = await readAvailable(listedIds, context);
+    if (!before) return false;
+    before.add(root.id);
+    if (childId !== undefined) before.add(childId);
+    const refused = await refuse("/conversations", {
+      ...create,
+      clientCreationId: context.id("form-child-wrong"),
+      parentConversationId: root.id,
+      field: "title",
+      subject: { ...subject, key: otherSubject },
+    });
+    return (
+      !!refused &&
+      (await refusalUnchanged(async () => {
+        const after = await listedIds(before);
+        return after === undefined ? undefined : after !== false;
+      }, context))
+    );
+  });
   await check(FORM_SCENARIOS.general, async () => {
     const ordinary = await post("/conversations", {
       title: "Ordinary fixture",
     });
     if (ordinary.status < 200 || ordinary.status >= 300) return false;
-    const reply = {
-      kind: "message",
-      clientReplyId: "general-reply",
-      clientMessageId: "general-message",
-      content: "An ordinary message",
-    };
+    const reply = messageReply(protocol, {
+      clientMessageId: context.id("general-message"),
+      content: context.content("An ordinary message"),
+    });
     const accepted = await post(
       conversationPath((ordinary.body as Conversation).id, "messages"),
       reply,
     );
-    const refused = await post(conversationPath(root.id, "messages"), {
-      ...reply,
-      clientReplyId: "form-general-reply",
-      clientMessageId: "form-general-message",
+    const forbidden = messageReply(protocol, {
+      clientMessageId: context.id("form-general-message"),
+      content: context.content("Forbidden general message"),
     });
+    const refused = await refuse(
+      conversationPath(root.id, "messages"),
+      forbidden,
+    );
     return (
       accepted.status >= 200 &&
       accepted.status < 300 &&
-      refused.status >= 400 &&
-      (refused.body as { code?: string } | null)?.code === "refused"
+      !!refused &&
+      (refused.body as { code?: string } | null)?.code === "refused" &&
+      (await absent((message) => isStoredMessage(message, forbidden)))
     );
   });
   return { passed: failures.length === 0, failures, scenarios, skipped: [] };

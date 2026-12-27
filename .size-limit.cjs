@@ -136,10 +136,8 @@ const budgets = [
     // stream's user starts, stay in the opt-in runner, as do the request
     // and run time limits, the agreement checks and the refusal of a
     // conversation id that would change the path asked.
-    // Node 22 lockfile install when the limit last changed: 8,202 B; add 5%
-    // and round up to 100 B. Lowest peers measure the same: the runner
-    // imports no peer dependency.
-    limit: "8.7 KB",
+    // Node 22 lockfile measurement: 10,461 B; fixed regression ceiling.
+    limit: "10800 B",
     gzip: true,
     brotli: false,
   },

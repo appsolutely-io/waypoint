@@ -18,6 +18,12 @@ export interface HttpRequestOptions {
    */
   signal?: ScopeSignal;
 }
+/**
+ * Sends one request. For a conformance run, once a status was received it
+ * resolves with that status, with `body: null` when the body is empty or
+ * cannot be read. It rejects only when no answer was received, since the
+ * runner may send such a request again.
+ */
 export type HttpRequest = (
   path: string,
   init?: HttpInit,
@@ -45,12 +51,13 @@ export interface ConformanceConfig extends ConformanceAuthOptions {
   profile?: "admin-host" | "app-host";
   noStepUp?: boolean;
   /**
-   * How long the client id check waits for the posted message's stored
-   * copy, in ms from the post's response: a bound of the check, not of
-   * the protocol. Defaults to 5000.
+   * How long repeated state reads may wait, in ms from the start of their
+   * observation window. Also bounds repeats of a refused request whose answer
+   * is unknown, counted from its first send. A check bound, not a protocol
+   * deadline. Defaults to 5000.
    */
   clientIdDeadlineMs?: number;
-  /** How often the client id check reads the conversation, in ms. Defaults to 250. */
+  /** Interval between repeated reads, in ms. Defaults to 250. */
   clientIdPollMs?: number;
   /**
    * How long the runner waits for any one HTTP request to answer, in
@@ -61,14 +68,16 @@ export interface ConformanceConfig extends ConformanceAuthOptions {
   /**
    * How long the whole run may take, in ms. At the limit the runner aborts
    * every request still open and returns what it found, failing with
-   * `run time limit`. Defaults to 300000.
+   * `run time limit`. Defaults to 600000, guarding against a run that never
+   * ends rather than measuring speed; bounded storage and refused-step checks
+   * can require repeated requests.
    */
   runTimeoutMs?: number;
   /**
    * The conversation stream, read as SSE. With it the client id check also
-   * checks the user starts the host streams for its message; without it,
-   * or when it rejects or does not answer within `clientIdDeadlineMs`,
-   * the check reads only.
+   * checks the user starts the host streams for its message. A missing option,
+   * rejection or opening timeout (`clientIdDeadlineMs`) puts stream checks
+   * in `skipped`; authoritative reads still run.
    */
   stream?: ConformanceStream;
   /**

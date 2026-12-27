@@ -164,7 +164,7 @@ async function fixture(
           options.failing &&
           request.method === "POST" &&
           /\/messages$/.test(path) &&
-          JSON.parse(content).clientMessageId === "replay-a"
+          String(JSON.parse(content).clientMessageId).startsWith("replay-a-")
         ) {
           seen.failedReplay++;
           return new Response(

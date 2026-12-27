@@ -950,6 +950,76 @@ for (const agreed of [false, true])
       });
 
 for (const agreed of [false, true])
+  for (const always of [false, true])
+    for (const obsolete of [false, true])
+      it(`recovers queued processing errors by their live connection, agreement=${agreed}, always=${always}, obsolete=${obsolete}`, async () => {
+        vi.resetModules();
+        const entered = deferred<void>();
+        const release = deferred<void>();
+        vi.doMock("../../src/core/reads-impl", async (original) => {
+          entered.resolve();
+          await release.promise;
+          return original();
+        });
+        const { createWaypointClient: create } =
+          await import("../../src/core/client");
+        const request = vi.fn(async () => ({ title: "Safe" }));
+        const h = harness(
+          agreed,
+          false,
+          false,
+          { manifest: [samples.ManifestEntry as ManifestEntry], request },
+          create,
+        );
+        try {
+          await h.client.ready;
+          h.frame({ type: "tool.call", call: samples.ToolCall });
+          await entered.promise;
+          if (obsolete) h.frame({ type: "block", messageId: "later" });
+          await h.client.switchConversation(h.conversation.id);
+          expect(h.subscriptions).toHaveLength(2);
+          h.event({ type: "status", status: "open" });
+          await flush();
+          if (!obsolete) h.frame({ type: "block", messageId: "later" });
+          h.frame({
+            type: "message.start",
+            messageId: "later",
+            role: "assistant",
+          });
+          h.frame({ type: "text.delta", messageId: "later", text: "Hi" });
+          const failure = h.arm(always);
+          release.resolve();
+          await vi.waitFor(() =>
+            expect(
+              h.client.getSnapshot().conversation?.messages[0]?.content,
+            ).toBe("Hi"),
+          );
+          expect(request).not.toHaveBeenCalled();
+          expect(h.client.getSnapshot().status).toBe(
+            obsolete ? "open" : agreed ? "reconnecting" : "unavailable",
+          );
+          if (!obsolete && agreed) {
+            h.conversation.messages = structuredClone(
+              h.client.getSnapshot().conversation!.messages,
+            );
+            await h.clock.advance(250);
+            expect(h.subscriptions).toHaveLength(3);
+          } else expect(h.subscriptions).toHaveLength(2);
+          h.frame({ type: "text.delta", messageId: "later", text: " later" });
+          expect(
+            h.client.getSnapshot().conversation?.messages[0]?.content,
+          ).toBe("Hi later");
+          failure.verify();
+        } finally {
+          h.client.dispose();
+          release.resolve();
+          await flush();
+          vi.doUnmock("../../src/core/reads-impl");
+          vi.resetModules();
+        }
+      });
+
+for (const agreed of [false, true])
   for (const streamFirst of [false, true])
     it(`keeps failed overlapping reads owned by their caller, agreement=${agreed}, stream first=${streamFirst}`, async () => {
       const h = harness(agreed);

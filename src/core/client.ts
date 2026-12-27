@@ -2861,14 +2861,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         const held = gatedFrames.splice(0);
         if (readsLoaded && state.problem?.id === STREAM_READS_UNAVAILABLE.id)
           update({ problem: null }, true);
-        let failed = false;
+        let failed: ScopeSignal | undefined;
         for (const entry of held)
           try {
             processFrame(entry.frame, entry.scope, !readsLoaded, true);
           } catch {
-            failed = true;
+            failed = entry.scope;
           }
-        if (failed && !scope.aborted && !isDisposed()) {
+        if (failed && !failed.aborted && !isDisposed()) {
           const binding = stream;
           if (binding) gap(binding);
           if (agreement !== undefined && binding) {

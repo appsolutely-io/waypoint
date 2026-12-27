@@ -58,10 +58,13 @@ it("ends the run at the run limit with what it found so far", async () => {
       ...FAST,
       baseUrl: host.url,
       profile: "app-host",
-      runTimeoutMs: FAST.clientIdDeadlineMs,
+      runTimeoutMs: 1500,
       requestTimeoutMs: 60000,
       request: async (path, init, options) => {
-        if (path !== "/negotiate") return request(path, init);
+        if (path !== "/negotiate") {
+          await new Promise((resolve) => setTimeout(resolve, 60));
+          return request(path, init);
+        }
         // Held, inside the request limit, until the runner aborts it.
         inFlight.push(options?.signal);
         return new Promise(() => {});

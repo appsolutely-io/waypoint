@@ -2,6 +2,7 @@ import { it, expect, vi } from "vitest";
 import {
   ConversationReadError,
   createWaypointClient,
+  createMemoryStorage,
   type AttachmentPort,
   type AttachmentUpload,
   type ClientConfig,
@@ -14,7 +15,7 @@ import {
   acceptsMediaType,
   MAX_ATTACHMENTS,
 } from "../../src/core/attachment-shape";
-import { config, flush } from "../support/client";
+import { config, deferred, flush } from "../support/client";
 import { memoryStorage } from "../support/storage";
 
 // Pauses in the upload chunk: a test that sets one holds the send at the
@@ -2589,3 +2590,84 @@ for (const content of ["Other", null])
     }
     h.client.dispose();
   });
+
+for (const write of ["normal", "failed", "landed then failed"] as const) {
+  for (const recovery of ["refresh", "return"] as const) {
+    it(`consumes only sent restored sources while preserving a foreign draft (${write}, ${recovery})`, async () => {
+      const memory = createMemoryStorage();
+      const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+      await memory.set(
+        key,
+        JSON.stringify({
+          revision: 1,
+          draft: "",
+          pending: [],
+          restored: [
+            { id: "sent", content: "Report", files: ["report.txt"] },
+            { id: "foreign", content: "Other", files: ["other.txt"] },
+          ],
+        }),
+      );
+      const checking = deferred<void>();
+      const beforeSend = vi.fn(() => checking.promise);
+      let inject = write !== "normal";
+      const other = createWaypointClient(config({ storage: memory }));
+      const storage = {
+        ...memory,
+        compareAndSet: async (
+          at: string,
+          expected: string | null,
+          value: string,
+        ) => {
+          if (inject && JSON.parse(value).pending.length) {
+            inject = false;
+            if (write === "landed then failed")
+              await memory.compareAndSet!(at, expected, value);
+            await other.setDraft("Foreign");
+            await other.editRestored("foreign");
+            throw new Error("Synthetic write failure");
+          }
+          return memory.compareAndSet!(at, expected, value);
+        },
+      };
+      const h = harness({ storage, beforeSend });
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await Promise.all([h.client.ready, other.ready]);
+        await h.client.editRestored("sent");
+        const sending = h.client.send([file("report.txt", "hello")]);
+        await vi.waitFor(() => expect(beforeSend).toHaveBeenCalledOnce());
+        if (write === "normal") {
+          await other.setDraft("Foreign");
+          await other.editRestored("foreign");
+          await h.client.refresh();
+        }
+        checking.resolve();
+        expect(await sending).toBe(true);
+        await vi.waitFor(() =>
+          expect(h.client.getSnapshot().sending).toBe(false),
+        );
+        if (recovery === "return") {
+          await h.client.switchConversation("other");
+          await h.client.switchConversation("conversation-a");
+        } else await h.client.refresh();
+        const saved = JSON.parse((await memory.get(key))!);
+        expect(saved.draft).toBe("Foreign\n\nOther");
+        expect(saved.draftAttachmentSources).toEqual(["foreign"]);
+        expect(h.client.getSnapshot().draft).toBe("Foreign\n\nOther");
+        expect(h.client.getSnapshot().draftAttachmentsUnavailable).toBe(true);
+        await h.client.discardRestored("foreign");
+        expect(h.client.getSnapshot().draftAttachmentsUnavailable).toBe(false);
+        expect(
+          h.client.getSnapshot().restored.find((item) => item.id === "sent")
+            ?.content,
+        ).toBe("Report");
+      } finally {
+        checking.resolve();
+        h.client.dispose();
+        other.dispose();
+        error.mockRestore();
+      }
+    });
+  }
+}

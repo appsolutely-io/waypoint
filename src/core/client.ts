@@ -1512,19 +1512,22 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // advances the record's persisted draft revision, and the later commit
     // wins. Once this client is disposed, its edit lands only if nobody
     // changed the draft since the revision it last saw.
-    if (operation.kind === "draft")
-      return (!operation.unchanged ||
-        draftVersion(record) === operation.seen ||
-        record.draftWriter === writer) &&
+    if (operation.kind === "draft") {
+      const sources = record.draftAttachmentSources.filter(
+        (id) => !operation.clearSources?.includes(id),
+      );
+      if (
+        (!operation.unchanged ||
+          draftVersion(record) === operation.seen ||
+          record.draftWriter === writer) &&
         (!isDisposed() || draftVersion(record) === operation.seen)
-        ? draftWith(
-            record,
-            operation.value,
-            record.draftAttachmentSources.filter(
-              (id) => !operation.clearSources?.includes(id),
-            ),
-          )
-        : record;
+      )
+        return draftWith(record, operation.value, sources);
+      // Sent files stop binding the draft even when another writer kept its text.
+      return sources.length === record.draftAttachmentSources.length
+        ? record
+        : { ...record, draftAttachmentSources: sources };
+    }
     if (operation.kind === "edit-restored") {
       if (isDisposed() && draftVersion(record) !== operation.seen)
         return record;
@@ -1821,7 +1824,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     return operations.filter(
       (operation) =>
         !carried.operations.has(operation) ||
-        (operation.kind !== "draft" && operation.kind !== "edit-restored"),
+        (operation.kind === "draft"
+          ? operation.unchanged
+          : operation.kind !== "edit-restored"),
     );
   };
   const livePendingIds = new Set<string>();
@@ -4541,11 +4546,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         record({
           kind: "draft",
           value: ownsDraft() ? "" : state.draft,
-          // The restored messages captured with the draft went out with
-          // this one when the draft is unchanged, or had no text of their
-          // own to keep; any edited in meanwhile keep their files.
-          clearSources: ownsDraft() || !draft.trim() ? sources : [],
-          ...editTime(),
+          // Locally edited text may still need the captured files.
+          clearSources:
+            owner.draftEdits === capturedEdits || !draft.trim() ? sources : [],
+          seen: draftGeneration,
+          unchanged: true,
         });
         emit({
           type: "send",

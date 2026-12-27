@@ -1218,3 +1218,84 @@ for (const saved of [false, true]) {
     }
   });
 }
+
+it.each(
+  ["before Send", "during beforeSend", "after queueing"].flatMap((when) =>
+    ["Captured", "Other text", ""].map((foreign) => ({ when, foreign })),
+  ),
+)(
+  "preserves a foreign draft saved $when: '$foreign'",
+  async ({ when, foreign }) => {
+    const memory = createMemoryStorage();
+    const checking = deferred<void>();
+    const writeEntered = deferred<void>();
+    const releaseWrite = deferred<void>();
+    let hold = when === "after queueing";
+    const storage = {
+      ...memory,
+      compareAndSet: async (
+        key: string,
+        expected: string | null,
+        value: string,
+      ) => {
+        if (hold && JSON.parse(value).pending.length) {
+          hold = false;
+          writeEntered.resolve();
+          await releaseWrite.promise;
+        }
+        return memory.compareAndSet!(key, expected, value);
+      },
+    };
+    const beforeSend = vi.fn(() => checking.promise);
+    const base = config({ storage, beforeSend });
+    const send = vi.fn(base.transport.send);
+    const client = createWaypointClient({
+      ...base,
+      transport: { ...base.transport, send },
+    });
+    const other = createWaypointClient(config({ storage: memory }));
+    const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+    try {
+      await Promise.all([client.ready, other.ready]);
+      await client.setDraft("Captured");
+      let foreignVersion: { draftRevision: number; draftWriter: string };
+      const saveForeign = async () => {
+        await other.setDraft(foreign);
+        const saved = JSON.parse((await memory.get(key))!);
+        foreignVersion = {
+          draftRevision: saved.draftRevision,
+          draftWriter: saved.draftWriter,
+        };
+      };
+      if (when === "before Send") await saveForeign();
+      const sending = client.send();
+      await vi.waitFor(() => expect(beforeSend).toHaveBeenCalledOnce());
+      if (when === "during beforeSend") {
+        await saveForeign();
+        await client.refresh();
+      }
+      checking.resolve();
+      expect(await sending).toBe(true);
+      if (when === "after queueing") {
+        await writeEntered.promise;
+        await saveForeign();
+        releaseWrite.resolve();
+      }
+      await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(client.getSnapshot().sending).toBe(false));
+      expect(send.mock.calls[0]![0]).toMatchObject({ content: "Captured" });
+      expect(JSON.parse((await memory.get(key))!)).toMatchObject({
+        draft: foreign,
+        ...foreignVersion!,
+      });
+      await client.switchConversation("other");
+      await client.switchConversation("conversation-a");
+      expect(client.getSnapshot().draft).toBe(foreign);
+    } finally {
+      checking.resolve();
+      releaseWrite.resolve();
+      client.dispose();
+      other.dispose();
+    }
+  },
+);

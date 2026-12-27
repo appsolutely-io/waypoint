@@ -11,12 +11,8 @@ import { PLAN_SCENARIOS } from "./scenarios";
 import { allUnchanged, readAvailable, refusalUnchanged } from "./observe";
 import { createConformanceRun, type ConformanceRun } from "./run-context";
 
-function itemFields(body: unknown): { title: unknown; version: unknown } {
-  const value = body as {
-    rows?: { a?: { title?: unknown } };
-    versions?: { a?: unknown };
-  } | null;
-  return { title: value?.rows?.a?.title, version: value?.versions?.a };
+function containsAfter(body: unknown): boolean {
+  return JSON.stringify(body).includes("After");
 }
 
 export async function runPlanConformance(
@@ -89,16 +85,19 @@ export async function runPlanSuite(
       const draft = await read("plan-a");
       if (draft.plan.kind !== "immediate" || draft.plan.stage !== "draft")
         throw new Error("Missing draft");
-      const values = await request("/items/a", { headers });
-      const { title: beforeTitle, version: beforeVersion } = itemFields(
-        values.body,
-      );
-      if (
-        values.status !== 200 ||
-        typeof beforeTitle !== "string" ||
-        typeof beforeVersion !== "string"
-      )
-        throw new Error("Unreadable item baseline");
+      let cleanItem = false;
+      const readItem = async (): Promise<
+        { body: unknown; unchanged: boolean } | undefined
+      > => {
+        const item = await request("/items/a", { headers });
+        if (item.status !== 200) return undefined;
+        const after = containsAfter(item.body);
+        const unchanged = !cleanItem || !after;
+        if (!after) cleanItem = true;
+        return { body: item.body, unchanged };
+      };
+      const values = await readAvailable(readItem, context);
+      if (!values) throw new Error("Unreadable item baseline");
       await post(replies, {
         kind: "plan.values",
         clientReplyId: context.id(`values-a-${mode}`),
@@ -121,17 +120,8 @@ export async function runPlanSuite(
           digest: plan.digest,
           ...extra,
         });
-      const sameItem = async (): Promise<boolean | undefined> => {
-        const item = await request("/items/a", { headers });
-        if (item.status !== 200) return undefined;
-        const { title, version } = itemFields(item.body);
-        if (typeof title === "string" && title !== beforeTitle) return false;
-        if (typeof version === "string" && version !== beforeVersion)
-          return false;
-        return typeof title === "string" && typeof version === "string"
-          ? true
-          : undefined;
-      };
+      const itemUnchanged = async (): Promise<boolean | undefined> =>
+        (await readItem())?.unchanged;
       const unchanged = (expected: PlanRecord) =>
         refusalUnchanged(
           () =>
@@ -151,7 +141,7 @@ export async function runPlanSuite(
                   ? undefined
                   : true;
               },
-              sameItem,
+              itemUnchanged,
             ]),
           context,
         );
@@ -211,7 +201,7 @@ export async function runPlanSuite(
                     ? true
                     : undefined;
                 },
-                sameItem,
+                itemUnchanged,
               ]),
             context,
           ))
@@ -224,8 +214,7 @@ export async function runPlanSuite(
             ((await read("undo-a")).plan as ImmediatePlan).digest,
           );
           const restored = await request("/items/a", { headers });
-          if (JSON.stringify(restored.body).includes("After"))
-            throw new Error("Not restored");
+          if (containsAfter(restored.body)) throw new Error("Not restored");
         }
       } finally {
         runner.dispose();

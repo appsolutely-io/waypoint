@@ -83,7 +83,7 @@ for (const fault of [
   "step-item",
   "step-version",
 ] as const)
-  it(`detects delayed ${fault} refusal effects`, async () => {
+  it(`judges delayed ${fault} refusal effects`, async () => {
     const host = await createFixtureServer({ testMode: true });
     let mode = "";
     let visibleAt = Infinity;
@@ -144,19 +144,19 @@ for (const fault of [
         }
         return { status: response.status, body };
       });
-      expect(result.failures).toContain(
-        fault === "step-outcome" ||
-          fault === "step-item" ||
-          fault === "step-version"
-          ? "plan refuse"
-          : "plan run",
-      );
+      if (fault === "step-version") expect(result.failures).toEqual([]);
+      else
+        expect(result.failures).toContain(
+          fault === "step-outcome" || fault === "step-item"
+            ? "plan refuse"
+            : "plan run",
+        );
     } finally {
       await host.close();
     }
   }, 10000);
 
-it("requires a readable item baseline for refusal observations", async () => {
+it("retries an unavailable item baseline for refusal observations", async () => {
   const host = await createFixtureServer({ testMode: true });
   let first = true;
   try {
@@ -170,7 +170,7 @@ it("requires a readable item baseline for refusal observations", async () => {
       }
       return { status: response.status, body };
     });
-    expect(result.failures).toEqual(["plan run", "plan refuse"]);
+    expect(result.failures).toEqual([]);
   } finally {
     await host.close();
   }
@@ -269,7 +269,7 @@ for (const phase of ["confirmation", "reused-token"] as const)
   });
 
 for (const field of ["title", "version"] as const)
-  it(`preserves a known changed item ${field} despite unreadable sibling metadata`, async () => {
+  it(`judges item ${field} changes without requiring sibling metadata`, async () => {
     const host = await createFixtureServer({ testMode: true });
     let armed = false;
     let shown = false;
@@ -308,7 +308,7 @@ for (const field of ["title", "version"] as const)
         return { status: response.status, body };
       });
       expect(shown).toBe(true);
-      expect(result.failures).toEqual(["plan refuse"]);
+      expect(result.failures).toEqual(field === "title" ? ["plan refuse"] : []);
     } finally {
       await host.close();
     }
@@ -367,6 +367,97 @@ for (const phase of ["confirmation", "reused-token", "step"] as const)
       expect(unavailable).toBe(true);
       expect(result.failures).toContain(
         phase === "step" ? "plan refuse" : "plan run",
+      );
+    } finally {
+      await host.close();
+    }
+  });
+
+it("accepts an item whose editable field is named name", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  try {
+    const result = await runPlanConformance(async (path, init) => {
+      const wire = init?.body?.includes('"kind":"plan.values"')
+        ? { ...init, body: init.body.replace('"name":', '"title":') }
+        : init;
+      const response = await fetch(host.url + path, wire);
+      const body = await response.json();
+      if (path === "/items/a" && (init?.method ?? "GET") === "GET")
+        body.rows.a = { name: body.rows.a.title };
+      return { status: response.status, body };
+    });
+    expect(result.failures).toEqual([]);
+  } finally {
+    await host.close();
+  }
+});
+
+it("accepts a step refused with 412 after a concurrent version change", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  let mode = "";
+  let refused = false;
+  try {
+    const result = await runPlanConformance(async (path, init) => {
+      const sent = init?.body ? JSON.parse(init.body) : undefined;
+      if (path === "/__conformance/script") {
+        mode = sent.planScenario;
+        refused = false;
+      }
+      const response = await fetch(host.url + path, init);
+      const body = await response.json();
+      if (mode === "refuse" && path === "/items/a") {
+        if (init?.method === "PATCH") {
+          refused = true;
+          return { status: 412, body };
+        }
+        if (refused) body.versions.a = "concurrent-version";
+      }
+      return { status: response.status, body };
+    });
+    expect(refused).toBe(true);
+    expect(result.failures).toEqual([]);
+  } finally {
+    await host.close();
+  }
+});
+
+for (const observation of [
+  "never-clean",
+  "becomes-clean",
+  "reappears",
+] as const)
+  it(`an initial After marker is unknown when it ${observation}`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    let mode = "";
+    let first = true;
+    let refused = false;
+    try {
+      const result = await runPlanConformance(async (path, init) => {
+        const sent = init?.body ? JSON.parse(init.body) : undefined;
+        if (path === "/__conformance/script") {
+          mode = sent.planScenario;
+          first = true;
+          refused = false;
+        }
+        const response = await fetch(host.url + path, init);
+        const body = await response.json();
+        if (mode === "refuse" && path === "/items/a") {
+          if (init?.method === "PATCH") refused = true;
+          else if ((init?.method ?? "GET") === "GET") {
+            if (
+              first ||
+              observation === "never-clean" ||
+              (refused && observation === "reappears")
+            )
+              body.rows.a.description = "After";
+            first = false;
+          }
+        }
+        return { status: response.status, body };
+      });
+      expect(refused).toBe(true);
+      expect(result.failures).toEqual(
+        observation === "reappears" ? ["plan refuse"] : [],
       );
     } finally {
       await host.close();

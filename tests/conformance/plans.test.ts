@@ -576,10 +576,18 @@ it("joins partial plan item coverage into the normal runner result", async () =>
         if (refused && path === "/items/a" && (init?.method ?? "GET") === "GET")
           return { status: 410, body: {} };
         const response = await fetch(host.url + path, init);
-        return { status: response.status, body: await response.json() };
+        const body = await response.json();
+        // Only the refusal run counts here; the others end early.
+        if (path === "/negotiate") {
+          body.capabilities = ["plans"];
+          delete body.agreementId;
+        }
+        if (sent?.title === "Plan" && !refusing)
+          throw new Error("Creation refused");
+        return { status: response.status, body };
       },
     });
-    expect(result.failures).toEqual([]);
+    expect(result.failures).toEqual(["plan run"]);
     expect(result.skipped).toContain("plan refuse item");
   } finally {
     await host.close();
@@ -1068,7 +1076,9 @@ it("starts the item deadline after the complete plan observation", async () => {
 it("shares the refusal item deadline across both observations", async () => {
   const host = await createFixtureServer({ testMode: true });
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 1800);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let firstRead = 0;
+  let readable = false;
   let refusing = false;
   let armed = false;
   try {
@@ -1081,8 +1091,14 @@ it("shares the refusal item deadline across both observations", async () => {
         }
         if (refusing && path === "/items/a" && init?.method === "PATCH")
           armed = true;
-        if (armed && path === "/items/a" && (init?.method ?? "GET") === "GET")
-          return { status: 500, body: {} };
+        if (armed && path === "/items/a" && (init?.method ?? "GET") === "GET") {
+          // Late enough that a deadline of its own would outlast the abort.
+          firstRead ||= Date.now();
+          timer ??= setTimeout(() => controller.abort(), 1450);
+          if (readable || Date.now() - firstRead < 600)
+            return { status: 500, body: {} };
+          readable = true;
+        }
         const response = await fetch(host.url + path, init);
         return { status: response.status, body: await response.json() };
       },
@@ -1094,6 +1110,7 @@ it("shares the refusal item deadline across both observations", async () => {
         signal: controller.signal,
       }),
     );
+    expect(readable).toBe(true);
     expect(result.failures).toEqual([]);
     expect(result.skipped).toContain("plan refuse item");
     expect(controller.signal.aborted).toBe(false);

@@ -167,14 +167,25 @@ for (const phase of ["first create", "negotiate", "stop"] as const)
   it(`snapshots only prior findings when ${phase} never answers`, async () => {
     const host = await createFixtureServer({ testMode: true });
     const request = fetchRequest(host.url);
+    const runTimeoutMs = 60000;
     let blocked = false;
+    let endRun = () => {};
+    const real = globalThis.setTimeout;
+    // The run limit passes once the request is reached, however slow the way.
+    const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      callback: () => void,
+      ms?: number,
+    ) => {
+      if (ms === runTimeoutMs) endRun = callback;
+      return real(callback, ms);
+    }) as typeof setTimeout);
     try {
       const result = await runConformance({
         ...FAST,
         baseUrl: host.url,
         profile: "app-host",
-        runTimeoutMs: 1500,
-        requestTimeoutMs: 60000,
+        runTimeoutMs,
+        requestTimeoutMs: 120000,
         clientIdPollMs: 5,
         clientIdDeadlineMs: 100,
         request: async (path, init) => {
@@ -193,11 +204,16 @@ for (const phase of ["first create", "negotiate", "stop"] as const)
               sent.clientReplyId?.startsWith("stop-a"))
           ) {
             blocked = true;
+            real(endRun, 20);
             return new Promise(() => {});
           }
           const answer = await request(path, init);
           if (phase === "stop" && sent?.title === "Compatibility")
             answer.status = 500;
+          if (phase === "stop" && path === "/negotiate")
+            answer.body.capabilities = answer.body.capabilities.filter(
+              (name: string) => name === "reply-stop",
+            );
           return answer;
         },
       });
@@ -221,6 +237,7 @@ for (const phase of ["first create", "negotiate", "stop"] as const)
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(result).toEqual(snapshot);
     } finally {
+      timers.mockRestore();
       await host.close();
     }
   });

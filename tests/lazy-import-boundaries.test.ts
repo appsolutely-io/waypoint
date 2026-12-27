@@ -54,6 +54,12 @@ function cycles(files: ReadonlyMap<string, string>): string[][] {
       true,
     );
     const visit = (node: ts.Node): void => {
+      if (
+        ts.isPartOfTypeNode(node) ||
+        ts.isInterfaceDeclaration(node) ||
+        ts.isTypeAliasDeclaration(node)
+      )
+        return;
       if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
         const specifier = node.moduleSpecifier;
         const clause = ts.isImportDeclaration(node)
@@ -123,19 +129,23 @@ function cycles(files: ReadonlyMap<string, string>): string[][] {
           if (resolved) imports.push(resolved);
         } else throw new Error(`Non-literal require: ${file}`);
       }
-      if (
-        ts.isIdentifier(node) &&
-        node.text === "require" &&
-        !(
-          ts.isCallExpression(node.parent) && node.parent.expression === node
-        ) &&
-        !(
-          ts.isPropertyAccessExpression(node.parent) &&
-          node.parent.name === node
-        ) &&
-        !ts.isTypeQueryNode(node.parent)
-      )
-        throw new Error(`Indirect require is not supported: ${file}`);
+      if (ts.isIdentifier(node) && node.text === "require") {
+        const parent = node.parent;
+        const exportedValue =
+          ts.isExportSpecifier(parent) &&
+          !parent.parent.parent.moduleSpecifier &&
+          (parent.propertyName ?? parent.name) === node;
+        const metadataName =
+          !ts.isShorthandPropertyAssignment(parent) &&
+          !exportedValue &&
+          (("name" in parent && parent.name === node) ||
+            ("propertyName" in parent && parent.propertyName === node));
+        if (
+          !metadataName &&
+          !(ts.isCallExpression(parent) && parent.expression === node)
+        )
+          throw new Error(`Indirect require is not supported: ${file}`);
+      }
       if (
         ts.isCallExpression(node) &&
         node.expression.kind === ts.SyntaxKind.ImportKeyword
@@ -278,6 +288,18 @@ it.each([
 });
 
 it.each([
+  "const options = {require: true};",
+  "type Options = {require: boolean};",
+  "const {require: enabled} = options;",
+  "const {require} = options;",
+  "interface Options { require(): boolean; }",
+  "type Loader = typeof require;",
+])("allows require names that do not read its runtime value: %s", (text) => {
+  expect(cycles(new Map([["core/client.ts", text]]))).toEqual([]);
+});
+
+it.each([
+  ["const options = {require};", "Indirect require is not supported"],
   ["import(specifier)", "Non-literal dynamic import"],
   ["require(specifier)", "Non-literal require"],
   ['module["require"]("./lazy")', "module.require is not supported"],

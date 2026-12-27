@@ -20,7 +20,7 @@ import { versionWalk, type WaypointClient } from "../core/client";
 import { rateable } from "../core/reply-recovery";
 import { addMessages } from "./i18n";
 import { replyEnglish, replySimplifiedChinese } from "./reply-messages";
-import { context, EditProblemContext } from "./provider-context";
+import { context } from "./provider-context";
 import { isReplaced, useWaypointSelector } from "./headless";
 
 addMessages(replyEnglish, replySimplifiedChinese);
@@ -57,10 +57,9 @@ export function MessageActions({
   );
   const editing = draft?.text;
   const editFailure = draft?.failure;
-  const showProblem = useContext(EditProblemContext);
   useLayoutEffect(() => {
-    if (editFailure) showProblem?.(editFailure);
-  }, [editFailure, showProblem]);
+    if (editFailure) memory.showProblem(editFailure);
+  }, [editFailure, memory]);
   const running = useRef(false);
   const [ratings, setRatings] = useState(
     () => new Map<number | undefined, Rating>(),

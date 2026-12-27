@@ -233,9 +233,18 @@ it("keeps an already announced edit problem suppressed through retry and Cancel"
         .queryAllByRole("alert")
         .some((alert) => alert.textContent?.includes("refused")),
     ).toBe(false);
+    cleanup();
+    render(<WaypointChat client={client} />);
+    expect(
+      screen
+        .queryAllByRole("alert")
+        .some((alert) => alert.textContent?.includes("refused")),
+    ).toBe(false);
+    cleanup();
     act(() => {
       client.report({ code: "rate-limited", id: "unrelated" });
     });
+    render(<WaypointChat client={client} />);
     expect(
       screen
         .queryAllByRole("alert")

@@ -11,18 +11,38 @@ export interface MessageEdit {
 function createEdits(client: WaypointClient) {
   const entries = new Map<string, MessageEdit>();
   const listeners = new Set<() => void>();
+  let shownProblem: Problem | undefined;
   const notify = () => {
     for (const listener of listeners) listener();
   };
+  const unsubscribe = client.subscribe(() => {
+    if (shownProblem && client.getSnapshot().problem !== shownProblem) {
+      shownProblem = undefined;
+      notify();
+    }
+  });
   client.signal?.addEventListener(
     "abort",
     () => {
+      unsubscribe();
       entries.clear();
+      shownProblem = undefined;
       notify();
     },
     { once: true },
   );
   return {
+    shownProblem: () => shownProblem,
+    showProblem(problem: Problem) {
+      if (
+        !client.signal?.aborted &&
+        client.getSnapshot().problem === problem &&
+        shownProblem !== problem
+      ) {
+        shownProblem = problem;
+        notify();
+      }
+    },
     get: (key: string) => entries.get(key),
     set(key: string, value: MessageEdit | undefined) {
       if (client.signal?.aborted) return;

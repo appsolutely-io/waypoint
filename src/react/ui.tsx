@@ -1,5 +1,4 @@
 import {
-  EditProblemContext,
   Context,
   context,
   useProvider,
@@ -88,6 +87,7 @@ import { createPopupGenerations, PopupGenerations } from "./form-generation";
 import { confirmationOf } from "../core/confirmation";
 import { flowTabId } from "../core/flow-tabs";
 import { appendComposerText } from "../core/composer-text";
+import { messageEdits } from "./message-edits";
 import type {
   ReplyState,
   ReplyFailureRecord,
@@ -197,7 +197,6 @@ const RenderFailures = createContext<{
   report(id: string, failed: boolean): void;
   lose(chunk: Chunk<unknown>): void;
   retry: number;
-  editProblem(problem: Problem): void;
 } | null>(null);
 // The message a body belongs to, so a chat can tell which messages show
 // nothing.
@@ -285,13 +284,10 @@ function ReplyControls(props: {
 const messageActionsChunk = lazyChunk(() => import("./message-actions"));
 function MessageActions(props: { client: WaypointClient; message: Message }) {
   const load = useChunk(messageActionsChunk);
-  const presentation = useContext(RenderFailures);
   useEffect(() => messageActionsChunk.request(), []);
   useLost(messageActionsChunk, load);
   return load.status === "ready" ? (
-    <EditProblemContext.Provider value={presentation?.editProblem ?? null}>
-      <load.module.MessageActions {...props} />
-    </EditProblemContext.Provider>
+    <load.module.MessageActions {...props} />
   ) : null;
 }
 // The composer's file picker, loaded when a client that can attach files
@@ -2258,18 +2254,12 @@ function ChatBody({
   const root = useRef<HTMLElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const suggestionFocus = useRef<(() => void) | undefined>(undefined);
-  const [editProblem, setEditProblem] = useOwnedState<Problem>(period);
-  const showEditProblem = useMemo(
-    () => (problem: Problem) => {
-      if (client.getSnapshot().problem === problem) setEditProblem(problem);
-    },
-    [client, setEditProblem],
+  const edits = messageEdits(client);
+  const editProblem = useSyncExternalStore(
+    edits.subscribe,
+    edits.shownProblem,
+    edits.shownProblem,
   );
-  useLayoutEffect(() => {
-    setEditProblem((previous) =>
-      previous === state.problem ? previous : undefined,
-    );
-  }, [state.problem, setEditProblem]);
   const changeDraft = (value: string) => {
     void client.setDraft(value);
   };
@@ -2407,7 +2397,6 @@ function ChatBody({
   const renderFailures = useMemo(
     () => ({
       retry: renderRetry,
-      editProblem: showEditProblem,
       report(id: string, failed: boolean) {
         if (failedBodies.has(id) === failed) return;
         if (failed) failedBodies.add(id);
@@ -2420,7 +2409,7 @@ function ChatBody({
         setFailureVersion((version) => version + 1);
       },
     }),
-    [renderRetry, failedBodies, lostChunks, showEditProblem],
+    [renderRetry, failedBodies, lostChunks],
   );
   const markdownLoad = useChunk(markdownChunk);
   const lost = [

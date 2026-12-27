@@ -183,6 +183,12 @@ it("keeps a failed edit and its reason, then replays its original request id", a
     await waitFor(() =>
       expect(own.queryByRole("textbox", { name: "Edit message" })).toBeNull(),
     );
+    expect(client.getSnapshot().problem).toBeNull();
+    expect(
+      screen
+        .queryAllByRole("alert")
+        .some((alert) => alert.textContent?.includes("refused")),
+    ).toBe(false);
   } finally {
     client.dispose();
     error.mockRestore();

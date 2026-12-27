@@ -171,6 +171,7 @@ export function createOnDemand(context: OnDemandContext) {
       id: string;
       editOf?: string;
       obsolete?: boolean;
+      problem?: Problem;
       active?: Promise<boolean>;
     }
   >();
@@ -403,6 +404,7 @@ export function createOnDemand(context: OnDemandContext) {
         id: context.readId(),
         editOf: operation === "edit" ? editOf : undefined,
         obsolete: false,
+        problem: undefined as Problem | undefined,
       };
       versionAttempts.set(key, attempt);
       const input = {
@@ -435,13 +437,22 @@ export function createOnDemand(context: OnDemandContext) {
               other.obsolete = true;
               if (!other.active) versionAttempts.delete(otherKey);
             }
+          if (
+            editing &&
+            !scope.aborted &&
+            attempt.problem &&
+            context.state().problem === attempt.problem
+          )
+            context.update({ problem: null });
           if (!scope.aborted)
             await context.refresh(
               operation === "select" ? messageId : undefined,
             );
         } catch (error) {
-          if (!accepted && !scope.aborted)
-            report(asProblem(error, input.clientReplyId));
+          if (!accepted && !scope.aborted) {
+            attempt.problem = asProblem(error, input.clientReplyId);
+            report(attempt.problem);
+          }
         }
         return accepted;
       })().finally(() => {

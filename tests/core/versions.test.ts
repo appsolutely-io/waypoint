@@ -53,6 +53,48 @@ it("replays a failed edit id but retires it after another edit is accepted", asy
   }
 });
 it.each([false, true])(
+  "clears only the retried edit's problem with another problem=%s",
+  async (another) => {
+    const base = config();
+    const edit = vi
+      .fn()
+      .mockRejectedValueOnce({ code: "refused" })
+      .mockResolvedValue(undefined);
+    const client = createWaypointClient({
+      ...base,
+      versions: { edit, select: async () => {}, regenerate: async () => {} },
+      transport: {
+        ...base.transport,
+        read: async (id) => ({
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages: [
+            {
+              id: "user",
+              role: "user",
+              content: "Original",
+              blocks: [],
+              createdAt: 1,
+            },
+          ],
+        }),
+      },
+    });
+    try {
+      await client.ready;
+      expect(await client.editMessage("user", "Changed")).toBe(false);
+      expect(client.getSnapshot().problem?.code).toBe("refused");
+      const unrelated = { code: "unavailable" as const, id: "unrelated" };
+      if (another) client.report(unrelated);
+      expect(await client.editMessage("user", "Changed")).toBe(true);
+      expect(client.getSnapshot().problem).toBe(another ? unrelated : null);
+    } finally {
+      client.dispose();
+    }
+  },
+);
+it.each([false, true])(
   "retires only the selected message's edit ids after selection succeeds=%s",
   async (accepted) => {
     const calls: MessageVersionInput[] = [];

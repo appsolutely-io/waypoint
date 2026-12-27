@@ -825,3 +825,179 @@ it("retries a transient 503 on the replay verification read", async () => {
     await host.close();
   }
 }, 20000);
+
+for (const scenario of [
+  "sensitive",
+  "general",
+  "binding",
+  "malformed",
+] as const)
+  for (const fault of ["late", "correct", "transient", "unreadable"] as const)
+    it(`checks ${scenario} refusal with ${fault} storage observations`, async () => {
+      const host = await createFixtureServer({ testMode: true });
+      let targetPath = "";
+      let visibleAt = Infinity;
+      let reads = 0;
+      let copy: Conversation["messages"][number] | undefined;
+      const name = {
+        sensitive: "form rejects non-low input",
+        general: "form refuses general replies",
+        binding: "agreement binding",
+        malformed: "agreement malformed id",
+      }[scenario];
+      try {
+        const result = await runConformance({
+          baseUrl: host.url,
+          profile: "app-host",
+          clientIdPollMs: 60,
+          clientIdDeadlineMs: 300,
+          request: async (path, init) => {
+            const sent = init?.body ? JSON.parse(init.body) : undefined;
+            const target =
+              scenario === "sensitive"
+                ? sent?.kind === "form-fill" &&
+                  sent.request.fields[0]?.tier === "sensitive"
+                : scenario === "general"
+                  ? path.includes("/form-") && path.endsWith("/messages")
+                  : String(sent?.clientMessageId).startsWith(
+                      `${scenario === "binding" ? "binding-a" : "malformed-a"}-`,
+                    );
+            if (target) {
+              targetPath = path.replace(/\/(messages|replies)$/, "");
+              visibleAt = Date.now() + 30;
+              copy = {
+                id: "late-refusal",
+                role: scenario === "sensitive" ? "assistant" : "user",
+                content: sent.content ?? "",
+                createdAt: 0,
+                blocks:
+                  scenario === "sensitive"
+                    ? [
+                        {
+                          id: "late-result",
+                          type: "form.fill",
+                          fallback: "Unexpected form result",
+                          body: {
+                            requestId: sent.request.requestId,
+                            values: {},
+                          },
+                        },
+                      ]
+                    : [],
+              };
+            }
+            const response = await fetch(host.url + path, init);
+            const body = await response.json();
+            if (path === targetPath && (init?.method ?? "GET") === "GET") {
+              reads++;
+              if (
+                fault === "unreadable" ||
+                (fault === "transient" && reads === 1)
+              )
+                return { status: 503, body };
+              if (fault === "late" && Date.now() >= visibleAt && copy)
+                body.messages.push(copy);
+            }
+            return { status: response.status, body };
+          },
+        });
+        if (fault === "late" || fault === "unreadable")
+          expect(result.failures).toContain(name);
+        else expect(result.failures).toEqual([]);
+      } finally {
+        await host.close();
+      }
+    }, 15000);
+
+it("spaces replay retries after a late first copy", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  let target = "";
+  let active = false;
+  const times: number[] = [];
+  try {
+    const result = await runConformance({
+      baseUrl: host.url,
+      clientIdPollMs: 20,
+      clientIdDeadlineMs: 400,
+      request: async (path, init) => {
+        const sent = init?.body ? JSON.parse(init.body) : undefined;
+        if (String(sent?.clientMessageId).startsWith("replay-a-")) {
+          target = path.slice(0, -"/messages".length);
+          active = true;
+        }
+        if (active && path === target && (init?.method ?? "GET") === "GET") {
+          times.push(Date.now());
+          if (times.length === 1)
+            await new Promise<void>((resolve) => setTimeout(resolve, 100));
+          if (times.length >= 2 && times.length <= 4)
+            return { status: 503, body: {} };
+          if (times.length === 5) active = false;
+        }
+        const response = await fetch(host.url + path, init);
+        return { status: response.status, body: await response.json() };
+      },
+    });
+    expect(result.failures).toEqual([]);
+    expect(times).toHaveLength(5);
+    for (let index = 2; index < times.length; index++)
+      expect(times[index]! - times[index - 1]!).toBeGreaterThanOrEqual(18);
+  } finally {
+    await host.close();
+  }
+});
+
+for (const scenario of ["card", "stop"] as const)
+  it(`detects a delayed effect of the refused ${scenario} request`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    let visibleAt = Infinity;
+    let targetPath = "";
+    let declined: Record<string, unknown> | undefined;
+    let validStop = false;
+    try {
+      const result = await runConformance({
+        baseUrl: host.url,
+        clientIdPollMs: 60,
+        clientIdDeadlineMs: 300,
+        request: async (path, init) => {
+          const sent = init?.body ? JSON.parse(init.body) : undefined;
+          const badCard =
+            scenario === "card" &&
+            sent?.kind === "action" &&
+            sent.actionId === "decline";
+          const badStop =
+            scenario === "stop" &&
+            String(sent?.clientReplyId).startsWith("stop-a-other-version-");
+          if (badCard || badStop) {
+            visibleAt = Date.now() + 30;
+            targetPath = path.slice(0, -"/replies".length);
+            declined = sent;
+          }
+          if (
+            scenario === "stop" &&
+            String(sent?.clientReplyId).startsWith("stop-a-reply-")
+          )
+            validStop = true;
+          const response = await fetch(host.url + path, init);
+          const body = await response.json();
+          if (
+            path === targetPath &&
+            (init?.method ?? "GET") === "GET" &&
+            Date.now() >= visibleAt
+          ) {
+            if (scenario === "card") {
+              for (const message of body.messages)
+                for (const block of message.blocks)
+                  if (String(block.id).startsWith("card-answer-"))
+                    block.answer = declined;
+            } else if (!validStop) body.messages.at(-1).status = "stopped";
+          }
+          return { status: response.status, body };
+        },
+      });
+      expect(result.failures).toContain(
+        scenario === "card" ? "one answer per card" : "reply stop",
+      );
+    } finally {
+      await host.close();
+    }
+  });

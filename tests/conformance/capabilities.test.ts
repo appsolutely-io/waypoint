@@ -414,3 +414,63 @@ it("a run without attachmentReference skips the attachment-only check", async ()
   expect(h.result.scenarios).not.toContain(ATTACHMENT_ONLY_SCENARIO);
   expect(h.result.skipped).toContain(ATTACHMENT_ONLY_SCENARIO);
 });
+
+for (const fault of ["html", "json", "read-error"] as const)
+  it(`reports unreadable client-id stream ${fault} once without failing the read check`, async () => {
+    const h = await run({
+      ...FAST,
+      plans: false,
+      form: false,
+      noAttachmentReference: true,
+      stream: async () => ({
+        async *[Symbol.asyncIterator]() {
+          if (fault === "read-error")
+            throw new Error("Synthetic stream read error");
+          yield fault === "html"
+            ? "<html>Not a stream</html>\n"
+            : "data: {broken json\n\n";
+        },
+      }),
+    });
+    expect(h.result.failures).toEqual([]);
+    expect(
+      h.result.skipped?.filter((name) => name === "client message ids stream"),
+    ).toHaveLength(1);
+    expect(h.result.skipped).not.toContain("drop then refetch stream");
+  });
+
+it("does not skip a checked start when decoding fails after it arrived", async () => {
+  let arrive: (value: {
+    id: string;
+    clientMessageId: string;
+  }) => void = () => {};
+  const sent = new Promise<{ id: string; clientMessageId: string }>(
+    (resolve) => {
+      arrive = resolve;
+    },
+  );
+  const h = await run({
+    ...FAST,
+    plans: false,
+    form: false,
+    noAttachmentReference: true,
+    wrap: async (path, init, inner) => {
+      const result = await inner();
+      if (isCheckPost(path, init))
+        arrive({
+          id: (result.body as { id: string }).id,
+          clientMessageId: JSON.parse(init!.body!).clientMessageId,
+        });
+      return result;
+    },
+    stream: async () => ({
+      async *[Symbol.asyncIterator]() {
+        const message = await sent;
+        yield `data: ${JSON.stringify({ type: "message.start", role: "user", messageId: message.id, clientMessageId: message.clientMessageId })}\n\n`;
+        yield "data: {broken json\n\n";
+      },
+    }),
+  });
+  expect(h.result.failures).toEqual([]);
+  expect(h.result.skipped).not.toContain("client message ids stream");
+});

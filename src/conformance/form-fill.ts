@@ -8,6 +8,7 @@ import { authenticateSession, authFailure } from "./auth";
 import type { Conversation, BlockFormFill } from "../protocol/generated";
 import { FORM_SCENARIOS } from "./scenarios";
 import { messageReply } from "./message";
+import { allUnchanged, readAvailable, refusalUnchanged } from "./observe";
 import { createConformanceRun, type ConformanceRun } from "./run-context";
 export async function runFormFillConformance(
   rawRequest: HttpRequest,
@@ -145,6 +146,15 @@ export async function runFormFillSuite(
   };
   await check(FORM_SCENARIOS.validation, () => checkFill(root.id, "root"));
   const deliberateRefusal = (status: number) => status >= 400 && status < 500;
+  const absent = (
+    contains: (message: Conversation["messages"][number]) => boolean,
+  ) =>
+    refusalUnchanged(async () => {
+      const after = await read(root.id);
+      const messages = (after.body as Conversation | null)?.messages;
+      if (after.status !== 200 || !Array.isArray(messages)) return undefined;
+      return !messages.some(contains);
+    }, context);
   await check(FORM_SCENARIOS.sensitive, async () => {
     const requestId = context.id("form-forbidden-request");
     const refused = await post(conversationPath(root.id, "replies"), {
@@ -158,19 +168,18 @@ export async function runFormFillSuite(
         ],
       },
     });
-    const after = await read(root.id);
     return (
       deliberateRefusal(refused.status) &&
-      after.status === 200 &&
-      !(after.body as Conversation).messages.some((message) =>
+      (await absent((message) =>
         message.blocks.some(
           (block) =>
             block.type === "form.fill" &&
             (block as BlockFormFill).body.requestId === requestId,
         ),
-      )
+      ))
     );
   });
+  let childId: string | undefined;
   await check(FORM_SCENARIOS.child, async () => {
     const child = (
       await post("/conversations", {
@@ -180,6 +189,7 @@ export async function runFormFillSuite(
         field: "title",
       })
     ).body as Conversation;
+    if (typeof child.id === "string") childId = child.id;
     return (
       child.parentConversationId === root.id &&
       child.mode === "form-fill" &&
@@ -189,22 +199,38 @@ export async function runFormFillSuite(
   });
   await check(FORM_SCENARIOS.wrongSubject, async () => {
     const otherSubject = context.id("another");
-    const listedIds = async () => {
+    const listedIds = async (
+      allowed?: ReadonlySet<string>,
+    ): Promise<Set<string> | false | undefined> => {
       const ids = new Set<string>();
-      for (const key of [subject.key, otherSubject]) {
-        const result = await request(
-          `/conversations?subject=${encodeURIComponent(key)}`,
-          { headers },
-        );
-        if (key === otherSubject && deliberateRefusal(result.status)) continue;
-        if (result.status !== 200 || !Array.isArray(result.body))
-          throw new Error("Missing subject list");
-        for (const conversation of result.body as Conversation[])
-          ids.add(conversation.id);
-      }
-      return ids;
+      const clean = await allUnchanged(
+        [subject.key, otherSubject].map((key) => async () => {
+          const result = await request(
+            `/conversations?subject=${encodeURIComponent(key)}`,
+            { headers },
+          );
+          if (key === otherSubject && deliberateRefusal(result.status))
+            return true;
+          if (result.status !== 200 || !Array.isArray(result.body))
+            return undefined;
+          let readable = true;
+          for (const conversation of result.body as Conversation[]) {
+            if (typeof conversation?.id !== "string") {
+              readable = false;
+              continue;
+            }
+            if (allowed && !allowed.has(conversation.id)) return false;
+            ids.add(conversation.id);
+          }
+          return readable ? true : undefined;
+        }),
+      );
+      return clean === true ? ids : clean;
     };
-    const before = await listedIds();
+    const before = await readAvailable(listedIds, context);
+    if (!before) return false;
+    before.add(root.id);
+    if (childId !== undefined) before.add(childId);
     const refused = await post("/conversations", {
       ...create,
       clientCreationId: context.id("form-child-wrong"),
@@ -212,12 +238,12 @@ export async function runFormFillSuite(
       field: "title",
       subject: { ...subject, key: otherSubject },
     });
-    const after = await listedIds();
-    await new Promise<void>((resolve) => setTimeout(resolve, context.pollMs));
-    const settled = await listedIds();
     return (
       deliberateRefusal(refused.status) &&
-      [...after, ...settled].every((id) => before.has(id))
+      (await refusalUnchanged(async () => {
+        const after = await listedIds(before);
+        return after === undefined ? undefined : after !== false;
+      }, context))
     );
   });
   await check(FORM_SCENARIOS.general, async () => {
@@ -241,17 +267,15 @@ export async function runFormFillSuite(
       conversationPath(root.id, "messages"),
       forbidden,
     );
-    const after = await read(root.id);
     return (
       accepted.status >= 200 &&
       accepted.status < 300 &&
       deliberateRefusal(refused.status) &&
       (refused.body as { code?: string } | null)?.code === "refused" &&
-      after.status === 200 &&
-      !(after.body as Conversation).messages.some(
+      (await absent(
         (message) =>
           message.role === "user" && message.content === forbidden.content,
-      )
+      ))
     );
   });
   return { passed: failures.length === 0, failures, scenarios, skipped: [] };

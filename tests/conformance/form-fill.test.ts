@@ -1,6 +1,10 @@
 import { it, expect } from "vitest";
 import { createFixtureServer } from "../../fixtures/server/index";
-import { runFormFillConformance } from "../../src/conformance/form-fill";
+import {
+  runFormFillConformance,
+  runFormFillSuite,
+} from "../../src/conformance/form-fill";
+import { createConformanceRun } from "../../src/conformance/run-context";
 import { FORM_SCENARIOS } from "../../src/conformance/scenarios";
 import type { HttpInit } from "../../src/conformance/index";
 for (const fault of [
@@ -176,14 +180,20 @@ for (const [subject, status] of [
     const host = await createFixtureServer({ testMode: true });
     let denied = 0;
     try {
-      const result = await runFormFillConformance(async (path, init) => {
-        if (path.startsWith(`/conversations?subject=${subject}-`)) {
-          denied++;
-          return { status, body: {} };
-        }
-        const response = await fetch(host.url + path, init);
-        return { status: response.status, body: await response.json() };
-      });
+      const result = await runFormFillSuite(
+        async (path, init) => {
+          if (path.startsWith(`/conversations?subject=${subject}-`)) {
+            denied++;
+            return { status, body: {} };
+          }
+          const response = await fetch(host.url + path, init);
+          return { status: response.status, body: await response.json() };
+        },
+        undefined,
+        "1.1",
+        undefined,
+        createConformanceRun({ pollMs: 10, deadlineMs: 100 }),
+      );
       expect(denied).toBeGreaterThan(0);
       if (subject === "another" && status < 500)
         expect(result.failures).toEqual([]);
@@ -280,6 +290,82 @@ for (const fault of ["server-error", "numeric-id", "missing-id"] as const)
         return { status: response.status, body };
       });
       expect(result.failures).toContain(FORM_SCENARIOS.validation);
+    } finally {
+      await host.close();
+    }
+  });
+
+for (const transient of [false, true])
+  it(`allows a legitimate child listed late with transient read ${transient}`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    let childId = "";
+    let visibleAt = Infinity;
+    let attempted = false;
+    let failedOnce = false;
+    try {
+      const result = await runFormFillConformance(async (path, init) => {
+        const sent = init?.body ? JSON.parse(init.body) : undefined;
+        if (String(sent?.clientCreationId).startsWith("form-child-wrong-"))
+          attempted = true;
+        const response = await fetch(host.url + path, init);
+        const body = await response.json();
+        if (String(sent?.clientCreationId).startsWith("form-child-a-")) {
+          childId = body.id;
+          visibleAt = Date.now() + 30;
+        }
+        if (Array.isArray(body) && path.startsWith("/conversations?subject=")) {
+          if (attempted && transient && !failedOnce) {
+            failedOnce = true;
+            return { status: 503, body };
+          }
+          return {
+            status: response.status,
+            body:
+              Date.now() < visibleAt
+                ? body.filter((item: { id: string }) => item.id !== childId)
+                : body,
+          };
+        }
+        return { status: response.status, body };
+      });
+      expect(childId).not.toBe("");
+      expect(result.failures).toEqual([]);
+    } finally {
+      await host.close();
+    }
+  });
+
+for (const order of ["known-first", "unknown-first"] as const)
+  it(`preserves a known forbidden child with ${order} subject observations`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    let attempted = false;
+    let rootReads = 0;
+    let otherReads = 0;
+    try {
+      const result = await runFormFillConformance(async (path, init) => {
+        const sent = init?.body ? JSON.parse(init.body) : undefined;
+        if (String(sent?.clientCreationId).startsWith("form-child-wrong-"))
+          attempted = true;
+        const response = await fetch(host.url + path, init);
+        const body = await response.json();
+        if (attempted && path.startsWith("/conversations?subject=")) {
+          const other = path.startsWith("/conversations?subject=another-");
+          if (!other) rootReads++;
+          else otherReads++;
+          if (order === "known-first") {
+            if (other && otherReads === 1) return { status: 503, body };
+            if (!other && rootReads === 1)
+              body.push({ id: "forbidden-once", messages: [] });
+          } else {
+            if (!other && rootReads === 1) return { status: 503, body };
+            if (other && rootReads === 1)
+              body.push({ id: "forbidden-once", messages: [] });
+          }
+        }
+        return { status: response.status, body };
+      });
+      expect(attempted).toBe(true);
+      expect(result.failures).toContain(FORM_SCENARIOS.wrongSubject);
     } finally {
       await host.close();
     }

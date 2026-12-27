@@ -3,6 +3,7 @@ import { supportsFormFill } from "../protocol/version";
 import { runPlanConformance, runPlanSuite } from "./plans";
 import { namesAppliedAnswer } from "./card-answer";
 import { messageReply } from "./message";
+import { readAvailable, refusalUnchanged } from "./observe";
 import { createConformanceRun, CONFORMANCE_TIMING } from "./run-context";
 import {
   CONVERSATION_ID_FAILURE,
@@ -222,16 +223,15 @@ async function runSuite(
     posted: number,
     requireCopy = true,
   ): Promise<Message[] | undefined> => {
-    for (let next = posted; ; next += poll) {
-      const last = Date.now() - posted >= deadline;
-      const copies = await readUserMessages(conversationId, content, read);
-      if (copies !== undefined && (!requireCopy || copies.length))
-        return copies;
-      if (last || runSignal.aborted) return undefined;
-      const wait = Math.min(next + poll, posted + deadline) - Date.now();
-      if (wait > 0)
-        await new Promise<void>((resolve) => setTimeout(resolve, wait));
-    }
+    return readAvailable(
+      async () => {
+        const copies = await readUserMessages(conversationId, content, read);
+        return requireCopy && !copies?.length ? undefined : copies;
+      },
+      context,
+      posted,
+      runSignal,
+    );
   };
   const replayedOnce = async (
     conversationId: string,
@@ -477,31 +477,71 @@ async function runSuite(
     const { chunks, close } = await openStream(conversationId);
     if (!chunks) skipped.push(CLIENT_ID_STREAM_SCENARIO);
     let arrived = () => {};
-    if (chunks)
+    let ended = false;
+    let unreadable = false;
+    let closed = false;
+    let checkedId: string | undefined;
+    const finish = () => {
+      ended = true;
+      arrived();
+    };
+    if (chunks) {
+      const source = chunks;
+      const checkedChunks = (async function* () {
+        let first = true;
+        for await (const chunk of source) {
+          if (first && chunk.trimStart()) {
+            first = false;
+            // A proxy can label HTML as SSE; event payloads must remain untouched.
+            if (chunk.trimStart().startsWith("<"))
+              throw new Error("Markup stream");
+          }
+          yield chunk;
+        }
+      })();
       void (async () => {
-        for await (const frame of decodeFrames(chunks, "sse")) {
+        for await (const frame of decodeFrames(checkedChunks, "sse")) {
           const start = frame as Partial<FrameMessageStart> | null;
           if (start?.type !== "message.start" || start.role !== "user")
             continue;
           seen.push(start);
           arrived();
         }
-      })().catch(() => {});
+      })().then(finish, () => {
+        unreadable = true;
+        finish();
+      });
+    }
     return {
       // A message's starts so far, or, with none yet, the first that
       // arrives within `wait` ms.
       async of(messageId: string, wait: number) {
+        checkedId = messageId;
         const of = () => seen.filter((start) => start.messageId === messageId);
-        if (chunks && !of().length)
+        let timer: unknown;
+        if (chunks && !ended && !of().length)
           await new Promise<void>((resolve) => {
             arrived = () => {
-              if (of().length) resolve();
+              if (of().length || ended) resolve();
             };
-            setTimeout(resolve, wait);
+            timer = setTimeout(resolve, wait);
           });
+        clearTimeout(timer);
         return of();
       },
-      close,
+      close: () => {
+        if (
+          !closed &&
+          !runSignal.aborted &&
+          unreadable &&
+          (checkedId === undefined ||
+            !seen.some((start) => start.messageId === checkedId)) &&
+          !skipped.includes(CLIENT_ID_STREAM_SCENARIO)
+        )
+          skipped.push(CLIENT_ID_STREAM_SCENARIO);
+        closed = true;
+        close();
+      },
     };
   };
   if (enabled(CONFORMANCE_CAPABILITIES.clientMessageIds, peer))
@@ -539,7 +579,7 @@ async function runSuite(
       // A host that refuses the message has answered: nothing to read.
       if (sent.status < 200 || sent.status >= 300) return false;
       const posted = Date.now();
-      for (let next = posted; ; next += poll) {
+      for (;;) {
         const last = Date.now() - posted >= deadline;
         // A read that fails or has no messages is not yet an answer.
         const read = await readBound(conversationPath(id)).catch(
@@ -564,7 +604,7 @@ async function runSuite(
             )
           );
         if (last || runSignal.aborted) return false;
-        const wait = Math.min(next + poll, posted + deadline) - Date.now();
+        const wait = Math.min(poll, posted + deadline - Date.now());
         if (wait > 0)
           await new Promise<void>((resolve) => setTimeout(resolve, wait));
       }
@@ -652,25 +692,43 @@ async function runSuite(
     // The same id with another body, and another answer under a new id.
     const changed = await answer(applied.clientReplyId, "decline");
     const other = await answer(context.id("card-answer-b"), "decline");
-    const read = await readBound(conversationPath(id));
-    const card = (read.body as Conversation).messages
-      .flatMap((message) => message.blocks)
-      .find((block) => block.id === cardId);
     return (
       first.status >= 200 &&
       first.status < 300 &&
       replay.status === first.status &&
       JSON.stringify(replay.body) === JSON.stringify(first.body) &&
-      // The Idempotency-Key draft's 422 for a changed body also holds.
       (refused(changed) || changed.status === 422) &&
       refused(other) &&
-      card?.answered === true &&
-      // An answer the host names is optional, and the one it applied: the
-      // fields `CardAnswer` requires of an action, in any key order, beside
-      // any others the schema allows.
-      namesAppliedAnswer(card.answer, applied)
+      (await refusalUnchanged(
+        async () => {
+          const read = await readBound(conversationPath(id));
+          const messages = (read.body as Conversation | null)?.messages;
+          if (read.status !== 200 || !Array.isArray(messages)) return undefined;
+          const card = messages
+            .flatMap((message) => message.blocks)
+            .find((block) => block.id === cardId);
+          return (
+            card?.answered === true && namesAppliedAnswer(card.answer, applied)
+          );
+        },
+        context,
+        runSignal,
+      ))
     );
   });
+  const absentMessage = (content: string) =>
+    refusalUnchanged(
+      async () => {
+        const after = await readBound(conversationPath(id));
+        const messages = (after.body as Conversation | null)?.messages;
+        if (after.status !== 200 || !Array.isArray(messages)) return undefined;
+        return !messages.some(
+          (message) => message.role === "user" && message.content === content,
+        );
+      },
+      context,
+      runSignal,
+    );
   await check("agreement binding", async () => {
     const bound = await control("/negotiate", {
       supported: SUPPORTED_PROTOCOLS,
@@ -695,7 +753,9 @@ async function runSuite(
         }),
       ),
     });
-    const after = await readBound(conversationPath(id));
+    const unchanged = await absentMessage(
+      context.content("Unknown agreement request"),
+    );
     const valid = await request(conversationPath(id), {
       headers: { ...headers, "Waypoint-Agreement": answer.agreementId },
     });
@@ -704,11 +764,7 @@ async function runSuite(
       (read.body as Problem).code === "agreement-expired" &&
       refused.status === 409 &&
       (refused.body as Problem).code === "agreement-expired" &&
-      !(after.body as Conversation).messages.some(
-        (message) =>
-          message.role === "user" &&
-          message.content === context.content("Unknown agreement request"),
-      ) &&
+      unchanged &&
       valid.status === 200
     );
   });
@@ -737,16 +793,10 @@ async function runSuite(
         }),
       ),
     });
-    const after = await readBound(conversationPath(id));
     return (
       readRefused.status === 400 &&
       sendRefused.status === 400 &&
-      after.status === 200 &&
-      !(after.body as Conversation).messages.some(
-        (message) =>
-          message.role === "user" &&
-          message.content === context.content("Malformed agreement request"),
-      )
+      (await absentMessage(context.content("Malformed agreement request")))
     );
   });
   await check("agreement bound stream", async () => {
@@ -840,14 +890,15 @@ async function runSuite(
           : headers;
       const stopAgreement = (stopPeer.body as { agreementId?: string })
         .agreementId;
-      const read = async (agreementId = stopAgreement) =>
-        (
-          (
-            await request(conversationPath(id), {
-              headers: as(agreementId),
-            })
-          ).body as Conversation
-        ).messages.at(-1);
+      const read = async (agreementId = stopAgreement) => {
+        const result = await request(conversationPath(id), {
+          headers: as(agreementId),
+        });
+        const messages = (result.body as Conversation | null)?.messages;
+        if (result.status !== 200 || !Array.isArray(messages))
+          throw new Error("Unreadable reply");
+        return messages.at(-1);
+      };
       // Read again, a bounded number of times, until the pieces arrived.
       let reply = await read();
       for (
@@ -873,7 +924,20 @@ async function runSuite(
         messageId: reply.id,
         versionIndex: version + 1,
       });
-      const untouched = await read();
+      const untouched = await refusalUnchanged(
+        async () => {
+          const current = await read();
+          return (
+            current?.id === reply.id &&
+            current.status === "writing" &&
+            current.content === reply.content &&
+            (current.versionIndex ?? 1) === version
+          );
+        },
+        context,
+        runSignal,
+      );
+      if (!untouched) return false;
       const stop = {
         kind: "stop",
         clientReplyId: context.id("stop-a-reply"),
@@ -903,7 +967,7 @@ async function runSuite(
       const older = plain ? await read(plain) : undefined;
       return (
         other.status < 500 &&
-        untouched?.status === "writing" &&
+        untouched &&
         (!older ||
           (older.status === "failed" &&
             older.content === context.content("Partial answer"))) &&

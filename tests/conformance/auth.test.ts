@@ -21,7 +21,13 @@ const runners: [
   [
     "main",
     (request, options) =>
-      runConformance({ baseUrl: "https://example.test", request, ...options }),
+      runConformance({
+        baseUrl: "https://example.test",
+        request,
+        clientIdPollMs: 10,
+        clientIdDeadlineMs: 500,
+        ...options,
+      }),
   ],
   ["plans", runPlanConformance],
   ["forms", runFormFillConformance],

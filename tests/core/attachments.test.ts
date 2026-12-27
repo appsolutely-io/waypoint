@@ -2874,3 +2874,128 @@ for (const mode of ["failed", "slow", "not started"] as const) {
     });
   }
 }
+
+it("keeps queued clears and foreign source disposal unchanged when a subscriber throws", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const run = async (foreign: boolean, throwing: boolean) => {
+    const memory = createMemoryStorage();
+    const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+    await memory.set(
+      key,
+      JSON.stringify({
+        revision: 1,
+        draft: "Report",
+        draftRevision: 3,
+        draftWriter: "seed",
+        pending: [],
+        restored: [{ id: "sent", content: "Report", files: ["report.txt"] }],
+        draftAttachmentSources: ["sent"],
+      }),
+    );
+    const checking = deferred<void>();
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    let hold = false;
+    const storage: StoragePort = {
+      ...memory,
+      get: async (at) => {
+        if (hold) {
+          entered.resolve();
+          await release.promise;
+        }
+        return memory.get(at);
+      },
+    };
+    const beforeSend = vi.fn(() => checking.promise);
+    const h = harness({
+      storage,
+      beforeSend,
+      send: () => new Promise(() => {}),
+    });
+    const other = createWaypointClient(config({ storage: memory }));
+    let notifications = 0;
+    try {
+      await Promise.all([h.client.ready, other.ready]);
+      const sending = h.client.send([file("report.txt", "hello")]);
+      await vi.waitFor(() => expect(beforeSend).toHaveBeenCalledOnce());
+      hold = foreign;
+      const discarding = h.client.discardRestored("sent");
+      if (foreign) {
+        await entered.promise;
+        await other.setDraft("Foreign");
+      } else await discarding;
+      h.client.subscribe(() => {
+        const snapshot = h.client.getSnapshot();
+        if (snapshot.draft !== "" || !snapshot.pending.length) return;
+        notifications++;
+        if (throwing) throw new Error("Synthetic subscriber failure");
+      });
+      checking.resolve();
+      const accepted = await sending.then(
+        (value) => value,
+        () => false,
+      );
+      hold = false;
+      release.resolve();
+      const discarded = await discarding.then(
+        () => true,
+        () => false,
+      );
+      await flush(30);
+      expect(notifications).toBeGreaterThan(0);
+      const saved = JSON.parse((await memory.get(key))!) as {
+        draft: string;
+        draftAttachmentSources: string[];
+        pending: { content: string }[];
+        restored: { id: string }[];
+      };
+      const snapshot = h.client.getSnapshot();
+      return {
+        stored: {
+          text: saved.draft,
+          sources: saved.draftAttachmentSources,
+          queue: saved.pending.map((row) => row.content),
+          restored: saved.restored.map((row) => row.id),
+        },
+        shown: {
+          text: snapshot.draft,
+          sources: snapshot.draftAttachmentsUnavailable,
+          queue: snapshot.pending.map((row) => row.content),
+          restored: snapshot.restored.map((row) => row.id),
+        },
+        accepted,
+        discarded,
+      };
+    } finally {
+      hold = false;
+      checking.resolve();
+      release.resolve();
+      h.client.dispose();
+      other.dispose();
+    }
+  };
+  try {
+    const controls: Awaited<ReturnType<typeof run>>[] = [];
+    const outcomes: Awaited<ReturnType<typeof run>>[] = [];
+    for (const foreign of [false, true]) {
+      const control = await run(foreign, false);
+      const throwing = await run(foreign, true);
+      const text = foreign ? "Foreign" : "";
+      expect(control).toEqual({
+        stored: { text, sources: [], queue: ["Report"], restored: [] },
+        shown: { text, sources: false, queue: ["Report"], restored: [] },
+        accepted: true,
+        discarded: true,
+      });
+      controls.push(control);
+      outcomes.push(throwing);
+    }
+    expect(outcomes).toEqual(controls);
+    expect(error).toHaveBeenCalledWith(
+      "Waypoint subscribe failed",
+      expect.any(Error),
+    );
+  } finally {
+    error.mockRestore();
+  }
+});

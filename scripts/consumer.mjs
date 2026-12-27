@@ -1,5 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import {
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  existsSync,
+  cpSync,
+} from "node:fs";
 import { dirname, resolve, join } from "node:path";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -157,6 +163,43 @@ void [platform, port, request, stream, storage.clear()];
     "--lib",
     "ES2022,DOM",
     "browser-types.mts",
+  ]);
+  cpSync(resolve("examples/getting-started"), join(dir, "getting-started"), {
+    recursive: true,
+  });
+  writeFileSync(
+    join(dir, "getting-started-types.mts"),
+    `import { createChatHandler, CONVERSATION_ID } from './getting-started/server.mjs';
+const service = createChatHandler({
+  allowedHosts: ['chat.example'], allowedOrigins: ['https://page.example'],
+  reply(message, { signal }) {
+    const content: string = message.content;
+    const createdAt: number = message.createdAt;
+    const cancelled: boolean = signal.aborted;
+    return { content: cancelled ? '' : content + String(createdAt) };
+  }
+});
+void [CONVERSATION_ID, service.handle, service.close()];
+`,
+  );
+  run(process.execPath, [
+    resolve("node_modules/typescript/bin/tsc"),
+    "--noEmit",
+    "--strict",
+    "--target",
+    "ES2022",
+    "--module",
+    "NodeNext",
+    "--types",
+    "node",
+    "--typeRoots",
+    resolve("node_modules/@types"),
+    "getting-started-types.mts",
+  ]);
+  run("node", [
+    "--input-type=module",
+    "-e",
+    "const {createChatHandler}=await import('./getting-started/server.mjs');await createChatHandler().close();",
   ]);
   // A native host's text, with no UI peer installed: the formatter and the
   // locale it imports, in both module systems.

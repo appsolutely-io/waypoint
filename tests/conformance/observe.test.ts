@@ -214,6 +214,12 @@ it("clears the run timer and aborts its scope when the suite rejects", async () 
       }
     },
   );
+  // No answer makes the suite reject; an error of its own still can.
+  const capabilities = Object.assign([] as string[], {
+    includes: () => {
+      throw new Error("Unexpected");
+    },
+  });
   try {
     await expect(
       runLoadedConformance({
@@ -224,11 +230,11 @@ it("clears the run timer and aborts its scope when the suite rejects", async () 
           if (path === "/__conformance/session")
             return { status: 200, body: { headers: {} } };
           if (path === "/negotiate")
-            return { status: 200, body: { protocol: "1.0", capabilities: [] } };
+            return { status: 200, body: { protocol: "1.1", capabilities } };
           return { status: 200, body: null };
         },
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow("Unexpected");
     expect(controllers[0]?.signal.aborted).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
   } finally {

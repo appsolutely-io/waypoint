@@ -139,15 +139,20 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
         let running = false;
         let refusedAt: number | undefined;
         let serverWait = false;
+        let serverDeadline = 0;
         const schedule = (delay: number): void => {
-          const deadline = Date.now() + delay;
+          let left = delay;
           const wait = (): void => {
             if (stopped) return;
-            const remaining = deadline - Date.now();
-            if (remaining <= 0) void connect();
-            else timer = setTimeout(wait, Math.min(remaining, MAX_TIMER_MS));
+            const step = Math.min(left, MAX_TIMER_MS);
+            timer = setTimeout(() => {
+              left -= step;
+              if (stopped) return;
+              if (left <= 0) void connect();
+              else wait();
+            }, step);
           };
-          timer = setTimeout(wait, Math.min(delay, MAX_TIMER_MS));
+          wait();
         };
         const connect = async (recovering = false): Promise<void> => {
           if (stopped || running) return;
@@ -159,7 +164,6 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
           controller = attempt;
           let retry: number | undefined;
           try {
-            if (recovering) onStatus("reconnecting");
             const response = await fetch(url, {
               headers: { Accept: EVENT_STREAM },
               signal: attempt.signal,
@@ -174,11 +178,17 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
               void response.body?.cancel().catch(() => {});
               if (
                 response.status !== RATE_LIMITED_STATUS &&
+                response.status !== 408 &&
                 !(response.status >= 500 && response.status <= 599)
               ) {
-                if (response.status === 401 || response.status === 403)
+                if (
+                  response.status === 401 ||
+                  response.status === 403 ||
+                  (response.status >= 300 && response.status < 400) ||
+                  response.type === "opaqueredirect"
+                )
                   refusedAt = requestsStarted;
-                onStatus("unavailable");
+                if (!recovering) onStatus("unavailable");
                 return;
               }
               if (
@@ -188,6 +198,11 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
                 retry = retryAfter(response);
             } else {
               backoff = STREAM_RETRY_MS;
+              if (recovering) onStatus("reconnecting");
+              if (stopped) {
+                await response.body?.cancel();
+                return;
+              }
               onStatus("open");
               if (stopped) {
                 await response.body?.cancel();
@@ -223,6 +238,7 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
             (retry ?? 0) * SECOND_MS,
           );
           serverWait = retry !== undefined;
+          serverDeadline = Date.now() + delay;
           backoff = Math.min(backoff * 2, MAX_RETRY_MS);
           onStatus("reconnecting");
           if (!stopped) schedule(delay);
@@ -232,7 +248,11 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
             void connect(true);
         };
         const wake = (): void => {
-          if (timer !== undefined && !serverWait) void connect();
+          if (
+            timer !== undefined &&
+            (!serverWait || Date.now() >= serverDeadline)
+          )
+            void connect();
         };
         const visible = (): void => {
           if (document.visibilityState === "visible") wake();

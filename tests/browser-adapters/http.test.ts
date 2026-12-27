@@ -195,7 +195,6 @@ it.each([
   [401, "text/html"],
   [403, undefined],
   [404, "text/event-stream"],
-  [408, undefined],
 ] as const)(
   "stops a permanent SSE response %s with type %s",
   async (status, type) => {
@@ -733,7 +732,7 @@ it("does not reopen from a read started before refusal or overlap successful rea
     await vi.waitFor(() =>
       expect(
         statuses.mock.calls.filter(([s]) => s === "unavailable"),
-      ).toHaveLength(2),
+      ).toHaveLength(1),
     );
     await Promise.resolve();
     expect(attempts).toBe(2);
@@ -925,13 +924,13 @@ it("keeps a real unbound client stopped when stream auth is repeatedly refused",
     );
     await client.refresh();
     await vi.waitFor(() => expect(attempts).toBe(2));
-    await vi.waitFor(() => expect(reads).toBe(3));
+    await vi.waitFor(() => expect(reads).toBe(2));
     await vi.waitFor(() =>
       expect(client.getSnapshot().status).toBe("unavailable"),
     );
     await client.refresh();
     await vi.waitFor(() => expect(attempts).toBe(3));
-    await vi.waitFor(() => expect(reads).toBe(5));
+    await vi.waitFor(() => expect(reads).toBe(3));
     await vi.waitFor(() =>
       expect(client.getSnapshot().status).toBe("unavailable"),
     );
@@ -941,5 +940,359 @@ it("keeps a real unbound client stopped when stream auth is repeatedly refused",
     await service.close();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+it.each(["refused", "retryable", "network"] as const)(
+  "bounds shared-adapter recovery for two real clients after %s answers",
+  async (mode) => {
+    const { createChatHandler } =
+      await import("../../examples/getting-started/server.mjs");
+    let signedIn = false;
+    let transient = false;
+    let attempts = 0;
+    let reads = 0;
+    const service = createChatHandler({
+      reply: () => ({ content: "Shared recovery reply" }),
+    });
+    const server = createServer((req, res) => {
+      if (req.url?.endsWith("/stream")) {
+        attempts++;
+        if (!signedIn) {
+          if (transient) {
+            transient = false;
+            if (mode === "network") {
+              req.socket.destroy();
+              return;
+            }
+            res.writeHead(503);
+            res.end();
+            return;
+          }
+          res.writeHead(403);
+          res.end();
+          return;
+        }
+      }
+      if (req.method === "GET") {
+        reads++;
+        setTimeout(() => {
+          void service.handle(req, res);
+        }, 10);
+      } else void service.handle(req, res);
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("No address");
+    const http = createBrowserHttp(`http://127.0.0.1:${address.port}`);
+    const clients = ["first", "second"].map((accountId) =>
+      createWaypointClient({
+        accountId,
+        conversationId: "getting-started",
+        platform: createBrowserPlatform(),
+        storage: createMemoryStorage(),
+        transport: createSseTransport(http.request, http.stream),
+      }),
+    );
+    const wait = (ms: number): Promise<void> =>
+      new Promise((resolve) => setTimeout(resolve, ms));
+    try {
+      await Promise.all(clients.map((client) => client.ready));
+      await vi.waitFor(() =>
+        expect(clients.map((client) => client.getSnapshot().status)).toEqual([
+          "unavailable",
+          "unavailable",
+        ]),
+      );
+      await wait(100);
+      const initial = attempts;
+      transient = mode !== "refused";
+      await clients[0]!.switchConversation("getting-started");
+      await wait(1100);
+      expect(attempts - initial).toBeLessThanOrEqual(8);
+      let before = attempts;
+      await clients[0]!.refresh();
+      await wait(200);
+      expect(attempts - before).toBeLessThanOrEqual(2);
+      before = attempts;
+      await clients[0]!.setDraft("While signed out");
+      expect(await clients[0]!.send()).toBe(true);
+      await wait(200);
+      expect(attempts - before).toBeLessThanOrEqual(2);
+      before = attempts;
+      const readsBefore = reads;
+      await wait(200);
+      expect(attempts).toBe(before);
+      expect(reads).toBe(readsBefore);
+      signedIn = true;
+      await clients[0]!.refresh();
+      await vi.waitFor(() =>
+        expect(clients.map((client) => client.getSnapshot().status)).toEqual([
+          "open",
+          "open",
+        ]),
+      );
+      await vi.waitFor(() =>
+        expect(clients[0]!.getSnapshot().sending).toBe(false),
+      );
+      await clients[0]!.setDraft("After sign-in");
+      expect(await clients[0]!.send()).toBe(true);
+      await vi.waitFor(() => {
+        for (const client of clients)
+          expect(client.getSnapshot().conversation?.messages).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                role: "user",
+                content: "After sign-in",
+              }),
+              expect.objectContaining({
+                role: "assistant",
+                content: "Shared recovery reply",
+                status: "completed",
+              }),
+            ]),
+          );
+      });
+    } finally {
+      clients.forEach((client) => client.dispose());
+      await service.close();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  },
+);
+
+it("reports accepted recovery statuses before chunks and honors cancellation between statuses", async () => {
+  let attempts = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: URL) => {
+      if (url.pathname !== "/stream") return new Response("{}");
+      if (++attempts === 1) return new Response("", { status: 401 });
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("data: accepted\n\n"));
+          },
+        }),
+        { headers: { "Content-Type": "text/event-stream" } },
+      );
+    }),
+  );
+  const http = createBrowserHttp("https://example.test");
+  const events: string[] = [];
+  const stop = http.stream.subscribe(
+    "/stream",
+    (chunk) => events.push(chunk),
+    (status) => events.push(status),
+  );
+  await vi.waitFor(() => expect(events).toContain("unavailable"));
+  await http.request("/read");
+  await vi.waitFor(() => expect(events).toContain("data: accepted\n\n"));
+  expect(events).toEqual([
+    "connecting",
+    "unavailable",
+    "reconnecting",
+    "open",
+    "data: accepted\n\n",
+  ]);
+  stop();
+  attempts = 0;
+  const chunks = vi.fn();
+  const statuses: string[] = [];
+  const cancel = http.stream.subscribe("/stream", chunks, (status) => {
+    statuses.push(status);
+    if (status === "reconnecting") cancel();
+  });
+  await vi.waitFor(() => expect(statuses).toContain("unavailable"));
+  await http.request("/read");
+  await Promise.resolve();
+  expect(statuses).toEqual(["connecting", "unavailable", "reconnecting"]);
+  expect(chunks).not.toHaveBeenCalled();
+  cancel();
+});
+
+it.each([500, 2147486000])(
+  "counts down a %s ms wait when the wall clock moves backward",
+  async (delay) => {
+    retryClock();
+    vi.setSystemTime(0);
+    const fetcher = vi.fn(
+      async () =>
+        new Response("", {
+          status: 503,
+          headers: delay > 1000 ? { "Retry-After": String(delay / 1000) } : {},
+        }),
+    );
+    vi.stubGlobal("fetch", fetcher);
+    const stop = createBrowserHttp("https://example.test").stream.subscribe(
+      "/stream",
+      vi.fn(),
+      vi.fn(),
+    );
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      vi.setSystemTime(-3600000);
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+    }
+  },
+);
+
+it.each(["online", "visibilitychange"])(
+  "wakes an expired server wait on %s after sleep",
+  async (event) => {
+    retryClock();
+    vi.setSystemTime(0);
+    const windowTarget = new EventTarget();
+    const documentTarget = Object.assign(new EventTarget(), {
+      visibilityState: "visible",
+    });
+    vi.stubGlobal("window", windowTarget);
+    vi.stubGlobal("document", documentTarget);
+    const target = event === "online" ? windowTarget : documentTarget;
+    const fetcher = vi.fn(
+      async () =>
+        new Response("", { status: 503, headers: { "Retry-After": "60" } }),
+    );
+    vi.stubGlobal("fetch", fetcher);
+    const stop = createBrowserHttp("https://example.test").stream.subscribe(
+      "/stream",
+      vi.fn(),
+      vi.fn(),
+    );
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      target.dispatchEvent(new Event(event));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(61000);
+      target.dispatchEvent(new Event(event));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+    }
+  },
+);
+
+it.each(["redirect", "opaque"])(
+  "silently retries a stopped %s only after a later successful request",
+  async (shape) => {
+    const fetcher = vi.fn(async (url: URL) => {
+      if (url.pathname !== "/stream") return new Response("{}");
+      const response = new Response("", { status: 302 });
+      if (shape === "opaque") {
+        Object.defineProperty(response, "status", { value: 0 });
+        Object.defineProperty(response, "type", { value: "opaqueredirect" });
+      }
+      return response;
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const http = createBrowserHttp("https://example.test");
+    const status = vi.fn();
+    const stop = http.stream.subscribe("/stream", vi.fn(), status);
+    try {
+      await vi.waitFor(() =>
+        expect(status).toHaveBeenCalledWith("unavailable"),
+      );
+      await http.request("/read");
+      await Promise.resolve();
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      expect(status.mock.calls.map(([value]) => value)).toEqual([
+        "connecting",
+        "unavailable",
+      ]);
+      expect(
+        fetcher.mock.calls.filter(([url]) => url.pathname === "/stream"),
+      ).toHaveLength(2);
+      expect(fetcher).toHaveBeenCalledWith(
+        expect.any(URL),
+        expect.objectContaining({ redirect: "manual" }),
+      );
+    } finally {
+      stop();
+    }
+  },
+);
+
+it("retries a temporary 408 with ordinary backoff", async () => {
+  retryClock();
+  const fetcher = vi.fn(
+    async () =>
+      new Response("", { status: 408, headers: { "Retry-After": "60" } }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  const stop = createBrowserHttp("https://example.test").stream.subscribe(
+    "/stream",
+    vi.fn(),
+    vi.fn(),
+  );
+  try {
+    await vi.advanceTimersByTimeAsync(499);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+  }
+});
+
+it.each([401, 500])(
+  "does not grant recovery after an HTTP request fails with %s",
+  async (status) => {
+    let attempts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: URL) => {
+        if (url.pathname === "/stream") {
+          attempts++;
+          return new Response("", { status: 401 });
+        }
+        return new Response("{}", { status });
+      }),
+    );
+    const http = createBrowserHttp("https://example.test");
+    const statuses = vi.fn();
+    const stop = http.stream.subscribe("/stream", vi.fn(), statuses);
+    try {
+      await vi.waitFor(() =>
+        expect(statuses).toHaveBeenCalledWith("unavailable"),
+      );
+      await http.request("/read");
+      await Promise.resolve();
+      expect(attempts).toBe(1);
+    } finally {
+      stop();
+    }
+  },
+);
+
+it("does not shorten a plain wait when the page becomes hidden", async () => {
+  retryClock();
+  const target = Object.assign(new EventTarget(), {
+    visibilityState: "hidden",
+  });
+  vi.stubGlobal("document", target);
+  const fetcher = vi.fn(async () => new Response("", { status: 503 }));
+  vi.stubGlobal("fetch", fetcher);
+  const stop = createBrowserHttp("https://example.test").stream.subscribe(
+    "/stream",
+    vi.fn(),
+    vi.fn(),
+  );
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    target.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  } finally {
+    stop();
   }
 });

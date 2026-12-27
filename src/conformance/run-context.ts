@@ -1,7 +1,7 @@
 import type { ScopeSignal } from "../core/scope";
 
 export const CONFORMANCE_TIMING = { deadlineMs: 5000, pollMs: 250 } as const;
-export const CONFORMANCE_RUN_TIMEOUT_MS = 420000;
+export const CONFORMANCE_RUN_TIMEOUT_MS = 600000;
 
 export interface ConformanceRun {
   id(label: string): string;

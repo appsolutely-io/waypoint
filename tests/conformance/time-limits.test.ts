@@ -222,19 +222,19 @@ for (const phase of ["first create", "negotiate", "stop"] as const)
     }
   });
 
-it("the default run limit allows seven minutes for slow correct hosts", async () => {
+it("the default run limit allows ten minutes before ending an unfinished run", async () => {
   vi.useFakeTimers();
   try {
     let returned = false;
     const pending = runLoadedConformance({
       baseUrl: "https://example.test",
-      requestTimeoutMs: 480000,
+      requestTimeoutMs: 900000,
       request: () => new Promise(() => {}),
     }).then((result) => {
       returned = true;
       return result;
     });
-    await vi.advanceTimersByTimeAsync(419999);
+    await vi.advanceTimersByTimeAsync(599999);
     expect(returned).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     const result = await pending;

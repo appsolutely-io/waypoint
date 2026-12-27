@@ -953,7 +953,9 @@ it.each(["refused", "retryable", "network"] as const)(
     let attempts = 0;
     let reads = 0;
     const service = createChatHandler({
-      reply: () => ({ content: "Shared recovery reply" }),
+      reply: (message) => ({
+        content: `Shared recovery reply: ${message.content}`,
+      }),
     });
     const server = createServer((req, res) => {
       if (req.url?.endsWith("/stream")) {
@@ -1037,6 +1039,18 @@ it.each(["refused", "retryable", "network"] as const)(
       await vi.waitFor(() =>
         expect(clients[0]!.getSnapshot().sending).toBe(false),
       );
+      await vi.waitFor(() => {
+        for (const client of clients)
+          expect(client.getSnapshot().conversation?.messages).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                role: "assistant",
+                content: "Shared recovery reply: While signed out",
+                status: "completed",
+              }),
+            ]),
+          );
+      });
       await clients[0]!.setDraft("After sign-in");
       expect(await clients[0]!.send()).toBe(true);
       await vi.waitFor(() => {
@@ -1049,7 +1063,7 @@ it.each(["refused", "retryable", "network"] as const)(
               }),
               expect.objectContaining({
                 role: "assistant",
-                content: "Shared recovery reply",
+                content: "Shared recovery reply: After sign-in",
                 status: "completed",
               }),
             ]),

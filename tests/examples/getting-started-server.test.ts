@@ -1246,12 +1246,7 @@ it.each([
   );
   const content =
     kind === "largest input" ? "x".repeat(65536 - overhead) : "hello";
-  const replyText =
-    kind === "concurrent replies" || kind === "immediate iterator"
-      ? "y".repeat(70000)
-      : kind === "large reply"
-        ? "y".repeat(70000)
-        : "y".repeat(70000);
+  const replyText = "y".repeat(70000);
   const host = await start(() =>
     kind === "immediate iterator"
       ? (async function* () {

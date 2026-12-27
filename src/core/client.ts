@@ -1,4 +1,4 @@
-import { appendComposerText } from "./composer-text";
+import { appendComposerText, takeComposerReplacement } from "./composer-text";
 import {
   asProblem,
   ConversationReadError,
@@ -1758,6 +1758,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     committing: Operation[];
     draftEdits: number;
     draftClears: number;
+    draftReplacements: number;
     writes: number;
     requests: number;
     hasRead: boolean;
@@ -1777,6 +1778,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       committing: [],
       draftEdits: 0,
       draftClears: 0,
+      draftReplacements: 0,
       writes: 0,
       requests: 0,
       hasRead: false,
@@ -4263,6 +4265,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     async setDraft(draft) {
       if (isDisposed()) return;
       const owner = outbox;
+      if (takeComposerReplacement(client.setDraft)) {
+        owner.draftReplacements++;
+        owner.draftEdits++;
+      }
       if (!draft.trim()) owner.draftClears++;
       record(
         {
@@ -4291,6 +4297,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const draftGeneration = draftVersion(view);
       const capturedEdits = owner.draftEdits;
       const capturedClears = owner.draftClears;
+      const capturedReplacements = owner.draftReplacements;
       const ownedDraft = () =>
         owner === outbox
           ? view
@@ -4308,11 +4315,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (
           isDisposed() ||
           !draft.trim() ||
-          owner.draftClears !== capturedClears
+          owner.draftClears !== capturedClears ||
+          owner.draftReplacements === capturedReplacements
         )
           return;
         const current = ownedDraft();
-        if (!current.draft.trim() || current.draft.startsWith(draft)) return;
+        if (!current.draft.trim()) return;
         record(
           {
             kind: "draft",

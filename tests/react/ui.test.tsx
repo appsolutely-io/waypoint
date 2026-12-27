@@ -72,11 +72,16 @@ it("ignores the second click of a suggestion double click but accepts separate p
 });
 it.each(
   [false, true].flatMap((form) =>
-    [false, true].map((changed) => ({ form, changed })),
+    [false, true].flatMap((changed) =>
+      [
+        { capturedText: "Captured", suggestion: "Suggested" },
+        { capturedText: "A", suggestion: "A" },
+      ].map((text) => ({ form, changed, ...text })),
+    ),
   ),
 )(
-  "inserts a suggestion during a pending form=$form check with newer input=$changed",
-  async ({ form, changed }) => {
+  "inserts $suggestion during a pending form=$form check with newer input=$changed",
+  async ({ form, changed, capturedText, suggestion }) => {
     const checking = deferred<undefined>();
     const beforeSend = vi.fn(() => checking.promise);
     const delivery = deferred<{ id: string }>();
@@ -115,8 +120,8 @@ it.each(
     });
     try {
       await client.ready;
-      await client.setDraft("Captured");
-      render(<WaypointChat client={client} suggestions={["Suggested"]} />);
+      await client.setDraft(capturedText);
+      render(<WaypointChat client={client} suggestions={[suggestion]} />);
       fireEvent.click(screen.getByRole("button", { name: "Send" }));
       await waitFor(() =>
         expect(form ? send : beforeSend).toHaveBeenCalledTimes(1),
@@ -125,9 +130,9 @@ it.each(
         fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
           target: { value: "New input" },
         });
-      fireEvent.click(screen.getByRole("button", { name: "Suggested" }));
+      fireEvent.click(screen.getByRole("button", { name: suggestion }));
       expect(client.getSnapshot().draft).toBe(
-        changed ? "New input Suggested" : "Suggested",
+        changed ? `New input ${suggestion}` : suggestion,
       );
       await act(async () => {
         checking.resolve(undefined);
@@ -136,7 +141,7 @@ it.each(
       });
       expect(send).toHaveBeenCalledTimes(1);
       expect(client.getSnapshot().draft).toBe(
-        changed ? "New input Suggested" : "Suggested",
+        changed ? `New input ${suggestion}` : suggestion,
       );
     } finally {
       checking.resolve(undefined);
@@ -148,12 +153,49 @@ it.each(
 it.each(
   ["refused", "throws", "form"].flatMap((failure) =>
     ["same", "conversation", "client"].flatMap((visit) =>
-      ["", " later"].map((suffix) => ({ failure, visit, suffix })),
+      ["", " later"].flatMap((suffix) =>
+        [
+          {
+            capturedText: "Typed by a person",
+            suggestion: "Suggested",
+            replace: true,
+            presses: 1,
+          },
+          {
+            capturedText: "A",
+            suggestion: "Another suggestion",
+            replace: true,
+            presses: 1,
+          },
+          {
+            capturedText: "A",
+            suggestion: "A phrase",
+            replace: true,
+            presses: 1,
+          },
+          { capturedText: "A", suggestion: "A", replace: true, presses: 1 },
+          { capturedText: "A", suggestion: "A", replace: true, presses: 2 },
+          {
+            capturedText: "A",
+            suggestion: "A longer",
+            replace: false,
+            presses: 1,
+          },
+        ].map((text) => ({ failure, visit, suffix, ...text })),
+      ),
     ),
   ),
 )(
-  "restores captured suggestion input after $failure in $visit with suffix=$suffix",
-  async ({ failure, visit, suffix }) => {
+  "preserves $capturedText with $suggestion after $failure in $visit with suffix=$suffix replacement=$replace presses=$presses",
+  async ({
+    failure,
+    visit,
+    suffix,
+    capturedText,
+    suggestion,
+    replace,
+    presses,
+  }) => {
     const checking = deferred<false>();
     const delivery = deferred<{ id: string }>();
     const base = config();
@@ -192,17 +234,22 @@ it.each(
     const next = createWaypointClient(config({ accountId: "next-client" }));
     try {
       await Promise.all([client.ready, next.ready]);
-      await client.setDraft("Typed by a person");
+      await client.setDraft(capturedText);
       const view = render(
-        <WaypointChat client={client} suggestions={["Suggested"]} />,
+        <WaypointChat client={client} suggestions={[suggestion]} />,
       );
       fireEvent.click(screen.getByRole("button", { name: "Send" }));
       await waitFor(() =>
         expect(form ? send : beforeSend).toHaveBeenCalledTimes(1),
       );
-      fireEvent.click(screen.getByRole("button", { name: "Suggested" }));
+      if (replace)
+        for (let press = 0; press < presses; press++)
+          fireEvent.click(screen.getByRole("button", { name: suggestion }));
+      const composed = Array.from({ length: presses }, () => suggestion).join(
+        " ",
+      );
       fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
-        target: { value: "Suggested" + suffix },
+        target: { value: composed + suffix },
       });
       if (visit === "conversation") {
         await act(async () => {
@@ -212,7 +259,7 @@ it.each(
       } else if (visit === "client") {
         await next.setDraft("Other input");
         view.rerender(
-          <WaypointChat client={next} suggestions={["Suggested"]} />,
+          <WaypointChat client={next} suggestions={[suggestion]} />,
         );
       }
       await act(async () => {
@@ -230,7 +277,7 @@ it.each(
         expect(next.getSnapshot().draft).toBe("Other input");
       }
       expect(client.getSnapshot().draft).toBe(
-        "Typed by a person Suggested" + suffix,
+        `${replace ? `${capturedText} ` : ""}${composed}${suffix}`,
       );
       expect(client.getSnapshot().pending).toHaveLength(0);
     } finally {

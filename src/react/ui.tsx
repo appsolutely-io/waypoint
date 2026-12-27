@@ -87,7 +87,10 @@ import {
 import { createPopupGenerations, PopupGenerations } from "./form-generation";
 import { confirmationOf } from "../core/confirmation";
 import { flowTabId } from "../core/flow-tabs";
-import { appendComposerText } from "../core/composer-text";
+import {
+  appendComposerText,
+  markComposerReplacement,
+} from "../core/composer-text";
 import type {
   ReplyState,
   ReplyFailureRecord,
@@ -4750,12 +4753,11 @@ function ChatBody({
                       if (now.conversationUnavailable || isReplaced(period))
                         return;
                       const captured = suggestionInput.current;
-                      const draft =
+                      const replacing =
                         captured?.client === client &&
                         captured.conversation === now.conversationId &&
-                        captured.text === now.draft
-                          ? ""
-                          : now.draft;
+                        captured.text === now.draft;
+                      const draft = replacing ? "" : now.draft;
                       const next = appendComposerText(draft, suggestion);
                       suggestionInput.current = undefined;
                       const owner = chatFocus.value.owner();
@@ -4776,6 +4778,7 @@ function ChatBody({
                             next.length,
                           );
                       };
+                      if (replacing) markComposerReplacement(client.setDraft);
                       void client.setDraft(next);
                     }}
                   >

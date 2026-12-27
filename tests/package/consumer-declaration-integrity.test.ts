@@ -7,6 +7,7 @@ it.each([
   "missing shared declaration",
   "empty hooks declaration",
   "third-party error",
+  "type-only alias chain",
 ])("checks declaration integrity: %s", (mutation) => {
   mkdirSync(".api-temp", { recursive: true });
   const root = mkdtempSync(".api-temp/declaration-integrity-");
@@ -70,7 +71,20 @@ it.each([
       rmSync(join(installed, "dist/client-shared.d.cts"));
     else if (mutation === "empty hooks declaration")
       writeFileSync(join(installed, "dist/hooks/index.d.cts"), "export {};");
-    else {
+    else if (mutation === "type-only alias chain") {
+      writeFileSync(
+        join(installed, "dist/core.d.cts"),
+        "export declare class K {}",
+      );
+      writeFileSync(
+        join(installed, "dist/client-shared.d.cts"),
+        'import type {K} from "./core.cjs"; export {K}; export declare const value: number;',
+      );
+      writeFileSync(
+        join(installed, "dist/index.d.cts"),
+        'export {K,value} from "./client-shared.cjs";',
+      );
+    } else {
       mkdirSync(join(root, "node_modules/broken-peer"));
       writeFileSync(
         join(root, "node_modules/broken-peer/package.json"),
@@ -86,7 +100,10 @@ it.each([
       );
     }
     const broken = run();
-    if (mutation === "third-party error") {
+    if (
+      mutation === "third-party error" ||
+      mutation === "type-only alias chain"
+    ) {
       expect(broken.status, broken.stderr).toBe(0);
       expect(broken.stdout).toContain(
         "Third-party declaration diagnostics excluded",

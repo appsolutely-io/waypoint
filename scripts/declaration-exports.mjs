@@ -9,13 +9,19 @@ export function valueExportNames(checker, source) {
   return checker
     .getExportsOfModule(module)
     .filter((symbol) => {
-      if (symbol.declarations?.some(ts.isTypeOnlyImportOrExportDeclaration))
-        return false;
-      const target =
-        symbol.flags & ts.SymbolFlags.Alias
-          ? checker.getAliasedSymbol(symbol)
-          : symbol;
-      return Boolean(target.flags & ts.SymbolFlags.Value);
+      const seen = new Set();
+      for (
+        let target = symbol;
+        target && !seen.has(target);
+        target = checker.getImmediateAliasedSymbol(target)
+      ) {
+        seen.add(target);
+        if (target.declarations?.some(ts.isTypeOnlyImportOrExportDeclaration))
+          return false;
+        if (!(target.flags & ts.SymbolFlags.Alias))
+          return Boolean(target.flags & ts.SymbolFlags.Value);
+      }
+      return false;
     })
     .map((symbol) => symbol.name)
     .sort();

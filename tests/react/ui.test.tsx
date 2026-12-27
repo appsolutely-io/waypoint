@@ -29,6 +29,45 @@ import { config, flush } from "../support/client";
 import samples from "../protocol/samples.json";
 import type { ImmediateDraft } from "../../src/protocol/generated";
 afterEach(cleanup);
+it.each([
+  ["", "Suggested"],
+  [" \n\t", "Suggested"],
+  ["Keep", "Keep Suggested"],
+  ["Keep ", "Keep Suggested"],
+  ["Keep\n", "Keep\nSuggested"],
+  ["Keep\t", "Keep\tSuggested"],
+])(
+  "inserts a suggestion after %j and places the caret at the end",
+  async (draft, expected) => {
+    const client = createWaypointClient(config());
+    await client.ready;
+    await client.setDraft(draft);
+    render(<WaypointChat client={client} suggestions={["Suggested"]} />);
+    const field = screen.getByRole("textbox", {
+      name: "Message",
+    }) as HTMLTextAreaElement;
+    const button = screen.getByRole("button", { name: "Suggested" });
+    button.focus();
+    fireEvent.click(button);
+    expect(client.getSnapshot().draft).toBe(expected);
+    expect(field.value).toBe(expected);
+    expect(document.activeElement).toBe(field);
+    expect(field.selectionStart).toBe(expected.length);
+    expect(field.selectionEnd).toBe(expected.length);
+    client.dispose();
+  },
+);
+it("inserts consecutive suggestions using the current draft", async () => {
+  const client = createWaypointClient(config());
+  await client.ready;
+  render(<WaypointChat client={client} suggestions={["One", "Two"]} />);
+  act(() => {
+    fireEvent.click(screen.getByRole("button", { name: "One" }));
+    fireEvent.click(screen.getByRole("button", { name: "Two" }));
+  });
+  expect(client.getSnapshot().draft).toBe("One Two");
+  client.dispose();
+});
 it("sends with Enter, preserves Shift/IME input, scopes shortcuts and supports hooks-only UI", async () => {
   const client = createWaypointClient(config());
   await client.ready;

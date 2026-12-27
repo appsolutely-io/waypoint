@@ -2228,6 +2228,12 @@ function ChatBody({
   const clientOwner = ownerKey(client, "");
   const root = useRef<HTMLElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const suggestionFocus = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(() => {
+    const move = suggestionFocus.current;
+    suggestionFocus.current = undefined;
+    move?.();
+  });
   // The files the user picked for the next message. Nothing is uploaded
   // until it is sent, and the message that carries them keeps them. The
   // mirror lets the picker read, in the same tick, what its change kept.
@@ -4673,8 +4679,31 @@ function ChatBody({
                   }
                   onPress={() => {
                     // Enter and Space activate a button through this click.
-                    if (state.conversationUnavailable) return;
-                    void client.setDraft(suggestion);
+                    const now = client.getSnapshot();
+                    if (now.conversationUnavailable || isReplaced(period))
+                      return;
+                    const next = now.draft.trim()
+                      ? `${now.draft}${/\s$/.test(now.draft) ? "" : " "}${suggestion}`
+                      : suggestion;
+                    const owner = chatFocus.value.owner();
+                    const origin = chatFocus.value.originFor("suggestion");
+                    suggestionFocus.current = () => {
+                      if (
+                        client.getSnapshot().draft === next &&
+                        focusFor(chatFocus.value, field.current, {
+                          origin,
+                          owner,
+                          stillCurrent: () =>
+                            !isReplaced(period) &&
+                            chatFocus.value.owner() === owner,
+                        })
+                      )
+                        field.current?.setSelectionRange(
+                          next.length,
+                          next.length,
+                        );
+                    };
+                    void client.setDraft(next);
                   }}
                 >
                   {suggestion}

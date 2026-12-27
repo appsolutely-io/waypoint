@@ -7,6 +7,7 @@ mkdirSync(".api-temp", { recursive: true });
 mkdirSync("etc", { recursive: true });
 for (const part of [
   "index",
+  "browser/index",
   "react/index",
   "hooks/index",
   "messages/index",

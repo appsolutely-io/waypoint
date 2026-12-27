@@ -2507,11 +2507,11 @@ it.each([
   },
 );
 
-it("sends a Stop whose press made a subscriber throw, and tells the caller of the error", async () => {
+it("sends a Stop whose subscriber throws and returns its pending promise", async () => {
   const h = await lazyWriter();
   h.holdChunk();
   throwOnce(h, () => h.client.isStoppingReply());
-  expect(() => h.client.stopReply()).toThrow("subscriber");
+  expect(() => h.client.stopReply()).not.toThrow();
   expect(h.client.isStoppingReply()).toBe(true);
   const again = h.client.stopReply();
   await releaseChunk();
@@ -2555,8 +2555,10 @@ it.each([undefined, 2, 3])(
     const h = await lazyWriter();
     h.holdChunk();
     let starting = true;
-    const thrown = throwOnce(h, () => starting);
-    expect(() => h.start(version)).toThrow("subscriber");
+    const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+    const original = new Error("subscriber");
+    const thrown = throwOnce(h, () => starting, original);
+    expect(() => h.start(version)).not.toThrow();
     starting = false;
     expect(thrown()).toBe(true);
     const stopping = h.client.stopReply();
@@ -2568,6 +2570,10 @@ it.each([undefined, 2, 3])(
     await stopping;
     expect(stopsSent(h)).toHaveLength(0);
     expect(h.shown()).toMatchObject({ status: "writing", content: "Next" });
+    expect(diagnostic.mock.calls).toEqual([
+      ["Waypoint subscribe failed", original],
+    ]);
+    diagnostic.mockRestore();
   },
 );
 
@@ -2617,16 +2623,23 @@ it("disposes quietly when a subscriber throws as a waiting Stop is withdrawn", a
   expect(h.sent).not.toHaveBeenCalled();
 });
 
-it("sends no Stop for a reply that ended while a subscriber's error kept the client from hearing of it", async () => {
+it("sends no Stop for a completed reply when its subscriber throws during the end publication", async () => {
   const h = await lazyWriter();
   h.holdChunk();
-  throwOnce(h, () => h.shown().status === "completed");
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("subscriber");
+  const thrown = throwOnce(h, () => h.shown().status === "completed", original);
   const stopping = h.client.stopReply();
   await vi.waitFor(() => expect(chunk.loads).toBe(1));
-  expect(() => h.end("completed")).toThrow("subscriber");
+  expect(() => h.end("completed")).not.toThrow();
+  expect(thrown()).toBe(true);
   await releaseChunk();
   await stopping;
   expect(h.sent).not.toHaveBeenCalled();
   expect(h.client.getSnapshot().problem).toBeNull();
   expect(h.shown()).toMatchObject({ status: "completed", content: "Partial" });
+  expect(diagnostic.mock.calls).toEqual([
+    ["Waypoint subscribe failed", original],
+  ]);
+  diagnostic.mockRestore();
 });

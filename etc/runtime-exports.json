@@ -38,6 +38,11 @@
     "versionWalk",
     "withPrerequisites"
   ],
+  "./browser": [
+    "createBrowserHttp",
+    "createBrowserPlatform",
+    "createBrowserStorage"
+  ],
   "./hooks": [
     "cardReplyId",
     "keepSheet",

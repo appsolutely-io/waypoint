@@ -153,10 +153,10 @@ for (const [extension, module, condition] of [
     assert.ok(example, `No type-use example available: ${specifier}`);
     const use =
       targetOf(example).flags & ts.SymbolFlags.Type
-        ? `Example${index}`
-        : `typeof Example${index}`;
+        ? `export type { Example${index} as Kept${index} };`
+        : `export type Kept${index} = typeof Example${index};`;
     examples.push(
-      `import type { ${example.name} as Example${index} } from ${JSON.stringify(specifier)};\nexport type Kept${index} = ${use};`,
+      `import type { ${example.name} as Example${index} } from ${JSON.stringify(specifier)};\n${use}`,
     );
   }
   const typeProbe = join(root, `types-only-probe.${extension}`);

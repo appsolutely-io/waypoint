@@ -26,7 +26,7 @@ it("releases version ownership after a synchronous failure and throwing problem 
   const off = h.client.subscribe(() => {
     if (h.client.getSnapshot().problem?.code === "unavailable") throw error;
   });
-  await expect(h.client.editMessage("u", "Edited")).rejects.toBe(error);
+  await expect(h.client.editMessage("u", "Edited")).resolves.toBeUndefined();
   off();
   await expect(h.client.editMessage("u", "Edited")).resolves.toBe(true);
   expect(h.versions.edit).toHaveBeenCalledTimes(2);

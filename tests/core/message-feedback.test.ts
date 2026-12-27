@@ -95,7 +95,7 @@ it("releases feedback ownership after a synchronous failure and throwing problem
     const off = client.subscribe(() => {
       if (client.getSnapshot().problem?.code === "unavailable") throw error;
     });
-    await expect(client.sendFeedback("a", "positive")).rejects.toBe(error);
+    await expect(client.sendFeedback("a", "positive")).resolves.toBe(false);
     off();
     await expect(client.sendFeedback("a", "positive")).resolves.toBe(true);
     expect(send).toHaveBeenCalledTimes(2);

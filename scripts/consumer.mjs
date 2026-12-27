@@ -1,5 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import {
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  existsSync,
+  cpSync,
+} from "node:fs";
 import { dirname, resolve, join } from "node:path";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -135,6 +141,93 @@ function checkConsumers(root) {
 import {createHash} from 'node:crypto';import {SUPPORTED_PROTOCOLS} from '${name}';assert.deepEqual(SUPPORTED_PROTOCOLS,['1.2','1.1','1.0']);for(const entry of ${JSON.stringify(Object.keys(installed.exports).map((entry) => name + (entry === "." ? "" : entry.slice(1))))})assert.ok(import.meta.resolve(entry));`,
     ]);
     run("node", ["-e", `require('${name}');require('${name}/skin-default');`]);
+    for (const format of ["esm", "cjs"]) {
+      const load =
+        format === "esm"
+          ? `await import('${name}/browser')`
+          : `require('${name}/browser')`;
+      run("node", [
+        ...(format === "esm" ? ["--input-type=module"] : []),
+        "-e",
+        `const api=${load};const platform=api.createBrowserPlatform();if(!Number.isFinite(platform.clock.now()))throw new Error('Invalid clock');api.createBrowserHttp('/api');const storage=api.createBrowserStorage({scope:'consumer'});if(typeof storage.clear!=='function')throw new Error('Invalid storage');`,
+      ]);
+    }
+    for (const [extension, module] of [
+      ["cts", "Node16"],
+      ["mts", "NodeNext"],
+    ]) {
+      const probe = `browser-types.${extension}`;
+      writeFileSync(
+        join(dir, probe),
+        `import { createBrowserPlatform, createBrowserHttp, createBrowserStorage,
+          type PlatformPorts, type BrowserHttp, type BrowserStorage,
+          type StoragePort, type HttpRequest, type StreamPort } from '${name}/browser';
+    const platform: PlatformPorts = createBrowserPlatform();
+    const http: BrowserHttp = createBrowserHttp('/api');
+    const storage: BrowserStorage = createBrowserStorage({ scope: 'consumer' });
+    const port: StoragePort = storage;
+    const request: HttpRequest = http.request;
+    const stream: StreamPort = http.stream;
+    void [platform, port, request, stream, storage.clear()];
+    `,
+      );
+      run(process.execPath, [
+        resolve("node_modules/typescript/bin/tsc"),
+        "--noEmit",
+        "--strict",
+        "--target",
+        "ES2022",
+        "--module",
+        module,
+        "--lib",
+        "ES2022,DOM",
+        probe,
+      ]);
+      console.log(`${manager}: browser ${module} declarations passed`);
+    }
+    cpSync(resolve("examples/getting-started"), join(dir, "getting-started"), {
+      recursive: true,
+    });
+    writeFileSync(
+      join(dir, "getting-started-types.mts"),
+      `import { createChatHandler, CONVERSATION_ID } from './getting-started/server.mjs';
+  const service = createChatHandler({
+    allowedHosts: ['chat.example'], allowedOrigins: ['https://page.example'],
+    reply(message, { signal }) {
+      const content: string = message.content;
+      const createdAt: number = message.createdAt;
+      const cancelled: boolean = signal.aborted;
+      return { content: cancelled ? '' : content + String(createdAt) };
+    }
+  });
+  void [CONVERSATION_ID, service.handle, service.close()];
+  `,
+    );
+    run(process.execPath, [
+      resolve("node_modules/typescript/bin/tsc"),
+      "--noEmit",
+      "--strict",
+      "--target",
+      "ES2022",
+      "--module",
+      "NodeNext",
+      "--types",
+      "node",
+      "--typeRoots",
+      resolve("node_modules/@types"),
+      "getting-started-types.mts",
+    ]);
+    run("node", [
+      "--input-type=module",
+      "-e",
+      "const {createChatHandler}=await import('./getting-started/server.mjs');await createChatHandler().close();",
+    ]);
+    process.stdout.write(
+      run(process.execPath, [
+        resolve("scripts/consumer-example-probe.mjs"),
+        dir,
+      ]),
+    );
     // A native host's text, with no UI peer installed: the formatter and the
     // locale it imports, in both module systems.
     run("node", [

@@ -1672,7 +1672,7 @@ it("prints bounded once-per-value Host and Origin refusal hints", async () => {
       .map(([value]) => String(value))
       .filter((value) => /^(Host|Origin) /.test(value));
   const host = await start();
-  for (let index = 0; index < 20; index++) {
+  for (let index = 0; index < 40; index++) {
     const Host = index === 0 ? 'phone-"quoted".test' : `phone-${index}.test`;
     for (let repeat = 0; repeat < 2; repeat++)
       expect(
@@ -1687,7 +1687,7 @@ it("prints bounded once-per-value Host and Origin refusal hints", async () => {
     ).toBe(403);
     if (index === 0) expect(diagnostics()).toHaveLength(2);
   }
-  expect(diagnostics()).toHaveLength(32);
+  expect(diagnostics()).toHaveLength(64);
   const hostHint = diagnostics().find((value) =>
     value.includes("allowedHosts"),
   );
@@ -1809,5 +1809,55 @@ it("counts non-ASCII frame backlog in bytes before closing the reader", async ()
     stream.uncork();
     paused.destroy();
     req.destroy();
+  }
+});
+
+it.each([
+  "https://phone.test",
+  "phone.test/path",
+  "phone.test?x",
+  "person@phone.test",
+  "phone.test#x",
+])("rejects malformed allowedHosts at construction: %s", (value) => {
+  expect(() => createChatHandler({ allowedHosts: [value] })).toThrow(
+    /allowedHosts/,
+  );
+});
+
+it.each(["phone.test", "PHONE.test", "phone.test:3001", "[::1]", "[::1]:3001"])(
+  "accepts an allowed Host authority: %s",
+  async (value) => {
+    const service = createChatHandler({ allowedHosts: [value] });
+    await service.close();
+  },
+);
+
+it("escapes DEL and C1 controls and gives malformed Hosts a corrective hint", async () => {
+  const hints = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const host = await start();
+  expect(
+    (await raw(host, `/conversations/${CONVERSATION_ID}`, { Host: "bad/host" }))
+      .status,
+  ).toBe(403);
+  const malformed = hints.mock.calls
+    .map(([value]) => String(value))
+    .find((value) => value.startsWith("Host "));
+  expect(malformed).toContain("malformed");
+  expect(malformed).not.toContain("allowedHosts");
+  for (const code of [0x7f, 0x85, 0x9f]) {
+    const received = `https://page${String.fromCharCode(code)}.test`;
+    const response = { headersSent: false, writeHead: vi.fn(), end: vi.fn() };
+    await host.service.handle(
+      {
+        method: "GET",
+        url: `/conversations/${CONVERSATION_ID}`,
+        headers: { host: "localhost", origin: received },
+      } as unknown as IncomingMessage,
+      response as unknown as ServerResponse,
+    );
+    const text = String(hints.mock.calls.at(-1)?.[0]);
+    expect(text.includes(String.fromCharCode(code))).toBe(false);
+    expect(text).toContain(`\\u${code.toString(16).padStart(4, "0")}`);
+    expect(response.writeHead).toHaveBeenCalledWith(403, expect.any(Object));
   }
 });

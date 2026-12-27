@@ -18,14 +18,33 @@ export class Refusal extends Error {
 // These checks protect the local demo from other sites, malformed paths and oversized input.
 export function createRequestChecks(allowedHosts, allowedOrigins) {
   const hosts = new Set(allowedHosts.map((host) => host.toLowerCase()));
+  const hostUrl = (value) => {
+    if (!value || /[/\\?#@\s\u007f-\u009f]/.test(value)) throw new Error();
+    return new URL(`http://${value}`);
+  };
+  for (const value of hosts) {
+    try {
+      hostUrl(value);
+    } catch {
+      throw new Error(
+        "allowedHosts must contain host authorities without a scheme or path",
+      );
+    }
+  }
   const origins = new Set(allowedOrigins);
   for (const value of origins) {
     const url = new URL(value);
     if (!["http:", "https:"].includes(url.protocol) || url.origin !== value)
       throw new Error("allowedOrigins must contain exact HTTP(S) origins");
   }
-  const hinted = new Set();
-  const hint = (key, message) => {
+  const hintedHosts = new Set();
+  const hintedOrigins = new Set();
+  const quote = (value) =>
+    JSON.stringify(value)?.replace(
+      /[\u007f-\u009f]/g,
+      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    );
+  const hint = (hinted, key, message) => {
     // Cap diagnostics so untrusted request headers cannot grow memory or flood output.
     if (hinted.has(key) || hinted.size >= MAX_REFUSAL_HINTS) return;
     hinted.add(key);
@@ -36,18 +55,24 @@ export function createRequestChecks(allowedHosts, allowedOrigins) {
     let base;
     const authority = req.headers.host;
     try {
-      if (!authority || /[/\\?#@\s]/.test(authority)) throw new Error();
-      base = new URL(`http://${authority}`);
-      if (
-        !["localhost", "127.0.0.1", "[::1]"].includes(base.hostname) &&
-        !hosts.has(base.hostname) &&
-        !hosts.has(authority.toLowerCase())
-      )
-        throw new Error();
+      base = hostUrl(authority);
     } catch {
       hint(
-        `host:${authority}`,
-        `Host ${JSON.stringify(authority)} refused; add the exact host to allowedHosts.`,
+        hintedHosts,
+        authority,
+        `Host ${quote(authority)} is malformed; send a valid Host authority.`,
+      );
+      throw new Refusal(403);
+    }
+    if (
+      !["localhost", "127.0.0.1", "[::1]"].includes(base.hostname) &&
+      !hosts.has(base.hostname) &&
+      !hosts.has(authority.toLowerCase())
+    ) {
+      hint(
+        hintedHosts,
+        authority,
+        `Host ${quote(authority)} refused; add the exact host to allowedHosts.`,
       );
       throw new Refusal(403);
     }
@@ -64,8 +89,9 @@ export function createRequestChecks(allowedHosts, allowedOrigins) {
           throw new Error();
       } catch {
         hint(
-          `origin:${received}`,
-          `Origin ${JSON.stringify(received)} refused for Host ${JSON.stringify(authority)}; use the proxy object form without changeOrigin, or add the exact origin to allowedOrigins.`,
+          hintedOrigins,
+          received,
+          `Origin ${quote(received)} refused for Host ${quote(authority)}; use the proxy object form without changeOrigin, or add the exact origin to allowedOrigins.`,
         );
         throw new Refusal(403);
       }

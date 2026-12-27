@@ -4708,7 +4708,6 @@ function ChatBody({
                     event.key === "Enter" &&
                     event.nativeEvent.repeat &&
                     suggestionEnter.current &&
-                    !event.shiftKey &&
                     !event.nativeEvent.isComposing &&
                     event.keyCode !== 229
                   ) {
@@ -4784,7 +4783,6 @@ function ChatBody({
                     if (
                       event.key === "Enter" &&
                       !event.repeat &&
-                      !event.shiftKey &&
                       !event.nativeEvent.isComposing &&
                       event.keyCode !== 229
                     )
@@ -4792,7 +4790,6 @@ function ChatBody({
                     if (
                       event.key === "Enter" &&
                       event.repeat &&
-                      !event.shiftKey &&
                       !event.nativeEvent.isComposing &&
                       event.keyCode !== 229
                     )

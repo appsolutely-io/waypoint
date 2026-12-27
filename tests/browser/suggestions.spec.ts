@@ -198,3 +198,50 @@ for (const skin of ["neutral", "antd"]) {
     ).toEqual([9, 9]);
   });
 }
+
+for (const skin of ["neutral", "antd"]) {
+  for (const shiftedInitially of [false, true]) {
+    for (const unfocusable of [false, true]) {
+      test(`suggestion Enter remains inert when Shift changes: ${skin}, initial=${shiftedInitially}, unfocusable=${unfocusable}`, async ({
+        page,
+      }) => {
+        await page.goto(
+          `${path}?skin=${skin}${unfocusable ? "&unfocusable" : ""}`,
+        );
+        const button = page.getByRole("button", {
+          name: "Suggested",
+          exact: true,
+        });
+        const field = page.getByRole("textbox", {
+          name: "Message",
+          exact: true,
+        });
+        await button.focus();
+        if (shiftedInitially) await page.keyboard.down("Shift");
+        await page.keyboard.down("Enter");
+        await expect(field).toHaveValue("Suggested");
+        if (!shiftedInitially) await page.keyboard.down("Shift");
+        for (let repeat = 0; repeat < 3; repeat++)
+          await page.keyboard.down("Enter");
+        await expect(field).toHaveValue("Suggested");
+        await expect
+          .poll(() => page.evaluate(() => window.suggestionFixture.state()))
+          .toEqual({ draft: "Suggested", sends: 0 });
+        await page.keyboard.up("Enter");
+        await page.keyboard.up("Shift");
+        if (!unfocusable) {
+          await expect(field).toBeFocused();
+          await page.keyboard.down("Shift");
+          for (let repeat = 0; repeat < 3; repeat++)
+            await page.keyboard.down("Enter");
+          await page.keyboard.up("Enter");
+          await page.keyboard.up("Shift");
+          await expect(field).toHaveValue("Suggested\n\n\n");
+          await expect
+            .poll(() => page.evaluate(() => window.suggestionFixture.state()))
+            .toEqual({ draft: "Suggested\n\n\n", sends: 0 });
+        }
+      });
+    }
+  }
+}

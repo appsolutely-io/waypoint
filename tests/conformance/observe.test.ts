@@ -401,3 +401,42 @@ it("cleans a synchronous request throw before the run ends", async () => {
     vi.useRealTimers();
   }
 });
+
+for (const requestLimit of [30, 1000])
+  it(`preserves an earlier request limit when the run ends with request limit ${requestLimit}`, async () => {
+    vi.useFakeTimers();
+    const pending = runLoadedConformance({
+      baseUrl: "https://example.test",
+      profile: "app-host",
+      runTimeoutMs: 50,
+      requestTimeoutMs: requestLimit,
+      request: (path) =>
+        path === "/__conformance/session"
+          ? Promise.resolve({ status: 200, body: { headers: {} } })
+          : new Promise(() => {}),
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(50);
+      expect(await pending).toEqual({
+        passed: false,
+        failures:
+          requestLimit === 30
+            ? [
+                "unbound 1.0 compatibility",
+                "run time limit",
+                "request time limit",
+              ]
+            : ["run time limit"],
+        scenarios:
+          requestLimit === 30
+            ? ["unbound 1.0 compatibility", "negotiation"]
+            : ["unbound 1.0 compatibility"],
+        skipped: [],
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      await vi.runAllTimersAsync();
+      await pending.catch(() => undefined);
+      vi.useRealTimers();
+    }
+  });

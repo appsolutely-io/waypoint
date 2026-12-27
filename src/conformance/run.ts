@@ -145,11 +145,7 @@ export async function runConformance(
     clearTimeout(limit);
     run.abort();
   });
-  if (
-    result.failures.includes(RUN_LIMIT) ||
-    !requestTimedOut ||
-    result.failures.includes(REQUEST_LIMIT)
-  )
+  if (!requestTimedOut || result.failures.includes(REQUEST_LIMIT))
     return result;
   return {
     ...result,

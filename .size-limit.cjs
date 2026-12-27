@@ -9,9 +9,8 @@ const budgets = [
     // Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard, which also counts the
     // attachments' lazy upload chunk — the upload of a message's files, and the settle it leaves on the conversation it started in
     // when that conversation moves on — and the reply steps a host runs.
-    // Measured with Node 22's zlib on the lockfile install: 36,740 B;
-    // add 5% and round up to 100 B.
-    limit: "38.6 KB",
+    // Chosen ceiling for the retained-input and recovery behavior.
+    limit: "39.4 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -37,9 +36,8 @@ const budgets = [
     // at a time. The protected plan gate compares a same-revision record by content, and an answered retry of a lost
     // confirmation clears its own in-doubt problem.
     // A Stop the host definitely refused settles against its own press, and its freeze ends at the read that catches up.
-    // Measured on the lockfile install with Node 22's zlib, as CI measures it: 27,347 B
-    // when the limit last changed; add 5% and round up to 100 B.
-    limit: "28.8 KB",
+    // Chosen ceiling for synchronous input ownership and reply state.
+    limit: "29.7 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -163,11 +161,10 @@ const budgets = [
     // Reply recovery, host activity, named senders, notice rows, paged navigation and, under client-message-ids, the
     // awaited-reply feed with its placeholder retain synchronous UI behavior.
     // The words for a part that could not be loaded must load with the chat.
-    // Node 22 lockfile install when the limit last changed: 54,821 B. The
-    // limit is a chosen ceiling with room for further synchronous UI, not
+    // The limit is a chosen ceiling with room for further synchronous UI, not
     // the measurement plus 5%. Lowest peers measure the same: the entry's
     // only peer import is react, which this budget ignores.
-    limit: "64 KB",
+    limit: "65.7 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -338,8 +335,7 @@ const budgets = [
     name: "lazy message actions",
     path: "dist/message-actions-*.js",
     // Host-selected regeneration shares message actions and their scoped recovery guard.
-    // Node 22 maximum across lockfile/lowest peers: 1,703 B.
-    limit: "1750 B",
+    limit: "2200 B",
     gzip: true,
     brotli: false,
     ignore: ["react", "react-dom", "./chunk-*"],

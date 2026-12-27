@@ -336,8 +336,9 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
             Array.isArray(value) &&
             value.every((item) => typeof item === "string" && item.length > 0);
           if (
+            typeof body.protocol !== "string" ||
+            !body.protocol ||
             !strings(body.supported) ||
-            !body.supported.length ||
             (body.offer !== undefined &&
               (!body.offer || !strings(body.offer.capabilities)))
           )

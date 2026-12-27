@@ -534,11 +534,23 @@ it("requires JSON POSTs and accepts parameterized JSON", async () => {
 });
 
 it.each([
-  ["/negotiate", { supported: 5 }],
-  ["/negotiate", { supported: "1.2" }],
-  ["/negotiate", { supported: [null] }],
-  ["/negotiate", { supported: ["1.2"], offer: { capabilities: 5 } }],
-  ["/negotiate", { supported: ["1.2"], offer: { capabilities: [null] } }],
+  ["/negotiate", { supported: ["1.2"] }],
+  ["/negotiate", { protocol: null, supported: ["1.2"] }],
+  ["/negotiate", { protocol: 0, supported: ["1.2"] }],
+  ["/negotiate", { protocol: {}, supported: ["1.2"] }],
+  ["/negotiate", { protocol: [], supported: ["1.2"] }],
+  ["/negotiate", { protocol: "", supported: ["1.2"] }],
+  ["/negotiate", { protocol: "1.0", supported: 5 }],
+  ["/negotiate", { protocol: "1.0", supported: "1.2" }],
+  ["/negotiate", { protocol: "1.0", supported: [null] }],
+  [
+    "/negotiate",
+    { protocol: "1.0", supported: ["1.2"], offer: { capabilities: 5 } },
+  ],
+  [
+    "/negotiate",
+    { protocol: "1.0", supported: ["1.2"], offer: { capabilities: [null] } },
+  ],
   ["/conversations", { protocol: { value: "1.2" } }],
   ["/conversations", { protocol: "unknown" }],
   ["/conversations", { protocol: "1.2", title: 5 }],
@@ -549,6 +561,21 @@ it.each([
     (await raw(host, path, jsonHeaders, JSON.stringify(body))).status,
   ).toBe(400);
 });
+
+it.each([{ supported: [] }, { supported: ["unknown"] }])(
+  "refuses negotiation with no supported version overlap: $supported",
+  async ({ supported }) => {
+    const host = await start();
+    const result = await raw(
+      host,
+      "/negotiate",
+      jsonHeaders,
+      JSON.stringify({ protocol: "1.0", supported }),
+    );
+    expect(result.status).toBe(409);
+    expect(result.body).toEqual({ code: "update-required" });
+  },
+);
 
 it.each([
   "/conversations/%ZZ",

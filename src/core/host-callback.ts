@@ -10,13 +10,6 @@ export const TRANSPORT_SEND_CALLBACK: string = "transport.send";
 // test is expected.
 export const NOT_CANCELLED: boolean = false;
 
-// The `contained` answer of a caller that has decided no completed read can be
-// involved in its publication: a subscriber that throws reaches whoever caused
-// the publication. The functions that publish require the answer, so a caller
-// cannot forget it; one that can run under a completed read passes its own
-// `contained` instead.
-export const UNCONTAINED: boolean = false;
-
 // The intrinsic observes native Promises across realms without calling a
 // host-defined `then`. Only-called results retain their identity and reaction
 // order; touching another thenable could start work the core never awaited.

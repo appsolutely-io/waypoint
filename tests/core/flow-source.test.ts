@@ -5,7 +5,7 @@ import {
   type FlowTab,
 } from "../../src/core/client";
 import { config } from "../support/client";
-it("releases flow loading when its initial publication throws", async () => {
+it("finishes flow loading when a subscriber throws", async () => {
   const list = vi.fn(() => []);
   const client = createWaypointClient({
     ...config(),
@@ -21,11 +21,9 @@ it("releases flow loading when its initial publication throws", async () => {
     const off = client.subscribe(() => {
       if (client.getSnapshot().flowsLoad === "loading") throw error;
     });
-    await expect(async () => client.loadFlows()).rejects.toBe(error);
+    await expect(client.loadFlows()).resolves.toBeUndefined();
     off();
-    expect(client.getSnapshot().flowsLoad).toBe("failed");
-    expect(list).not.toHaveBeenCalled();
-    await client.loadFlows();
+    expect(list).toHaveBeenCalledTimes(4);
     expect(client.getSnapshot().flowsLoad).toBe("done");
     expect(list).toHaveBeenCalledTimes(4);
   } finally {

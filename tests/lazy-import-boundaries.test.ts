@@ -114,12 +114,13 @@ function cycles(files: ReadonlyMap<string, string>): string[][] {
       const assignment =
         ts.isBinaryExpression(node) &&
         node.operatorToken.kind === ts.SyntaxKind.EqualsToken;
-      const pattern = ts.isVariableDeclaration(node)
+      const binding = ts.isVariableDeclaration(node) || ts.isParameter(node);
+      const pattern = binding
         ? node.name
         : assignment
           ? unwrap(node.left)
           : undefined;
-      const initializer = ts.isVariableDeclaration(node)
+      const initializer = binding
         ? node.initializer
         : assignment
           ? node.right
@@ -316,6 +317,9 @@ it.each([
   'module.require.call(module, "./lazy");',
   '(0, module.require)("./lazy");',
   "const {require: load} = module;",
+  "function use({require: load} = module) {}",
+  'const use = ({["require"]: load} = (module as any)) => {};',
+  "function use({require} = module) {}",
   'const {["require"]: load} = (module as any);',
   "({require: load} = module);",
   'const load = module["require"];',
@@ -335,6 +339,9 @@ it.each([
   "type Options = {require: boolean};",
   "const {require: enabled} = options;",
   "const {require} = options;",
+  "function use({require: load} = options) {}",
+  "const use = ({other: value} = module) => {};",
+  'process.getBuiltinModule("module");',
   "interface Options { require(): boolean; }",
   "type Loader = typeof require;",
 ])("allows require names that do not read its runtime value: %s", (text) => {

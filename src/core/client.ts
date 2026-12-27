@@ -303,6 +303,7 @@ export interface MessageVersionPort {
 }
 /** The user's rating of a reply, with the reply it rates. */
 export interface FeedbackInput extends MessageVersionInput {
+  versionIndex?: number;
   /** Good response (`positive`) or Bad response (`negative`). */
   rating: "positive" | "negative";
 }
@@ -4126,9 +4127,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     canSendFeedback: () => !!config.feedback,
     sendFeedback: (id, rating) => {
       const scope = conversationScope.signal;
-      return later((actions) => actions.feedback(scope, id, rating)).then(
-        (sent) => sent === true,
+      const message = state.conversation?.messages.find(
+        (message) => message.id === id,
       );
+      const target = message && {
+        versionIndex: message.versionIndex,
+        content: message.content,
+      };
+      return later((actions) =>
+        actions.feedback(scope, id, rating, target),
+      ).then((sent) => sent === true);
     },
     async setDraft(draft) {
       if (isDisposed()) return;

@@ -287,6 +287,7 @@ export function createOnDemand(context: OnDemandContext) {
       scope: ScopeSignal,
       messageId: string,
       rating: "positive" | "negative",
+      target: { versionIndex?: number; content: string } | undefined,
     ): Promise<boolean> {
       await context.ready;
       if (!context.live() || scope.aborted || !config.feedback) return false;
@@ -294,11 +295,22 @@ export function createOnDemand(context: OnDemandContext) {
       const message = state.conversation?.messages.find(
         (message) => message.id === messageId,
       );
-      if (!rateable(message)) {
+      if (
+        !rateable(message) ||
+        !target ||
+        message?.versionIndex !== target.versionIndex ||
+        (target.versionIndex === undefined &&
+          message?.content !== target.content)
+      ) {
         report({ code: "refused", id: "message-feedback" });
         return false;
       }
-      const key = JSON.stringify([state.conversationId, messageId, rating]);
+      const key = JSON.stringify([
+        state.conversationId,
+        messageId,
+        target.versionIndex ?? target.content,
+        rating,
+      ]);
       const active = feedbackAttempts.get(key);
       if (active) return active;
       const input = {
@@ -306,6 +318,9 @@ export function createOnDemand(context: OnDemandContext) {
         messageId,
         clientReplyId: context.readId(),
         rating,
+        ...(target.versionIndex !== undefined && {
+          versionIndex: target.versionIndex,
+        }),
       };
       const attempt = (async () => {
         try {

@@ -51,6 +51,8 @@ const client = createWaypointClient({
 
 `client.sendFeedback(id, rating)` refuses a message the default actions do not rate (a user or notice message, a reply still being written, a reply the host ended as failed or unavailable, or an id not in the conversation) with `refused` / `message-feedback`, rates a stopped reply, sends one request with one `clientReplyId` for identical ratings in flight, reports a failure, and resolves with whether the port took it.
 
+`FeedbackInput.versionIndex` is optional and identifies the numbered answer visible when the rating was pressed. Forward it to the host's rating storage so ratings of different versions remain distinct; unnumbered answers omit it. The client captures the visible version before lazy loading and refuses a target that changed before dispatch. Identical in-flight ratings share a request only for the same version (or the same unnumbered content). The default component keeps a small local map of ratings by version index, so revisiting a version restores its own mark; it does not store ratings in the client. With no version index, changing the answer's text clears the mark, and a late rating of the old text cannot mark the new answer.
+
 ## Your own controls
 
 The `messageActions` part is rendered for every message with its data, `{ message: { id, role, status, versionIndex, versionCount } }`, so a host part knows which message it is on. `versionWalk(message)` gives the index, the count and the previous and next index, or `null` when there is only one version.

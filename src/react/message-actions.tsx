@@ -40,7 +40,23 @@ export function MessageActions({
   currentEdit.current = editing;
   const editor = useRef(0);
   const running = useRef(false);
-  const [rating, setRating] = useState<Rating>();
+  const [ratings, setRatings] = useState(
+    () => new Map<number | undefined, Rating>(),
+  );
+  const content = useRef({ value: message.content, generation: 0 });
+  if (content.current.value !== message.content) {
+    content.current = {
+      value: message.content,
+      generation: content.current.generation + 1,
+    };
+    if (ratings.has(undefined))
+      setRatings((values) => {
+        const next = new Map(values);
+        next.delete(undefined);
+        return next;
+      });
+  }
+  const rating = ratings.get(message.versionIndex);
   // One call at a time from these buttons; the client also sends one
   // request for identical calls in flight.
   const [busy, setBusy] = useState(false);
@@ -145,11 +161,22 @@ export function MessageActions({
     <B
       aria-pressed={rating === value}
       aria-disabled={busy}
-      onPress={() =>
+      onPress={() => {
+        const index = message.versionIndex;
+        const generation = content.current.generation;
+        const conversation = client.getSnapshot().conversationId;
         act(async () => {
-          if (await client.sendFeedback(message.id, value)) setRating(value);
-        })
-      }
+          if (await client.sendFeedback(message.id, value)) {
+            if (
+              isReplaced(period) ||
+              conversation !== client.getSnapshot().conversationId ||
+              (index === undefined && generation !== content.current.generation)
+            )
+              return;
+            setRatings((values) => new Map(values).set(index, value));
+          }
+        });
+      }}
     >
       {t(label === "good" ? "chat.message.good" : "chat.message.bad")}
     </B>

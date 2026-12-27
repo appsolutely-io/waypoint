@@ -890,6 +890,8 @@ export interface ExtensionBlock {
 // @public
 export interface FeedbackInput extends MessageVersionInput {
     rating: "positive" | "negative";
+    // (undocumented)
+    versionIndex?: number;
 }
 
 // @public

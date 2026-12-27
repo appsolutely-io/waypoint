@@ -42,6 +42,47 @@ async function setup(
   return client;
 }
 
+it("rates separate versions independently while another version's request is pending", async () => {
+  const shown = structuredClone(messages);
+  shown[1] = { ...shown[1]!, versionIndex: 1 };
+  const calls: FeedbackInput[] = [];
+  const releases: (() => void)[] = [];
+  const client = await setup(
+    (input) =>
+      new Promise<void>((resolve) => {
+        calls.push(input);
+        releases.push(resolve);
+      }),
+    shown,
+  );
+  try {
+    const first = client.sendFeedback("a", "positive");
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    shown[1] = { ...shown[1]!, versionIndex: 2 };
+    await client.refresh();
+    const second = client.sendFeedback("a", "positive");
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls.map((input) => input.versionIndex)).toEqual([1, 2]);
+    releases.forEach((release) => release());
+    expect(await first).toBe(true);
+    expect(await second).toBe(true);
+  } finally {
+    releases.forEach((release) => release());
+    client.dispose();
+  }
+});
+it("does not send a rating to a version selected after the press", async () => {
+  const shown = structuredClone(messages);
+  shown[1] = { ...shown[1]!, versionIndex: 1 };
+  const send = vi.fn(async () => {});
+  const client = await setup(send, shown);
+  const rating = client.sendFeedback("a", "positive");
+  shown[1] = { ...shown[1]!, versionIndex: 2 };
+  await client.refresh();
+  expect(await rating).toBe(false);
+  expect(send).not.toHaveBeenCalled();
+  client.dispose();
+});
 it("releases feedback ownership after a synchronous failure and throwing problem publication", async () => {
   const send = vi.fn((_input: FeedbackInput): Promise<void> => {
     if (send.mock.calls.length === 1)

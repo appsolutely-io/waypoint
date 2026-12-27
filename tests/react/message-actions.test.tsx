@@ -267,6 +267,84 @@ it("rates a reply through the feedback port and shows the choice", async () => {
   client.dispose();
 });
 
+it("keeps each numbered version's own rating", async () => {
+  const shown = structuredClone(messages);
+  shown[1] = { ...shown[1]!, versionIndex: 1, versionCount: 2 };
+  const client = await chat({
+    shown,
+    feedback: async () => {},
+    versions: {
+      edit: async () => {},
+      regenerate: async () => {},
+      select: async ({ index }) => {
+        shown[1] = { ...shown[1]!, versionIndex: index };
+      },
+    },
+  });
+  try {
+    const own = within(actionsOf("a1"));
+    await userEvent.click(own.getByRole("button", { name: "Good response" }));
+    await waitFor(() =>
+      expect(
+        own
+          .getByRole("button", { name: "Good response" })
+          .getAttribute("aria-pressed"),
+      ).toBe("true"),
+    );
+    await act(async () => {
+      await client.selectVersion("a1", 2);
+    });
+    expect(
+      own
+        .getByRole("button", { name: "Good response" })
+        .getAttribute("aria-pressed"),
+    ).toBe("false");
+    await userEvent.click(own.getByRole("button", { name: "Bad response" }));
+    await act(async () => {
+      await client.selectVersion("a1", 1);
+    });
+    expect(
+      own
+        .getByRole("button", { name: "Good response" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(
+      own
+        .getByRole("button", { name: "Bad response" })
+        .getAttribute("aria-pressed"),
+    ).toBe("false");
+  } finally {
+    client.dispose();
+  }
+});
+it("drops an unnumbered rating when content changes, even if the old content returns", async () => {
+  const shown = structuredClone(messages);
+  const client = await chat({ shown, feedback: async () => {} });
+  try {
+    const own = within(actionsOf("a1"));
+    await userEvent.click(own.getByRole("button", { name: "Good response" }));
+    await waitFor(() =>
+      expect(
+        own
+          .getByRole("button", { name: "Good response" })
+          .getAttribute("aria-pressed"),
+      ).toBe("true"),
+    );
+    for (const content of ["Different answer", "Hi"]) {
+      shown[1] = { ...shown[1]!, content };
+      await act(async () => {
+        await client.refresh();
+      });
+      expect(
+        own
+          .getByRole("button", { name: "Good response" })
+          .getAttribute("aria-pressed"),
+      ).toBe("false");
+    }
+  } finally {
+    client.dispose();
+  }
+});
 it("offers only Copy without ports, and nothing while a reply is written", async () => {
   const client = await chat({
     shown: [

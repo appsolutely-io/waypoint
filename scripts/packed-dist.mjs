@@ -124,29 +124,38 @@ export function checkPackedImports(root, packedPaths) {
   const modules = new Map();
   const issues = new Set();
   const relative = (specifier) => /^\.\.?(?:\/|$)/.test(specifier);
-  const declaration = (file) => /\.d\.(?:ts|cts)$/.test(file);
+  const declaration = (file) => /\.d\.[cm]?ts$/.test(file);
   const resolveRelative = (file, specifier) => {
     const base = posix.normalize(
       posix.join(posix.dirname(file), specifier.split(/[?#]/)[0]),
     );
-    const typed = base.replace(/\.cjs$/, ".d.cts").replace(/\.js$/, ".d.ts");
+    const typed = base
+      .replace(/\.cjs$/, ".d.cts")
+      .replace(/\.mjs$/, ".d.mts")
+      .replace(/\.js$/, ".d.ts");
     return [
       ...(declaration(file) ? [typed] : []),
       base,
       ...[
         ".js",
         ".cjs",
+        ".mjs",
+        ".mts",
+        ".d.mts",
         ".d.ts",
         ".d.cts",
         "/index.js",
         "/index.cjs",
+        "/index.mjs",
+        "/index.mts",
+        "/index.d.mts",
         "/index.d.ts",
         "/index.d.cts",
       ].map((ext) => base + ext),
     ].find((name) => available.has(name));
   };
   for (const file of packedPaths.filter((file) =>
-    /\.(?:js|cjs|d\.ts|d\.cts)$/.test(file),
+    /\.(?:[cm]?js|mts|d\.[cm]?ts)$/.test(file),
   )) {
     const source = ts.createSourceFile(
       file,
@@ -266,15 +275,34 @@ export function checkPackedImports(root, packedPaths) {
     visit(source);
     modules.set(file, specifiers);
   }
-  const nodeRoots =
+  if (!modules.size) issues.add("No packed modules selected");
+  const packedTarget = (label, target) => {
+    const file = target.replace(/^\.\//, "");
+    if (!available.has(file))
+      issues.add(`${label} target is not packed: ${file}`);
+  };
+  const entries = codeExports(manifest);
+  for (const { entry, conditions } of entries)
+    for (const format of ["import", "require"])
+      for (const field of ["default", "types"])
+        packedTarget(
+          `Export ${entry} ${format}.${field}`,
+          conditions[format][field],
+        );
+  for (const [entry, target] of Object.entries(manifest.exports ?? {}))
+    if (typeof target === "string") packedTarget(`Export ${entry}`, target);
+  const bins =
     typeof manifest.bin === "string"
-      ? [manifest.bin]
-      : Object.values(manifest.bin ?? {});
+      ? { [manifest.name]: manifest.bin }
+      : (manifest.bin ?? {});
+  for (const [name, target] of Object.entries(bins))
+    packedTarget(`Bin ${name}`, target);
+  const nodeRoots = Object.values(bins);
   const nodeEntries = new Set(
     nodeRoots.map((file) => file.replace(/^\.\//, "")),
   );
   const portableRoots = [];
-  for (const { conditions } of codeExports(manifest))
+  for (const { conditions } of entries)
     for (const condition of Object.values(conditions)) {
       const runtime = condition.default.replace(/^\.\//, "");
       const types = condition.types.replace(/^\.\//, "");

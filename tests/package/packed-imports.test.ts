@@ -13,7 +13,62 @@ const cases: {
   peerDependencies?: Record<string, string>;
   extra?: Record<string, string>;
   bin?: Record<string, string>;
+  packedPaths?: string[];
+  assets?: Record<string, string>;
+  error?: string;
 }[] = [
+  ...["mjs", "mts", "d.mts"].flatMap((ext) => [
+    { file: `dist/extra.${ext}`, code: 'import "argparse";', allowed: false },
+    {
+      file: `dist/extra.${ext}`,
+      code: 'import "argparse";',
+      allowed: true,
+      dependencies: { argparse: "1" },
+    },
+  ]),
+  {
+    file: "dist/extra.d.mts",
+    code: 'import type {X} from "argparse";',
+    allowed: true,
+    dependencies: { "@types/argparse": "1" },
+  },
+  {
+    file: "dist/extra.d.mts",
+    code: 'export * from "./other.mjs";',
+    allowed: true,
+    extra: { "dist/other.d.mts": "export {};" },
+  },
+  { file: "dist/extra.mjs", code: 'import "./other.mjs";', allowed: false },
+  {
+    file: "dist/index.js",
+    code: "export {};",
+    allowed: false,
+    packedPaths: [],
+    error: "No packed modules selected",
+  },
+  ...["index.js", "index.cjs", "index.d.ts", "index.d.cts"].map((missing) => ({
+    file: "dist/index.js",
+    code: "export {};",
+    allowed: false,
+    packedPaths: ["index.js", "index.cjs", "index.d.ts", "index.d.cts"]
+      .filter((name) => name !== missing)
+      .map((name) => `dist/${name}`),
+    error: `target is not packed: dist/${missing}`,
+  })),
+  {
+    file: "dist/index.js",
+    code: "export {};",
+    allowed: false,
+    bin: { tool: "./dist/missing.js" },
+    error: "Bin tool target is not packed: dist/missing.js",
+  },
+  {
+    file: "dist/index.js",
+    code: "export {};",
+    allowed: false,
+    assets: { "./style.css": "./dist/style.css" },
+    error: "Export ./style.css target is not packed: dist/style.css",
+  },
   ...[
     'const load = require; load("argparse");',
     '(0, require)("argparse");',
@@ -206,7 +261,18 @@ it.each(["default", "browser", "node", "types"])(
 
 it.each(cases)(
   "checks packed specifiers: $file $code",
-  ({ file, code, allowed, dependencies, peerDependencies, extra, bin }) => {
+  ({
+    file,
+    code,
+    allowed,
+    dependencies,
+    peerDependencies,
+    extra,
+    bin,
+    packedPaths,
+    assets,
+    error,
+  }) => {
     mkdirSync(".api-temp", { recursive: true });
     const root = mkdtempSync(".api-temp/packed-imports-");
     const files = {
@@ -233,6 +299,7 @@ it.each(cases)(
           devDependencies: { argparse: "1" },
           bin,
           exports: {
+            ...assets,
             ".": {
               import: {
                 default: "./dist/index.js",
@@ -249,9 +316,9 @@ it.each(cases)(
       for (const [name, text] of Object.entries(files))
         writeFileSync(`${root}/${name}`, text);
       const check = (): void =>
-        packed.checkPackedImports(root, Object.keys(files));
+        packed.checkPackedImports(root, packedPaths ?? Object.keys(files));
       if (allowed) expect(check).not.toThrow();
-      else expect(check).toThrow(/dist\/.*:.*(module|specifier)/);
+      else expect(check).toThrow(error ?? /dist\/.*:.*(module|specifier)/);
     } finally {
       rmSync(root, { recursive: true });
     }

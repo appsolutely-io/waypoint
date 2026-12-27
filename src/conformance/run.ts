@@ -258,26 +258,25 @@ async function runSuite(
     )
       return false;
     const posted = Date.now();
+    // Sucrase corrupts awaited optional chains that minification inlines here.
     const copies = await waitForUserMessages(
       conversationId,
       value.content,
       read,
       posted,
     );
-    if (copies?.length !== 1 || runSignal.aborted) return false;
+    if (copies === undefined || copies.length !== 1 || runSignal.aborted)
+      return false;
     await waitFor(poll, context).promise;
     if (runSignal.aborted) return false;
-    return (
-      (
-        await waitForUserMessages(
-          conversationId,
-          value.content,
-          read,
-          posted,
-          false,
-        )
-      )?.length === 1
+    const verified = await waitForUserMessages(
+      conversationId,
+      value.content,
+      read,
+      posted,
+      false,
     );
+    return verified?.length === 1;
   };
   const check = async (name: string, run: () => Promise<boolean>) => {
     scenarios.push(name);

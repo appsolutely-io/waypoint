@@ -59,6 +59,17 @@ export function codeExports(manifest) {
       for (const format of ["import", "require"]) {
         assert.equal(typeof conditions[format]?.types, "string", message);
         assert.equal(typeof conditions[format]?.default, "string", message);
+        const keys = Object.keys(conditions[format]);
+        for (const key of keys)
+          assert.ok(
+            key === "types" || key === "default",
+            `Code export ${entry} ${format} has unsupported condition ${key}; only types and default are supported`,
+          );
+        assert.equal(
+          keys[0],
+          "types",
+          `Code export ${entry} ${format} condition ${keys[0]} precedes types; types must come first`,
+        );
       }
       return [
         {

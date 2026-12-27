@@ -263,26 +263,55 @@ const cases: {
   },
   { file: "dist/index.js", code: 'import "./missing.js";', allowed: false },
 ];
-it.each(["default", "browser", "node", "types"])(
-  "rejects unsupported code export condition %s",
-  (condition) => {
+it.each([
+  ...["default", "browser", "node", "types"].map((key) => ({
+    format: "entry",
+    key,
+    defaultFirst: false,
+    message: `Code export ./entry has unsupported condition ${key}; only import and require are supported`,
+  })),
+  ...["import", "require"].flatMap((format) => [
+    ...["browser", "node"].map((key) => ({
+      format,
+      key,
+      defaultFirst: false,
+      message: `Code export ./entry ${format} has unsupported condition ${key}; only types and default are supported`,
+    })),
+    {
+      format,
+      key: "default",
+      defaultFirst: true,
+      message: `Code export ./entry ${format} condition default precedes types; types must come first`,
+    },
+  ]),
+])(
+  "rejects unsupported code export condition $format $key",
+  ({ format, key, defaultFirst, message }) => {
+    const valid = {
+      import: { types: "./dist/index.d.ts", default: "./dist/index.js" },
+      require: { types: "./dist/index.d.cts", default: "./dist/index.cjs" },
+    };
+    const branch = format === "require" ? valid.require : valid.import;
+    const missing = "./dist/missing.js";
+    const conditions =
+      format === "entry"
+        ? { ...valid, [key]: missing }
+        : {
+            ...valid,
+            [format]: defaultFirst
+              ? { default: branch.default, types: branch.types }
+              : {
+                  types: branch.types,
+                  [key]: missing,
+                  default: branch.default,
+                },
+          };
     expect(() =>
       packed.codeExports({
         name: "fixture",
-        exports: {
-          "./entry": {
-            import: { types: "./dist/index.d.ts", default: "./dist/index.js" },
-            require: {
-              types: "./dist/index.d.cts",
-              default: "./dist/index.cjs",
-            },
-            [condition]: "./dist/index.js",
-          },
-        },
+        exports: { "./entry": conditions },
       }),
-    ).toThrow(
-      `Code export ./entry has unsupported condition ${condition}; only import and require are supported`,
-    );
+    ).toThrow(message);
   },
 );
 
@@ -329,12 +358,12 @@ it.each(cases)(
             ...assets,
             ".": {
               import: {
-                default: "./dist/index.js",
                 types: "./dist/index.d.ts",
+                default: "./dist/index.js",
               },
               require: {
-                default: "./dist/index.cjs",
                 types: "./dist/index.d.cts",
+                default: "./dist/index.cjs",
               },
             },
           },

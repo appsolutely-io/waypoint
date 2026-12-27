@@ -63,6 +63,9 @@ it("completed selected history permits feedback over a writing live store", asyn
   await h.client.selectVersion("a", 1);
   await h.client.sendFeedback("a", "positive");
   expect(h.feedback).toHaveBeenCalledTimes(1);
+  expect(h.feedback).toHaveBeenCalledWith(
+    expect.objectContaining({ versionIndex: 1 }),
+  );
 });
 
 it("selected host count allows selecting a version absent from the live count", async () => {

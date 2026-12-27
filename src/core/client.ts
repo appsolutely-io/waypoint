@@ -4181,7 +4181,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     canSendFeedback: () => !!config.feedback,
     sendFeedback: (id, rating) => {
       const scope = conversationScope.signal;
-      const message = state.conversation?.messages.find(
+      const message = displayedState().conversation?.messages.find(
         (message) => message.id === id,
       );
       const target = message && {

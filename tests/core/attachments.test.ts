@@ -984,7 +984,7 @@ it("keeps a commit that lands during the abroad settle", async () => {
   client.dispose();
 });
 
-it("reports an abroad settle whose write fails", async () => {
+it("keeps an abroad settle failure out of the current conversation", async () => {
   const values = new Map<string, string>();
   // Writes work until the settle is armed, so the row is stored; then the
   // disk goes away under exactly the settle's own write.
@@ -1003,8 +1003,7 @@ it("reports an abroad settle whose write fails", async () => {
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  // The switch's own read would clear the reported problem on success, so
-  // it waits until the settle has been observed.
+  // A pending read cannot hide the previous conversation's misreported failure.
   let releaseRead: () => void = () => {};
   const readGate = new Promise<void>((resolve) => {
     releaseRead = resolve;
@@ -1038,9 +1037,8 @@ it("reports an abroad settle whose write fails", async () => {
   release();
   await sending;
   await flush();
-  const problem = client.getSnapshot().problem;
-  expect(problem?.code).toBe("unavailable");
-  expect(problem?.id).toBe("storage-write");
+  expect(client.getSnapshot().conversationId).toBe("conversation-b");
+  expect(client.getSnapshot().problem).toBeNull();
   releaseRead();
   await switched;
   client.dispose();
@@ -2585,6 +2583,7 @@ for (const content of ["Other", null])
     } else {
       // The unchanged draft went out with A's files; only B's requirement
       // is left, so discarding B alone clears it.
+      expect(h.client.getSnapshot().draft).toBe("");
       await h.client.discardRestored("B");
       expect(h.client.getSnapshot().draftAttachmentsUnavailable).toBe(false);
     }

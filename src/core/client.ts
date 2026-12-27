@@ -1852,8 +1852,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       operation.kind === "discard"
     )
       release(operation.id);
-    if (operation.kind === "draft" || operation.kind === "edit-restored")
-      owner.draftEdits++;
+    if (operation.kind === "draft" || operation.kind === "edit-restored") {
+      const before = owner.queued.reduce(applyOperation, owner.stored);
+      if (applyOperation(before, operation).draft !== before.draft)
+        owner.draftEdits++;
+    }
     owner.queued.push(operation);
     derive({}, false, owner);
   };

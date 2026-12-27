@@ -48,6 +48,26 @@ it("retains and names an automatic root after failure", () => {
   }
 });
 
+it("refuses nonexistent roots before creating folders, including symlink parents", () => {
+  const parent = mkdtempSync(join(tmpdir(), "consumer-root-parent-"));
+  try {
+    const bad = join(parent, "bad");
+    mkdirSync(join(bad, "node_modules"), { recursive: true });
+    const alias = join(parent, "alias");
+    symlinkSync(bad, alias, "dir");
+    for (const base of [bad, alias]) {
+      const target = join(base, "refused/deep");
+      const result = run(target);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(realpathSync(bad));
+      expect(existsSync(join(bad, "refused"))).toBe(false);
+      expect(result.stderr).not.toContain("Consumer files retained");
+    }
+  } finally {
+    rmSync(parent, { recursive: true });
+  }
+});
+
 it("keeps explicit output and rejects canonical ancestors containing node_modules", () => {
   const parent = mkdtempSync(join(tmpdir(), "consumer-root-test-"));
   try {
@@ -65,6 +85,7 @@ it("keeps explicit output and rejects canonical ancestors containing node_module
         `Consumer root inherits node_modules from ${realpathSync(join(parent, "parent"))}`,
       );
       expect(refused.stdout).not.toContain("PROBE=");
+      expect(refused.stderr).not.toContain("Consumer files retained");
     }
   } finally {
     rmSync(parent, { recursive: true });

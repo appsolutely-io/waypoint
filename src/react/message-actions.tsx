@@ -65,12 +65,9 @@ export function MessageActions({
   const [ratings, setRatings] = useState(
     () => new Map<number | undefined, Rating>(),
   );
-  const content = useRef({ value: message.content, generation: 0 });
+  const content = useRef({ value: message.content });
   if (content.current.value !== message.content) {
-    content.current = {
-      value: message.content,
-      generation: content.current.generation + 1,
-    };
+    content.current = { value: message.content };
     if (ratings.has(undefined))
       setRatings((values) => {
         const next = new Map(values);
@@ -195,14 +192,14 @@ export function MessageActions({
       aria-disabled={busy}
       onPress={() => {
         const index = message.versionIndex;
-        const generation = content.current.generation;
+        const ratedContent = content.current;
         const conversation = client.getSnapshot().conversationId;
         act(async () => {
           if (await client.sendFeedback(message.id, value)) {
             if (
               isReplaced(period) ||
               conversation !== client.getSnapshot().conversationId ||
-              (index === undefined && generation !== content.current.generation)
+              (index === undefined && ratedContent !== content.current)
             )
               return;
             setRatings((values) => new Map(values).set(index, value));

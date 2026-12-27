@@ -150,7 +150,8 @@ export function MessageActions({
                     snapshot.problem !== previous &&
                     snapshot.problem;
                 // Nothing was reported, as when the conversation was left
-                // during the request: the host may have accepted it.
+                // meanwhile: the host may have accepted the edit, or it was
+                // never sent because the actions were still loading.
                 failure = problem || { code: "in-doubt", id: message.id };
               }
             } catch (error) {

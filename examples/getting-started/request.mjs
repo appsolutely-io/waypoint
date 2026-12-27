@@ -33,9 +33,13 @@ export function createRequestChecks(allowedHosts, allowedOrigins) {
   }
   const origins = new Set(allowedOrigins);
   for (const value of origins) {
-    const url = new URL(value);
-    if (!["http:", "https:"].includes(url.protocol) || url.origin !== value)
+    try {
+      const url = new URL(value);
+      if (!["http:", "https:"].includes(url.protocol) || url.origin !== value)
+        throw new Error();
+    } catch {
       throw new Error("allowedOrigins must contain exact HTTP(S) origins");
+    }
   }
   const hintedHosts = new Set();
   const hintedOrigins = new Set();
@@ -78,21 +82,19 @@ export function createRequestChecks(allowedHosts, allowedOrigins) {
     }
     if (req.headers.origin !== undefined) {
       const received = String(req.headers.origin);
+      let message = `Origin ${quote(received)} refused; open the page from an http or https address.`;
       try {
         const origin = new URL(received);
+        if (!["http:", "https:"].includes(origin.protocol)) throw new Error();
+        message = `Origin ${quote(received)} refused for Host ${quote(authority)}; use the proxy object form without changeOrigin, or add the exact origin to allowedOrigins.`;
         if (
-          !["http:", "https:"].includes(origin.protocol) ||
           origin.href !== origin.origin + "/" ||
           (origin.host !== new URL(`${origin.protocol}//${authority}`).host &&
             !origins.has(received))
         )
           throw new Error();
       } catch {
-        hint(
-          hintedOrigins,
-          received,
-          `Origin ${quote(received)} refused for Host ${quote(authority)}; use the proxy object form without changeOrigin, or add the exact origin to allowedOrigins.`,
-        );
+        hint(hintedOrigins, received, message);
         throw new Refusal(403);
       }
     }

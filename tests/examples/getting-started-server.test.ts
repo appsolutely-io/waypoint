@@ -1908,3 +1908,28 @@ it("escapes DEL and C1 controls and gives malformed Hosts a corrective hint", as
     expect(response.writeHead).toHaveBeenCalledWith(403, expect.any(Object));
   }
 });
+
+it.each(["null", "file:///chat", "not an origin"])(
+  "gives an HTTP page remedy for unusable Origin %s",
+  async (Origin) => {
+    const hints = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const host = await start();
+    expect(
+      (await raw(host, `/conversations/${CONVERSATION_ID}`, { Origin })).status,
+    ).toBe(403);
+    const hint = hints.mock.calls
+      .map(([value]) => String(value))
+      .find((value) => value.startsWith("Origin "));
+    expect(hint).toMatch(/open.*http.*https/);
+    expect(hint).not.toContain("allowedOrigins");
+  },
+);
+
+it.each(["not an origin", "null", "file:///chat", "https://page.test/path"])(
+  "names allowedOrigins when rejecting invalid configuration %s",
+  (value) => {
+    expect(() => createChatHandler({ allowedOrigins: [value] })).toThrow(
+      "allowedOrigins must contain exact HTTP(S) origins",
+    );
+  },
+);

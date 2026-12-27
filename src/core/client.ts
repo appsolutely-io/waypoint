@@ -1721,6 +1721,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const landed = new WeakSet<Operation>();
   const inFlight = new Set<string>();
   let view = empty;
+  // Replaying an operation changes persisted revisions, not input ownership.
+  let draftEdits = 0;
   const retainedOutboxes = new Map<
     string,
     { stored: Outbox; queued: Operation[] }
@@ -1822,6 +1824,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       operation.kind === "discard"
     )
       release(operation.id);
+    if (operation.kind === "draft" || operation.kind === "edit-restored")
+      draftEdits++;
     queued.push(operation);
     derive();
   };
@@ -4163,7 +4167,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       // stays in the draft.
       const draft = state.draft;
       const draftGeneration = draftVersion(view);
-      const ownsDraft = () => draftVersion(view) === draftGeneration;
+      const capturedEdits = draftEdits;
+      const ownsDraft = () =>
+        draftEdits === capturedEdits &&
+        (view.draftWriter === writer || draftVersion(view) === draftGeneration);
       const sources = view.draftAttachmentSources;
       // The message belongs to the conversation it was sent from, even when
       // a check below waits.

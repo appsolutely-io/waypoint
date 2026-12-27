@@ -324,6 +324,85 @@ it("shows retained input before hydration and keeps newer typing over a late rea
     error.mockRestore();
   }
 });
+it.each(["message", "form"])(
+  "clears the captured %s draft after its own storage operation is replayed",
+  async (mode) => {
+    const memory = createMemoryStorage();
+    const entered = deferred<void>();
+    const releaseWrite = deferred<void>();
+    const middleware = deferred<void>();
+    const delivery = deferred<{ id: string }>();
+    let hold = true;
+    const storage = {
+      ...memory,
+      compareAndSet: async (
+        key: string,
+        expected: string | null,
+        value: string,
+      ) => {
+        if (hold) {
+          hold = false;
+          entered.resolve();
+          await releaseWrite.promise;
+        }
+        return memory.compareAndSet!(key, expected, value);
+      },
+    };
+    const { createFormSession } = await import("../../src/core/form-session");
+    const base = config({
+      storage,
+      beforeSend: () => middleware.promise,
+      formSession: createFormSession({
+        fields: [{ name: "title", label: "Title", tier: "low", value: "" }],
+        ids: () => "fill",
+      }),
+    });
+    const client = createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        negotiate: async () => ({
+          protocol: "1.1",
+          capabilities: ["form-fill"],
+        }),
+        read: async (id) => ({
+          protocol: "1.1",
+          id,
+          title: "Chat",
+          messages: [],
+          ...(mode === "form" && { mode: "form-fill" as const }),
+        }),
+        send: () => delivery.promise,
+      },
+    });
+    const foreign = createWaypointClient(config({ storage: memory }));
+    try {
+      await Promise.all([client.ready, foreign.ready]);
+      const write = client.setDraft("A");
+      await entered.promise;
+      const sending = client.send();
+      await flush();
+      await foreign.setDraft("Foreign draft");
+      releaseWrite.resolve();
+      await write;
+      expect(client.getSnapshot().draft).toBe("A");
+      middleware.resolve();
+      delivery.resolve({ id: "accepted" });
+      await sending;
+      await flush();
+      expect(client.getSnapshot().draft).toBe("");
+      await client.switchConversation("other");
+      await client.switchConversation("conversation-a");
+      expect(client.getSnapshot().draft).toBe("");
+    } finally {
+      releaseWrite.resolve();
+      middleware.resolve();
+      delivery.resolve({ id: "accepted" });
+      client.dispose();
+      foreign.dispose();
+    }
+  },
+);
 it("does not clear a same-spelling new draft after send middleware waits", async () => {
   const storage = createMemoryStorage();
   const gate = deferred<void>();

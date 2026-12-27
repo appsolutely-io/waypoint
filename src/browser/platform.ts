@@ -1,5 +1,6 @@
 import type { PlatformPorts } from "../core/client";
 
+/** ids() throws without crypto.getRandomValues so identifiers never use weak randomness. */
 export function createBrowserPlatform(): PlatformPorts {
   const online = (): boolean => globalThis.navigator?.onLine ?? true;
   const visibility = (): boolean =>

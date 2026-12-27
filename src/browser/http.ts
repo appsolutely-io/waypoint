@@ -57,6 +57,7 @@ export interface BrowserHttp {
   stream: StreamPort;
 }
 
+/** In a browser, baseUrl must use the page's origin because credentials are same-origin. */
 export function createBrowserHttp(baseUrl: string): BrowserHttp {
   let requestsStarted = 0;
   let lastSuccess = 0;

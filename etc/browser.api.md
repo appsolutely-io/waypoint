@@ -30,10 +30,10 @@ export interface BrowserStorageOptions {
     readonly scope: string;
 }
 
-// @public (undocumented)
+// @public
 export function createBrowserHttp(baseUrl: string): BrowserHttp;
 
-// @public (undocumented)
+// @public
 export function createBrowserPlatform(): PlatformPorts;
 
 // @public

@@ -8,12 +8,14 @@ import {
   useId,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { FocusOrigin } from "./focus";
 import { ChatFocusContext, focusFor } from "./chat-focus";
 import type { Message, Problem } from "../protocol/generated";
 import { asProblem } from "../core/problem";
 import { problemView } from "./problem-view";
+import { messageEdits } from "./message-edits";
 import { versionWalk, type WaypointClient } from "../core/client";
 import { rateable } from "../core/reply-recovery";
 import { addMessages } from "./i18n";
@@ -41,14 +43,24 @@ export function MessageActions({
   const field = useRef<HTMLTextAreaElement>(null);
   // What the last Copy did, said in the status beside the buttons.
   const [copied, setCopied] = useState<"copied" | "copyFailed">();
-  const [editing, setEditing] = useState<string>();
-  const [editFailure, setEditFailure] = useState<Problem>();
+  const conversation = useWaypointSelector(
+    (snapshot) => snapshot.conversationId,
+    Object.is,
+    client,
+  );
+  const memory = messageEdits(client);
+  const editKey = JSON.stringify([conversation, message.id]);
+  const draft = useSyncExternalStore(
+    memory.subscribe,
+    () => memory.get(editKey),
+    () => memory.get(editKey),
+  );
+  const editing = draft?.text;
+  const editFailure = draft?.failure;
   const showProblem = useContext(EditProblemContext);
   useLayoutEffect(() => {
     if (editFailure) return showProblem?.(editFailure);
   }, [editFailure, showProblem]);
-  const currentEdit = useRef(editing);
-  currentEdit.current = editing;
   const editor = useRef(0);
   const running = useRef(false);
   const [ratings, setRatings] = useState(
@@ -77,9 +89,10 @@ export function MessageActions({
   const press = (action: string, value?: string) => {
     pressed.current = focus?.originFor(action);
     editor.current++;
-    currentEdit.current = value;
-    setEditFailure(undefined);
-    setEditing(value);
+    memory.set(
+      editKey,
+      value === undefined ? undefined : { text: value, generation: {} },
+    );
   };
   useEffect(() => {
     if (!pressed.current) return;
@@ -114,36 +127,41 @@ export function MessageActions({
         data-message-edit=""
         onSubmit={(event) => {
           event.preventDefault();
-          // Taken in the press: by the end of the call it is gone.
+          if (!draft || draft.pending || !editing.trim()) return;
           const origin = focus?.originFor("message-edit-send");
           const generation = editor.current;
-          const conversation = client.getSnapshot().conversationId;
           const current = () =>
             !isReplaced(period) &&
             editor.current === generation &&
             client.getSnapshot().conversationId === conversation;
-          if (editing.trim())
-            act(async () => {
-              setEditFailure(undefined);
-              try {
-                const accepted = await client.editMessage(message.id, editing);
-                if (!current()) return;
-                if (accepted === false) {
-                  setEditFailure(
-                    client.getSnapshot().problem ?? {
-                      code: "unavailable",
-                      id: message.id,
-                    },
-                  );
-                } else if (currentEdit.current === editing) {
-                  pressed.current = origin;
-                  currentEdit.current = undefined;
-                  setEditing(undefined);
-                }
-              } catch (error) {
-                if (current()) setEditFailure(asProblem(error, message.id));
-              }
+          act(async () => {
+            const attempt = {};
+            memory.set(editKey, {
+              ...draft,
+              failure: undefined,
+              pending: attempt,
             });
+            let failure: Problem | undefined;
+            let accepted = false;
+            try {
+              accepted =
+                (await client.editMessage(message.id, editing)) !== false;
+              if (!accepted)
+                failure = (client.getSnapshot().conversationId === conversation
+                  ? client.getSnapshot().problem
+                  : undefined) ?? { code: "unavailable", id: message.id };
+            } catch (error) {
+              failure = asProblem(error, message.id);
+            }
+            const kept = memory.get(editKey);
+            if (kept?.generation !== draft.generation) return;
+            if (accepted && kept.text === editing) {
+              if (current()) pressed.current = origin;
+              memory.set(editKey, undefined);
+            } else {
+              memory.set(editKey, { ...kept, pending: undefined, failure });
+            }
+          });
         }}
       >
         <ui.textarea
@@ -152,8 +170,7 @@ export function MessageActions({
           inputRef={field}
           describedBy={editFailure ? `${id}-edit-reason` : undefined}
           onChange={(text) => {
-            currentEdit.current = text;
-            setEditing(text);
+            if (draft) memory.set(editKey, { ...draft, text });
           }}
         />
         <p id={`${id}-edit-reason`} role="status">
@@ -162,7 +179,10 @@ export function MessageActions({
               t(problemView(editFailure).key))
             : ""}
         </p>
-        <button type="submit" aria-disabled={busy || !editing.trim()}>
+        <button
+          type="submit"
+          aria-disabled={busy || !!draft?.pending || !editing.trim()}
+        >
           {t("chat.message.resend")}
         </button>
         <B onPress={() => press("message-edit-cancel")}>{t("chat.cancel")}</B>

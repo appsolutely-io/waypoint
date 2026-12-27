@@ -234,6 +234,148 @@ it("retains text typed while an earlier edit is being accepted", async () => {
   );
   client.dispose();
 });
+it("drops retained edit text when the client is disposed", async () => {
+  const client = await chat({
+    versions: {
+      edit: async () => {},
+      select: async () => {},
+      regenerate: async () => {},
+    },
+  });
+  fireEvent.click(
+    within(actionsOf("u1")).getByRole("button", { name: "Edit" }),
+  );
+  fireEvent.change(within(actionsOf("u1")).getByRole("textbox"), {
+    target: { value: "Private edit" },
+  });
+  act(() => client.dispose());
+  expect(within(actionsOf("u1")).queryByRole("textbox")).toBeNull();
+});
+it("does not close a reopened editor when a cancelled edit is accepted", async () => {
+  const pending = heldAction();
+  const edit = vi.fn(() => pending.promise);
+  const client = await chat({
+    versions: { edit, select: async () => {}, regenerate: async () => {} },
+  });
+  try {
+    fireEvent.click(
+      within(actionsOf("u1")).getByRole("button", { name: "Edit" }),
+    );
+    fireEvent.submit(actionsOf("u1").querySelector("form")!);
+    await waitFor(() => expect(edit).toHaveBeenCalledTimes(1));
+    fireEvent.click(
+      within(actionsOf("u1")).getByRole("button", { name: "Cancel" }),
+    );
+    fireEvent.click(
+      within(actionsOf("u1")).getByRole("button", { name: "Edit" }),
+    );
+    await act(async () => pending.resolve());
+    expect(within(actionsOf("u1")).getByRole("textbox")).toHaveProperty(
+      "value",
+      "Hello there",
+    );
+  } finally {
+    pending.resolve();
+    client.dispose();
+  }
+});
+it("restores open edits only in their conversation without taking focus", async () => {
+  const client = await chat({
+    versions: {
+      edit: async () => {},
+      select: async () => {},
+      regenerate: async () => {},
+    },
+  });
+  try {
+    fireEvent.click(
+      within(actionsOf("u1")).getByRole("button", { name: "Edit" }),
+    );
+    fireEvent.change(within(actionsOf("u1")).getByRole("textbox"), {
+      target: { value: "A edit" },
+    });
+    await act(async () => {
+      await client.switchConversation("B");
+    });
+    const b = within(actionsOf("u1"));
+    expect(b.queryByRole("textbox")).toBeNull();
+    fireEvent.click(b.getByRole("button", { name: "Edit" }));
+    fireEvent.change(b.getByRole("textbox"), { target: { value: "B edit" } });
+    await act(async () => {
+      await client.switchConversation("conversation-a");
+    });
+    const a = within(actionsOf("u1")).getByRole("textbox");
+    expect(a).toHaveProperty("value", "A edit");
+    expect(document.activeElement).not.toBe(a);
+    fireEvent.click(
+      within(actionsOf("u1")).getByRole("button", { name: "Cancel" }),
+    );
+    await act(async () => {
+      await client.switchConversation("B");
+    });
+    expect(within(actionsOf("u1")).getByRole("textbox")).toHaveProperty(
+      "value",
+      "B edit",
+    );
+    await act(async () => {
+      await client.switchConversation("conversation-a");
+    });
+    expect(within(actionsOf("u1")).queryByRole("textbox")).toBeNull();
+  } finally {
+    client.dispose();
+  }
+});
+it.each(["accepted-away", "failed-away", "newer-after-return"] as const)(
+  "settles an edit after navigation: %s",
+  async (stage) => {
+    const pending = heldAction();
+    const edit = vi.fn(() => pending.promise);
+    const client = await chat({
+      versions: { edit, select: async () => {}, regenerate: async () => {} },
+    });
+    try {
+      fireEvent.click(
+        within(actionsOf("u1")).getByRole("button", { name: "Edit" }),
+      );
+      fireEvent.change(within(actionsOf("u1")).getByRole("textbox"), {
+        target: { value: "Submitted edit" },
+      });
+      fireEvent.submit(actionsOf("u1").querySelector("form")!);
+      await waitFor(() => expect(edit).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await client.switchConversation("B");
+      });
+      expect(within(actionsOf("u1")).queryByRole("textbox")).toBeNull();
+      if (stage === "newer-after-return") {
+        await act(async () => {
+          await client.switchConversation("conversation-a");
+        });
+        fireEvent.change(within(actionsOf("u1")).getByRole("textbox"), {
+          target: { value: "Newer edit" },
+        });
+      }
+      await act(async () => {
+        if (stage === "failed-away") pending.reject({ code: "unavailable" });
+        else pending.resolve();
+      });
+      if (stage !== "newer-after-return")
+        await act(async () => {
+          await client.switchConversation("conversation-a");
+        });
+      const own = within(actionsOf("u1"));
+      if (stage === "accepted-away")
+        expect(own.queryByRole("textbox")).toBeNull();
+      else
+        expect(own.getByRole("textbox")).toHaveProperty(
+          "value",
+          stage === "failed-away" ? "Submitted edit" : "Newer edit",
+        );
+    } finally {
+      pending.resolve();
+      client.dispose();
+    }
+  },
+);
 it("cancelling an edit keeps the message and returns focus to Edit", async () => {
   const edit = vi.fn(async () => {});
   const client = await chat({

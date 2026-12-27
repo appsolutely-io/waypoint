@@ -2644,7 +2644,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     });
     let current = read;
     for (;;) {
-      const result = await current.result;
+      const result = await current.result.catch((error: unknown) => {
+        if (!recoverHostFailure || current === read) throw error;
+        return { kind: "unavailable", conversationId: id } as const;
+      });
       if (isDisposed() || scope.aborted || id !== state.conversationId)
         return { kind: "superseded", conversationId: id };
       if (latestRead === current) {

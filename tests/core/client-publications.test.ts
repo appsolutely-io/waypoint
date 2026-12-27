@@ -1052,6 +1052,79 @@ for (const agreed of [false, true])
     });
 
 for (const agreed of [false, true])
+  for (const olderFirst of [false, true])
+    it(`does not borrow a newer direct read's platform error into stream recovery, agreement=${agreed}, older first=${olderFirst}`, async () => {
+      const h = harness(agreed);
+      await h.client.ready;
+      const older = deferred<Conversation>();
+      const newer = deferred<Conversation>();
+      const original = new Error("clock unavailable");
+      const readError = new Error("read unavailable");
+      h.queueRead(older.promise);
+      h.queueRead(newer.promise);
+      h.event({ type: "status", status: "open" });
+      const direct = expect(h.client.refresh()).rejects.toBe(original);
+      if (olderFirst) {
+        older.resolve(structuredClone(h.conversation));
+        await flush();
+      }
+      const clock = vi.spyOn(h.clock.clock, "now").mockImplementation(() => {
+        throw original;
+      });
+      try {
+        newer.reject(readError);
+        await direct;
+        await flush();
+        expect(console.error).toHaveBeenCalledWith(
+          "Waypoint transport.read failed",
+          readError,
+        );
+        expect(console.error).toHaveBeenCalledWith(
+          "Waypoint platform.clock.now failed",
+          original,
+        );
+      } finally {
+        clock.mockRestore();
+        older.resolve(structuredClone(h.conversation));
+        await flush();
+      }
+      expect(unhandled).toEqual([]);
+      await expect(h.client.refresh()).resolves.toMatchObject({
+        kind: "loaded",
+      });
+      expect(h.subscriptions).toHaveLength(1);
+      h.frame({
+        type: "message.start",
+        messageId: "after-clock",
+        role: "assistant",
+      });
+      expect(h.client.getSnapshot().conversation?.messages[0]?.id).toBe(
+        "after-clock",
+      );
+    });
+
+for (const agreed of [false, true])
+  it(`keeps an owning direct read's platform exception, agreement=${agreed}`, async () => {
+    const h = harness(agreed);
+    await h.client.ready;
+    const read = deferred<Conversation>();
+    h.queueRead(read.promise);
+    const original = new Error("clock unavailable");
+    const direct = expect(h.client.refresh()).rejects.toBe(original);
+    const clock = vi.spyOn(h.clock.clock, "now").mockImplementation(() => {
+      throw original;
+    });
+    try {
+      read.reject(new Error("read unavailable"));
+      await direct;
+      await flush();
+      expect(unhandled).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+for (const agreed of [false, true])
   for (const always of [false, true]) {
     it(`finishes unattended message dispatch despite subscriber errors, agreement=${agreed}, always=${always}`, async () => {
       const h = harness(agreed);

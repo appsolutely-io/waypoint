@@ -9,7 +9,8 @@ import {
   Refusal,
   replyWait,
 } from "./request.mjs";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { realpathSync } from "node:fs";
 
 export const CONVERSATION_ID = "getting-started";
 const PROTOCOLS = ["1.2", "1.1", "1.0"];
@@ -375,7 +376,7 @@ export function createChatHandler({
 
 if (
   process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
+  realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])
 ) {
   const service = createChatHandler();
   const server = createServer((req, res) => {

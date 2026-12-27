@@ -14,7 +14,11 @@ import { createSseTransport } from "../../src/core/transports";
 import { createBrowserHttp } from "../../src/browser/http";
 import { createBrowserPlatform } from "../../src/browser/platform";
 import { once, getEventListeners } from "node:events";
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, symlinkSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
 import { createServer as createViteServer } from "vite";
 import {
   createChatHandler,
@@ -1703,3 +1707,49 @@ it.each(["server.mjs", "request.mjs"])(
     );
   },
 );
+
+it("runs the server directly through a symlinked folder", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "chat-example-"));
+  const link = join(dir, "example");
+  symlinkSync(
+    fileURLToPath(new URL("../../examples/getting-started", import.meta.url)),
+    link,
+    "dir",
+  );
+  const child = spawn(process.execPath, [join(link, "server.mjs")], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error("Server did not print readiness")),
+        5000,
+      );
+      child.stdout.on("data", (data: Buffer) => {
+        if (data.toString().includes("Chat server:")) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+      child.once("error", (error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+      child.once("exit", (code) => {
+        clearTimeout(timer);
+        reject(new Error(`Server exited before readiness: ${code}`));
+      });
+    });
+    const response = await fetch(
+      "http://127.0.0.1:3001/conversations/getting-started",
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ id: CONVERSATION_ID });
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGTERM");
+      await once(child, "exit");
+    }
+    rmSync(dir, { recursive: true });
+  }
+});

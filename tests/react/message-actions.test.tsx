@@ -282,8 +282,6 @@ it.each([false, true])(
         select: async () => {},
         regenerate: async () => {},
       },
-      // Only the library's own client keeps the problem of each edit.
-      wrap: (made) => Object.create(made),
     });
     try {
       act(() => client.report({ code: "rate-limited", id: "unrelated" }));
@@ -824,6 +822,32 @@ it.each([
     }
   },
 );
+it("shows the refusal of an edit when the host replaced the client's method", async () => {
+  const edit = vi.fn(async () => {
+    throw { code: "refused" };
+  });
+  const client = await chat({
+    versions: { edit, select: async () => {}, regenerate: async () => {} },
+  });
+  const original = client.editMessage;
+  client.editMessage = async (id, content) => await original(id, content);
+  try {
+    const own = within(actionsOf("u1"));
+    fireEvent.click(own.getByRole("button", { name: "Edit" }));
+    fireEvent.click(own.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(own.getByRole("status").textContent).not.toBe(""),
+    );
+    expect(own.getByRole("status").textContent).toBe(
+      problemEnglish["chat.problem.refused"],
+    );
+    expect(
+      screen.queryAllByRole("alert").map((alert) => alert.textContent),
+    ).toEqual([""]);
+  } finally {
+    client.dispose();
+  }
+});
 it.each(["library", "custom"] as const)(
   "does not give a %s client's edit the problem of another conversation",
   async (kind) => {
@@ -831,8 +855,14 @@ it.each(["library", "custom"] as const)(
     const edit = vi.fn(() => pending.promise);
     const client = await chat({
       versions: { edit, select: async () => {}, regenerate: async () => {} },
-      // A client the library did not create has no visit to compare.
-      ...(kind === "custom" && { wrap: (made) => Object.create(made) }),
+      // The library knows nothing of a promise a custom client makes.
+      ...(kind === "custom" && {
+        wrap: (made) =>
+          Object.assign(Object.create(made) as WaypointClient, {
+            editMessage: async (id: string, content: string) =>
+              made.editMessage(id, content),
+          }),
+      }),
     });
     try {
       fireEvent.click(

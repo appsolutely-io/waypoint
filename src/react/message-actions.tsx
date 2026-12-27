@@ -17,7 +17,7 @@ import { asProblem } from "../core/problem";
 import { problemView } from "./problem-view";
 import { messageEdits } from "./message-edits";
 import { versionWalk, type WaypointClient } from "../core/client";
-import { clientVisit, editProblems } from "../core/client-visit";
+import { editProblems } from "../core/client-visit";
 import { rateable } from "../core/reply-recovery";
 import { addMessages } from "./i18n";
 import { replyEnglish, replySimplifiedChinese } from "./reply-messages";
@@ -141,10 +141,10 @@ export function MessageActions({
               accepted = (await call) !== false;
               if (!accepted) {
                 const snapshot = client.getSnapshot();
-                // The library's client keeps the problem each call reported.
-                // Any other client has no such record: a new problem in the
-                // same conversation is taken for this edit's.
-                const problem = clientVisit(client)
+                // The library keeps the problem of each promise it made. For
+                // any other, as when the host replaced the method, a new
+                // problem in the same conversation is taken for this edit's.
+                const problem = editProblems.has(call)
                   ? editProblems.get(call)
                   : snapshot.conversationId === conversation &&
                     snapshot.problem !== previous &&

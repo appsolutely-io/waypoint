@@ -4226,6 +4226,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (typeof result === "object") editProblems.set(call, result);
         return result === true;
       }, false);
+      editProblems.set(call, undefined);
       return call;
     },
     regenerate: (id) => {

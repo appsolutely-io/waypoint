@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import type { ClientSnapshot } from "../core/client";
 import type { ContextValue } from "./ui";
+
 export const Context = createContext<ContextValue | null>(null);
 
 /** The scheme the chat draws in, for controls rendered outside its root. */

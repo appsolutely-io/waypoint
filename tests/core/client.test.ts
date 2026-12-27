@@ -1383,6 +1383,201 @@ describe("restored text whose item another tab removed before its write", () => 
   });
 });
 
+describe("an unwritten restored edit whose stored draft was replaced", () => {
+  const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+  async function fixture(firstSendOpen: boolean) {
+    const memory = createMemoryStorage();
+    await memory.set(
+      key,
+      JSON.stringify({
+        revision: 1,
+        draft: "Typed",
+        draftRevision: 3,
+        draftWriter: "seed",
+        pending: [],
+        restored: [{ id: "restored", content: "Recovered" }],
+      }),
+    );
+    const first = deferred<{ id: string }>();
+    const sent: string[] = [];
+    let broken = false;
+    let pause: Promise<void> | undefined;
+    let paused: (() => void) | undefined;
+    const wait = async () => {
+      if (!pause) return;
+      paused?.();
+      await pause;
+    };
+    const base = config({
+      storage: {
+        ...memory,
+        get: async (at) => {
+          if (at === key) await wait();
+          return memory.get(at);
+        },
+        compareAndSet: async (at, expected, value) => {
+          if (broken) throw new Error("Synthetic write failure");
+          return memory.compareAndSet!(at, expected, value);
+        },
+      },
+    });
+    const client = createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        send: async (reply) => {
+          if (reply.kind === "message") sent.push(reply.content);
+          return firstSendOpen && sent.length === 1
+            ? first.promise
+            : { id: reply.clientReplyId };
+        },
+      },
+    });
+    const other = createWaypointClient(config({ storage: memory }));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await Promise.all([client.ready, other.ready]);
+    return {
+      client,
+      other,
+      sent,
+      accept: async () => {
+        first.resolve({ id: "accepted" });
+        await flush(20);
+      },
+      acceptUnseen: () => first.resolve({ id: "accepted" }),
+      fail: (value: boolean) => {
+        broken = value;
+      },
+      // Holds every read of the record until the returned function is called.
+      hold: () => {
+        const gate = deferred<void>();
+        const entered = deferred<void>();
+        pause = gate.promise;
+        paused = entered.resolve;
+        return {
+          entered: entered.promise,
+          release: () => {
+            pause = undefined;
+            gate.resolve();
+          },
+        };
+      },
+      saved: async () => JSON.parse((await memory.get(key))!),
+      reopen: async (at: typeof client) => {
+        await at.switchConversation("other");
+        await at.switchConversation("conversation-a");
+        await flush();
+      },
+      end: () => {
+        first.resolve({ id: "cleanup" });
+        client.dispose();
+        other.dispose();
+        error.mockRestore();
+      },
+    };
+  }
+  // The write of an accepted earlier send brings in the other tab's draft.
+  async function refreshedByWrite() {
+    const f = await fixture(true);
+    await f.client.send();
+    await flush(20);
+    await f.reopen(f.client);
+    f.fail(true);
+    await f.client.editRestored("restored");
+    f.fail(false);
+    await f.reopen(f.other);
+    await f.other.setDraft("Typed elsewhere");
+    await f.accept();
+    return f;
+  }
+  // The read of a return brings it in after Edit was pressed.
+  async function refreshedByRead() {
+    const f = await fixture(false);
+    f.fail(true);
+    await f.client.setDraft("Typed");
+    await f.client.switchConversation("other");
+    await f.other.setDraft("Typed elsewhere");
+    const held = f.hold();
+    const returning = f.client.switchConversation("conversation-a");
+    await held.entered;
+    const editing = f.client.editRestored("restored");
+    await flush();
+    held.release();
+    await Promise.all([returning, editing]);
+    await flush();
+    f.fail(false);
+    return f;
+  }
+  for (const removed of [false, true]) {
+    for (const [source, refreshed] of [
+      ["write", refreshedByWrite],
+      ["read", refreshedByRead],
+    ] as const)
+      it(`clears the accepted text after a ${source} replaced it (item removed elsewhere=${removed})`, async () => {
+        const f = await refreshed();
+        try {
+          const shown = "Typed elsewhere\n\nRecovered";
+          expect(f.client.getSnapshot().draft).toBe(shown);
+          if (removed) await f.other.discardRestored("restored");
+          f.sent.length = 0;
+          expect(await f.client.send()).toBe(true);
+          await vi.waitFor(() =>
+            expect(f.client.getSnapshot().sending).toBe(false),
+          );
+          await flush(20);
+          expect(f.sent).toEqual([shown]);
+          expect(f.client.getSnapshot().draft).toBe("");
+          expect((await f.saved()).draft).toBe("");
+        } finally {
+          f.end();
+        }
+      });
+    it(`stores text typed on the replaced draft after disposal (item removed elsewhere=${removed})`, async () => {
+      const f = await refreshedByWrite();
+      try {
+        if (removed) await f.other.discardRestored("restored");
+        const text = `${f.client.getSnapshot().draft} and more`;
+        const held = f.hold();
+        const typing = f.client.setDraft(text);
+        await held.entered;
+        f.client.dispose();
+        held.release();
+        await typing;
+        expect((await f.saved()).draft).toBe(
+          "Typed elsewhere\n\nRecovered and more",
+        );
+      } finally {
+        f.end();
+      }
+    });
+  }
+  it("a disposed client's text does not replace a draft it never saw, and its accepted message is removed", async () => {
+    const f = await fixture(true);
+    try {
+      await f.client.send();
+      await flush(20);
+      await f.reopen(f.client);
+      await f.reopen(f.other);
+      expect((await f.saved()).pending).toHaveLength(1);
+      const held = f.hold();
+      f.acceptUnseen();
+      await held.entered;
+      await f.other.setDraft("Typed elsewhere");
+      const typing = f.client.setDraft("Typed last");
+      await flush();
+      f.client.dispose();
+      held.release();
+      await typing;
+      expect(await f.saved()).toMatchObject({
+        draft: "Typed elsewhere",
+        pending: [],
+      });
+    } finally {
+      f.end();
+    }
+  });
+});
+
 for (const outcome of ["success", "failure"] as const) {
   it(`publishes the settled upload after leaving and returning (${outcome})`, async () => {
     const storage = createMemoryStorage();

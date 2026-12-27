@@ -1460,7 +1460,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         value: string;
         seen: string;
         unchanged?: boolean;
-        /** The version below the first unwritten edit of a restored message. */
+        /** The version directly below the first unwritten restored edit. */
         base?: string;
         /** The restored messages whose files no longer bind the draft. */
         clearSources?: readonly string[];
@@ -1512,8 +1512,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const applyOperation = (record: Outbox, operation: Operation): Outbox => {
     // The draft is ordered by commit, not by any clock: each applied edit
     // advances the record's persisted draft revision, and the later commit
-    // wins. Once this client is disposed, its edit lands only if nobody
-    // else changed the draft since the revision it last saw.
+    // wins. Once this client is disposed, its edit lands only if no
+    // other client changed the draft since the revision it last saw.
     if (operation.kind === "draft") {
       const sources = record.draftAttachmentSources.filter(
         (id) => !operation.clearSources?.includes(id),
@@ -1903,12 +1903,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (applyOperation(before, operation).draft !== before.draft)
         owner.draftEdits++;
     }
-    // Another tab may discard the item of an unwritten edit, which then leaves
-    // the stored version as it was. A draft chained on it still applies there.
-    if (operation.kind === "draft")
-      operation.base = owner.queued.find(
+    if (operation.kind === "draft") {
+      const edit = owner.queued.findIndex(
         (queued) => queued.kind === "edit-restored",
-      )?.seen;
+      );
+      // An edit whose item is discarded elsewhere leaves this version stored.
+      if (edit >= 0)
+        operation.base = draftVersion(
+          owner.queued.slice(0, edit).reduce(applyOperation, owner.stored),
+        );
+    }
     owner.queued.push(operation);
     derive({}, owner);
   };

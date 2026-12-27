@@ -4692,45 +4692,51 @@ function ChatBody({
                 </span>
               ) : null}
               {suggestions.map((suggestion) => (
-                <B
+                <span
                   key={suggestion}
-                  aria-disabled={state.conversationUnavailable || undefined}
-                  aria-describedby={
-                    state.conversationUnavailable
-                      ? suggestionReasonId
-                      : undefined
-                  }
-                  onPress={() => {
-                    // Enter and Space activate a button through this click.
-                    const now = client.getSnapshot();
-                    if (now.conversationUnavailable || isReplaced(period))
-                      return;
-                    const next = now.draft.trim()
-                      ? `${now.draft}${/\s$/.test(now.draft) ? "" : " "}${suggestion}`
-                      : suggestion;
-                    const owner = chatFocus.value.owner();
-                    const origin = chatFocus.value.originFor("suggestion");
-                    suggestionFocus.current = () => {
-                      if (
-                        client.getSnapshot().draft === next &&
-                        focusFor(chatFocus.value, field.current, {
-                          origin,
-                          owner,
-                          stillCurrent: () =>
-                            !isReplaced(period) &&
-                            chatFocus.value.owner() === owner,
-                        })
-                      )
-                        field.current?.setSelectionRange(
-                          next.length,
-                          next.length,
-                        );
-                    };
-                    void client.setDraft(next);
+                  onClickCapture={(event) => {
+                    if (event.detail > 1) event.stopPropagation();
                   }}
                 >
-                  {suggestion}
-                </B>
+                  <B
+                    aria-disabled={state.conversationUnavailable || undefined}
+                    aria-describedby={
+                      state.conversationUnavailable
+                        ? suggestionReasonId
+                        : undefined
+                    }
+                    onPress={() => {
+                      // Enter and Space activate a button through this click.
+                      const now = client.getSnapshot();
+                      if (now.conversationUnavailable || isReplaced(period))
+                        return;
+                      const next = now.draft.trim()
+                        ? `${now.draft}${/\s$/.test(now.draft) ? "" : " "}${suggestion}`
+                        : suggestion;
+                      const owner = chatFocus.value.owner();
+                      const origin = chatFocus.value.originFor("suggestion");
+                      suggestionFocus.current = () => {
+                        if (
+                          client.getSnapshot().draft === next &&
+                          focusFor(chatFocus.value, field.current, {
+                            origin,
+                            owner,
+                            stillCurrent: () =>
+                              !isReplaced(period) &&
+                              chatFocus.value.owner() === owner,
+                          })
+                        )
+                          field.current?.setSelectionRange(
+                            next.length,
+                            next.length,
+                          );
+                      };
+                      void client.setDraft(next);
+                    }}
+                  >
+                    {suggestion}
+                  </B>
+                </span>
               ))}
             </Part>
             <Part

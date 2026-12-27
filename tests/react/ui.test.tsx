@@ -57,6 +57,18 @@ it.each([
     client.dispose();
   },
 );
+it("ignores the second click of a suggestion double click but accepts separate presses", async () => {
+  const client = createWaypointClient(config());
+  await client.ready;
+  render(<WaypointChat client={client} suggestions={["Suggested"]} />);
+  const button = screen.getByRole("button", { name: "Suggested" });
+  fireEvent.click(button, { detail: 1 });
+  fireEvent.click(button, { detail: 2 });
+  expect(client.getSnapshot().draft).toBe("Suggested");
+  fireEvent.click(button, { detail: 1 });
+  expect(client.getSnapshot().draft).toBe("Suggested Suggested");
+  client.dispose();
+});
 it("inserts consecutive suggestions using the current draft", async () => {
   const client = createWaypointClient(config());
   await client.ready;

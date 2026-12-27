@@ -9,7 +9,6 @@ import type { PlanRecord, ImmediatePlan } from "../protocol/generated";
 import { createPlanRunner } from "../core/runner";
 import { PLAN_SCENARIOS } from "./scenarios";
 import {
-  allUnchanged,
   readAvailable,
   refusalUnchanged,
   refusalStatus,
@@ -138,38 +137,43 @@ export async function runPlanSuite(
           digest: plan.digest,
           ...extra,
         });
-      const itemUnchanged = async (started: number): Promise<boolean> => {
-        const item = await readAvailable(readItem, context, started);
-        if (item === undefined || item === false || !cleanItem) {
-          skipped.add("plan refuse item");
-          return true;
-        }
-        return item.unchanged;
+      const itemUnchanged = async (): Promise<boolean> => {
+        let changed = false;
+        let inspectable = true;
+        const same = await refusalUnchanged(async () => {
+          const item = await readItem();
+          if (item === undefined) return undefined;
+          if (item === false || !cleanItem) {
+            inspectable = false;
+            return true;
+          }
+          if (!item.unchanged) changed = true;
+          return item.unchanged;
+        }, context);
+        if (changed || context.signal?.aborted) return false;
+        if (!same || !inspectable) skipped.add("plan refuse item");
+        return true;
       };
-      const unchanged = (expected: PlanRecord) => {
-        const started = Date.now();
-        return refusalUnchanged(
-          () =>
-            allUnchanged([
-              async () => {
-                const current = await read("plan-a");
-                const sameState =
-                  typeof current?.state === "string"
-                    ? current.state === expected.state
-                    : undefined;
-                const sameOutcomes = Array.isArray(current?.outcomes)
-                  ? JSON.stringify(current.outcomes) ===
-                    JSON.stringify(expected.outcomes)
-                  : undefined;
-                if (sameState === false || sameOutcomes === false) return false;
-                return sameState === undefined || sameOutcomes === undefined
-                  ? undefined
-                  : true;
-              },
-              () => itemUnchanged(started),
-            ]),
-          context,
-        );
+      const unchanged = async (expected: PlanRecord): Promise<boolean> => {
+        const checks = await Promise.all([
+          refusalUnchanged(async () => {
+            const current = await read("plan-a");
+            const sameState =
+              typeof current?.state === "string"
+                ? current.state === expected.state
+                : undefined;
+            const sameOutcomes = Array.isArray(current?.outcomes)
+              ? JSON.stringify(current.outcomes) ===
+                JSON.stringify(expected.outcomes)
+              : undefined;
+            if (sameState === false || sameOutcomes === false) return false;
+            return sameState === undefined || sameOutcomes === undefined
+              ? undefined
+              : true;
+          }, context),
+          itemUnchanged(),
+        ]);
+        return checks.every(Boolean);
       };
       for (const [id, extra] of [
         ["no-token", {}],
@@ -225,25 +229,19 @@ export async function runPlanSuite(
         if (mode === "run" && (await read("plan-a")).state !== "completed")
           throw new Error("Not completed");
         if (mode === "refuse") {
-          const started = Date.now();
-          if (
-            !(await refusalUnchanged(
-              () =>
-                allUnchanged([
-                  async () => {
-                    if (observedEffect || refusedSteps.size === 0) return false;
-                    const current = await read("plan-a").catch(() => undefined);
-                    if (observedEffect) return false;
-                    return typeof current?.state === "string" &&
-                      Array.isArray(current?.outcomes)
-                      ? true
-                      : undefined;
-                  },
-                  () => itemUnchanged(started),
-                ]),
-              context,
-            ))
-          )
+          const checks = await Promise.all([
+            refusalUnchanged(async () => {
+              if (observedEffect || refusedSteps.size === 0) return false;
+              const current = await read("plan-a").catch(() => undefined);
+              if (observedEffect) return false;
+              return typeof current?.state === "string" &&
+                Array.isArray(current?.outcomes)
+                ? true
+                : undefined;
+            }, context),
+            itemUnchanged(),
+          ]);
+          if (!checks.every(Boolean))
             throw new Error("Refused step changed the plan or item");
         }
         if (mode === "run") {

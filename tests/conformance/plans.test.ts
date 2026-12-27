@@ -914,6 +914,97 @@ for (const target of [
       }
     });
 
+for (const target of [
+  "confirmation run",
+  "confirmation refuse",
+  "step",
+] as const)
+  for (const fault of [
+    429,
+    503,
+    "plan changed",
+    "item changed",
+    "clean",
+  ] as const)
+    it(`isolates ${fault} plan evidence from item reads after refused ${target}`, async () => {
+      const host = await createFixtureServer({ testMode: true });
+      const selected = target === "confirmation run" ? "run" : "refuse";
+      let mode = "";
+      let armed = false;
+      let itemReads = 0;
+      let laterPlanReads = 0;
+      let transientReplies = 0;
+      try {
+        const result = await runPlanSuite(
+          async (path, init) => {
+            const sent = init?.body ? JSON.parse(init.body) : undefined;
+            const method = init?.method ?? "GET";
+            if (path === "/__conformance/script") {
+              mode = sent.planScenario;
+              armed = false;
+              itemReads = 0;
+              laterPlanReads = 0;
+            }
+            if (
+              mode === selected &&
+              (target === "step"
+                ? path === "/items/a" && method === "PATCH"
+                : String(sent?.clientReplyId).startsWith("confirm-b-"))
+            )
+              armed = true;
+            if (target !== "step" && method === "PATCH") armed = false;
+            const planAfterItem =
+              armed &&
+              path === "/plans/plan-a" &&
+              method === "GET" &&
+              itemReads > 0;
+            if (planAfterItem) laterPlanReads++;
+            const response = await fetch(host.url + path, init);
+            const body = await response.json();
+            if (armed && path === "/plans/plan-a" && method === "GET") {
+              if (
+                typeof fault === "number" &&
+                planAfterItem &&
+                laterPlanReads === 1
+              ) {
+                transientReplies++;
+                return { status: fault, body: {} };
+              }
+              if (fault === "plan changed" && planAfterItem)
+                body.state = "completed";
+              if (fault === "item changed" && transientReplies === 0) {
+                transientReplies++;
+                return { status: 503, body: {} };
+              }
+            }
+            if (armed && path === "/items/a" && method === "GET") {
+              itemReads++;
+              if (fault === "item changed") body.rows.a.title = "After";
+              else if (fault !== "clean") return { status: 403, body: {} };
+            }
+            return { status: response.status, body };
+          },
+          undefined,
+          { protocol: "1.0" },
+          createConformanceRun({ pollMs: 5, deadlineMs: 100 }),
+        );
+        expect(result.failures).toEqual(
+          fault === "plan changed" || fault === "item changed"
+            ? ["plan " + selected]
+            : [],
+        );
+        if (typeof fault === "number" || fault === "item changed")
+          expect(transientReplies).toBe(1);
+        expect(result.skipped).toEqual(
+          typeof fault === "number" || fault === "plan changed"
+            ? ["plan refuse item"]
+            : [],
+        );
+      } finally {
+        await host.close();
+      }
+    });
+
 it("shares the refusal item deadline across both observations", async () => {
   const host = await createFixtureServer({ testMode: true });
   const controller = new AbortController();

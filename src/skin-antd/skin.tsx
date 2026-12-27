@@ -517,6 +517,13 @@ function AntdDrawer({
       // (detail 2 or more). A click of its own on the mask still closes it.
       onClose={(event) => {
         if (
+          "key" in event &&
+          (event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.nativeEvent.keyCode === 229)
+        )
+          return;
+        if (
           event?.type === "click" &&
           (event as { detail?: number }).detail! > 1
         )

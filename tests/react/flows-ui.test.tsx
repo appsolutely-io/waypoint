@@ -196,7 +196,31 @@ describe.each([
       const user = userEvent.setup();
       await user.keyboard("{Enter}");
       const dialog = await screen.findByRole("dialog", { name: "Rename" });
-      await within(dialog).findByRole("textbox", { name: "Title (required)" });
+      const input = await within(dialog).findByRole("textbox", {
+        name: "Title (required)",
+      });
+      input.focus();
+      fireEvent.change(input, { target: { value: "Kept title" } });
+      fireEvent.compositionStart(input);
+      for (const event of [
+        { key: "Escape", keyCode: 27, isComposing: true },
+        { key: "Escape", keyCode: 229 },
+      ]) {
+        fireEvent.keyDown(input, event);
+        expect(screen.getByRole("dialog", { name: "Rename" })).toBe(dialog);
+        expect(input).toHaveProperty("value", "Kept title");
+        expect(document.activeElement).toBe(input);
+      }
+      fireEvent.compositionEnd(input);
+      const consumed = new KeyboardEvent("keydown", {
+        key: "Escape",
+        keyCode: 27,
+        bubbles: true,
+        cancelable: true,
+      });
+      consumed.preventDefault();
+      fireEvent(input, consumed);
+      expect(screen.getByRole("dialog", { name: "Rename" })).toBe(dialog);
       await waitFor(() =>
         expect(dialog.contains(document.activeElement)).toBe(true),
       );

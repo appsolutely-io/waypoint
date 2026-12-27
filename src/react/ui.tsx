@@ -903,7 +903,13 @@ function Drawer({
       aria-modal="true"
       aria-labelledby={heading}
       onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
+        if (
+          e.key === "Escape" &&
+          !e.defaultPrevented &&
+          !e.nativeEvent.isComposing &&
+          e.nativeEvent.keyCode !== 229
+        )
+          onClose();
       }}
     >
       <div className="wp-drawer-header">

@@ -1,6 +1,42 @@
 import { test, expect } from "@playwright/test";
 
 for (const skin of ["neutral", "antd"]) {
+  test(`composition Escape preserves drawer values and focus: ${skin}`, async ({
+    page,
+  }) => {
+    await page.goto(`/tests/browser/flows.html?skin=${skin}`);
+    const open = page.getByRole("button", { name: "Rename item", exact: true });
+    await open.click();
+    const input = page.getByRole("textbox", { name: "Title (required)" });
+    await input.fill("Kept input");
+    await input.dispatchEvent("compositionstart");
+    for (const event of [
+      { key: "Escape", keyCode: 27, isComposing: true },
+      { key: "Escape", keyCode: 229 },
+    ]) {
+      await input.dispatchEvent("keydown", event);
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await expect(input).toHaveValue("Kept input");
+      await expect(input).toBeFocused();
+    }
+    await input.dispatchEvent("compositionend");
+    await input.evaluate((element) =>
+      element.addEventListener("keydown", (event) => event.preventDefault(), {
+        once: true,
+      }),
+    );
+    await input.press("Escape");
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await input.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(open).toBeFocused();
+    await open.click();
+    await input.fill("Cancel intentionally");
+    await input.dispatchEvent("compositionstart");
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(open).toBeFocused();
+  });
   for (const text of ["1e", "-"])
     for (const noDefault of [false, true]) {
       test(`optional invalid ${text} blocks Run; empty uses its default=${!noDefault}: ${skin}`, async ({

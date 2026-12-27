@@ -901,7 +901,23 @@ for (const fault of [
     }
   });
 
-for (const part of ["main run", "forms", "plans"] as const)
+for (const [part, capabilities, failures, ran] of [
+  [
+    "main run",
+    ["client-message-ids"],
+    [],
+    ["optimistic replay", "client message ids"],
+  ],
+  ["reply stop", ["reply-stop"], ["closed failures"], ["reply stop"]],
+  [
+    "steps into forms and plans",
+    ["form-fill", "plans"],
+    ["form create", "closed failures", "plan run", "plan refuse"],
+    ["form create", "optimistic replay", "plan run", "plan refuse"],
+  ],
+  ["forms", undefined, [], ["form refuses general replies"]],
+  ["plans", undefined, [], ["plan run", "plan refuse"]],
+] as const)
   it(`never has two requests open at once in the ${part}`, async () => {
     const host = await createFixtureServer({ testMode: true });
     const send = sameOriginRequest(host.url);
@@ -912,11 +928,25 @@ for (const part of ["main run", "forms", "plans"] as const)
       maximum = Math.max(maximum, open);
       try {
         const answer = await send(path, init, options);
-        // Forms and plans have their own cases, so none grows with the others.
-        if (part === "main run" && path === "/negotiate")
-          (answer.body as { capabilities: string[] }).capabilities = [
-            "client-message-ids",
-          ];
+        if (!capabilities) return answer;
+        const sent = init?.body ? JSON.parse(init.body) : undefined;
+        if (path === "/negotiate") {
+          const body = answer.body as { capabilities: string[] };
+          body.capabilities = body.capabilities.filter((name) =>
+            (capabilities as readonly string[]).includes(name),
+          );
+        }
+        // Parts other cases cover end at once, so slow requests still fit.
+        if (
+          part !== "main run" &&
+          String(sent?.clientMessageId).startsWith("failure-")
+        )
+          answer.status = 200;
+        if (
+          part === "steps into forms and plans" &&
+          ["Form fixture", "Plan"].includes(sent?.title)
+        )
+          throw new Error("Creation refused");
         return answer;
       } finally {
         open--;
@@ -929,21 +959,15 @@ for (const part of ["main run", "forms", "plans"] as const)
           : part === "plans"
             ? await runPlanConformance(request)
             : await runConformance({
-                ...FAST,
                 baseUrl: host.url,
                 request,
                 stream: sameOriginStream(host.url),
+                requestTimeoutMs: 60000,
+                clientIdDeadlineMs: 5000,
+                clientIdPollMs: 1,
               });
-      expect(result.failures).toEqual([]);
-      expect(result.scenarios).toEqual(
-        expect.arrayContaining(
-          {
-            "main run": ["optimistic replay", "client message ids"],
-            forms: ["form refuses general replies"],
-            plans: ["plan run", "plan refuse"],
-          }[part],
-        ),
-      );
+      expect(result.failures).toEqual(failures);
+      expect(result.scenarios).toEqual(expect.arrayContaining([...ran]));
       expect(maximum).toBe(1);
       expect(open).toBe(0);
     } finally {

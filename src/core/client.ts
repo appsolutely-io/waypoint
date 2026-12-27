@@ -4312,7 +4312,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         )
           return;
         const current = ownedDraft();
-        if (current.draft.startsWith(draft)) return;
+        if (!current.draft.trim() || current.draft.startsWith(draft)) return;
         record(
           {
             kind: "draft",

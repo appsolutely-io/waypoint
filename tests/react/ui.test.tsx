@@ -18,6 +18,7 @@ import {
 } from "../../src/react/index";
 import {
   createWaypointClient,
+  createMemoryStorage,
   ConversationReadError,
   type TransportEvent,
 } from "../../src/core/client";
@@ -283,6 +284,58 @@ it("restores captured input when leaving an unanswered send check", async () => 
   } finally {
     checking.resolve(false);
     client.dispose();
+  }
+});
+
+it("keeps a newer foreign clear after a suggested form fails", async () => {
+  const storage = createMemoryStorage();
+  const delivery = deferred<{ id: string }>();
+  const base = config({ storage });
+  const send = vi.fn(() => delivery.promise);
+  const client = createWaypointClient({
+    ...base,
+    formSession: createFormSession({
+      fields: [{ name: "title", label: "Title", tier: "low", value: "" }],
+      ids: () => "form-request",
+    }),
+    transport: {
+      ...base.transport,
+      send,
+      negotiate: async () => ({ protocol: "1.1", capabilities: ["form-fill"] }),
+      read: async (id) => ({
+        protocol: "1.1",
+        id,
+        title: "Form",
+        messages: [],
+        mode: "form-fill",
+      }),
+    },
+  });
+  const other = createWaypointClient(config({ storage }));
+  try {
+    await Promise.all([client.ready, other.ready]);
+    await client.setDraft("Captured");
+    render(<WaypointChat client={client} suggestions={["Suggested"]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Suggested" }));
+    await act(async () => {
+      await client.switchConversation("other");
+    });
+    await other.setDraft("");
+    await act(async () => {
+      await client.switchConversation("conversation-a");
+    });
+    expect(client.getSnapshot().draft).toBe("");
+    await act(async () => {
+      delivery.reject({ code: "refused" });
+      await flush();
+    });
+    expect(client.getSnapshot().draft).toBe("");
+  } finally {
+    delivery.resolve({ id: "cleanup" });
+    client.dispose();
+    other.dispose();
   }
 });
 

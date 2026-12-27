@@ -1,6 +1,7 @@
 import { it, expect } from "vitest";
 import { createFixtureServer } from "../../fixtures/server/index";
 import { runFormFillConformance } from "../../src/conformance/form-fill";
+import { FORM_SCENARIOS } from "../../src/conformance/scenarios";
 import type { HttpInit } from "../../src/conformance/index";
 for (const fault of [
   undefined,
@@ -256,3 +257,30 @@ it("detects a refused child that becomes visible after 30 ms", async () => {
     await host.close();
   }
 });
+
+for (const fault of ["server-error", "numeric-id", "missing-id"] as const)
+  it(`rejects a form-fill replay with ${fault}`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    const seen = new Set<string>();
+    try {
+      const result = await runFormFillConformance(async (path, init) => {
+        const sent = init?.body ? JSON.parse(init.body) : undefined;
+        const response = await fetch(host.url + path, init);
+        const body = await response.json();
+        if (
+          sent?.kind === "form-fill" &&
+          sent.request.fields[0]?.tier === "low"
+        ) {
+          const replay = seen.has(sent.clientReplyId);
+          seen.add(sent.clientReplyId);
+          if (fault === "server-error" && replay) return { status: 500, body };
+          if (fault === "numeric-id") body.id = 7;
+          if (fault === "missing-id") delete body.id;
+        }
+        return { status: response.status, body };
+      });
+      expect(result.failures).toContain(FORM_SCENARIOS.validation);
+    } finally {
+      await host.close();
+    }
+  });

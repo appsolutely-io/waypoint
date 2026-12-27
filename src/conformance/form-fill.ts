@@ -130,8 +130,10 @@ export async function runFormFillSuite(
     const block = blocks[0];
     return (
       first.status === 200 &&
+      second.status === 200 &&
+      typeof (first.body as { id?: unknown } | null)?.id === "string" &&
       (first.body as { id: string }).id ===
-        (second.body as { id: string }).id &&
+        (second.body as { id?: unknown } | null)?.id &&
       blocks.length === 1 &&
       block?.body.requestId === currentFill.request.requestId &&
       Object.keys(block.body.values).join() === "title" &&

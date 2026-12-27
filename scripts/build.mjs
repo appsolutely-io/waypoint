@@ -5,14 +5,7 @@ import { preserveTypeOnlyExports } from "./declaration-exports.mjs";
 import buildEntries from "./build-entries.json" with { type: "json" };
 import { checkCommonJS } from "./commonjs-syntax.mjs";
 const entry = { ...buildEntries };
-for (const part of [
-  "browser",
-  "react",
-  "hooks",
-  "skin-default",
-  "skin-antd",
-  "testing",
-]) {
+for (const part of ["react", "hooks", "skin-default", "skin-antd", "testing"]) {
   try {
     await access(`src/${part}/index.ts`);
     entry[`${part}/index`] = `src/${part}/index.ts`;

@@ -1,5 +1,6 @@
 {
   "index": "src/index.ts",
+  "browser/index": "src/browser/index.ts",
   "flow-parser": "src/core/flow-parser.ts",
   "form-session": "src/core/form-session.ts",
   "conformance": "src/conformance/run.ts",

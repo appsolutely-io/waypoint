@@ -68,7 +68,7 @@ for (const skin of ["neutral", "antd"]) {
         const reason = await input.getAttribute("aria-describedby");
         expect(reason).toBeTruthy();
         await expect(page.locator(`[id="${reason}"]`)).toHaveText(
-          "Enter a valid number.",
+          /Invalid\s*Enter a number\./,
         );
         await expect(page.locator(`[id="${reason}"]`)).toBeVisible();
         const run = page.getByRole("button", { name: "Run", exact: true });

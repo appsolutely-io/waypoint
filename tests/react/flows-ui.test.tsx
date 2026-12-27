@@ -143,11 +143,18 @@ it.each([
         .mockReturnValue(true);
       fireEvent.input(input, { target: { value: "" } });
       expect(input.getAttribute("aria-invalid")).toBe("true");
-      expect(
-        document.getElementById(input.getAttribute("aria-describedby")!)
-          ?.textContent,
-      ).toBe("Enter a valid number.");
+      const reason = document.getElementById(
+        input.getAttribute("aria-describedby")!,
+      )!;
+      expect(reason.getAttribute("role")).toBe("status");
+      expect(reason.classList.contains("wp-invalid")).toBe(true);
+      expect(within(reason).getByText("Invalid").tagName).toBe("STRONG");
+      expect(within(reason).getByText("Enter a number.")).toBeTruthy();
       const button = screen.getByRole("button", { name: "Run" });
+      expect(
+        document.getElementById(button.getAttribute("aria-describedby")!)
+          ?.textContent,
+      ).toBe("Count: Enter a number.");
       expect(button.getAttribute("aria-disabled")).toBe("true");
       fireEvent.click(button);
       fireEvent.submit(input.closest("form")!);

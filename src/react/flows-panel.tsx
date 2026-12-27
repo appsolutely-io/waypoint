@@ -454,7 +454,10 @@ function FlowForm({
   const [numbers, setNumbers] = useState(
     () => new Map<string, { text: string; invalid: boolean }>(),
   );
-  const invalid = [...numbers.values()].some((entry) => entry.invalid);
+  const invalidParameter = parameters.find(
+    (parameter) => numbers.get(parameter.name)?.invalid,
+  );
+  const invalid = invalidParameter !== undefined;
   // One rule for Run and for Enter.
   const missing = parameters.some(
     (parameter) =>
@@ -515,9 +518,18 @@ function FlowForm({
                 );
               }}
             />
-            {numeric?.invalid ? (
-              <p id={numberReason}>{t("chat.block.numberInvalid")}</p>
-            ) : null}
+            <div
+              id={numberReason}
+              role="status"
+              className={numeric?.invalid ? "wp-invalid" : undefined}
+            >
+              {numeric?.invalid ? (
+                <>
+                  <strong>{t("form.invalid")}</strong>
+                  <p>{t("form.number")}</p>
+                </>
+              ) : null}
+            </div>
           </div>
         ) : (
           <ui.input
@@ -542,6 +554,7 @@ function FlowForm({
               : invalid
                 ? "chat.block.numberInvalid"
                 : "chat.block.runMissing",
+            { field: invalidParameter?.label ?? "" },
           )}
           label={t("chat.block.run")}
           onPress={send}

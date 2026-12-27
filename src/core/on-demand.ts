@@ -92,7 +92,8 @@ export interface OnDemandContext {
   disposed(): boolean;
   restricted(): boolean;
   formMode(): boolean;
-  report(problem: Problem): void;
+  // Reports the problem and returns that same object.
+  report(problem: Problem): Problem;
   // An id from the host's platform, reported once if the host throws.
   readId(): string;
   // Calls a host callback this module awaits and reports its failure, unless
@@ -167,7 +168,7 @@ export function createOnDemand(context: OnDemandContext) {
       id: string;
       messageKey: string;
       problem?: Problem;
-      active?: Promise<boolean>;
+      active?: Promise<boolean | Problem>;
     }
   >();
   // One prepared flow document, for the conversation it was prepared in;
@@ -367,17 +368,18 @@ export function createOnDemand(context: OnDemandContext) {
     // joined before any check. A form-fill conversation refuses both; the
     // client sends no regenerate from one here. Elsewhere a regenerate reaches
     // here only when the client found no way to ask for it again, and is
-    // refused.
+    // refused. Resolves with whether the host accepted it, or with the problem
+    // reported for it.
     async version(
       scope: ScopeSignal,
       operation: "edit" | "select" | "regenerate",
       messageId: string,
       content?: string,
       index?: number,
-    ): Promise<boolean> {
+    ): Promise<boolean | Problem> {
       await context.ready;
       if (!context.live() || scope.aborted) return false;
-      const state = context.client.getSnapshot();
+      const state = client.getSnapshot();
       const key = JSON.stringify([
         state.conversationId,
         operation,
@@ -395,15 +397,14 @@ export function createOnDemand(context: OnDemandContext) {
         context.formMode() ||
         !config.versions ||
         !message ||
-        message.role === "notice" ||
-        (operation === "edit" && message.role !== "user") ||
-        (operation === "select" &&
-          (!Number.isInteger(index) ||
+        (operation === "edit"
+          ? message.role !== "user"
+          : message.role === "notice" ||
+            !Number.isInteger(index) ||
             index! < 1 ||
-            index! > (message.versionCount ?? 1)))
+            index! > (message.versionCount ?? 1))
       ) {
-        report({ code: "refused", id: "message-version" });
-        return false;
+        return report({ code: "refused", id: "message-version" });
       }
       const messageKey = JSON.stringify([state.conversationId, messageId]);
       const attempt: NonNullable<typeof previous> = previous ?? {
@@ -421,7 +422,7 @@ export function createOnDemand(context: OnDemandContext) {
         context.emit({
           type: "reply",
           conversationId: input.conversationId,
-          replyId: input.clientReplyId,
+          replyId: attempt.id,
         });
         const editing = operation === "edit";
         let accepted = false;
@@ -449,8 +450,8 @@ export function createOnDemand(context: OnDemandContext) {
             );
         } catch (error) {
           if (!accepted && !scope.aborted) {
-            attempt.problem = asProblem(error, input.clientReplyId);
-            report(attempt.problem);
+            attempt.problem = asProblem(error, attempt.id);
+            return report(attempt.problem);
           }
         }
         return accepted;

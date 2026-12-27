@@ -282,6 +282,8 @@ it.each([false, true])(
         select: async () => {},
         regenerate: async () => {},
       },
+      // Only the library's own client keeps the problem of each edit.
+      wrap: (made) => Object.create(made),
     });
     try {
       act(() => client.report({ code: "rate-limited", id: "unrelated" }));
@@ -655,6 +657,170 @@ it.each(["rating", "read"] as const)(
       pending.resolve();
       client.dispose();
       error.mockRestore();
+    }
+  },
+);
+it("leaves a failed rating beside the composer when an edit that joined an earlier visit's request fails", async () => {
+  const pending = heldAction();
+  const edit = vi.fn(() => pending.promise);
+  const client = await chat({
+    versions: { edit, select: async () => {}, regenerate: async () => {} },
+    feedback: async () => {
+      throw { code: "rate-limited" };
+    },
+  });
+  const submit = () => {
+    const own = within(actionsOf("u1"));
+    fireEvent.click(own.getByRole("button", { name: "Edit" }));
+    fireEvent.change(own.getByRole("textbox"), {
+      target: { value: "Submitted edit" },
+    });
+    fireEvent.submit(actionsOf("u1").querySelector("form")!);
+  };
+  try {
+    submit();
+    await waitFor(() => expect(edit).toHaveBeenCalledTimes(1));
+    for (const id of ["B", "conversation-a"])
+      await act(async () => {
+        await client.switchConversation(id);
+      });
+    fireEvent.click(
+      within(actionsOf("u1")).getByRole("button", { name: "Cancel" }),
+    );
+    submit();
+    fireEvent.click(
+      within(actionsOf("a1")).getByRole("button", { name: "Good response" }),
+    );
+    const notice = () =>
+      screen
+        .queryAllByRole("alert")
+        .find((alert) => within(alert).queryByRole("button"));
+    await waitFor(() => expect(notice()).toBeDefined());
+    const shown = notice()!.textContent;
+    await act(async () => {
+      pending.reject({ code: "refused" });
+    });
+    await waitFor(() =>
+      expect(within(actionsOf("u1")).getByRole("status").textContent).toBe(
+        problemEnglish["chat.problem.inDoubt"],
+      ),
+    );
+    expect(edit).toHaveBeenCalledTimes(1);
+    expect(notice()?.textContent).toBe(shown);
+  } finally {
+    pending.resolve();
+    client.dispose();
+  }
+});
+it.each([
+  ["u1", "u2"],
+  ["u2", "u1"],
+])(
+  "shows each of two edits that fail together its own reason (%s first)",
+  async (...order) => {
+    const pending = { u1: heldAction(), u2: heldAction() };
+    const edit = vi.fn(
+      (input: { messageId: string }) =>
+        pending[input.messageId as "u1" | "u2"].promise,
+    );
+    const client = await chat({
+      shown: [...messages, { ...messages[0]!, id: "u2", createdAt: 3 }],
+      versions: { edit, select: async () => {}, regenerate: async () => {} },
+    });
+    const codes = { u1: "refused", u2: "rate-limited" };
+    try {
+      for (const id of ["u1", "u2"]) {
+        fireEvent.click(
+          within(actionsOf(id)).getByRole("button", { name: "Edit" }),
+        );
+        fireEvent.submit(actionsOf(id).querySelector("form")!);
+      }
+      await waitFor(() => expect(edit).toHaveBeenCalledTimes(2));
+      await act(async () => {
+        for (const id of order as ("u1" | "u2")[])
+          pending[id].reject({ code: codes[id] });
+      });
+      const reason = (id: string) =>
+        within(actionsOf(id)).getByRole("status").textContent;
+      await waitFor(() => expect(reason("u2")).not.toBe(""));
+      expect([reason("u1"), reason("u2")]).toEqual([
+        problemEnglish["chat.problem.refused"],
+        problemEnglish["chat.problem.rateLimited"],
+      ]);
+      // The last one reported stands beside its editor only.
+      expect(
+        screen.queryAllByRole("alert").map((alert) => alert.textContent),
+      ).toEqual([""]);
+    } finally {
+      pending.u1.resolve();
+      pending.u2.resolve();
+      client.dispose();
+    }
+  },
+);
+it.each([
+  ["accepted", "first"],
+  ["accepted", "last"],
+  ["cancelled", "first"],
+  ["cancelled", "last"],
+] as const)(
+  "shows a failed edit its own reason when another edit is %s and settles %s",
+  async (other, when) => {
+    const pending = { u1: heldAction(), u2: heldAction() };
+    const edit = vi.fn(
+      (input: { messageId: string }) =>
+        pending[input.messageId as "u1" | "u2"].promise,
+    );
+    const client = await chat({
+      shown: [...messages, { ...messages[0]!, id: "u2", createdAt: 3 }],
+      versions: { edit, select: async () => {}, regenerate: async () => {} },
+    });
+    const settle = {
+      u1: () =>
+        other === "accepted"
+          ? pending.u1.resolve()
+          : pending.u1.reject({ code: "refused" }),
+      u2: () => pending.u2.reject({ code: "rate-limited" }),
+    };
+    try {
+      for (const id of ["u1", "u2"]) {
+        fireEvent.click(
+          within(actionsOf(id)).getByRole("button", { name: "Edit" }),
+        );
+        fireEvent.submit(actionsOf(id).querySelector("form")!);
+      }
+      await waitFor(() => expect(edit).toHaveBeenCalledTimes(2));
+      if (other === "cancelled")
+        fireEvent.click(
+          within(actionsOf("u1")).getByRole("button", { name: "Cancel" }),
+        );
+      await act(async () => {
+        for (const id of when === "first"
+          ? (["u1", "u2"] as const)
+          : (["u2", "u1"] as const))
+          settle[id]();
+      });
+      await waitFor(() =>
+        expect(within(actionsOf("u2")).getByRole("status").textContent).toBe(
+          problemEnglish["chat.problem.rateLimited"],
+        ),
+      );
+      expect(within(actionsOf("u1")).queryByRole("textbox")).toBeNull();
+      // Only the reason with no open editor is left for the composer.
+      expect(
+        screen
+          .queryAllByRole("alert")
+          .map((alert) => alert.textContent)
+          .join(""),
+      ).toBe(
+        other === "cancelled" && when === "last"
+          ? problemEnglish["chat.problem.refused"]
+          : "",
+      );
+    } finally {
+      pending.u1.resolve();
+      pending.u2.resolve();
+      client.dispose();
     }
   },
 );

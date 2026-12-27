@@ -30,7 +30,7 @@ import {
 import type { FormSession } from "./form-fill";
 import { confirmationOf } from "./confirmation";
 import { registerReadConfirmation } from "./read-confirmation";
-import { registerClientVisit } from "./client-visit";
+import { editProblems, registerClientVisit } from "./client-visit";
 import { loadReadHandlers, STREAM_READS_UNAVAILABLE } from "./reads";
 import { load as loadReads, loaded as readCode } from "./reads-load";
 import { createPlanRunner, PlanReadRefused, type RunnerPorts } from "./runner";
@@ -4022,7 +4022,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           awaited: awaitedCallback,
           restricted,
           formMode,
-          report,
+          report: (problem) => {
+            report(problem);
+            return problem;
+          },
           emit,
           refresh: (selectedMessageId) => refresh(undefined, selectedMessageId),
           stopped: (id) => stoppedPlans.has(id),
@@ -4213,13 +4216,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         observers.delete(fn);
       };
     },
-    editMessage: (id, content) =>
-      gated(() => {
+    editMessage: (id, content) => {
+      const call: Promise<boolean> = gated(async () => {
         const scope = conversationScope.signal;
-        return later((actions) =>
-          actions.version(scope, "edit", id, content),
-        ).then((accepted) => accepted === true);
-      }, false),
+        const result =
+          (await later((actions) =>
+            actions.version(scope, "edit", id, content),
+          )) ?? actionLoadProblem;
+        if (typeof result === "object") editProblems.set(call, result);
+        return result === true;
+      }, false);
+      return call;
+    },
     regenerate: (id) => {
       if (!negotiated)
         return ready.then(() =>

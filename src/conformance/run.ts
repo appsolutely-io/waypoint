@@ -116,27 +116,34 @@ export async function runConformance(
       );
     });
   let limit: unknown;
-  const outcome = await Promise.race([
+  const result = await Promise.race([
     runSuite({ ...config, request: limited }, run.signal, {
       failures,
       scenarios,
       skipped,
     }),
-    new Promise<undefined>((resolve) => {
-      limit = setTimeout(() => resolve(undefined), runLimit);
+    new Promise<ConformanceResult>((resolve) => {
+      // Cancellation can finish checks, so capture progress before cleanup.
+      limit = setTimeout(
+        () =>
+          resolve({
+            passed: false,
+            failures: [...failures, RUN_LIMIT],
+            scenarios: [...scenarios],
+            skipped: [...skipped],
+          }),
+        runLimit,
+      );
     }),
   ]).finally(() => {
     clearTimeout(limit);
     run.abort();
   });
-  // Snapshot failures because aborted checks can still finish unwinding.
-  const result = outcome ?? {
-    passed: false,
-    failures: [...failures, RUN_LIMIT],
-    scenarios: [...scenarios],
-    skipped: [...skipped],
-  };
-  if (!requestTimedOut || result.failures.includes(REQUEST_LIMIT))
+  if (
+    result.failures.includes(RUN_LIMIT) ||
+    !requestTimedOut ||
+    result.failures.includes(REQUEST_LIMIT)
+  )
     return result;
   return {
     ...result,

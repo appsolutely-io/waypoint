@@ -153,3 +153,64 @@ it("opens a conversation stream that never ends without waiting for its body", a
     await host.close();
   }
 });
+
+for (const phase of ["first create", "negotiate", "stop"] as const)
+  it(`snapshots only prior findings when ${phase} never answers`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    const request = fetchRequest(host.url);
+    let blocked = false;
+    try {
+      const result = await runConformance({
+        baseUrl: host.url,
+        profile: "app-host",
+        runTimeoutMs: 1500,
+        requestTimeoutMs: 60000,
+        clientIdPollMs: 5,
+        clientIdDeadlineMs: 100,
+        request: async (path, init) => {
+          const sent = init?.body
+            ? (JSON.parse(init.body) as {
+                title?: string;
+                kind?: string;
+                clientReplyId?: string;
+              })
+            : undefined;
+          if (
+            (phase === "first create" && sent?.title === "Compatibility") ||
+            (phase === "negotiate" && path === "/negotiate") ||
+            (phase === "stop" &&
+              sent?.kind === "stop" &&
+              sent.clientReplyId?.startsWith("stop-a"))
+          ) {
+            blocked = true;
+            return new Promise(() => {});
+          }
+          const answer = await request(path, init);
+          if (phase === "stop" && sent?.title === "Compatibility")
+            answer.status = 500;
+          return answer;
+        },
+      });
+      expect(blocked).toBe(true);
+      expect(result.failures).toEqual(
+        phase === "stop"
+          ? ["unbound 1.0 compatibility", "run time limit"]
+          : ["run time limit"],
+      );
+      if (phase === "first create") {
+        expect(result.scenarios).toEqual(["unbound 1.0 compatibility"]);
+        expect(result.skipped).toEqual([]);
+      } else if (phase === "negotiate") {
+        expect(result.scenarios).toEqual([
+          "unbound 1.0 compatibility",
+          "negotiation",
+        ]);
+        expect(result.skipped).toEqual([]);
+      } else expect(result.scenarios.at(-1)).toBe("reply stop");
+      const snapshot = structuredClone(result);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(result).toEqual(snapshot);
+    } finally {
+      await host.close();
+    }
+  });

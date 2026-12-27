@@ -607,9 +607,11 @@ export interface WaypointClient {
    * completed, stopped or has no status) through the `feedback` port, once
    * per rating while it is in flight, and resolves with whether the port
    * took it. Any other message is reported as `refused` /
-   * `message-feedback` and resolves `false`. Without a `feedback` port, or
-   * once the client is disposed or its conversation left, it resolves
-   * `false` and reports nothing.
+   * `message-feedback` and resolves `false`. Without a `feedback` port it
+   * resolves `false` and reports nothing. Once the client is disposed or its
+   * conversation left, a call made after that resolves `false`; one already
+   * in flight still resolves with whether the port took it, and reports
+   * nothing.
    */
   sendFeedback(
     messageId: string,

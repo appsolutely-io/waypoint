@@ -135,6 +135,7 @@ export function MessageActions({
             editor.current === generation &&
             client.getSnapshot().conversationId === conversation;
           act(async () => {
+            const previous = client.getSnapshot().problem;
             const attempt = {};
             memory.set(editKey, {
               ...draft,
@@ -146,10 +147,15 @@ export function MessageActions({
             try {
               accepted =
                 (await client.editMessage(message.id, editing)) !== false;
-              if (!accepted)
-                failure = (client.getSnapshot().conversationId === conversation
-                  ? client.getSnapshot().problem
-                  : undefined) ?? { code: "unavailable", id: message.id };
+              if (!accepted) {
+                const snapshot = client.getSnapshot();
+                failure =
+                  snapshot.conversationId === conversation &&
+                  snapshot.problem &&
+                  snapshot.problem !== previous
+                    ? snapshot.problem
+                    : { code: "unavailable", id: message.id };
+              }
             } catch (error) {
               failure = asProblem(error, message.id);
             }

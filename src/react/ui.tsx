@@ -2260,8 +2260,10 @@ function ChatBody({
   const suggestionFocus = useRef<(() => void) | undefined>(undefined);
   const [editProblem, setEditProblem] = useOwnedState<Problem>(period);
   const showEditProblem = useMemo(
-    () => (problem: Problem) => setEditProblem(problem),
-    [setEditProblem],
+    () => (problem: Problem) => {
+      if (client.getSnapshot().problem === problem) setEditProblem(problem);
+    },
+    [client, setEditProblem],
   );
   useLayoutEffect(() => {
     setEditProblem((previous) =>

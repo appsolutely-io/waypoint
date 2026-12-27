@@ -71,13 +71,17 @@ export function MessageVersionActions({ data }: PartProps) {
           const current = () =>
             own === generation.current &&
             conversation === client.getSnapshot().conversationId;
+          const previous = client.getSnapshot().problem;
           const failed = () => {
             if (!current()) return;
             const problem = client.getSnapshot().problem;
             setFailure(
-              problem
-                ? defaultProblemText(problem, format).text
-                : format("chat.failure"),
+              defaultProblemText(
+                problem && problem !== previous
+                  ? problem
+                  : { code: "unavailable", id: message.id },
+                format,
+              ).text,
             );
           };
           act(async () => {

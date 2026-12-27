@@ -19,6 +19,7 @@ import type { Message } from "../../src/protocol/generated";
 import { MessageVersionActions } from "../../docs/examples/message-versions";
 import { config } from "../support/client";
 import { harness } from "../support/reply-version";
+import { problemEnglish } from "../../src/react/problem-messages";
 afterEach(cleanup);
 
 const messages: Message[] = [
@@ -171,6 +172,48 @@ describe("message versions are the host's controls", () => {
       error.mockRestore();
     }
   });
+  it.each([false, true])(
+    "the example uses only a new edit problem (reported=%s)",
+    async (reported) => {
+      const client = await chat(
+        { messageActions: (props) => <MessageVersionActions {...props} /> },
+        {
+          edit: async () => {},
+          select: async () => {},
+          regenerate: async () => {},
+        },
+      );
+      try {
+        act(() => client.report({ code: "rate-limited", id: "unrelated" }));
+        const before = client.getSnapshot().problem;
+        vi.spyOn(client, "editMessage").mockImplementation(async () => {
+          if (reported) client.report({ code: "rate-limited", id: "edited" });
+          return false;
+        });
+        const own = within(screen.getByText("Hello").closest("article")!);
+        fireEvent.click(own.getByRole("button", { name: "Edit" }));
+        await waitFor(() =>
+          expect(
+            own
+              .getByRole("button", { name: "Send" })
+              .getAttribute("aria-disabled"),
+          ).toBe("false"),
+        );
+        fireEvent.click(own.getByRole("button", { name: "Send" }));
+        await waitFor(() =>
+          expect(own.getByRole("status").textContent).toBe(
+            problemEnglish[
+              reported ? "chat.problem.rateLimited" : "chat.problem.unavailable"
+            ],
+          ),
+        );
+        if (!reported) expect(client.getSnapshot().problem).toBe(before);
+      } finally {
+        client.dispose();
+      }
+    },
+  );
+
   it("the example's actions are unavailable while a reply is written, and a queued send has none", async () => {
     const versions: MessageVersionPort = {
       edit: vi.fn(async () => {}),

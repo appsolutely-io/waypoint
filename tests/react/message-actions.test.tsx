@@ -22,6 +22,7 @@ import type { Message } from "../../src/protocol/generated";
 import { config } from "../support/client";
 import "../../src/react/markdown";
 import "../../src/react/message-actions";
+import { problemEnglish } from "../../src/react/problem-messages";
 afterEach(cleanup);
 
 const messages: Message[] = [
@@ -243,6 +244,90 @@ it("keeps an already announced edit problem suppressed through retry and Cancel"
   } finally {
     rejectRetry?.({ code: "refused" });
     await act(async () => {});
+    client.dispose();
+  }
+});
+
+it.each([false, true])(
+  "uses only a new edit problem as its reason (reported=%s)",
+  async (reported) => {
+    const client = await chat({
+      versions: {
+        edit: async () => {},
+        select: async () => {},
+        regenerate: async () => {},
+      },
+    });
+    try {
+      act(() => client.report({ code: "rate-limited", id: "unrelated" }));
+      const before = client.getSnapshot().problem;
+      vi.spyOn(client, "editMessage").mockImplementation(async () => {
+        if (reported) client.report({ code: "rate-limited", id: "edited" });
+        return false;
+      });
+      const own = within(actionsOf("u1"));
+      fireEvent.click(own.getByRole("button", { name: "Edit" }));
+      fireEvent.click(own.getByRole("button", { name: "Send" }));
+      await waitFor(() =>
+        expect(own.getByRole("status").textContent).toBe(
+          problemEnglish[
+            reported ? "chat.problem.rateLimited" : "chat.problem.unavailable"
+          ],
+        ),
+      );
+      if (reported) expect(client.getSnapshot().problem).not.toBe(before);
+      else expect(client.getSnapshot().problem).toBe(before);
+      expect(
+        screen
+          .queryAllByRole("alert")
+          .some((alert) =>
+            alert.textContent?.includes(
+              problemEnglish["chat.problem.rateLimited"],
+            ),
+          ),
+      ).toBe(!reported);
+    } finally {
+      client.dispose();
+    }
+  },
+);
+
+it("does not unsuppress an edit problem when its retry reports no new problem", async () => {
+  const client = await chat({
+    versions: {
+      edit: async () => {
+        throw { code: "refused" };
+      },
+      select: async () => {},
+      regenerate: async () => {},
+    },
+  });
+  try {
+    const own = within(actionsOf("u1"));
+    fireEvent.click(own.getByRole("button", { name: "Edit" }));
+    fireEvent.click(own.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(own.getByRole("status").textContent).toBe(
+        problemEnglish["chat.problem.refused"],
+      ),
+    );
+    const problem = client.getSnapshot().problem;
+    vi.spyOn(client, "editMessage").mockResolvedValue(false);
+    fireEvent.click(own.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(own.getByRole("status").textContent).toBe(
+        problemEnglish["chat.problem.unavailable"],
+      ),
+    );
+    expect(client.getSnapshot().problem).toBe(problem);
+    expect(
+      screen
+        .queryAllByRole("alert")
+        .some((alert) =>
+          alert.textContent?.includes(problemEnglish["chat.problem.refused"]),
+        ),
+    ).toBe(false);
+  } finally {
     client.dispose();
   }
 });

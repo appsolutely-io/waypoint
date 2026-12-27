@@ -848,6 +848,38 @@ it("shows the refusal of an edit when the host replaced the client's method", as
     client.dispose();
   }
 });
+it("shows a failed load of the edit action beside its editor and sends on the next try", async () => {
+  const edit = vi.fn(async () => {});
+  const client = await chat({
+    versions: { edit, select: async () => {}, regenerate: async () => {} },
+  });
+  vi.doMock("../../src/core/on-demand", () => {
+    throw new Error("Synthetic load failure");
+  });
+  try {
+    const own = within(actionsOf("u1"));
+    fireEvent.click(own.getByRole("button", { name: "Edit" }));
+    fireEvent.click(own.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(own.getByRole("status").textContent).not.toBe(""),
+    );
+    expect(own.getByRole("status").textContent).toBe(
+      problemEnglish["chat.problem.retryable"],
+    );
+    expect(client.getSnapshot().problem?.id).toBe("on-demand-load");
+    expect(
+      screen.queryAllByRole("alert").map((alert) => alert.textContent),
+    ).toEqual([""]);
+    expect(edit).not.toHaveBeenCalled();
+    vi.doUnmock("../../src/core/on-demand");
+    fireEvent.click(own.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(edit).toHaveBeenCalledOnce());
+    await waitFor(() => expect(own.queryByRole("textbox")).toBeNull());
+  } finally {
+    vi.doUnmock("../../src/core/on-demand");
+    client.dispose();
+  }
+});
 it.each(["library", "custom"] as const)(
   "does not give a %s client's edit the problem of another conversation",
   async (kind) => {

@@ -105,16 +105,21 @@ export async function runConformance(
         reject(new Error("Conformance request time limit"));
       }, requestLimit);
       run.signal.addEventListener("abort", stop, { once: true });
-      config.request(path, init, { signal: controller.signal }).then(
-        (result) => {
-          end();
-          resolve(result);
-        },
-        (error: unknown) => {
-          end();
-          reject(error);
-        },
-      );
+      try {
+        config.request(path, init, { signal: controller.signal }).then(
+          (result) => {
+            end();
+            resolve(result);
+          },
+          (error: unknown) => {
+            end();
+            reject(error);
+          },
+        );
+      } catch (error) {
+        end();
+        reject(error);
+      }
     });
   let limit: unknown;
   const result = await Promise.race([

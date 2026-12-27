@@ -364,3 +364,40 @@ for (const unchanged of [true, false])
       vi.useRealTimers();
     }
   });
+
+it("cleans a synchronous request throw before the run ends", async () => {
+  vi.useFakeTimers();
+  const paths: string[] = [];
+  const pending = runLoadedConformance({
+    baseUrl: "https://example.test",
+    profile: "app-host",
+    runTimeoutMs: 50,
+    requestTimeoutMs: 1000,
+    request: (path) => {
+      paths.push(path);
+      if (path === "/__conformance/session")
+        return Promise.resolve({ status: 200, body: { headers: {} } });
+      if (path === "/negotiate") return new Promise(() => {});
+      throw new Error("Synchronous request failure");
+    },
+  });
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(paths).toEqual([
+      "/__conformance/session",
+      "/conversations",
+      "/negotiate",
+    ]);
+    expect(vi.getTimerCount()).toBe(2);
+    await vi.advanceTimersByTimeAsync(50);
+    expect((await pending).failures).toEqual([
+      "unbound 1.0 compatibility",
+      "run time limit",
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    await vi.runAllTimersAsync();
+    await pending.catch(() => undefined);
+    vi.useRealTimers();
+  }
+});

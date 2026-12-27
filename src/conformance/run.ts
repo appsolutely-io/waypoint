@@ -238,12 +238,11 @@ async function runSuite(
     content: string,
     read: typeof readBound,
     posted: number,
-    requireCopy = true,
   ): Promise<Message[] | undefined> => {
     return readAvailable(
       async () => {
         const copies = await readUserMessages(conversationId, content, read);
-        return requireCopy && !copies?.length ? undefined : copies;
+        return copies?.length ? copies : undefined;
       },
       context,
       posted,
@@ -287,7 +286,6 @@ async function runSuite(
       value.content,
       read,
       posted,
-      false,
     );
     return verified?.length === 1;
   };

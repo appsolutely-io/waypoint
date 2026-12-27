@@ -928,6 +928,51 @@ for (const scenario of [
       }
     }, 15000);
 
+for (const fault of ["stale once", "gone", "second copy"] as const)
+  it(`judges a replay verification read with ${fault}`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    let target = "";
+    let content = "";
+    let reads = 0;
+    try {
+      const result = await runConformance({
+        ...FAST,
+        baseUrl: host.url,
+        profile: "app-host",
+        clientIdPollMs: 10,
+        clientIdDeadlineMs: 300,
+        request: async (path, init) => {
+          const sent = init?.body ? JSON.parse(init.body) : undefined;
+          if (String(sent?.clientMessageId).startsWith("replay-a-")) {
+            target = path.slice(0, -"/messages".length);
+            content = sent.content;
+          } else if (sent) target = "";
+          const response = await fetch(host.url + path, init);
+          const body = await response.json();
+          if (path === target && ++reads > 1) {
+            const copy = body.messages.find(
+              (message: Message) => message.content === content,
+            );
+            if (fault === "second copy")
+              body.messages.push({ ...copy, id: "second-copy" });
+            else if (fault === "gone" || reads === 2)
+              body.messages = body.messages.filter(
+                (message: Message) => message.content !== content,
+              );
+          }
+          return { status: response.status, body };
+        },
+      });
+      expect(result.failures).toEqual(
+        fault === "stale once" ? [] : ["optimistic replay"],
+      );
+      if (fault === "gone") expect(reads).toBeGreaterThan(3);
+      else expect(reads).toBe(fault === "stale once" ? 3 : 2);
+    } finally {
+      await host.close();
+    }
+  });
+
 it("spaces replay retries after a late first copy", async () => {
   const host = await createFixtureServer({ testMode: true });
   let target = "";

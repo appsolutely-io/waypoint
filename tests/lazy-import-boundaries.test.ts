@@ -97,23 +97,59 @@ function cycles(files: ReadonlyMap<string, string>): string[][] {
           if (resolved) imports.push(resolved);
         }
       }
-      if (ts.isCallExpression(node)) {
-        const call = unwrap(node.expression);
-        if (
-          ts.isPropertyAccessExpression(call) ||
-          ts.isElementAccessExpression(call)
-        ) {
-          const receiver = unwrap(call.expression);
-          const key = ts.isElementAccessExpression(call)
-            ? unwrap(call.argumentExpression)
-            : undefined;
-          const requires = ts.isPropertyAccessExpression(call)
-            ? call.name.text === "require"
-            : key && ts.isStringLiteralLike(key) && key.text === "require";
+      if (
+        ts.isPropertyAccessExpression(node) ||
+        ts.isElementAccessExpression(node)
+      ) {
+        const receiver = unwrap(node.expression);
+        const key = ts.isElementAccessExpression(node)
+          ? unwrap(node.argumentExpression)
+          : undefined;
+        const requires = ts.isPropertyAccessExpression(node)
+          ? node.name.text === "require"
+          : key && ts.isStringLiteralLike(key) && key.text === "require";
+        if (ts.isIdentifier(receiver) && receiver.text === "module" && requires)
+          throw new Error(`module.require is not supported: ${file}`);
+      }
+      const assignment =
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+      const pattern = ts.isVariableDeclaration(node)
+        ? node.name
+        : assignment
+          ? unwrap(node.left)
+          : undefined;
+      const initializer = ts.isVariableDeclaration(node)
+        ? node.initializer
+        : assignment
+          ? node.right
+          : undefined;
+      const from = initializer && unwrap(initializer);
+      if (
+        from &&
+        ts.isIdentifier(from) &&
+        from.text === "module" &&
+        pattern &&
+        (ts.isObjectBindingPattern(pattern) ||
+          ts.isObjectLiteralExpression(pattern))
+      ) {
+        const members = ts.isObjectBindingPattern(pattern)
+          ? pattern.elements
+          : pattern.properties;
+        for (const member of members) {
+          const name = ts.isBindingElement(member)
+            ? (member.propertyName ?? member.name)
+            : "name" in member
+              ? member.name
+              : undefined;
+          const key =
+            name && ts.isComputedPropertyName(name)
+              ? unwrap(name.expression)
+              : name;
           if (
-            ts.isIdentifier(receiver) &&
-            receiver.text === "module" &&
-            requires
+            key &&
+            (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) &&
+            key.text === "require"
           )
             throw new Error(`module.require is not supported: ${file}`);
         }
@@ -276,6 +312,13 @@ it.each([
   'module!.require("./lazy");',
   '(module).require("./lazy");',
   '((module as any)!.require)("./lazy");',
+  "const load = module.require;",
+  'module.require.call(module, "./lazy");',
+  '(0, module.require)("./lazy");',
+  "const {require: load} = module;",
+  'const {["require"]: load} = (module as any);',
+  "({require: load} = module);",
+  'const load = module["require"];',
 ])("refuses module.require through expression wrappers: %s", (text) => {
   expect(() =>
     cycles(

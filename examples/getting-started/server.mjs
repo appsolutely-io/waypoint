@@ -14,10 +14,15 @@ const MAX_TITLE_LENGTH = 120;
 const MAX_MESSAGES = 64;
 const MESSAGES_PER_TURN = 2;
 const CAPACITY_STATUS = 429;
+const MALFORMED_STATUS = 400;
+const POST_METHOD = "POST";
+const JSON_MEDIA_TYPE = "application/json";
+const ABORT_EVENT = "abort";
+const LOOPBACK_ADDRESS = "127.0.0.1";
 const MAX_RECEIPTS = MAX_MESSAGES;
 const MAX_STREAMS = 4;
 const MAX_WRITABLE_BYTES = MAX_BODY_BYTES;
-const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+const LOOPBACK_HOSTS = ["localhost", LOOPBACK_ADDRESS, "[::1]"];
 
 class Refusal extends Error {
   constructor(status, code = "refused") {
@@ -53,9 +58,9 @@ function requestUrl(req, allowedHosts) {
     throw new Refusal(403);
   }
   if (
-    req.method === "POST" &&
+    req.method === POST_METHOD &&
     req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !==
-      "application/json"
+      JSON_MEDIA_TYPE
   )
     throw new Refusal(415);
   try {
@@ -71,14 +76,14 @@ function requestUrl(req, allowedHosts) {
     if (url.pathname !== target.split("?")[0]) throw new Error();
     return url;
   } catch {
-    throw new Refusal(400);
+    throw new Refusal(MALFORMED_STATUS);
   }
 }
 
 function replyWait(signal) {
   let cancel;
   const stop = () => cancel?.();
-  signal.addEventListener("abort", stop, { once: true });
+  signal.addEventListener(ABORT_EVENT, stop, { once: true });
   return {
     wait(work) {
       return new Promise((resolve, reject) => {
@@ -100,7 +105,7 @@ function replyWait(signal) {
       });
     },
     close() {
-      signal.removeEventListener("abort", stop);
+      signal.removeEventListener(ABORT_EVENT, stop);
       cancel = undefined;
     },
   };
@@ -116,7 +121,7 @@ async function* echo(message) {
  * @param {unknown} value */
 function json(res, status, value) {
   res.writeHead(status, {
-    "Content-Type": "application/json",
+    "Content-Type": JSON_MEDIA_TYPE,
     "Cache-Control": "no-store",
   });
   res.end(JSON.stringify(value));
@@ -137,7 +142,7 @@ async function readBody(req) {
       throw new Error();
     return body;
   } catch {
-    throw new Refusal(400);
+    throw new Refusal(MALFORMED_STATUS);
   }
 }
 
@@ -289,7 +294,7 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
       !body.clientReplyId ||
       body.kind !== "action"
     )
-      return { status: 400, body: { code: "refused" } };
+      return { status: MALFORMED_STATUS, body: { code: "refused" } };
     const previous = conversation.answers.get(body.clientReplyId);
     if (previous)
       return isDeepStrictEqual(previous.request, body)
@@ -332,7 +337,7 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
         if (shutdown.signal.aborted)
           return json(res, 503, { code: "unavailable" });
         const url = requestUrl(req, hosts);
-        if (req.method === "POST" && url.pathname === "/negotiate") {
+        if (req.method === POST_METHOD && url.pathname === "/negotiate") {
           const body = await readBody(req);
           const strings = (value) =>
             Array.isArray(value) &&
@@ -344,7 +349,7 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
             (body.offer !== undefined &&
               (!body.offer || !strings(body.offer.capabilities)))
           )
-            throw new Refusal(400);
+            throw new Refusal(MALFORMED_STATUS);
           const protocol = PROTOCOLS.find((version) =>
             body.supported?.includes(version),
           );
@@ -356,7 +361,7 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
               !offered || offered.includes(CLIENT_IDS) ? [CLIENT_IDS] : [],
           });
         }
-        if (req.method === "POST" && url.pathname === "/conversations") {
+        if (req.method === POST_METHOD && url.pathname === "/conversations") {
           const body = await readBody(req);
           if (
             !PROTOCOLS.includes(body.protocol) ||
@@ -364,7 +369,7 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
               (typeof body.title !== "string" ||
                 body.title.length > MAX_TITLE_LENGTH))
           )
-            throw new Refusal(400);
+            throw new Refusal(MALFORMED_STATUS);
           if (conversations.size >= MAX_CONVERSATIONS)
             throw new Refusal(CAPACITY_STATUS);
           const conversation = make(
@@ -402,9 +407,11 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
           res.on("close", () => conversation.listeners.delete(res));
           return;
         }
-        if (req.method !== "POST") return json(res, 405, { code: "refused" });
+        if (req.method !== POST_METHOD)
+          return json(res, 405, { code: "refused" });
         const body = await readBody(req);
-        if (!PROTOCOLS.includes(body.protocol)) throw new Refusal(400);
+        if (!PROTOCOLS.includes(body.protocol))
+          throw new Refusal(MALFORMED_STATUS);
         if (
           (conversation.messages.length || conversation.reserved) &&
           conversation.protocol !== body.protocol
@@ -417,7 +424,7 @@ export function createChatHandler({ reply = echo, allowedHosts = [] } = {}) {
             typeof body.content !== "string" ||
             !body.content.trim()
           )
-            return json(res, 400, { code: "refused" });
+            return json(res, MALFORMED_STATUS, { code: "refused" });
           const previous = conversation.receipts.get(body.clientMessageId);
           if (previous && !isDeepStrictEqual(previous.request, body))
             return json(res, 409, { code: "refused" });
@@ -487,7 +494,7 @@ if (
   };
   process.once("SIGINT", close);
   process.once("SIGTERM", close);
-  server.listen(3001, "127.0.0.1", () =>
+  server.listen(3001, LOOPBACK_ADDRESS, () =>
     console.log("Chat server: http://127.0.0.1:3001"),
   );
 }

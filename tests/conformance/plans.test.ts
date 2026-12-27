@@ -6,6 +6,8 @@ import { createFixtureServer } from "../../fixtures/server/index";
 import { runPlanConformance, runPlanSuite } from "../../src/conformance/plans";
 import { createConformanceRun } from "../../src/conformance/run-context";
 import { runConformance } from "../../src/conformance/index";
+import type { HttpRequest } from "../../src/conformance/index";
+import { runFormFillConformance } from "../../src/conformance/form-fill";
 import {
   sameOriginRequest,
   sameOriginStream,
@@ -899,38 +901,55 @@ for (const fault of [
     }
   });
 
-it("keeps HTTP request calls sequential throughout a complete run", async () => {
-  const host = await createFixtureServer({ testMode: true });
-  const send = sameOriginRequest(host.url);
-  let open = 0;
-  let maximum = 0;
-  try {
-    const result = await runConformance({
-      ...FAST,
-      baseUrl: host.url,
-      request: async (...args) => {
-        open++;
-        maximum = Math.max(maximum, open);
-        try {
-          return await send(...args);
-        } finally {
-          open--;
-        }
-      },
-      stream: sameOriginStream(host.url),
-      clientIdDeadlineMs: 100,
-      clientIdPollMs: 5,
-    });
-    expect(result.failures).toEqual([]);
-    expect(result.scenarios).toEqual(
-      expect.arrayContaining(["optimistic replay", "plan run", "plan refuse"]),
-    );
-    expect(maximum).toBe(1);
-    expect(open).toBe(0);
-  } finally {
-    await host.close();
-  }
-});
+for (const part of ["main run", "forms", "plans"] as const)
+  it(`never has two requests open at once in the ${part}`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    const send = sameOriginRequest(host.url);
+    let open = 0;
+    let maximum = 0;
+    const request: HttpRequest = async (path, init, options) => {
+      open++;
+      maximum = Math.max(maximum, open);
+      try {
+        const answer = await send(path, init, options);
+        // Forms and plans have their own cases, so none grows with the others.
+        if (part === "main run" && path === "/negotiate")
+          (answer.body as { capabilities: string[] }).capabilities = [
+            "client-message-ids",
+          ];
+        return answer;
+      } finally {
+        open--;
+      }
+    };
+    try {
+      const result =
+        part === "forms"
+          ? await runFormFillConformance(request)
+          : part === "plans"
+            ? await runPlanConformance(request)
+            : await runConformance({
+                ...FAST,
+                baseUrl: host.url,
+                request,
+                stream: sameOriginStream(host.url),
+              });
+      expect(result.failures).toEqual([]);
+      expect(result.scenarios).toEqual(
+        expect.arrayContaining(
+          {
+            "main run": ["optimistic replay", "client message ids"],
+            forms: ["form refuses general replies"],
+            plans: ["plan run", "plan refuse"],
+          }[part],
+        ),
+      );
+      expect(maximum).toBe(1);
+      expect(open).toBe(0);
+    } finally {
+      await host.close();
+    }
+  });
 
 it("does not skip item inspection when its observation is aborted", async () => {
   const host = await createFixtureServer({ testMode: true });

@@ -277,7 +277,7 @@ it("form values follow accepted proposals, fill reverts and another session", ()
   expect(input.value).toBe("7.0");
   const other = createFormSession({
     fields: [{ ...fields[0]!, value: 7 }],
-    ids: () => "other-fill",
+    ids: () => "other-request",
   });
   view.rerender(field(other));
   expect(input.value).toBe("7");

@@ -611,7 +611,8 @@ export interface WaypointClient {
    * resolves `false` and reports nothing. Once the client is disposed or its
    * conversation left, a call made after that resolves `false`; one already
    * in flight still resolves with whether the port took it, and reports
-   * nothing.
+   * nothing. After a return, the same rating joins a request still in flight
+   * from before and resolves with its result, also without a report.
    */
   sendFeedback(
     messageId: string,

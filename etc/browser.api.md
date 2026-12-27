@@ -5,7 +5,44 @@
 ```ts
 
 // @public (undocumented)
+export interface BrowserHttp {
+    // (undocumented)
+    request: HttpRequest;
+    // (undocumented)
+    stream: StreamPort;
+}
+
+// @public (undocumented)
+export function createBrowserHttp(baseUrl: string): BrowserHttp;
+
+// @public (undocumented)
 export function createBrowserPlatform(): PlatformPorts;
+
+// @public (undocumented)
+export interface HttpInit {
+    // (undocumented)
+    body?: string;
+    // (undocumented)
+    headers?: Record<string, string>;
+    // (undocumented)
+    method?: string;
+}
+
+// @public (undocumented)
+export type HttpRequest = (path: string, init?: HttpInit, options?: HttpRequestOptions) => Promise<HttpResult>;
+
+// @public
+export interface HttpRequestOptions {
+    signal?: ScopeSignal;
+}
+
+// @public (undocumented)
+export interface HttpResult {
+    // (undocumented)
+    body: unknown;
+    // (undocumented)
+    status: number;
+}
 
 // @public (undocumented)
 export interface PlatformPorts {
@@ -23,6 +60,24 @@ export interface PlatformPorts {
     subscribeVisibility?(listener: (visible: boolean) => void): () => void;
     // (undocumented)
     visibility(): boolean;
+}
+
+// @public (undocumented)
+export interface ScopeSignal {
+    // (undocumented)
+    readonly aborted: boolean;
+    // (undocumented)
+    addEventListener(type: "abort", listener: () => void, options?: {
+        once?: boolean;
+    }): void;
+    // (undocumented)
+    removeEventListener(type: "abort", listener: () => void): void;
+}
+
+// @public (undocumented)
+export interface StreamPort {
+    // (undocumented)
+    subscribe(path: string, onChunk: (chunk: string) => void, onStatus: (status: "connecting" | "open" | "reconnecting" | "unavailable") => void): () => void;
 }
 
 // (No @packageDocumentation comment for this package)

@@ -4,7 +4,11 @@ import { runPlanConformance, runPlanSuite } from "./plans";
 import { namesAppliedAnswer } from "./card-answer";
 import { isStoredMessage, messageReply } from "./message";
 import { readAvailable, refusalUnchanged, waitFor } from "./observe";
-import { createConformanceRun, CONFORMANCE_TIMING } from "./run-context";
+import {
+  createConformanceRun,
+  CONFORMANCE_TIMING,
+  CONFORMANCE_RUN_TIMEOUT_MS,
+} from "./run-context";
 import {
   CONVERSATION_ID_FAILURE,
   conversationPath,
@@ -64,7 +68,7 @@ export async function runConformance(
   config: ConformanceConfig,
 ): Promise<ConformanceResult> {
   const requestLimit = config.requestTimeoutMs ?? 10000;
-  const runLimit = config.runTimeoutMs ?? 300000;
+  const runLimit = config.runTimeoutMs ?? CONFORMANCE_RUN_TIMEOUT_MS;
   if (!positive(requestLimit) || !positive(runLimit))
     return {
       passed: false,

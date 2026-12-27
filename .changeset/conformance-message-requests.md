@@ -2,7 +2,7 @@
 "@appsolutely-io/waypoint": patch
 ---
 
-Send complete schema-defined messages and give every conformance run fresh request ids, sharing one run token across all suites. Replays resend the identical envelope. Persistent test stores grow with every run.
+Send complete schema-defined messages and give every conformance run fresh request ids, sharing one run token across all suites. Replays resend the identical envelope. Persistent test stores grow with every run. The default whole-run limit increases from 300000 ms (5 minutes) to 420000 ms (7 minutes): the expanded checks and plan renewal make more requests and take longer. Programmatic `runTimeoutMs` overrides remain available.
 
 Replay checks require 2xx receipts with the same string message id and count user messages by content no other check uses; legacy hosts need not echo client message ids. A form fill and its replay both require status 200 and the same string id. Storage is polled for 5000 ms at 250 ms intervals by default (`clientIdDeadlineMs` and `clientIdPollMs` in `runConformance`). A verification read follows one poll interval after the first copy appears; unreadable results retry within the deadline. A second copy arriving after the verification read is not detected.
 

@@ -1,4 +1,5 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { runConformance as runLoadedConformance } from "../../src/conformance/run";
 import { createServer, type ServerResponse } from "node:http";
 import { createFixtureServer } from "../../fixtures/server/index";
 import {
@@ -214,3 +215,26 @@ for (const phase of ["first create", "negotiate", "stop"] as const)
       await host.close();
     }
   });
+
+it("the default run limit allows seven minutes for slow correct hosts", async () => {
+  vi.useFakeTimers();
+  try {
+    let returned = false;
+    const pending = runLoadedConformance({
+      baseUrl: "https://example.test",
+      requestTimeoutMs: 480000,
+      request: () => new Promise(() => {}),
+    }).then((result) => {
+      returned = true;
+      return result;
+    });
+    await vi.advanceTimersByTimeAsync(419999);
+    expect(returned).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const result = await pending;
+    expect(result.failures).toEqual(["run time limit"]);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});

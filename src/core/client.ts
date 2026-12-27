@@ -1453,6 +1453,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     draftAttachmentSources: readonly string[];
     pending: readonly OutboxRow[];
     restored: readonly RestoredMessage[];
+    // The edits applied for each restored item, and an entry without an
+    // operation for each discard. They outlive the item, so that an edit
+    // replayed after a lost acknowledgement is not applied twice.
     restoredEdits: readonly { id: string; operation: string }[];
   }
   type Operation =
@@ -1467,7 +1470,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         /** The restored messages whose files no longer bind the draft. */
         clearSources?: readonly string[];
       }
-    | { kind: "edit-restored"; id: string; seen: string; operation: string }
+    | {
+        kind: "edit-restored";
+        id: string;
+        seen: string;
+        operation: string;
+        content: string;
+        /** An accepted send already carried the text. */
+        sent?: boolean;
+      }
     | { kind: "add"; row: OutboxRow }
     | { kind: "claim"; id: string; attempt: string }
     | { kind: "finish"; id: string; attempt: string; failure: Problem }
@@ -1511,6 +1522,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     draftRevision: record.draftRevision + 1,
     draftWriter: writer,
   });
+  // Only the latest entries are kept, so a record does not grow for ever.
+  const noteEdit = (record: Outbox, id: string, operation = ""): Outbox => ({
+    ...record,
+    restoredEdits: [...record.restoredEdits, { id, operation }].slice(-32),
+  });
   const applyOperation = (record: Outbox, operation: Operation): Outbox => {
     // The draft is ordered by commit, not by any clock: each applied edit
     // advances the record's persisted draft revision, and the later commit
@@ -1538,45 +1554,51 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (isDisposed() && draftVersion(record) !== operation.seen)
         return record;
       const item = record.restored.find((item) => item.id === operation.id);
+      const edits = record.restoredEdits;
       if (
-        !item ||
-        record.restoredEdits.some(
-          (edit) => edit.operation === operation.operation,
-        )
+        edits.some((edit) => edit.operation === operation.operation) ||
+        // The text still lands after a discard elsewhere, unless nothing
+        // tells whether it already did: an older client keeps no entries.
+        (!item &&
+          (isDisposed() || !edits.some((edit) => edit.id === operation.id)))
       )
         return record;
-      const sources =
-        item.attachmentsUnavailable || item.files?.length
+      const next = draftWith(
+        noteEdit(record, operation.id, operation.operation),
+        [record.draft, !operation.sent && operation.content]
+          .filter(Boolean)
+          .join("\n\n"),
+        item?.attachmentsUnavailable || item?.files?.length
           ? [...new Set([...record.draftAttachmentSources, item.id])]
-          : record.draftAttachmentSources;
-      return draftWith(
-        {
-          ...record,
-          restoredEdits: [
-            ...record.restoredEdits,
-            { id: item.id, operation: operation.operation },
-          ],
-        },
-        [record.draft, item.content].filter(Boolean).join("\n\n"),
-        sources,
+          : record.draftAttachmentSources,
       );
+      // Without the item, or after the text was sent, the draft keeps its
+      // version: what another tab wrote or sent still applies to it.
+      return item && !operation.sent
+        ? next
+        : {
+            ...next,
+            draftRevision: record.draftRevision,
+            draftWriter: record.draftWriter,
+          };
     }
     if (operation.kind === "add")
       return record.pending.some((row) => row.id === operation.row.id)
         ? record
         : { ...record, pending: [...record.pending, operation.row] };
     if (operation.kind === "discard") {
-      const next = {
-        ...record,
-        restored: record.restored.filter((item) => item.id !== operation.id),
-        restoredEdits: record.restoredEdits.filter(
-          (edit) => edit.id !== operation.id,
+      const restored = record.restored.filter(
+        (item) => item.id !== operation.id,
+      );
+      return {
+        ...(restored.length < record.restored.length
+          ? noteEdit(record, operation.id)
+          : record),
+        restored,
+        draftAttachmentSources: record.draftAttachmentSources.filter(
+          (id) => id !== operation.id,
         ),
       };
-      const sources = record.draftAttachmentSources.filter(
-        (id) => id !== operation.id,
-      );
-      return { ...next, draftAttachmentSources: sources };
     }
     const current = record.pending.find((row) => row.id === operation.id);
     if (!current) return record;
@@ -1747,8 +1769,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               } | null;
               return (
                 typeof edit?.id === "string" &&
-                typeof edit.operation === "string" &&
-                restoredItems.some((item) => item.id === edit.id)
+                typeof edit.operation === "string"
               );
             },
           )
@@ -1910,7 +1931,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const edit = owner.queued.findIndex(
         (queued) => queued.kind === "edit-restored",
       );
-      // An edit whose item is discarded elsewhere leaves this version stored.
+      // An edit that is not applied leaves this version stored.
       if (edit >= 0)
         operation.base = draftVersion(
           owner.queued.slice(0, edit).reduce(applyOperation, owner.stored),
@@ -4310,6 +4331,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         );
       };
       const sources = view.draftAttachmentSources;
+      const captured = [...owner.queued];
       // The message belongs to the conversation it was sent from, even when
       // a check below waits.
       const scope = conversationScope.signal;
@@ -4548,9 +4570,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             attachments: staged,
           },
         });
+        const value = ownsDraft() ? "" : undefined;
+        for (const operation of captured)
+          if (operation.kind === "edit-restored") operation.sent = true;
         record({
           kind: "draft",
-          value: ownsDraft() ? "" : undefined,
+          value,
           // Locally edited text may still need the captured files.
           clearSources:
             owner.draftEdits === capturedEdits || !draft.trim() ? sources : [],
@@ -4644,6 +4669,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         kind: "edit-restored",
         id,
         operation: `${writer}:${++restoredEdit}`,
+        content: item.content,
         ...editTime(),
       });
       await persist();

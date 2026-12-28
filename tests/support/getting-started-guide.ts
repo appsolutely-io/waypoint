@@ -34,6 +34,12 @@ export const guideBlocks = [
 type GuideBlock = (typeof guideBlocks)[number];
 export type GuideBlocks = ReadonlyMap<GuideBlock, string>;
 export const guideLauncher: string = "getting-started/start.mjs";
+export const guideTexts = {
+  empty: "Start a conversation",
+  message: "Hello",
+  echo: "Echo: Hello",
+  reply: "You wrote: Hello",
+} as const;
 const copyCommand =
   "cp -R node_modules/@appsolutely-io/waypoint/examples/getting-started ./getting-started";
 const packageName = "@appsolutely-io/waypoint";

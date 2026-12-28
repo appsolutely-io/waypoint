@@ -6,9 +6,41 @@ import {
   extractGuide,
   guideBlocks,
   guidePath,
+  guideTexts,
 } from "../support/getting-started-guide";
 
 const guide = (): string => readFileSync(guidePath, "utf8");
+const visibleTexts = Object.values(guideTexts);
+
+function assertGuideTexts(source: string): void {
+  for (const text of visibleTexts)
+    assert.ok(source.includes(text), `Guide includes visible text: ${text}`);
+}
+
+it("keeps the browser's visible expectations in the page", () => {
+  assertGuideTexts(guide());
+});
+
+it.each(visibleTexts)("detects missing visible text %s on a copy", (text) => {
+  const source = guide();
+  assert.ok(source.includes(text));
+  const changed = source.replaceAll(text, "[removed text]");
+  expect(() => assertGuideTexts(changed)).toThrow(
+    `Guide includes visible text: ${text}`,
+  );
+});
+
+it("detects a changed health-check conversation id on a copy", () => {
+  const source = guide();
+  const changed = source.replace(
+    /(\/conversations\/)[^>]+>/,
+    "$1different-conversation>",
+  );
+  assert.notEqual(changed, source);
+  expect(() => assertGuideConnections(changed)).toThrow(
+    "Health check conversation id agrees with page",
+  );
+});
 
 it.each([
   {
@@ -65,6 +97,15 @@ function assertGuideConnections(source: string): void {
     addresses[0]!.origin,
     target.origin,
     "Server address agrees with proxy",
+  );
+  assert.equal(
+    decodeURIComponent(addresses[0]!.pathname.split("/").pop()!),
+    capture(
+      blocks.get("main.tsx")!,
+      /conversationId:\s*"([^"]+)"/,
+      "Page conversation id",
+    ),
+    "Health check conversation id agrees with page",
   );
   assert.equal(
     capture(prose, /prints `Chat server: ([^`]+)`/, "Printed server address"),

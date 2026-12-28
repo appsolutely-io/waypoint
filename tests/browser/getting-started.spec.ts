@@ -8,6 +8,7 @@ import {
   extractGuide,
   guideLauncher,
   guidePath,
+  guideTexts,
   prepareGuide,
   typecheckGuide,
 } from "../support/getting-started-guide";
@@ -39,12 +40,10 @@ function address(vite: GuideServer): string {
 
 async function send(page: Page, url: string, reply: string): Promise<void> {
   await page.goto(url, { waitUntil: "domcontentloaded" });
-  await expect(
-    page.getByText("Start a conversation", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText(guideTexts.empty, { exact: true })).toBeVisible();
   await page
     .getByRole("textbox", { name: "Message", exact: true })
-    .fill("Hello");
+    .fill(guideTexts.message);
   await page.getByRole("button", { name: "Send", exact: true }).click();
   const articles = page.locator("article[data-message-id]");
   await expect(articles.filter({ hasText: reply })).toHaveCount(1);
@@ -54,7 +53,9 @@ async function send(page: Page, url: string, reply: string): Promise<void> {
       .getByRole("button", { name: "Copy", exact: true }),
   ).toBeVisible();
   await expect(
-    articles.filter({ has: page.getByText("Hello", { exact: true }) }),
+    articles.filter({
+      has: page.getByText(guideTexts.message, { exact: true }),
+    }),
   ).toHaveCount(1);
 }
 
@@ -139,7 +140,7 @@ test("the guide's packed page, server and replacement reply work together", asyn
       async (target) => {
         const vite = await serve(root, target);
         try {
-          await send(page, address(vite), "Echo: Hello");
+          await send(page, address(vite), guideTexts.echo);
           await page.screenshot({ path: info.outputPath("guide.png") });
           await page.goto("about:blank");
         } finally {
@@ -184,7 +185,7 @@ test("the guide's packed page, server and replacement reply work together", asyn
       async (target) => {
         const vite = await serve(root, target);
         try {
-          await send(page, address(vite), "You wrote: Hello");
+          await send(page, address(vite), guideTexts.reply);
         } finally {
           await page.goto("about:blank");
           await vite.close();

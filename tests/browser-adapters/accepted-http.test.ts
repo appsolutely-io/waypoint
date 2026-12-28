@@ -377,16 +377,41 @@ it("turns a null conversation read into a failed read and keeps the last convers
   }
 });
 
-it("rejects null negotiation, list and creation data at their HTTP boundary", async () => {
-  const request = async () => ({ status: 200, body: null });
-  await expect(
-    createHttpTransport(request, stream).negotiate(["1.0"]),
-  ).rejects.toBeNull();
-  const source = createHttpConversationSource(request);
-  await expect(source.list()).rejects.toThrow("Conversation list unavailable");
-  await expect(
-    source.create({ protocol: "1.0", title: "Chat" }),
-  ).rejects.toBeNull();
+it.each(
+  [200, 204, 503].flatMap((status) =>
+    ["negotiation", "creation"].map((operation) => ({ status, operation })),
+  ),
+)(
+  "missing required HTTP data rejects with a descriptive Error: $operation/$status",
+  async ({ status, operation }) => {
+    const request = async () => ({ status, body: null });
+    const pending =
+      operation === "negotiation"
+        ? createHttpTransport(request, stream).negotiate(["1.0"])
+        : createHttpConversationSource(request).create({
+            protocol: "1.0",
+            title: "Chat",
+          });
+    await expect(pending).rejects.toBeInstanceOf(Error);
+    await expect(pending).rejects.toMatchObject({
+      message:
+        operation === "negotiation"
+          ? "Negotiation unavailable"
+          : "Conversation creation unavailable",
+    });
+  },
+);
+
+it("rejects null conversation list data with a descriptive Error", async () => {
+  const source = createHttpConversationSource(async () => ({
+    status: 200,
+    body: null,
+  }));
+  const pending = source.list();
+  await expect(pending).rejects.toBeInstanceOf(Error);
+  await expect(pending).rejects.toMatchObject({
+    message: "Conversation list unavailable",
+  });
 });
 
 it("a bodyless successful confirmation reads host facts without inventing acceptance data", async () => {

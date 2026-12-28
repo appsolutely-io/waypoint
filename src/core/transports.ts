@@ -77,8 +77,8 @@ export function createHttpTransport(
         ...(offer ? { offer: { capabilities: [...offer.capabilities] } } : {}),
       });
       if (response.status === 401) throw { code: "sign-in", id: "negotiation" };
+      if (response.body === null) throw new Error("Negotiation unavailable");
       const body = responseBody(response);
-      if (body === null) throw body;
       return body as {
         protocol: string;
         capabilities: string[];
@@ -190,8 +190,9 @@ export function createHttpConversationSource(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),
       });
-      if (result.status < 200 || result.status >= 300 || result.body === null)
-        throw result.body;
+      if (result.body === null)
+        throw new Error("Conversation creation unavailable");
+      if (result.status < 200 || result.status >= 300) throw result.body;
       return result.body as Conversation;
     },
   };

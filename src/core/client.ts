@@ -2030,21 +2030,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     owner.writes++;
     const work = storageWrites
       .then(async () => {
-        // A discard must not delete the durable copy before a held edit lands.
-        let heldDraft = false;
-        const batch = (
-          includeDraft ? [...owner.queued, ...owner.committing] : owner.queued
-        ).filter((operation) => {
-          if (includeDraft) return true;
-          if (
-            operation.kind === "draft" ||
-            operation.kind === "edit-restored"
-          ) {
-            heldDraft = true;
-            return false;
-          }
-          return !heldDraft || operation.kind !== "discard";
-        });
+        const batch = includeDraft
+          ? [...owner.queued, ...owner.committing]
+          : owner.queued.some(
+                (operation) =>
+                  operation.kind === "draft" ||
+                  operation.kind === "edit-restored",
+              )
+            ? []
+            : [...owner.queued];
         if (includeDraft)
           owner.committing = owner.committing.filter(
             (operation) => !batch.includes(operation),

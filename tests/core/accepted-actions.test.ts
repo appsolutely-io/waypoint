@@ -1371,7 +1371,7 @@ it.each([
     expect(stored.restored.some((item) => item.id === first.id)).toBe(true);
     if (second)
       expect(stored.restored.some((item) => item.id === second.id)).toBe(
-        kind === "two-restored",
+        kind === "two-restored" || kind === "discard-first",
       );
     expect(storedCopies(await h.reload(), text)).toBe(1);
     await h.client.setDraft(h.client.getSnapshot().draft);
@@ -1571,5 +1571,71 @@ it.each(["withdraw", "dismiss"] as const)(
       release.resolve();
       await Promise.allSettled([blocked, writing]);
     }
+  },
+);
+
+it.each(["draft", "restored"] as const)(
+  "a background write leaves a queued %s send as one durable copy",
+  async (kind) => {
+    const h = await durableAcceptance();
+    const text = "Send this text once";
+    await h.client.setDraft(text);
+    if (kind === "restored") {
+      h.host.mockRejectedValueOnce({ code: "refused", id: "send-refused" });
+      expect(await h.client.send()).toBe(true);
+      await vi.waitFor(() =>
+        expect(h.client.getSnapshot().pending[0]?.failure?.code).toBe(
+          "refused",
+        ),
+      );
+      await h.client.withdraw(h.client.getSnapshot().pending[0]!.id);
+    }
+    const calls = h.host.mock.calls.length;
+    const accepted = h.run();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledTimes(calls + 1));
+    await h.client.switchConversation("conversation-b");
+    await h.client.switchConversation("conversation-a");
+    h.fail(true);
+    if (kind === "restored")
+      await h.client.editRestored(h.client.getSnapshot().restored[0]!.id);
+    expect(await h.client.send()).toBe(true);
+    await vi.waitFor(() => expect(h.client.getSnapshot().sending).toBe(false));
+    expect(h.host).toHaveBeenCalledTimes(calls + 1);
+    h.fail(false);
+    const reads = h.get.mock.calls.length;
+    h.accept();
+    await accepted;
+    await vi.waitFor(() =>
+      expect(h.get.mock.calls.length).toBeGreaterThan(reads),
+    );
+    await flush();
+    h.client.dispose();
+    const ids: string[] = [];
+    const cfg = config({ storage: h.memory, platform: h.cfg.platform });
+    cfg.transport.send = async (request) => {
+      if (request.kind === "message") ids.push(request.clientMessageId);
+      return { id: request.clientReplyId };
+    };
+    const fresh = createWaypointClient(cfg);
+    clients.push(fresh);
+    await fresh.ready;
+    const before = fresh.getSnapshot();
+    const rows = before.pending.filter((row) => row.content === text);
+    const restored = before.restored.filter((row) => row.content === text);
+    for (const item of restored) {
+      await fresh.editRestored(item.id);
+      await fresh.discardRestored(item.id);
+    }
+    const count = Number(fresh.getSnapshot().draft === text) + rows.length;
+    if (fresh.getSnapshot().draft === text) {
+      expect(await fresh.send()).toBe(true);
+      await vi.waitFor(() => expect(fresh.getSnapshot().sending).toBe(false));
+    }
+    for (const row of rows) await fresh.retry(row.id);
+    await vi.waitFor(() => expect(ids).toHaveLength(count));
+    expect(ids.every((id) => typeof id === "string")).toBe(true);
+    expect(new Set(ids).size).toBe(1);
+    expect(ids).toHaveLength(1);
+    expect(storedCopies(before, text)).toBe(1);
   },
 );

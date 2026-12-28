@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { checkPackedDist, checkPackedImports } from "./packed-dist.mjs";
 import { withConsumerRoot } from "./consumer-root.mjs";
+import { EXAMPLE_PROBE_SUCCESS } from "./consumer-example-probe.mjs";
 
 function checkConsumers(root) {
   const manifest = JSON.parse(readFileSync("package.json", "utf8"));
@@ -23,6 +24,16 @@ function checkConsumers(root) {
     ),
   );
   const tarball = join(root, output[0].filename);
+  execFileSync(
+    process.execPath,
+    [
+      "--import",
+      resolve("node_modules/tsx/dist/loader.mjs"),
+      resolve("scripts/guide-types-probe.mts"),
+      tarball,
+    ],
+    { stdio: "inherit" },
+  );
   const unpacked = join(root, "packed");
   mkdirSync(unpacked, { recursive: true });
   execFileSync("tar", ["-xzf", tarball, "-C", unpacked]);
@@ -185,9 +196,11 @@ import {createHash} from 'node:crypto';import {SUPPORTED_PROTOCOLS} from '${name
       ]);
       console.log(`${manager}: browser ${module} declarations passed`);
     }
-    cpSync(resolve("examples/getting-started"), join(dir, "getting-started"), {
-      recursive: true,
-    });
+    cpSync(
+      join(installedRoot, "examples/getting-started"),
+      join(dir, "getting-started"),
+      { recursive: true },
+    );
     writeFileSync(
       join(dir, "getting-started-types.mts"),
       `import { createChatHandler, CONVERSATION_ID } from './getting-started/server.mjs';
@@ -222,12 +235,15 @@ import {createHash} from 'node:crypto';import {SUPPORTED_PROTOCOLS} from '${name
       "-e",
       "const {createChatHandler}=await import('./getting-started/server.mjs');await createChatHandler().close();",
     ]);
-    process.stdout.write(
-      run(process.execPath, [
-        resolve("scripts/consumer-example-probe.mjs"),
-        dir,
-      ]),
+    const exampleOutput = run(process.execPath, [
+      resolve("scripts/consumer-example-probe.mjs"),
+      dir,
+    ]);
+    assert.ok(
+      exampleOutput.split(/\r?\n/).includes(EXAMPLE_PROBE_SUCCESS),
+      "Copied example probe did not report success",
     );
+    process.stdout.write(exampleOutput);
     // A native host's text, with no UI peer installed: the formatter and the
     // locale it imports, in both module systems.
     run("node", [

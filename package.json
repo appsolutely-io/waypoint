@@ -24,7 +24,8 @@
     "README.md",
     "CHANGELOG.md",
     "etc",
-    "docs"
+    "docs",
+    "examples"
   ],
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -220,6 +221,9 @@
   "dependencies": {
     "dayjs": "^1.11.23",
     "js-yaml": "^4.3.2"
+  },
+  "overrides": {
+    "semver": "7.8.6"
   },
   "publishConfig": {
     "access": "public",

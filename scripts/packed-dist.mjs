@@ -308,7 +308,11 @@ export function checkPackedImports(root, packedPaths) {
       : (manifest.bin ?? {});
   for (const [name, target] of Object.entries(bins))
     packedTarget(`Bin ${name}`, target);
-  const nodeRoots = Object.values(bins);
+  const nodeRoots = [
+    ...Object.values(bins),
+    "examples/getting-started/start.mjs",
+    "examples/getting-started/server.d.mts",
+  ];
   const nodeEntries = new Set(
     nodeRoots.map((file) => file.replace(/^\.\//, "")),
   );

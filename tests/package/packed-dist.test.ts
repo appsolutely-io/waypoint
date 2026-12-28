@@ -36,6 +36,12 @@ it("packs upgrade instructions without the local playground or its startup scrip
   const files = packed!.files.map((file) => file.path);
   expect(files).toContain("CHANGELOG.md");
   expect(files).toContain("package.json");
+  expect(files.filter((file) => file.startsWith("examples/"))).toEqual([
+    "examples/getting-started/request.mjs",
+    "examples/getting-started/server.d.mts",
+    "examples/getting-started/server.mjs",
+    "examples/getting-started/start.mjs",
+  ]);
   expect(
     files.filter(
       (file) =>

@@ -151,11 +151,7 @@ export function typecheckGuide(
   program: ts.Program;
 } {
   const program = ts.createProgram({
-    rootNames: [
-      join(root, "main.tsx"),
-      join(root, "vite.config.ts"),
-      join(root, "node_modules/vite/client.d.ts"),
-    ],
+    rootNames: [join(root, "main.tsx"), join(root, "vite.config.ts")],
     options: {
       noEmit: true,
       strict: true,

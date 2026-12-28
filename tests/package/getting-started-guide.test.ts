@@ -134,6 +134,12 @@ it.each(["serverId", "accountId"])(
   },
 );
 
+it("includes Vite client types in the copied page itself", () => {
+  expect(extractGuide(guide()).get("main.tsx")!.split("\n")[0]).toBe(
+    '/// <reference types="vite/client" />',
+  );
+});
+
 it("provides the complete page, server commands and browser persistence", () => {
   const source = guide();
   const blocks = extractGuide(source);

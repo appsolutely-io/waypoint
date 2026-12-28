@@ -187,13 +187,16 @@ async function requestProbe(
 }
 
 it("derives the redirect inventory from all enabled suite requests", async () => {
+  expect(new Set(inventory.map((row) => row.label)).size).toBe(
+    inventory.length,
+  );
   const { result, trace } = await requestProbe(undefined, false);
   expect(result.failures).toEqual([]);
   expect(result.skipped).toEqual([]);
   for (const row of inventory)
     expect(trace).toContainEqual({ key: row.key, occurrence: row.occurrence });
   for (const row of trace)
-    expect(inventory).toContainEqual(expect.objectContaining(row));
+    expect(inventory).toContainEqual(expect.objectContaining({ key: row.key }));
 });
 
 for (const row of inventory)

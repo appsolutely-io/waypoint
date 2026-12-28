@@ -185,7 +185,8 @@ export async function sendAvailable(
     }
     return true;
   }, context);
-  return last ?? { status: 0, body: null };
+  if (!last) throw new Error("No answer from conformance send");
+  return last;
 }
 
 export function readResponse(

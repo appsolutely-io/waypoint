@@ -618,7 +618,7 @@ it("sends only one Stop while the transport has not answered", async () => {
 });
 
 it.each(["switch", "revisit", "dispose"] as const)(
-  "ignores a Stop response after %s even when the transport ignores cancellation",
+  "keeps retired Stop effects scoped after %s even when the transport ignores cancellation",
   async (operation) => {
     for (const fails of [false, true]) {
       const base = config();
@@ -663,7 +663,9 @@ it.each(["switch", "revisit", "dispose"] as const)(
         const before = client.getSnapshot();
         release();
         await flush();
-        expect(client.getSnapshot()).toBe(before);
+        if (operation === "revisit" && !fails)
+          expect(client.getSnapshot()).not.toBe(before);
+        else expect(client.getSnapshot()).toBe(before);
         expect(client.getSnapshot().problem).toBeNull();
         expect(send).toHaveBeenCalledOnce();
       } finally {

@@ -2837,6 +2837,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       current = latestRead;
     }
   };
+  const refreshAccepted = async (id: string, selectedMessageId?: string) =>
+    !isDisposed() &&
+    id === state.conversationId &&
+    refresh(undefined, selectedMessageId);
   let olderRead:
     | {
         scope: ScopeSignal;
@@ -3722,19 +3726,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           : error;
       }
       accepted = true;
-      if (scope.aborted) {
-        recordHere({ kind: "remove", id });
-        await persistHere();
-        return;
+      if (!scope.aborted) {
+        askReply(requested);
+        inFlight.delete(attempt);
+        publish(() => acceptEntry(id));
       }
-      askReply(requested);
-      inFlight.delete(attempt);
-      publish(() => acceptEntry(id));
       publish(() => recordHere({ kind: "remove", id }));
-      publish(() => boundResponse(bound));
-      publish(() => update({ problem: null }));
+      if (!scope.aborted) {
+        publish(() => boundResponse(bound));
+        publish(() => update({ problem: null }));
+      }
       await persistHere().catch(fail);
-      await refresh().catch(fail);
+      await refreshAccepted(conversationId).catch(fail);
     } catch (error) {
       if (accepted) fail(error);
       else if (preparing) {
@@ -4048,7 +4051,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             return problem;
           },
           emit,
-          refresh: (selectedMessageId) => refresh(undefined, selectedMessageId),
+          refresh: refreshAccepted,
           stopped: (id) => stoppedPlans.has(id),
           versionAsking: (id) => {
             const message = state.conversation?.messages.find(
@@ -5334,11 +5337,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const scope = conversationScope.signal;
     const navigation = navigationEpoch;
     const current = () =>
-      !isDisposed() &&
-      !scope.aborted &&
-      !owner?.aborted &&
-      navigation === navigationEpoch &&
-      conversationId === state.conversationId;
+      !scope.aborted && !owner?.aborted && navigation === navigationEpoch;
     const operation = async (): Promise<ReplyOutcome> => {
       await ready;
       if (
@@ -5463,12 +5462,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         }
         const delivery = await sending;
         accepted = true;
-        // A form acceptance settles its captured draft even after navigation.
-        if (reply.kind === "form-fill") delivered?.(delivery);
-        // Other reply effects belong only to the visit that dispatched them.
-        if (!current()) return notSent;
-        if (reply.kind !== "form-fill") delivered?.(delivery);
-        if (!current()) return notSent;
+        // Only form acceptance may settle a captured draft after navigation.
+        if (reply.kind === "form-fill" || current()) delivered?.(delivery);
+        if (!current()) {
+          if (scope.aborted) await refreshAccepted(conversationId);
+          return notSent;
+        }
         if (reply.kind === "message") {
           askReply(requested);
           acceptEntry(reply.clientMessageId);

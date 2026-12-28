@@ -101,7 +101,7 @@ export interface OnDemandContext {
   // code does not carry the observation itself.
   awaited: typeof awaitedCallback;
   emit(event: WaypointEvent): void;
-  refresh(selectedMessageId?: string): Promise<unknown>;
+  refresh(conversationId: string, selectedMessageId?: string): Promise<unknown>;
   stopped(planId: string): boolean;
   // A new version of the message was asked for: a stop of the version
   // before it no longer describes the reply.
@@ -262,11 +262,15 @@ export function createOnDemand(context: OnDemandContext) {
               : config.versions!.regenerate(input),
           () => scope.aborted,
         );
-        if (scope.aborted) return "not-sent";
         if (result && result.accepted === false) {
+          if (scope.aborted) return "not-sent";
           replyReplay.delete(key);
           report(asProblem(result.problem, clientReplyId));
           return "refused";
+        }
+        if (scope.aborted) {
+          await context.refresh(input.conversationId);
+          return "not-sent";
         }
         if (request.kind === "regenerate")
           retireVersions(
@@ -274,7 +278,7 @@ export function createOnDemand(context: OnDemandContext) {
           );
         hooks?.onAccepted?.();
         asked?.();
-        await context.refresh();
+        await context.refresh(input.conversationId);
         if (
           !scope.aborted &&
           (request.episode === undefined ||
@@ -444,10 +448,10 @@ export function createOnDemand(context: OnDemandContext) {
             context.state().problem === attempt.problem
           )
             context.update({ problem: null });
-          if (!scope.aborted)
-            await context.refresh(
-              operation === "select" ? messageId : undefined,
-            );
+          await context.refresh(
+            input.conversationId,
+            editing ? undefined : messageId,
+          );
         } catch (error) {
           if (!accepted && !scope.aborted) {
             attempt.problem = asProblem(error, attempt.id);

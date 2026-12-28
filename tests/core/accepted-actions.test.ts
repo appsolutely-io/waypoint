@@ -1,0 +1,311 @@
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  createWaypointClient,
+  type WaypointClient,
+} from "../../src/core/client";
+import type { Conversation } from "../../src/protocol/generated";
+import { createFormSession } from "../../src/core/form-session";
+import { config, deferred, flush } from "../support/client";
+
+const clients: WaypointClient[] = [];
+afterEach(() => clients.splice(0).forEach((client) => client.dispose()));
+const actions = [
+  "edit",
+  "select",
+  "recover",
+  "send",
+  "card",
+  "stop",
+  "confirm",
+] as const;
+type Action = (typeof actions)[number];
+
+function harness(
+  action: Action,
+  formSession?: ReturnType<typeof createFormSession>,
+) {
+  let accepted = false;
+  let form = false;
+  const held = deferred<void>();
+  const host = vi.fn(() => held.promise);
+  const conversation = (id = "conversation-a"): Conversation => ({
+    protocol: "1.1",
+    id,
+    title: "Chat",
+    ...(form && { mode: "form-fill" as const }),
+    messages: [
+      {
+        id: "u",
+        role: "user",
+        content: accepted ? "Edited" : "Original",
+        blocks: [],
+        createdAt: 0,
+      },
+      {
+        id: "a",
+        role: "assistant",
+        content: accepted ? "Accepted" : "Old answer",
+        blocks: [],
+        createdAt: 1,
+        status: accepted
+          ? "completed"
+          : action === "recover"
+            ? "failed"
+            : "writing",
+        versionIndex: accepted ? 2 : 1,
+        versionCount: 2,
+      },
+    ],
+    ...(!accepted &&
+      action === "recover" && {
+        replyStatus: "failed" as const,
+        replyFailure: {
+          id: "failure",
+          recovery: { kind: "regenerate" as const, messageId: "a" },
+        },
+      }),
+  });
+  const cfg = config({
+    versions: { edit: host, select: host, regenerate: host },
+    replies: { recover: host },
+    formSession,
+  });
+  const read = vi.fn(async (id: string) => conversation(id));
+  cfg.transport = {
+    ...cfg.transport,
+    negotiate: async () => ({
+      protocol: "1.1",
+      capabilities: ["reply-stop", "form-fill"],
+      agreementId: "binding",
+    }),
+    read,
+    send: async (reply) => {
+      await host();
+      return { id: reply.clientReplyId };
+    },
+  };
+  const client = createWaypointClient(cfg);
+  clients.push(client);
+  const run = () => {
+    switch (action) {
+      case "edit":
+        return client.editMessage("u", "Edited");
+      case "select":
+        return client.selectVersion("a", 2);
+      case "recover":
+        return client.retryReply();
+      case "send":
+        return client.setDraft("New message").then(() => client.send());
+      case "card":
+        return client.reply({
+          kind: "action",
+          clientReplyId: "card",
+          blockId: "card",
+          actionId: "accept",
+        });
+      case "stop":
+        return client.stopReply();
+      case "confirm":
+        return client.reply({
+          kind: "confirm",
+          clientReplyId: "confirm",
+          planId: "plan",
+          confirmationToken: "token",
+        });
+    }
+  };
+  return {
+    client,
+    read,
+    host,
+    run,
+    conversation,
+    accept() {
+      accepted = true;
+      held.resolve();
+    },
+    refuse() {
+      held.reject({ code: "refused", id: "old-action" });
+    },
+    form() {
+      form = true;
+    },
+  };
+}
+
+it.each(actions)(
+  "shows a late accepted %s after leaving and returning",
+  async (action) => {
+    const h = harness(action);
+    await h.client.ready;
+    const pending = h.run();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+    await h.client.switchConversation("conversation-b");
+    await h.client.switchConversation("conversation-a");
+    expect(h.client.getSnapshot().conversation?.messages[0]?.content).toBe(
+      "Original",
+    );
+    h.accept();
+    await pending;
+    await flush();
+    expect(h.client.getSnapshot().conversation?.messages[0]?.content).toBe(
+      "Edited",
+    );
+    expect(h.client.getSnapshot().conversation?.messages[1]?.content).toBe(
+      "Accepted",
+    );
+  },
+);
+
+it.each(["edit", "select"] as const)(
+  "an accepted %s supersedes a read started before acceptance",
+  async (action) => {
+    const h = harness(action);
+    await h.client.ready;
+    const pending = h.run();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+    await h.client.switchConversation("conversation-b");
+    await h.client.switchConversation("conversation-a");
+    const old = h.conversation();
+    const read = deferred<Conversation>();
+    h.read.mockImplementationOnce(() => read.promise);
+    const stale = h.client.refresh();
+    h.accept();
+    await pending;
+    read.resolve(old);
+    await stale;
+    expect(h.client.getSnapshot().conversation?.messages[0]?.content).toBe(
+      "Edited",
+    );
+  },
+);
+
+it.each(
+  actions.flatMap((action) =>
+    ["away", "disposed"].map((state) => ({ action, state })),
+  ),
+)(
+  "does not read after accepted $action while $state",
+  async ({ action, state }) => {
+    const h = harness(action);
+    await h.client.ready;
+    const pending = h.run();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+    await h.client.switchConversation("conversation-b");
+    if (state !== "away") await h.client.switchConversation("conversation-a");
+    if (state === "disposed") h.client.dispose();
+    const reads = h.read.mock.calls.length;
+    h.accept();
+    await pending;
+    await flush();
+    expect(h.read).toHaveBeenCalledTimes(reads);
+  },
+);
+
+it.each(["same", "return"] as const)(
+  "an accepted edit refreshes a form without disturbing its draft in the %s visit",
+  async (visit) => {
+    const session = createFormSession({
+      fields: [
+        { name: "title", label: "Title", tier: "low", value: "Initial" },
+      ],
+      ids: () => "fill-request",
+    });
+    const h = harness("edit", session);
+    await h.client.ready;
+    const pending = h.run();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+    if (visit === "return") {
+      await h.client.switchConversation("conversation-b");
+      await h.client.switchConversation("conversation-a");
+    }
+    h.form();
+    await h.client.refresh();
+    session.begin({ text: "Fill title" });
+    session.edit("title", "Typed title");
+    await h.client.setDraft("Current form instruction");
+    const before = session.getSnapshot();
+    const reads = h.read.mock.calls.length;
+    h.accept();
+    await pending;
+    expect(h.read).toHaveBeenCalledTimes(reads + 1);
+    expect(session.getSnapshot()).toBe(before);
+    expect(session.getSnapshot().fields.title?.value).toBe("Typed title");
+    expect(session.getSnapshot().pending).toBe(true);
+    expect(h.client.getSnapshot().draft).toBe("Current form instruction");
+    expect(h.client.getSnapshot().conversation?.messages[0]?.content).toBe(
+      "Edited",
+    );
+  },
+);
+
+it.each(["edit", "select"] as const)(
+  "a late accepted %s keeps the return visit's newer edit and problem",
+  async (action) => {
+    const h = harness(action);
+    await h.client.ready;
+    const pending = h.run();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+    await h.client.switchConversation("conversation-b");
+    await h.client.switchConversation("conversation-a");
+    const newer = deferred<void>();
+    h.host.mockImplementationOnce(() => newer.promise);
+    let settled = false;
+    const next = h.client.editMessage("u", "Second edit").then((result) => {
+      settled = true;
+      return result;
+    });
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledTimes(2));
+    await h.client.setDraft("Current draft");
+    h.accept();
+    await pending;
+    expect(settled).toBe(false);
+    expect(h.client.getSnapshot().draft).toBe("Current draft");
+    newer.reject({ code: "refused", id: "newer-edit" });
+    expect(await next).toBe(false);
+    const problem = h.client.getSnapshot().problem;
+    expect(problem?.code).toBe("refused");
+    await h.client.refresh();
+    expect(h.client.getSnapshot().problem).toBe(problem);
+    expect(h.client.getSnapshot().conversation?.messages[0]?.content).toBe(
+      "Edited",
+    );
+  },
+);
+
+it.each(["edit", "select"] as const)(
+  "a late accepted %s does not clear a newer edit's refusal",
+  async (action) => {
+    const h = harness(action);
+    await h.client.ready;
+    const pending = h.run();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+    await h.client.switchConversation("conversation-b");
+    await h.client.switchConversation("conversation-a");
+    h.host.mockRejectedValueOnce({ code: "refused", id: "newer-edit" });
+    expect(await h.client.editMessage("u", "Second edit")).toBe(false);
+    const problem = h.client.getSnapshot().problem;
+    h.accept();
+    await pending;
+    expect(h.client.getSnapshot().problem).toBe(problem);
+    expect(h.client.getSnapshot().conversation?.messages[0]?.content).toBe(
+      "Edited",
+    );
+  },
+);
+
+it.each(["edit", "select", "recover"] as const)(
+  "does not report an old %s refusal in the return visit",
+  async (action) => {
+    const h = harness(action);
+    await h.client.ready;
+    const pending = h.run();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+    await h.client.switchConversation("conversation-b");
+    await h.client.switchConversation("conversation-a");
+    h.refuse();
+    await pending;
+    await flush();
+    expect(h.client.getSnapshot().problem).toBeNull();
+  },
+);

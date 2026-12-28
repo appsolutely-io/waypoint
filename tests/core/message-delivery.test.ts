@@ -15,7 +15,9 @@ import { MAX_ATTACHMENTS } from "../../src/core/attachment-shape";
 import { webLocks } from "../support/web-locks";
 import { config, createManualClock, flush } from "../support/client";
 
-const captureCallbackErrors = `console.error = (message) => process.stderr.write(message + "\\n");`;
+const subprocessSupport = `
+import { until } from "./tests/support/protected.ts";
+console.error = (message) => process.stderr.write(message + "\\n");`;
 const subscriberDiagnostic = "Waypoint subscribe failed\n";
 
 const clients: WaypointClient[] = [];
@@ -45,7 +47,7 @@ it("contains an unawaited acknowledgement callback error after another storage w
       `
     import { createMemoryStorage, createWaypointClient } from "./src/core/client.ts";
     import { config, flush } from "./tests/support/client.ts";
-    ${captureCallbackErrors}
+    ${subprocessSupport}
     const unhandled = [];
     const original = new Error("ack-publication");
     process.on("unhandledRejection", error => unhandled.push(error.message));
@@ -69,7 +71,8 @@ it("contains an unawaited acknowledgement callback error after another storage w
       if (!thrown && durable.pending.length === 0) { thrown = true; throw original; }
     });
     await client.setDraft("Another writer");
-    await flush(40);
+    await until(() => thrown && client.getSnapshot().pending.length === 0);
+    await flush();
     off();
     const pending = client.getSnapshot().pending;
     client.dispose();
@@ -101,7 +104,7 @@ for (const source of ["transport", "storage", "upload"] as const)
         import { Session } from "node:inspector/promises";
         import { createMemoryStorage, createWaypointClient } from "./src/core/client.ts";
         import { config, flush } from "./tests/support/client.ts";
-    ${captureCallbackErrors}
+    ${subprocessSupport}
         const source = ${JSON.stringify(source)};
         const expectedDiagnostics = [];
         const unhandled = [];
@@ -154,7 +157,8 @@ for (const source of ["transport", "storage", "upload"] as const)
         await calls();
         armed = true;
         await client.send(source === "upload" ? [{ name: "report.txt", mediaType: "text/plain", data: new Uint8Array([1]) }] : undefined);
-        await flush(50);
+        await until(() => !client.getSnapshot().sending && client.getSnapshot().pending[0]?.failure != null);
+        await flush();
         const { pending, problem, sending } = client.getSnapshot();
         const failure = pending[0]?.failure?.code;
         const operationalCalls = await calls();
@@ -169,7 +173,8 @@ for (const source of ["transport", "storage", "upload"] as const)
           }
         });
         await client.send();
-        await flush(50);
+        await until(() => callbackThrown && !client.getSnapshot().sending);
+        await flush();
         off();
         const callbackCalls = await calls();
         client.dispose();
@@ -332,7 +337,7 @@ for (const method of ["send", "retry"] as const)
             `
           import { createMemoryStorage, createWaypointClient } from "./src/core/client.ts";
           import { config, flush } from "./tests/support/client.ts";
-    ${captureCallbackErrors}
+    ${subprocessSupport}
           const phase = ${JSON.stringify(phase)};
           const method = ${JSON.stringify(method)};
           const unhandled = [];
@@ -378,7 +383,8 @@ for (const method of ["send", "retry"] as const)
             }
           });
           const admitted = method === "send" ? await client.send() : (await client.retry("retry-row"), true);
-          await flush(50);
+          await until(() => accepted && !client.getSnapshot().sending && client.getSnapshot().pending.length === 0 && readsAfterAcceptance === 1);
+          await flush();
           off();
           const before = { sending: client.getSnapshot().sending, pending: client.getSnapshot().pending.map(row => ({ id: row.id, failure: row.failure?.code })) };
           client.dispose();
@@ -842,7 +848,7 @@ it("preserves accepted delivery and contains a background subscriber error", () 
       `
     import { createWaypointClient } from "./src/core/client.ts";
     import { config, flush } from "./tests/support/client.ts";
-    ${captureCallbackErrors}
+    ${subprocessSupport}
     const unhandled = [];
     process.on("unhandledRejection", error => unhandled.push(error.message));
     let accepted = false;
@@ -928,7 +934,7 @@ for (const method of ["send", "reply", "replyOutcome"] as const)
         `
       import { createMemoryStorage, createWaypointClient } from "./src/core/client.ts";
       import { config, flush } from "./tests/support/client.ts";
-    ${captureCallbackErrors}
+    ${subprocessSupport}
       const errors = [];
       process.on("unhandledRejection", error => errors.push(error.message));
       const storage = createMemoryStorage();
@@ -961,7 +967,8 @@ for (const method of ["send", "reply", "replyOutcome"] as const)
         const outcome = await client.${method}(${method === "send" ? "" : '{ kind: "message", clientReplyId: "direct", clientMessageId: "direct", content: "Hi" }'});
         delivered = outcome === true || outcome.accepted === true;
       } catch (error) { errors.push(error.message); }
-      await flush(20);
+      await until(() => readErrors === 1 && !client.getSnapshot().sending);
+      await flush();
       const { conversation, problem, pending, awaitedReplies } = client.getSnapshot();
       const sent = awaitedReplies?.some(row => row.status === "sent") ?? false;
       client.dispose();
@@ -1013,7 +1020,7 @@ for (const echoes of [false, true])
           `
         import { createMemoryStorage, createWaypointClient } from "./src/core/client.ts";
         import { config, flush } from "./tests/support/client.ts";
-    ${captureCallbackErrors}
+    ${subprocessSupport}
         const scenario = ${JSON.stringify(scenario)};
         const unhandled = [];
         process.on("unhandledRejection", error => unhandled.push(error.message));
@@ -1048,8 +1055,7 @@ for (const echoes of [false, true])
           holdWrite = true;
           const first = client.setDraft("first");
           const firstOutcome = first.then(() => "resolved", error => error === firstError ? "first error" : "wrong error");
-          await flush(20);
-          if (!release) throw new Error("write was not held");
+          await until(() => typeof release === "function");
           const second = client.setDraft("second");
           const secondOutcome = second.then(() => "resolved", error => error === secondError ? "second error" : "wrong error");
           const off = client.subscribe(() => {
@@ -1079,7 +1085,8 @@ for (const echoes of [false, true])
             }
           });
           const admitted = await client.send();
-          await flush(40);
+          await until(() => contents.length === 1 && !client.getSnapshot().sending && durable.pending.length === 0);
+          await flush();
           off();
           const before = { contents: [...contents], sending: client.getSnapshot().sending,
             open: durable.pending.flatMap(row => row.open),
@@ -1087,7 +1094,8 @@ for (const echoes of [false, true])
           let recovery;
           recovery = await client.setDraft("second").then(() => "resolved", () => "rejected");
           await client.send();
-          await flush(40);
+          await until(() => contents.length === 2 && !client.getSnapshot().sending && durable.pending.length === 0);
+          await flush();
           const restored = createWaypointClient(settings);
           await restored.ready;
           output = { admitted, before, recovery: recovery ?? "retry", contents,

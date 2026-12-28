@@ -64,6 +64,7 @@ export { runFormFillConformance, runPlanConformance };
 const REQUEST_LIMIT = "request time limit";
 const RUN_LIMIT = "run time limit";
 const COMPATIBILITY_SCENARIO = "unbound 1.0 compatibility";
+const CARD_ANSWER_SCENARIO = "one answer per card";
 // An id outside the agreement id grammar, which a host refuses with 400.
 const MALFORMED_AGREEMENT = "conformance/malformed";
 const UNKNOWN_AGREEMENT = "conformance-unknown";
@@ -745,7 +746,7 @@ async function runSuite(
     );
   }
 
-  await check("one answer per card", async () => {
+  await check(CARD_ANSWER_SCENARIO, async () => {
     const cardId = context.id("card-answer");
     const applied = {
       kind: "action" as const,
@@ -808,7 +809,7 @@ async function runSuite(
     // The same id with another body, and another answer under a new id.
     const changed = await answer(applied.clientReplyId, "decline");
     const other = await answer(context.id("card-answer-b"), "decline");
-    return (
+    const accepted =
       first.status >= 200 &&
       first.status < 300 &&
       replay.status === first.status &&
@@ -825,8 +826,9 @@ async function runSuite(
         return (
           card?.answered === true && namesAppliedAnswer(card.answer, applied)
         );
-      }, context))
-    );
+      }, context));
+    if (accepted && first.body === null) skipped.push(CARD_ANSWER_SCENARIO);
+    return accepted;
   });
   const absentMessage = (
     sent: Pick<ReplyMessage, "clientMessageId" | "content">,

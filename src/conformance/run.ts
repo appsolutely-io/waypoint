@@ -1139,9 +1139,16 @@ async function runSuite(
         offer: { capabilities: withoutStop },
       });
       if (plainAnswer.status !== 200) skipOnce(skipped, REPLY_STOP_SCENARIO);
+      if (
+        plainAnswer.status === 200 &&
+        (plainAnswer.body === null ||
+          typeof plainAnswer.body !== "object" ||
+          Array.isArray(plainAnswer.body))
+      )
+        return false;
       const plain =
         plainAnswer.status === 200
-          ? (plainAnswer.body as { agreementId?: string } | null)?.agreementId
+          ? (plainAnswer.body as { agreementId?: string }).agreementId
           : undefined;
       const older = plain ? await read(plain) : undefined;
       return (

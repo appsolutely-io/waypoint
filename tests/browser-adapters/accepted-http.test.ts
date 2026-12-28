@@ -522,3 +522,34 @@ it("a body read cancelled after headers preserves cancellation rather than retur
   reading.reject(controller.signal.reason);
   await rejection;
 });
+
+it.each([401, 503])(
+  "HTTP POST refusals retain their body and negotiation keeps its sign-in mapping: %s",
+  async (status) => {
+    for (const body of [null, { code: "retryable", id: "host" }]) {
+      const transport = createHttpTransport(
+        async () => ({ status, body }),
+        stream,
+      );
+      await expect(
+        transport.send(
+          {
+            kind: "message",
+            protocol: "1.0",
+            clientReplyId: "post",
+            clientMessageId: "post",
+            content: "Hello",
+          },
+          "conversation-a",
+        ),
+      ).rejects.toBe(body);
+      if (status === 401)
+        await expect(transport.negotiate(["1.0"])).rejects.toEqual({
+          code: "sign-in",
+          id: "negotiation",
+        });
+      else if (body !== null)
+        await expect(transport.negotiate(["1.0"])).rejects.toBe(body);
+    }
+  },
+);

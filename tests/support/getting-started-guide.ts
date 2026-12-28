@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
+import { createDeclarationChecker } from "../../scripts/declaration-check.mjs";
 import {
   checkPackedDist,
   checkPackedImports,
@@ -164,25 +165,45 @@ function linkGuideDependencies(root: string, blocks: GuideBlocks): void {
   }
 }
 
-export function prepareGuide(blocks: GuideBlocks): {
+export function prepareGuide(
+  blocks: GuideBlocks,
+  archive?: string,
+): {
   root: string;
   installed: string;
   tarball: string;
 } {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "waypoint-guide-")));
   try {
-    const output = JSON.parse(
-      execFileSync(
-        "npm",
-        ["pack", "--json", "--ignore-scripts", "--pack-destination", root],
-        {
-          encoding: "utf8",
-          timeout: 15_000,
-        },
-      ),
-    ) as { filename: string; files: { path: string }[] }[];
-    const packed = output[0]!;
-    const tarball = join(root, packed.filename);
+    let tarball: string;
+    let paths: string[];
+    if (archive) {
+      tarball = resolve(archive);
+      paths = execFileSync("tar", ["-tzf", tarball], { encoding: "utf8" })
+        .trim()
+        .split("\n")
+        .map((name) => {
+          assert.ok(
+            name.startsWith("package/") && !name.split("/").includes(".."),
+            "Packed guide archive path",
+          );
+          return name.slice("package/".length);
+        });
+    } else {
+      const output = JSON.parse(
+        execFileSync(
+          "npm",
+          ["pack", "--json", "--ignore-scripts", "--pack-destination", root],
+          {
+            encoding: "utf8",
+            timeout: 15_000,
+          },
+        ),
+      ) as { filename: string; files: { path: string }[] }[];
+      const packed = output[0]!;
+      tarball = join(root, packed.filename);
+      paths = packed.files.map((file) => file.path);
+    }
     const installed = join(root, "node_modules", packageName);
     mkdirSync(installed, { recursive: true });
     execFileSync("tar", [
@@ -192,7 +213,6 @@ export function prepareGuide(blocks: GuideBlocks): {
       "-C",
       installed,
     ]);
-    const paths = packed.files.map((file) => file.path);
     checkPackedDist(paths, process.cwd(), installed);
     checkPackedImports(installed, paths);
     cpSync(
@@ -215,39 +235,49 @@ export function prepareGuide(blocks: GuideBlocks): {
   }
 }
 
-export function typecheckGuide(
-  root: string,
-  oldProgram?: ts.Program,
-): {
+export function createGuideTypecheck(root: string): (
+  changedFiles?: readonly string[],
+) => {
   status: number;
   output: string;
   program: ts.Program;
 } {
-  const program = ts.createProgram({
-    rootNames: [join(root, "main.tsx"), join(root, "vite.config.ts")],
-    options: {
-      noEmit: true,
-      strict: true,
-      skipLibCheck: false,
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      moduleResolution: ts.ModuleResolutionKind.Bundler,
-      jsx: ts.JsxEmit.ReactJSX,
-      esModuleInterop: true,
-      lib: ["lib.es2022.d.ts", "lib.dom.d.ts", "lib.dom.iterable.d.ts"],
-      types: ["node"],
-      typeRoots: [join(root, "node_modules/@types")],
-    },
-    oldProgram,
-  });
-  const diagnostics = ts.getPreEmitDiagnostics(program);
-  return {
-    status: diagnostics.length ? 1 : 0,
-    output: ts.formatDiagnostics(diagnostics, {
-      getCurrentDirectory: () => root,
-      getCanonicalFileName: (file) => file,
-      getNewLine: () => "\n",
-    }),
-    program,
+  const rootNames = [join(root, "main.tsx"), join(root, "vite.config.ts")];
+  const options: ts.CompilerOptions = {
+    noEmit: true,
+    strict: true,
+    skipLibCheck: false,
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    jsx: ts.JsxEmit.ReactJSX,
+    esModuleInterop: true,
+    lib: ["lib.es2022.d.ts", "lib.dom.d.ts", "lib.dom.iterable.d.ts"],
+    types: ["node"],
+    typeRoots: [join(root, "node_modules/@types")],
+  };
+  const check = createDeclarationChecker(
+    ts,
+    options,
+    join(root, "node_modules", packageName),
+  );
+  let initial = true;
+  return (changedFiles = []) => {
+    const { program, diagnostics } = check(
+      rootNames,
+      options,
+      changedFiles,
+      initial,
+    );
+    initial = false;
+    return {
+      status: diagnostics.length ? 1 : 0,
+      program,
+      output: ts.formatDiagnostics(diagnostics, {
+        getCurrentDirectory: () => root,
+        getCanonicalFileName: (file) => file,
+        getNewLine: () => "\n",
+      }),
+    };
   };
 }

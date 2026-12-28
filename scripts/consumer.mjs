@@ -24,6 +24,16 @@ function checkConsumers(root) {
     ),
   );
   const tarball = join(root, output[0].filename);
+  execFileSync(
+    process.execPath,
+    [
+      "--import",
+      resolve("node_modules/tsx/dist/loader.mjs"),
+      resolve("scripts/guide-types-probe.mts"),
+      tarball,
+    ],
+    { stdio: "inherit" },
+  );
   const unpacked = join(root, "packed");
   mkdirSync(unpacked, { recursive: true });
   execFileSync("tar", ["-xzf", tarball, "-C", unpacked]);

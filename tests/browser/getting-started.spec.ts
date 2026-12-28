@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createServer, loadConfigFromFile } from "vite";
 import { listenVite } from "../../fixtures/vite-listen";
@@ -10,7 +10,6 @@ import {
   guidePath,
   guideTexts,
   prepareGuide,
-  typecheckGuide,
 } from "../support/getting-started-guide";
 
 type GuideServer = Awaited<ReturnType<typeof listenVite>>;
@@ -71,60 +70,24 @@ test.afterAll(() => {
   if (root) rmSync(root, { recursive: true, force: true });
 });
 
-test("checks the page's packed public declarations and rejects a renamed import", async () => {
-  const pageFile = join(root, "main.tsx");
-  const configFile = join(root, "vite.config.ts");
-  const originalPage = readFileSync(pageFile, "utf8");
+test("loads the page's default Vite configuration", async () => {
+  const previous = process.env.CHAT_SERVER_URL;
+  delete process.env.CHAT_SERVER_URL;
   try {
-    const good = typecheckGuide(root);
-    expect(good.status, good.output).toBe(0);
-    expect(originalPage.split("createBrowserPlatform,").length - 1).toBe(1);
-    writeFileSync(
-      pageFile,
-      originalPage.replace("createBrowserPlatform,", "createMissingPlatform,"),
+    const loaded = await loadConfigFromFile(
+      { command: "serve", mode: "test" },
+      join(root, "vite.config.ts"),
     );
-    const mutated = typecheckGuide(root, good.program);
-    expect(mutated.status).not.toBe(0);
-    expect(mutated.output).toContain("has no exported member");
-    expect(mutated.output).toContain("createMissingPlatform");
-    writeFileSync(pageFile, originalPage);
-
-    const previous = process.env.CHAT_SERVER_URL;
-    delete process.env.CHAT_SERVER_URL;
-    try {
-      const loaded = await loadConfigFromFile(
-        { command: "serve", mode: "test" },
-        configFile,
-      );
-      expect(loaded?.config.server?.port).toBe(5173);
-      const proxy = loaded?.config.server?.proxy?.["/api"];
-      if (!proxy || typeof proxy === "string")
-        throw new Error("Guide needs an object proxy");
-      expect(proxy.target).toBe("http://127.0.0.1:3001");
-      expect(proxy.changeOrigin).toBeUndefined();
-      expect(proxy.rewrite?.("/api/negotiate")).toBe("/negotiate");
-    } finally {
-      if (previous !== undefined) process.env.CHAT_SERVER_URL = previous;
-    }
+    expect(loaded?.config.server?.port).toBe(5173);
+    const proxy = loaded?.config.server?.proxy?.["/api"];
+    if (!proxy || typeof proxy === "string")
+      throw new Error("Guide needs an object proxy");
+    expect(proxy.target).toBe("http://127.0.0.1:3001");
+    expect(proxy.changeOrigin).toBeUndefined();
+    expect(proxy.rewrite?.("/api/negotiate")).toBe("/negotiate");
   } finally {
-    writeFileSync(pageFile, originalPage);
-  }
-});
-
-test("rejects an optional peer absent from the reader's installation", () => {
-  const pageFile = join(root, "main.tsx");
-  const original = readFileSync(pageFile, "utf8");
-  try {
-    expect(existsSync(join(root, "node_modules/antd"))).toBe(false);
-    writeFileSync(
-      pageFile,
-      `${original}\nimport type { ButtonProps } from "antd";\n`,
-    );
-    const mutated = typecheckGuide(root);
-    expect(mutated.status).not.toBe(0);
-    expect(mutated.output).toContain("Cannot find module 'antd'");
-  } finally {
-    writeFileSync(pageFile, original);
+    if (previous === undefined) delete process.env.CHAT_SERVER_URL;
+    else process.env.CHAT_SERVER_URL = previous;
   }
 });
 

@@ -2629,6 +2629,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         scope.aborted ||
         owner?.aborted ||
         isDisposed() ||
+        id !== state.conversationId ||
         bound !== agreement
       )
         return { kind: "superseded", conversationId: id };
@@ -2752,6 +2753,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         isDisposed() ||
         scope.aborted ||
         owner?.aborted ||
+        id !== state.conversationId ||
         bound !== agreement
       )
         return { kind: "superseded", conversationId: id };

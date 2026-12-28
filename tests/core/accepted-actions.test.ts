@@ -23,6 +23,7 @@ type Action = (typeof actions)[number] | "message" | "form";
 function harness(
   action: Action,
   formSession?: ReturnType<typeof createFormSession>,
+  paged = false,
 ) {
   let accepted = false;
   let form = action === "form";
@@ -86,6 +87,23 @@ function harness(
       agreementId: "binding",
     }),
     read,
+    ...(paged && {
+      readPage: async (id: string) => {
+        const value = await read(id);
+        return {
+          snapshotId: id,
+          olderCursor: null,
+          heldClientMessageIds: [],
+          outline: value.messages.map((message) => ({
+            id: message.id,
+            role: message.role,
+            text: message.content,
+            revision: "1",
+          })),
+          conversation: value,
+        };
+      },
+    }),
     send: async (reply) => {
       await host();
       return { id: reply.clientReplyId };
@@ -446,6 +464,46 @@ it("a detached acceptance read observes an unexpected rejection", async () => {
     id: "conversation-read",
   });
 });
+
+it.each([false, true])(
+  "a switch never adopts a different conversation from its form listener (paged=%s)",
+  async (paged) => {
+    const session = createFormSession({ fields: [], ids: () => "request" });
+    const h = harness("edit", session, paged);
+    await h.client.ready;
+    const previous = deferred<Conversation>();
+    const next = deferred<Conversation>();
+    h.read.mockImplementation((id) =>
+      id === "conversation-b" ? next.promise : previous.promise,
+    );
+    let reading: ReturnType<WaypointClient["refresh"]> | undefined;
+    const unsubscribe = session.subscribe(() => {
+      reading ??= h.client.refresh();
+    });
+    try {
+      const switched = h.client.switchConversation("conversation-b");
+      await vi.waitFor(() => expect(h.read).toHaveBeenCalledTimes(3));
+      const before = h.client.getSnapshot();
+      previous.resolve(h.conversation());
+      expect(await reading).toEqual({
+        kind: "superseded",
+        conversationId: "conversation-a",
+      });
+      const shown = h.client.getSnapshot();
+      expect(shown.conversationId).toBe("conversation-b");
+      expect(shown.conversation).toBeNull();
+      expect(shown.history).toBe(before.history);
+      expect(shown.problem).toBe(before.problem);
+      next.resolve(h.conversation("conversation-b"));
+      expect(await switched).toMatchObject({
+        kind: "loaded",
+        conversationId: "conversation-b",
+      });
+    } finally {
+      unsubscribe();
+    }
+  },
+);
 
 it("a failed switch never borrows another conversation's loaded result", async () => {
   const session = createFormSession({ fields: [], ids: () => "request" });

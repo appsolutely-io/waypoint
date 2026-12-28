@@ -7,6 +7,8 @@ import {
   readAvailable,
   readObservation,
   readResponse,
+  readStatus,
+  skipOnce,
   sendAvailable,
   refusalMessagesUnchanged,
   waitFor,
@@ -469,13 +471,12 @@ async function runSuite(
           () => readBound(conversationPath(id)),
           (r) => {
             const c = r.body as Conversation | null;
-            if (
-              r.status < 200 ||
-              r.status >= 300 ||
-              !Array.isArray(c?.messages)
-            )
-              return undefined;
+            const status = readStatus(r.status);
+            if (status === undefined) return undefined;
+            if (!Array.isArray(c?.messages))
+              return status === false ? false : undefined;
             if (good(c)) return true;
+            if (status === false) return false;
             const user = c.messages.findIndex(
               (message) =>
                 message.role === "user" &&
@@ -670,10 +671,9 @@ async function runSuite(
           !closed &&
           !runSignal.aborted &&
           (checkedId === undefined ||
-            !seen.some((start) => start.messageId === checkedId)) &&
-          !skipped.includes(CLIENT_ID_STREAM_SCENARIO)
+            !seen.some((start) => start.messageId === checkedId))
         )
-          skipped.push(CLIENT_ID_STREAM_SCENARIO);
+          skipOnce(skipped, CLIENT_ID_STREAM_SCENARIO);
         closed = true;
         close();
       },
@@ -877,16 +877,22 @@ async function runSuite(
       body: JSON.stringify(forbidden),
     });
     const unchanged = await absentMessage(forbidden);
-    const valid = await request(conversationPath(id), {
-      headers: { ...headers, "Waypoint-Agreement": answer.agreementId },
-    });
+    const validAgreement = answer.agreementId;
+    const valid = await readResponse(
+      () =>
+        request(conversationPath(id), {
+          headers: { ...headers, "Waypoint-Agreement": validAgreement },
+        }),
+      context,
+      () => true,
+    );
     return (
       read.status === 409 &&
       (read.body as Problem).code === "agreement-expired" &&
       refused.status === 409 &&
       (refused.body as Problem).code === "agreement-expired" &&
       unchanged &&
-      valid.status === 200
+      valid?.status === 200
     );
   });
   // Each route an agreement binds refuses a malformed id with 400, and an
@@ -959,8 +965,7 @@ async function runSuite(
       offer: { capabilities: withoutStop },
     });
     if (first.status !== 200 || second.status !== 200) {
-      if (!skipped.includes("agreement keeps its answer"))
-        skipped.push("agreement keeps its answer");
+      skipOnce(skipped, "agreement keeps its answer");
       return true;
     }
     const a = first.body as { agreementId?: string; protocol?: string };
@@ -969,11 +974,18 @@ async function runSuite(
     // compare.
     if (!a.agreementId || !b.agreementId || a.protocol === b.protocol)
       return true;
-    const read = await request(conversationPath(id), {
-      headers: { ...headers, "Waypoint-Agreement": a.agreementId },
-    });
+    const keptAgreement = a.agreementId;
+    const read = await readResponse(
+      () =>
+        request(conversationPath(id), {
+          headers: { ...headers, "Waypoint-Agreement": keptAgreement },
+        }),
+      context,
+      (body) => body != null,
+    );
     return (
-      read.status === 200 && (read.body as Conversation).protocol === a.protocol
+      read?.status === 200 &&
+      (read.body as Conversation).protocol === a.protocol
     );
   });
   let stopAnswer: Peer | undefined;
@@ -1015,25 +1027,31 @@ async function runSuite(
           : headers;
       const stopAgreement = (stopPeer.body as { agreementId?: string })
         .agreementId;
-      const read = async (agreementId = stopAgreement, posted?: number) => {
-        const result = await readResponse(
-          () =>
-            request(conversationPath(id), {
-              headers: as(agreementId),
-            }),
-          context,
-          (body) => Array.isArray((body as Conversation | null)?.messages),
-          posted,
-        );
-        if (!result) throw new Error("Unreadable reply");
-        const messages = (result.body as Conversation | null)?.messages;
-        if (result.status !== 200 || !Array.isArray(messages))
+      const read = async (agreementId = stopAgreement, held = false) => {
+        const get = () =>
+          request(conversationPath(id), {
+            headers: as(agreementId),
+          });
+        const result = held
+          ? await get().catch(() => undefined)
+          : await readResponse(get, context, (body) =>
+              Array.isArray((body as Conversation | null)?.messages),
+            );
+        const messages = (result?.body as Conversation | null)?.messages;
+        if (result?.status !== 200 || !Array.isArray(messages)) {
+          if (
+            held &&
+            (readStatus(result?.status ?? 0) === undefined ||
+              result?.status === 200)
+          )
+            return undefined;
           throw new Error("Unreadable reply");
+        }
         return messages.at(-1);
       };
       // Keep the bounded read opportunities even when the deadline has elapsed.
       const started = Date.now();
-      let reply = await read(stopAgreement, started);
+      let reply = await read(stopAgreement, true);
       for (
         let tries = 0;
         reply?.content !== context.content("Partial answer") &&
@@ -1042,7 +1060,7 @@ async function runSuite(
         tries++
       ) {
         await waitFor(poll, context).promise;
-        reply = await read(stopAgreement, started);
+        reply = await read(stopAgreement, true);
       }
       // Only a host that issues agreements can tell which clients
       // negotiated reply-stop.
@@ -1109,8 +1127,7 @@ async function runSuite(
         supported: SUPPORTED_PROTOCOLS,
         offer: { capabilities: withoutStop },
       });
-      if (plainAnswer.status !== 200 && !skipped.includes(REPLY_STOP_SCENARIO))
-        skipped.push(REPLY_STOP_SCENARIO);
+      if (plainAnswer.status !== 200) skipOnce(skipped, REPLY_STOP_SCENARIO);
       const plain =
         plainAnswer.status === 200
           ? (plainAnswer.body as { agreementId?: string } | null)?.agreementId

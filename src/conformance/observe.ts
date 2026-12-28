@@ -96,6 +96,16 @@ export function refusalMessagesUnchanged(
   );
 }
 
+export function readStatus(status: number): boolean | undefined {
+  return !status || status >= 500 || refusalStatus(status) === undefined
+    ? undefined
+    : status >= 200 && status < 300;
+}
+
+export function skipOnce(skipped: string[], name: string): void {
+  if (!skipped.includes(name)) skipped.push(name);
+}
+
 export function refusalStatus(status?: number): boolean | undefined {
   return status === undefined || [401, 408, 425, 429].includes(status)
     ? undefined
@@ -168,9 +178,8 @@ export function readResponse(
   return readAvailable(
     async () => {
       const response = await read();
-      return response.status >= 200 &&
-        response.status < 300 &&
-        readable(response.body)
+      const status = readStatus(response.status);
+      return status === false || (status && readable(response.body))
         ? response
         : undefined;
     },

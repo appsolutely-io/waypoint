@@ -13,6 +13,7 @@ import {
   readAvailable,
   refusalMessagesUnchanged,
   readResponse,
+  skipOnce,
   sendAvailable,
   refusalUnchanged,
   refusalStatus,
@@ -117,11 +118,8 @@ export async function runFormFillSuite(
       subject: { ...subject, key: context.id("form-fixture-b") },
       clientCreationId: context.id("form-create-b"),
     });
-    if (
-      !(second.status >= 200 && second.status < 300) &&
-      !skipped.includes(FORM_SCENARIOS.filtering)
-    )
-      skipped.push(FORM_SCENARIOS.filtering);
+    if (!(second.status >= 200 && second.status < 300))
+      skipOnce(skipped, FORM_SCENARIOS.filtering);
     const result = await readResponse(
       () => request(`/conversations?subject=${subject.key}`, { headers }),
       context,

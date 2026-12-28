@@ -10,6 +10,8 @@ import { createPlanRunner } from "../core/runner";
 import { PLAN_SCENARIOS } from "./scenarios";
 import {
   readAvailable,
+  readStatus,
+  skipOnce,
   sendAvailable,
   receivedStatus,
   refusalUnchanged,
@@ -47,9 +49,7 @@ export async function runPlanSuite(
   const failures = context.progress?.failures ?? [];
   const scenarios = context.progress?.scenarios ?? [];
   const skipped = context.progress?.skipped ?? [];
-  const skip = (name: string) => {
-    if (!skipped.includes(name)) skipped.push(name);
-  };
+  const skip = (name: string) => skipOnce(skipped, name);
   const session = await authenticateSession(rawRequest, options);
   if (!session) return authFailure();
   const { request } = session;
@@ -80,10 +80,15 @@ export async function runPlanSuite(
       const refusedSteps = new Set<string>();
       let observedEffect = false;
       let unknownStep = false;
+      const observed = new Set<string>();
       const read = async (id: string): Promise<PlanRecord> => {
         const result = await request(`/plans/${id}`, { headers });
-        if (result.status !== 200) throw new Error(UNREADABLE_PLAN);
+        if (result.status !== 200)
+          throw Object.assign(new Error(UNREADABLE_PLAN), {
+            receivedStatus: result.status,
+          });
         const record = result.body as PlanRecord;
+        if (record?.plan) observed.add(id);
         if (
           id === "plan-a" &&
           refusedSteps.size > 0 &&
@@ -103,11 +108,21 @@ export async function runPlanSuite(
           observedEffect = true;
         return record;
       };
-      const available = (id: string) =>
-        readAvailable(async () => {
+      const observation = async (id: string) => {
+        try {
           const value = await read(id);
           return value?.plan ? value : undefined;
-        }, context);
+        } catch (error) {
+          const status = receivedStatus(error);
+          return status === undefined ||
+            readStatus(status) === undefined ||
+            (status === 404 && !observed.has(id))
+            ? undefined
+            : false;
+        }
+      };
+      const available = async (id: string) =>
+        (await readAvailable(() => observation(id), context)) || undefined;
       const draft = await available("plan-a");
       if (!draft) throw new Error("Unreadable draft");
       if (draft.plan.kind !== "immediate" || draft.plan.stage !== "draft")
@@ -203,8 +218,8 @@ export async function runPlanSuite(
         let seen: PlanRecord | undefined;
         await readAvailable(async () => {
           seen = undefined;
-          const value = await read(id);
-          if (!value?.plan) return undefined;
+          const value = await observation(id);
+          if (!value) return value;
           seen = value;
           return value.plan.kind === "immediate" &&
             (value.plan.stage === "draft" ||
@@ -267,10 +282,10 @@ export async function runPlanSuite(
         if (mode === "run") {
           const completed = ran
             ? await readAvailable(async () => {
-                const value = await read("plan-a");
-                if (!value?.plan || (!interrupted && value.state === "running"))
+                const value = await observation("plan-a");
+                if (value && !interrupted && value.state === "running")
                   return undefined;
-                return value.state === "completed";
+                return value && value.state === "completed";
               }, context)
             : (await available("plan-a"))?.state === "completed";
           if (!completed)

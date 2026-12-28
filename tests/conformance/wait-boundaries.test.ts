@@ -97,39 +97,42 @@ for (const target of ["run", "refuse", "undo"] as const)
       let mode = "",
         active = false,
         reads = 0;
-      const result = await probe(async (p, b, m, go) => {
-        if (b?.planScenario) {
-          mode = b.planScenario;
-          active = false;
-        }
-        const r = await go();
-        if (
-          target === "undo"
-            ? p === "/plans/plan-a/stop" && mode === "run"
-            : b?.clientReplyId?.startsWith("confirm-a-") &&
-              mode === target &&
-              r.status === 200
-        )
-          active = true;
-        if (
-          active &&
-          p === (target === "undo" ? "/plans/undo-a" : "/plans/plan-a") &&
-          m === "GET"
-        ) {
-          reads++;
-          if (recovery === "awaiting" || reads === 1)
-            record(r).state = "awaiting-confirmation";
-          else if (reads === 2) return { status: 500, body: null };
-        }
-        if (
-          target === "undo" &&
-          recovery === "awaiting" &&
-          active &&
-          p === "/items/a"
-        )
-          return { status: 200, body: { title: "Before" } };
-        return r;
-      });
+      const result = await probe(
+        async (p, b, m, go) => {
+          if (b?.planScenario) {
+            mode = b.planScenario;
+            active = false;
+          }
+          const r = await go();
+          if (
+            target === "undo"
+              ? p === "/plans/plan-a/stop" && mode === "run"
+              : b?.clientReplyId?.startsWith("confirm-a-") &&
+                mode === target &&
+                r.status === 200
+          )
+            active = true;
+          if (
+            active &&
+            p === (target === "undo" ? "/plans/undo-a" : "/plans/plan-a") &&
+            m === "GET"
+          ) {
+            reads++;
+            if (recovery === "awaiting" || reads === 1)
+              record(r).state = "awaiting-confirmation";
+            else if (reads === 2) return { status: 500, body: null };
+          }
+          if (
+            target === "undo" &&
+            recovery === "awaiting" &&
+            active &&
+            p === "/items/a"
+          )
+            return { status: 200, body: { title: "Before" } };
+          return r;
+        },
+        recovery === "running" ? 1000 : 80,
+      );
       expect(reads).toBeGreaterThan(1);
       if (recovery === "running" || target === "undo")
         expect(result.failures).toEqual([]);

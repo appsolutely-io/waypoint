@@ -193,7 +193,7 @@
     "antd": "^5.29.3",
     "eslint": "^10.17.0",
     "intl-messageformat": "^10.7.18",
-    "jsdom": "^26.1.0",
+    "jsdom": "^31.3.0",
     "json-schema-to-typescript": "^15.0.4",
     "mdast-util-gfm-autolink-literal": "^2.0.1",
     "mdast-util-gfm-strikethrough": "^2.0.1",

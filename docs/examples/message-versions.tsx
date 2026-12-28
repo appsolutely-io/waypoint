@@ -27,6 +27,7 @@ export function MessageVersionActions({ data }: PartProps) {
   // request (one stable clientReplyId) for identical calls in flight.
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
+  // Kept only while the message is shown: leaving drops the typed text.
   const [editing, setEditing] = useState<string>();
   const text = useRef(editing);
   text.current = editing;

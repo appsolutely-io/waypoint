@@ -9,6 +9,26 @@ import type { Conversation } from "../../src/protocol/generated";
 import { createFormSession } from "../../src/core/form-session";
 import { config, deferred, flush } from "../support/client";
 
+const stagedSend = vi.hoisted(() => ({
+  pause: undefined as Promise<void> | undefined,
+  called: 0,
+}));
+vi.mock("../../src/core/attachment-upload", async (importOriginal) => {
+  const chunk =
+    await importOriginal<typeof import("../../src/core/attachment-upload")>();
+  return {
+    ...chunk,
+    stage: async (...args: Parameters<typeof chunk.stage>) => {
+      const value = chunk.stage(...args);
+      if (stagedSend.pause) {
+        stagedSend.called++;
+        await stagedSend.pause;
+      }
+      return value;
+    },
+  };
+});
+
 const clients: WaypointClient[] = [];
 afterEach(() => clients.splice(0).forEach((client) => client.dispose()));
 const actions = [
@@ -1255,12 +1275,14 @@ it("a hint still waits for the newest refresh even when an older refresh ends", 
   await vi.waitFor(() => expect(h.read).toHaveBeenCalledTimes(reads + 3));
 });
 
-async function durableAcceptance() {
+async function durableAcceptance(
+  formSession?: ReturnType<typeof createFormSession>,
+) {
   const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
   const memory = createMemoryStorage();
   let broken = false;
   const get = vi.fn((at: string) => memory.get(at));
-  const h = harness("edit", undefined, false, {
+  const h = harness("edit", formSession, false, {
     ...memory,
     get,
     compareAndSet: async (at, expected, value) => {
@@ -1649,7 +1671,7 @@ it.each(
     ),
   ),
 )(
-  "%s reconciliation preserves carried %s text with %s draft ownership",
+  "%s reconciliation respects carried %s text with %s draft ownership",
   async (path, kind, order) => {
     const h = await durableAcceptance();
     const text = "Carried text must remain recoverable";
@@ -1710,16 +1732,17 @@ it.each(
     expect(h.client.getSnapshot().draft).toBe(
       order === "unchanged" ? text : foreign,
     );
-    expect(storedCopies(h.client.getSnapshot(), text)).toBe(1);
+    const copies = kind === "typed" && order !== "unchanged" ? 0 : 1;
+    expect(storedCopies(h.client.getSnapshot(), text)).toBe(copies);
     const stored = await h.stored();
-    expect(storedCopies(stored, text)).toBe(1);
+    expect(storedCopies(stored, text)).toBe(copies);
     expect(stored.restored.some((item) => item.id === original.id)).toBe(
-      order !== "unchanged",
+      kind === "restored" && order !== "unchanged",
     );
     if (order === "discard-first") expect(storedCopies(stored, other)).toBe(0);
-    expect(storedCopies(await h.reload(), text)).toBe(1);
+    expect(storedCopies(await h.reload(), text)).toBe(copies);
     await h.client.setDraft(h.client.getSnapshot().draft);
-    expect(storedCopies(await h.stored(), text)).toBe(1);
+    expect(storedCopies(await h.stored(), text)).toBe(copies);
   },
 );
 
@@ -1807,4 +1830,589 @@ it.each(
     release.resolve();
     await Promise.allSettled([first, second, writing]);
   }
+});
+
+const restoredSource = "Restored source to send once";
+const separateSource = "Separately discarded source";
+
+async function restoredSendFixture(
+  typed = false,
+  discard: "same" | "other" | "none" = "same",
+  formSession?: ReturnType<typeof createFormSession>,
+) {
+  const h = await durableAcceptance(formSession);
+  for (const content of [
+    restoredSource,
+    "Earlier discarded source",
+    separateSource,
+  ]) {
+    h.host.mockRejectedValueOnce({ code: "refused", id: "send-refused" });
+    await h.client.setDraft(content);
+    expect(await h.client.send()).toBe(true);
+    await vi.waitFor(() =>
+      expect(h.client.getSnapshot().pending[0]?.failure?.code).toBe("refused"),
+    );
+    await h.client.withdraw(h.client.getSnapshot().pending[0]!.id);
+  }
+  const items = h.client.getSnapshot().restored;
+  const original = items.find((item) => item.content === restoredSource)!;
+  const earlier = items.find(
+    (item) => item.content === "Earlier discarded source",
+  )!;
+  const separate = items.find((item) => item.content === separateSource)!;
+  h.fail(true);
+  await h.client.discardRestored(earlier.id);
+  await h.client.editRestored(original.id);
+  const content = typed
+    ? restoredSource + " with additional typing"
+    : restoredSource;
+  if (typed) await h.client.setDraft(content);
+  if (discard !== "none")
+    await h.client.discardRestored(
+      discard === "same" ? original.id : separate.id,
+    );
+  const delivered: string[] = [];
+  h.cfg.transport.send = async (request) => {
+    if (request.kind === "message" && request.content.includes(restoredSource))
+      delivered.push(request.clientMessageId);
+    return { id: request.clientReplyId };
+  };
+  const upload = vi.fn(async (_data: Uint8Array) => ({ id: "uploaded-file" }));
+  h.cfg.attachments = { upload };
+  const tab = createWaypointClient(
+    config({ storage: h.memory, platform: h.cfg.platform }),
+  );
+  clients.push(tab);
+  await tab.ready;
+  return { ...h, original, separate, content, delivered, upload, tab };
+}
+
+function restoredSourceCopies(
+  snapshot: ReturnType<WaypointClient["getSnapshot"]>,
+): number {
+  return [
+    snapshot.draft,
+    ...snapshot.restored.map((row) => row.content),
+    ...snapshot.pending.map((row) => row.content),
+  ].filter((content) => content.includes(restoredSource)).length;
+}
+
+async function verifyRestoredDelivery(
+  h: Awaited<ReturnType<typeof restoredSendFixture>>,
+  files = false,
+  keep = false,
+) {
+  const cfg = config({ storage: h.memory, platform: h.cfg.platform });
+  cfg.transport.send = h.cfg.transport.send;
+  const fresh = createWaypointClient(cfg);
+  clients.push(fresh);
+  await fresh.ready;
+  const before = fresh.getSnapshot();
+  const rows = before.pending.filter((row) =>
+    row.content.includes(restoredSource),
+  );
+  const restored = before.restored.filter((row) =>
+    row.content.includes(restoredSource),
+  );
+  if (!files && !keep) {
+    for (const item of restored) {
+      await fresh.editRestored(item.id);
+      await fresh.discardRestored(item.id);
+    }
+    if (fresh.getSnapshot().draft.includes(restoredSource)) {
+      expect(await fresh.send()).toBe(true);
+      await vi.waitFor(() => expect(fresh.getSnapshot().sending).toBe(false));
+    }
+  }
+  for (const row of rows) {
+    await (files ? h.client : fresh).retry(row.id);
+    await flush();
+  }
+  await vi.waitFor(() => expect(h.delivered).toHaveLength(1));
+  expect(new Set(h.delivered).size).toBe(1);
+  expect(restoredSourceCopies(before)).toBe(keep ? 2 : 1);
+  expect(restored).toHaveLength(keep ? 1 : 0);
+  if (files) {
+    expect(h.upload).toHaveBeenCalledOnce();
+    expect(h.upload.mock.calls[0]![0]).toEqual(
+      new TextEncoder().encode("file bytes"),
+    );
+  }
+}
+
+it.each([false, true])(
+  "a sent restored edit with typing %s does not revive its discarded source",
+  async (typed) => {
+    const h = await restoredSendFixture(typed);
+    expect(await h.client.send()).toBe(true);
+    await vi.waitFor(() => expect(h.client.getSnapshot().sending).toBe(false));
+    await h.client.switchConversation("conversation-b");
+    await h.tab.setDraft("Other tab draft");
+    h.fail(false);
+    await h.client.switchConversation("conversation-a");
+    await verifyRestoredDelivery(h);
+  },
+);
+
+it.each(
+  (["beforeSend", "files"] as const).flatMap((wait) =>
+    [false, true].map((typed) => [wait, typed] as const),
+  ),
+)(
+  "a waiting %s send with typing %s repeats its discard after an outgoing write",
+  async (wait, typed) => {
+    const h = await restoredSendFixture(typed);
+    await h.client.switchConversation("conversation-b");
+    await h.client.switchConversation("conversation-a");
+    await h.tab.setDraft("Other tab draft");
+    const check = deferred<void>();
+    const beforeSend = vi.fn(() => check.promise);
+    if (wait === "beforeSend") h.cfg.beforeSend = beforeSend;
+    else {
+      stagedSend.pause = check.promise;
+      stagedSend.called = 0;
+    }
+    const file = {
+      name: "proof.txt",
+      mediaType: "text/plain",
+      data: new TextEncoder().encode("file bytes"),
+    };
+    const sending = h.client.send(wait === "files" ? [file] : undefined);
+    const release = deferred<void>();
+    let entered = false;
+    const port = h.cfg.storage!;
+    const cas = port.compareAndSet!;
+    port.compareAndSet = async (at, expected, value) => {
+      if (!entered && at.endsWith('"conversation-a"]')) {
+        entered = true;
+        await release.promise;
+      }
+      return cas(at, expected, value);
+    };
+    let switching: ReturnType<WaypointClient["switchConversation"]> | undefined;
+    try {
+      await vi.waitFor(() =>
+        expect(
+          wait === "files" ? stagedSend.called : beforeSend.mock.calls.length,
+        ).toBe(1),
+      );
+      h.fail(false);
+      switching = h.client.switchConversation("conversation-b");
+      await vi.waitFor(() => expect(entered).toBe(true));
+      check.resolve();
+      expect(await sending).toBe(true);
+      expect(h.client.getSnapshot().conversationId).toBe("conversation-a");
+      release.resolve();
+      await switching;
+      await h.client.switchConversation("conversation-a");
+      await flush();
+      stagedSend.pause = undefined;
+      await verifyRestoredDelivery(h, wait === "files");
+    } finally {
+      check.resolve();
+      release.resolve();
+      stagedSend.pause = undefined;
+      await Promise.allSettled([sending, switching]);
+    }
+  },
+);
+
+it.each([
+  "after-switch",
+  "return-write",
+  "return-hydrate",
+  "no-discard",
+  "refused",
+  "changed",
+  "late-discard",
+] as const)(
+  "an accepted restored send preserves discard ownership during %s",
+  async (mode) => {
+    const h = await restoredSendFixture(
+      false,
+      mode === "no-discard" || mode === "late-discard" ? "none" : "same",
+    );
+    await h.client.switchConversation("conversation-b");
+    const returning =
+      mode === "return-write" ||
+      mode === "return-hydrate" ||
+      mode === "refused" ||
+      mode === "late-discard";
+    if (!returning) await h.client.switchConversation("conversation-a");
+    const check = deferred<false | void>();
+    const beforeSend = vi.fn(() => check.promise);
+    h.cfg.beforeSend = beforeSend;
+    const release = deferred<void>();
+    let entered = false;
+    const port = h.cfg.storage!;
+    const cas = port.compareAndSet!;
+    const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+    if (mode === "return-hydrate") {
+      h.get.mockImplementation(async (at) => {
+        const raw = await h.memory.get(at);
+        if (at === key && !entered) {
+          entered = true;
+          await release.promise;
+        }
+        return raw;
+      });
+      await h.tab.setDraft("Other tab draft");
+    } else {
+      if (returning) {
+        let changed = false;
+        h.get.mockImplementation(async (at) => {
+          const raw = await h.memory.get(at);
+          if (at === key && !changed) {
+            changed = true;
+            await h.tab.setDraft("Other tab draft");
+          }
+          return raw;
+        });
+      } else await h.tab.setDraft("Other tab draft");
+      port.compareAndSet = async (at, expected, value) => {
+        if (at === key && !entered) {
+          entered = true;
+          await release.promise;
+        }
+        return cas(at, expected, value);
+      };
+    }
+    if (returning) {
+      const deliver = h.cfg.transport.send;
+      let first = true;
+      h.cfg.transport.send = async (...args: Parameters<typeof deliver>) => {
+        if (first) {
+          first = false;
+          throw { code: "refused", id: "send-refused" };
+        }
+        return deliver(...args);
+      };
+    }
+    h.fail(false);
+    let sending: Promise<boolean> | undefined;
+    let discarding: Promise<void> | undefined;
+    const switching = h.client.switchConversation(
+      returning ? "conversation-a" : "conversation-b",
+    );
+    try {
+      await vi.waitFor(() => expect(entered).toBe(true));
+      sending = h.client.send();
+      await vi.waitFor(() => expect(beforeSend).toHaveBeenCalledOnce());
+      if (mode === "late-discard")
+        discarding = h.client.discardRestored(h.original.id);
+      if (returning || mode === "changed") {
+        release.resolve();
+        await switching;
+        await discarding;
+      }
+      check.resolve(mode === "refused" ? false : undefined);
+      expect(await sending).toBe(mode !== "refused" && mode !== "changed");
+      release.resolve();
+      await switching;
+      if (!returning) await h.client.switchConversation("conversation-a");
+      await flush();
+      if (mode === "refused" || mode === "changed") {
+        const snap = await h.reload();
+        expect(restoredSourceCopies(snap)).toBe(1);
+        expect(snap.restored.some((item) => item.id === h.original.id)).toBe(
+          true,
+        );
+        expect(
+          snap.pending.some((row) => row.content.includes(restoredSource)),
+        ).toBe(false);
+        expect(h.delivered).toHaveLength(0);
+      } else {
+        if (returning)
+          await vi.waitFor(() =>
+            expect(h.client.getSnapshot().sending).toBe(false),
+          );
+        if (h.delivered.length === 0)
+          await verifyRestoredDelivery(h, false, mode === "no-discard");
+        else {
+          const snap = await h.reload();
+          expect(restoredSourceCopies(snap)).toBe(1);
+          expect(snap.restored.some((item) => item.id === h.original.id)).toBe(
+            false,
+          );
+          expect(h.delivered).toHaveLength(1);
+        }
+      }
+    } finally {
+      check.resolve();
+      release.resolve();
+      await Promise.allSettled([sending, switching, discarding]);
+    }
+  },
+);
+
+it.each(
+  (["beforeSend", "files"] as const).flatMap((wait) =>
+    [false, true].flatMap((typed) =>
+      (["same", "other"] as const).map(
+        (discard) => [wait, typed, discard] as const,
+      ),
+    ),
+  ),
+)(
+  "a cancelled %s send with typing %s respects a %s discard",
+  async (wait, typed, discard) => {
+    const h = await restoredSendFixture(typed, discard);
+    const check = deferred<void>();
+    const beforeSend = vi.fn(() => check.promise);
+    if (wait === "beforeSend") h.cfg.beforeSend = beforeSend;
+    else {
+      stagedSend.pause = check.promise;
+      stagedSend.called = 0;
+    }
+    const sending = h.client.send(
+      wait === "files"
+        ? [
+            {
+              name: "proof.txt",
+              mediaType: "text/plain",
+              data: new Uint8Array([1]),
+            },
+          ]
+        : undefined,
+    );
+    try {
+      await vi.waitFor(() =>
+        expect(
+          wait === "files" ? stagedSend.called : beforeSend.mock.calls.length,
+        ).toBe(1),
+      );
+      await h.client.switchConversation("conversation-b");
+      await h.tab.setDraft("Other tab draft");
+      h.fail(false);
+      await h.client.switchConversation("conversation-a");
+      check.resolve();
+      expect(await sending).toBe(false);
+      const snap = await h.reload();
+      expect(restoredSourceCopies(snap)).toBe(1);
+      expect(snap.restored.some((item) => item.id === h.separate.id)).toBe(
+        discard !== "other",
+      );
+      expect(h.delivered).toHaveLength(0);
+    } finally {
+      check.resolve();
+      stagedSend.pause = undefined;
+      await sending;
+    }
+  },
+);
+
+it.each(["during-write", "after-write"] as const)(
+  "late form acceptance during %s repeats a discard made after Send in a newer carried visit",
+  async (mode) => {
+    const session = createFormSession({
+      fields: [{ name: "title", label: "Title", tier: "low", value: "Value" }],
+      ids: () => "accepted-form-request",
+    });
+    const h = await restoredSendFixture(false, "none", session);
+    h.read.mockImplementation(async (id) => ({
+      ...h.conversation(id),
+      mode: "form-fill" as const,
+    }));
+    await h.client.refresh();
+    const acceptance = deferred<void>();
+    const formSend = vi.fn(
+      async (request: Parameters<ClientConfig["transport"]["send"]>[0]) => {
+        await acceptance.promise;
+        return { id: request.clientReplyId };
+      },
+    );
+    h.cfg.transport.send = formSend;
+    const sending = h.client.send();
+    void sending.catch(() => {});
+    const release = deferred<void>();
+    let switching: ReturnType<WaypointClient["switchConversation"]> | undefined;
+    try {
+      await vi.waitFor(() => expect(formSend).toHaveBeenCalledOnce());
+      const request = formSend.mock.calls[0]![0];
+      expect(request.kind).toBe("form-fill");
+      if (request.kind === "form-fill")
+        expect(request.request.text).toBe(restoredSource);
+      await h.client.discardRestored(h.original.id);
+      await h.client.switchConversation("conversation-b");
+      await h.client.switchConversation("conversation-a");
+      await h.tab.setDraft("Other tab draft");
+      const port = h.cfg.storage!;
+      const cas = port.compareAndSet!;
+      let entered = false;
+      port.compareAndSet = async (at, expected, value) => {
+        if (!entered && at.endsWith('"conversation-a"]')) {
+          entered = true;
+          await release.promise;
+        }
+        return cas(at, expected, value);
+      };
+      h.fail(false);
+      switching = h.client.switchConversation("conversation-b");
+      await vi.waitFor(() => expect(entered).toBe(true));
+      if (mode === "after-write") {
+        release.resolve();
+        await switching;
+      }
+      acceptance.resolve();
+      expect(await sending).toBe(true);
+      if (mode === "during-write") {
+        await vi.waitFor(() => expect(h.client.getSnapshot().draft).toBe(""));
+        release.resolve();
+        await switching;
+      }
+      await flush(30);
+      const snap = await h.reload();
+      expect(restoredSourceCopies(snap)).toBe(0);
+      expect(snap.draft).toBe("Other tab draft");
+      expect(formSend).toHaveBeenCalledOnce();
+    } finally {
+      acceptance.resolve();
+      release.resolve();
+      await Promise.allSettled([sending, switching]);
+    }
+  },
+);
+
+it("form acceptance preserves restored text edited and discarded only after Send", async () => {
+  const session = createFormSession({
+    fields: [{ name: "title", label: "Title", tier: "low", value: "Value" }],
+    ids: () => "later-edit-form",
+  });
+  const h = await restoredSendFixture(false, "none", session);
+  h.read.mockImplementation(async (id) => ({
+    ...h.conversation(id),
+    mode: "form-fill" as const,
+  }));
+  await h.client.refresh();
+  const acceptance = deferred<void>();
+  const formSend = vi.fn(
+    async (request: Parameters<ClientConfig["transport"]["send"]>[0]) => {
+      await acceptance.promise;
+      return { id: request.clientReplyId };
+    },
+  );
+  h.cfg.transport.send = formSend;
+  const sending = h.client.send();
+  void sending.catch(() => {});
+  try {
+    await vi.waitFor(() => expect(formSend).toHaveBeenCalledOnce());
+    const request = formSend.mock.calls[0]![0];
+    expect(request.kind).toBe("form-fill");
+    if (request.kind === "form-fill")
+      expect(request.request.text).toBe(restoredSource);
+    await h.client.editRestored(h.separate.id);
+    await h.client.discardRestored(h.separate.id);
+    await h.client.switchConversation("conversation-b");
+    await h.client.switchConversation("conversation-a");
+    await h.tab.setDraft("Other tab draft");
+    h.fail(false);
+    acceptance.resolve();
+    expect(await sending).toBe(true);
+    await flush(30);
+    const snap = await h.reload();
+    expect(storedCopies(snap, separateSource)).toBe(1);
+    expect(snap.restored.some((item) => item.id === h.separate.id)).toBe(true);
+    expect(snap.draft).toBe("Other tab draft");
+    expect(formSend).toHaveBeenCalledOnce();
+  } finally {
+    acceptance.resolve();
+    await sending;
+  }
+});
+
+it.each(["refused", "unanswered"] as const)(
+  "a %s form does not replay a captured edit's later discard",
+  async (mode) => {
+    const session = createFormSession({
+      fields: [{ name: "title", label: "Title", tier: "low", value: "Value" }],
+      ids: () => "unaccepted-form",
+    });
+    const h = await restoredSendFixture(false, "none", session);
+    h.read.mockImplementation(async (id) => ({
+      ...h.conversation(id),
+      mode: "form-fill" as const,
+    }));
+    await h.client.refresh();
+    const response = deferred<void>();
+    let answered = false;
+    const formSend = vi.fn(async () => {
+      await response.promise;
+      answered = true;
+      throw { code: "refused", id: "form-refused" };
+    });
+    h.cfg.transport.send = formSend;
+    const sending = h.client.send();
+    void sending.catch(() => {});
+    try {
+      await vi.waitFor(() => expect(formSend).toHaveBeenCalledOnce());
+      await h.client.discardRestored(h.original.id);
+      await h.client.switchConversation("conversation-b");
+      await h.client.switchConversation("conversation-a");
+      await h.tab.setDraft("Other tab draft");
+      h.fail(false);
+      await h.client.switchConversation("conversation-b");
+      if (mode === "refused") {
+        response.resolve();
+        await sending;
+        await flush();
+      }
+      expect(answered).toBe(mode === "refused");
+      const snap = await h.reload();
+      expect(restoredSourceCopies(snap)).toBe(1);
+      expect(snap.restored.some((item) => item.id === h.original.id)).toBe(
+        true,
+      );
+      expect(
+        snap.pending.some((row) => row.content.includes(restoredSource)),
+      ).toBe(false);
+      expect(h.delivered).toHaveLength(0);
+    } finally {
+      response.resolve();
+      await sending;
+    }
+  },
+);
+
+it.each(["captured", "later"] as const)(
+  "a %s restored edit survives a waiting message cancelled by navigation",
+  async (kind) => {
+    const h = await restoredSendFixture(false, "none");
+    const check = deferred<void>();
+    const beforeSend = vi.fn(() => check.promise);
+    h.cfg.beforeSend = beforeSend;
+    const sending = h.client.send();
+    const target = kind === "captured" ? h.original : h.separate;
+    try {
+      await vi.waitFor(() => expect(beforeSend).toHaveBeenCalledOnce());
+      if (kind === "later") await h.client.editRestored(target.id);
+      await h.client.discardRestored(target.id);
+      await h.client.switchConversation("conversation-b");
+      await h.client.switchConversation("conversation-a");
+      await h.tab.setDraft("Other tab draft");
+      h.fail(false);
+      await h.client.switchConversation("conversation-b");
+      check.resolve();
+      expect(await sending).toBe(false);
+      const snap = await h.reload();
+      expect(storedCopies(snap, target.content)).toBe(1);
+      expect(snap.restored.some((item) => item.id === target.id)).toBe(true);
+      expect(h.delivered).toHaveLength(0);
+    } finally {
+      check.resolve();
+      await sending;
+    }
+  },
+);
+
+it("a discard made after its restored edit was dropped lands without a captured edit", async () => {
+  const h = await restoredSendFixture(false, "none");
+  await h.client.switchConversation("conversation-b");
+  await h.tab.setDraft("Other tab draft");
+  h.fail(false);
+  await h.client.switchConversation("conversation-a");
+  expect(
+    h.client.getSnapshot().restored.some((item) => item.id === h.original.id),
+  ).toBe(true);
+  await h.client.discardRestored(h.original.id);
+  expect(storedCopies(await h.reload(), restoredSource)).toBe(0);
 });

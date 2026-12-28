@@ -1481,6 +1481,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         content: string;
         /** An accepted send already carried the text. */
         sent?: boolean;
+        discarded?: boolean;
       }
     | { kind: "add"; row: OutboxRow }
     | { kind: "claim"; id: string; attempt: string }
@@ -1856,17 +1857,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       read.draftWriter === writer
     )
       return operations;
-    let droppedDraft = false;
+    const dropped = new Set<string>();
     return operations.filter((operation) => {
       if (!carried.operations.has(operation)) return true;
-      if (
-        operation.kind === "edit-restored" ||
-        (operation.kind === "draft" && !operation.unchanged)
-      ) {
-        droppedDraft = true;
+      if (operation.kind === "edit-restored") {
+        if (!operation.sent) dropped.add(operation.id);
         return false;
       }
-      return !droppedDraft || operation.kind !== "discard";
+      if (operation.kind === "draft" && !operation.unchanged) return false;
+      return operation.kind !== "discard" || !dropped.has(operation.id);
     });
   };
   const livePendingIds = new Set<string>();
@@ -4420,7 +4419,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             ? ""
             : undefined;
         for (const operation of captured)
-          if (operation.kind === "edit-restored") operation.sent = true;
+          if (operation.kind === "edit-restored") {
+            operation.sent = true;
+            if (operation.discarded)
+              record({ kind: "discard", id: operation.id }, owner);
+          }
         record(
           {
             kind: "draft",
@@ -4754,6 +4757,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       await persist();
     },
     async discardRestored(id) {
+      for (const operation of outbox.queued)
+        if (operation.kind === "edit-restored" && operation.id === id)
+          operation.discarded = true;
       record({ kind: "discard", id });
       await persist();
     },

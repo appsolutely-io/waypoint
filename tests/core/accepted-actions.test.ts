@@ -364,3 +364,60 @@ it.each(actions)(
     );
   },
 );
+
+it.each(
+  (["edit", "select", "card"] as const).flatMap((action) =>
+    ["return", "current"].map((visit) => ({ action, visit })),
+  ),
+)(
+  "acceptance completion does not wait for a return visit read: $action/$visit",
+  async ({ action, visit }) => {
+    const h = harness(action);
+    await h.client.ready;
+    let settled = false;
+    const pending = h.run().then((result) => {
+      settled = true;
+      return result;
+    });
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+    if (visit === "return") {
+      await h.client.switchConversation("conversation-b");
+      await h.client.switchConversation("conversation-a");
+    }
+    const heldRead = deferred<Conversation>();
+    const reads = h.read.mock.calls.length;
+    h.read.mockImplementationOnce(() => heldRead.promise);
+    try {
+      h.accept();
+      await vi.waitFor(() => expect(h.read).toHaveBeenCalledTimes(reads + 1));
+      if (visit === "return")
+        await vi.waitFor(() => expect(settled).toBe(true));
+      else expect(settled).toBe(false);
+    } finally {
+      heldRead.resolve(h.conversation());
+      await pending;
+    }
+  },
+);
+
+it("a detached acceptance read observes an unexpected rejection", async () => {
+  const h = harness("edit");
+  await h.client.ready;
+  const pending = h.run();
+  await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+  await h.client.switchConversation("conversation-b");
+  await h.client.switchConversation("conversation-a");
+  h.read.mockRejectedValueOnce({
+    get code(): never {
+      throw new Error("Cannot classify read failure");
+    },
+  });
+  h.accept();
+  await pending;
+  await flush();
+  // Unhandled rejections are emitted on the next event-loop turn.
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  expect(h.client.getSnapshot().problem).toMatchObject({
+    id: "conversation-read",
+  });
+});

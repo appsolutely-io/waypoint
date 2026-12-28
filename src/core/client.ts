@@ -2854,18 +2854,23 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     id: string,
     selectedMessageId?: string,
     retired = false,
-  ) =>
-    !isDisposed() &&
-    id === state.conversationId &&
-    refresh(
+  ) => {
+    if (isDisposed() || id !== state.conversationId) return false;
+    const scope = conversationScope.signal;
+    const failed = (problem: Problem): void => {
+      if (!scope.aborted && !isDisposed() && !state.problem) report(problem);
+    };
+    const pending = refresh(
       undefined,
       selectedMessageId,
-      retired
-        ? (problem) => {
-            if (!state.problem) report(problem);
-          }
-        : undefined,
+      retired ? failed : undefined,
     );
+    if (retired)
+      void pending.catch(() =>
+        failed({ code: "unavailable", id: "conversation-read" }),
+      );
+    else return pending;
+  };
   let olderRead:
     | {
         scope: ScopeSignal;

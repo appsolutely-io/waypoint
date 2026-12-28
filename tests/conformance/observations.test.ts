@@ -31,7 +31,11 @@ type Around = (
 ) => Promise<HttpResult>;
 async function probe(
   around: Around,
-  options: { stream?: "empty"; runTimeoutMs?: number } = {},
+  options: {
+    stream?: "empty";
+    runTimeoutMs?: number;
+    attachment?: boolean;
+  } = {},
 ) {
   const host = await createFixtureServer({ testMode: true });
   const real = sameOriginRequest(host.url);
@@ -53,6 +57,14 @@ async function probe(
       clientIdDeadlineMs: 80,
       clientIdPollMs: 2,
       runTimeoutMs: options.runTimeoutMs ?? 30000,
+      attachmentReference: options.attachment
+        ? () => ({
+            id: "file-a",
+            name: "a.txt",
+            mediaType: "text/plain",
+            size: 1,
+          })
+        : undefined,
     });
   } finally {
     await host.close();
@@ -1288,3 +1300,43 @@ for (const [target, names] of [
         );
       }
     });
+
+for (const target of ["attachment-only", "general-message"] as const)
+  it(`detects duplicated stored ${target} messages after an unavailable answer`, async () => {
+    let injected = false;
+    let original = "";
+    let copies = 0;
+    const result = await probe(
+      async (_path, body, method, go) => {
+        if (!injected && body?.clientMessageId?.startsWith(target + "-")) {
+          injected = true;
+          original = body.clientMessageId;
+          body.clientMessageId = "forgotten-" + original;
+          await go();
+          body.clientMessageId = original;
+          return { status: 503, body: null };
+        }
+        const response = await go();
+        const messages = view(response)?.messages;
+        if (method === "GET" && Array.isArray(messages)) {
+          for (const message of messages)
+            if (message.clientMessageId === "forgotten-" + original)
+              message.clientMessageId = original;
+          copies = Math.max(
+            copies,
+            messages.filter((message) => message.clientMessageId === original)
+              .length,
+          );
+        }
+        return response;
+      },
+      { attachment: true },
+    );
+    expect(injected).toBe(true);
+    expect(result.failures).toEqual([
+      target === "attachment-only"
+        ? "attachment-only message"
+        : "form refuses general replies",
+    ]);
+    expect(copies).toBe(2);
+  });

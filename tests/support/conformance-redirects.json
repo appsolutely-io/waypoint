@@ -4146,5 +4146,59 @@
         "baseFailures": []
       }
     ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations?query\",{},\"[\\\"/conversations\\\",{\\\"title\\\":\\\"Form fixture\\\",\\\"mode\\\":\\\"form-fill\\\",\\\"clientCreationId\\\":\\\"form-child-a\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations?query {} observation 1 after [\"/conversations\",{\"title\":\"Form fixture\",\"mode\":\"form-fill\",\"clientCreationId\":\"form-child-a\"}]",
+    "expected": [
+      {
+        "passed": false,
+        "check": "form child inherits mode and values",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse",
+        "source": "not sent on base",
+        "failures": ["form child inherits mode and values"],
+        "contract": "Outbox rows never change: each row is one logical message whose id is sent as `clientMessageId` and is the server's dedupe key, so a message with an unknown outcome is only ever resent with the same id and content."
+      },
+      {
+        "passed": false,
+        "check": "form child inherits mode and values",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse",
+        "source": "not sent on base",
+        "failures": ["form child inherits mode and values"],
+        "contract": "Outbox rows never change: each row is one logical message whose id is sent as `clientMessageId` and is the server's dedupe key, so a message with an unknown outcome is only ever resent with the same id and content."
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-4\",{},\"[\\\"/conversations/conversation-4/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"general-message\\\",\\\"clientReplyId\\\":\\\"message-general-message\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations/conversation-4 {} observation 1 after [\"/conversations/conversation-4/messages\",{\"kind\":\"message\",\"clientMessageId\":\"general-message\",\"clientReplyId\":\"message-general-message\"}]",
+    "expected": [
+      {
+        "passed": false,
+        "check": "form refuses general replies",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse",
+        "source": "not sent on base",
+        "failures": ["form refuses general replies"],
+        "contract": "Outbox rows never change: each row is one logical message whose id is sent as `clientMessageId` and is the server's dedupe key, so a message with an unknown outcome is only ever resent with the same id and content."
+      },
+      {
+        "passed": false,
+        "check": "form refuses general replies",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse",
+        "source": "not sent on base",
+        "failures": ["form refuses general replies"],
+        "contract": "Outbox rows never change: each row is one logical message whose id is sent as `clientMessageId` and is the server's dedupe key, so a message with an unknown outcome is only ever resent with the same id and content."
+      }
+    ]
   }
 ]

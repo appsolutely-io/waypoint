@@ -718,24 +718,29 @@ async function runSuite(
       });
       // A host that refuses the message has answered: nothing to read.
       if (sent.status < 200 || sent.status >= 300) return false;
-      const copy = await readAvailable(
+      const copies = await readAvailable(
         async () => {
           const read = await readBound(conversationPath(id));
           const messages = (read.body as { messages?: unknown } | null)
             ?.messages;
-          return read.status >= 200 &&
-            read.status < 300 &&
-            Array.isArray(messages)
-            ? (messages as Message[]).find(
-                (message) => message?.clientMessageId === clientMessageId,
-              )
-            : undefined;
+          if (
+            read.status < 200 ||
+            read.status >= 300 ||
+            !Array.isArray(messages)
+          )
+            return undefined;
+          const matches = (messages as Message[]).filter(
+            (message) => message?.clientMessageId === clientMessageId,
+          );
+          return matches.length ? matches : undefined;
         },
         context,
         undefined,
         true,
       );
+      const copy = copies?.[0];
       return (
+        copies?.length === 1 &&
         copy !== undefined &&
         copy.content === "" &&
         (copy.attachments ?? []).some(

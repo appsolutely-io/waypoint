@@ -1468,7 +1468,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         value?: string;
         seen: string;
         unchanged?: boolean;
-        /** The version directly below the first unwritten restored edit. */
+        /** The version below the first unwritten restored edit, if any. */
         base?: string;
         /** The restored messages whose files no longer bind the draft. */
         clearSources?: readonly string[];
@@ -1918,6 +1918,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (at === owner && operation.kind === "dismiss" && operation.id === id)
         owner.queued.push({ kind: "discard", id: operation.restoredId });
   };
+  // The draft version below the first unwritten restored edit, if any. An
+  // edit that is not applied, or that lands without its item, leaves it.
+  const versionBelowEdits = (owner: OutboxState) => {
+    const edit = owner.queued.findIndex(
+      (queued) => queued.kind === "edit-restored",
+    );
+    return edit < 0
+      ? undefined
+      : draftVersion(
+          owner.queued.slice(0, edit).reduce(applyOperation, owner.stored),
+        );
+  };
   const record = (operation: Operation, owner: OutboxState = outbox) => {
     if (isDisposed()) return;
     if (
@@ -1931,16 +1943,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (applyOperation(before, operation).draft !== before.draft)
         owner.draftEdits++;
     }
-    if (operation.kind === "draft") {
-      const edit = owner.queued.findIndex(
-        (queued) => queued.kind === "edit-restored",
-      );
-      // An edit that is not applied leaves this version stored.
-      if (edit >= 0)
-        operation.base = draftVersion(
-          owner.queued.slice(0, edit).reduce(applyOperation, owner.stored),
-        );
-    }
+    if (operation.kind === "draft") operation.base ??= versionBelowEdits(owner);
     owner.queued.push(operation);
     derive({}, owner);
   };
@@ -4320,6 +4323,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const draft = state.draft;
       const owner = outbox;
       const draftGeneration = draftVersion(view);
+      const base = versionBelowEdits(owner);
       const capturedEdits = owner.draftEdits;
       const sources = view.draftAttachmentSources;
       const captured = [...owner.queued];
@@ -4327,23 +4331,23 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       // text is cleared if it is still the one sent, and the restored edits
       // it carried add nothing when they are written later.
       const settleDraft = () => {
-        const current = owner.queued.reduce(applyOperation, owner.stored);
         const same = owner.draftEdits === capturedEdits;
+        // Applied only to a draft that no other client wrote since Send.
+        const value =
+          same &&
+          owner.queued.reduce(applyOperation, owner.stored).draft === draft
+            ? ""
+            : undefined;
         for (const operation of captured)
           if (operation.kind === "edit-restored") operation.sent = true;
         record(
           {
             kind: "draft",
-            value:
-              same &&
-              current.draft === draft &&
-              (current.draftWriter === writer ||
-                draftVersion(current) === draftGeneration)
-                ? ""
-                : undefined,
+            value,
             // Locally edited text may still need the captured files.
             clearSources: same || !draft.trim() ? sources : [],
             seen: draftGeneration,
+            base,
             unchanged: true,
           },
           owner,
@@ -4438,8 +4442,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
                   settleDraft();
                   void persist(owner).catch(containAutomaticError);
                 } finally {
-                  if (!scope.aborted && owner === outbox)
-                    update({ sending: false });
+                  if (!scope.aborted) update({ sending: false });
                 }
               },
               undefined,
@@ -4449,8 +4452,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               },
             );
           } finally {
-            if (!scope.aborted && !isDisposed() && owner === outbox)
-              update({ sending: false });
+            if (!scope.aborted && !isDisposed()) update({ sending: false });
           }
           return true;
         }

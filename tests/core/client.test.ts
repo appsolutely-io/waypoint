@@ -1833,6 +1833,55 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
       f.end();
     }
   });
+  for (const kind of ["message", "form"] as const)
+    for (const mode of ["failed", "slow"] as const)
+      for (const discarded of ["before", "after"] as const)
+        for (const typed of [false, true])
+          it(`a ${kind} sends restored text once when its edit is written during the send (${mode} write, discarded elsewhere ${discarded} the edit, typed elsewhere=${typed})`, async () => {
+            const f = await fixture(false, { form: kind === "form", more: 1 });
+            try {
+              if (discarded === "before")
+                await f.other.discardRestored("restored");
+              let write = () => {
+                f.fail(false);
+                return f.client.discardRestored("more-0");
+              };
+              if (mode === "failed") f.fail(true);
+              else {
+                const { release } = f.hold();
+                write = async () => release();
+              }
+              const editing = f.client.editRestored("restored");
+              await flush(20);
+              if (discarded === "after")
+                await f.other.discardRestored("restored");
+              const checked = f.checking();
+              const sending = f.client.send();
+              await flush(20);
+              if (typed) await f.other.setDraft("Typed elsewhere");
+              await write();
+              await editing;
+              await flush(20);
+              checked();
+              await f.answerForm();
+              expect(await sending).toBe(true);
+              await vi.waitFor(() =>
+                expect(f.client.getSnapshot().sending).toBe(false),
+              );
+              await flush(20);
+              expect(f.sent).toEqual(["Typed\n\nRecovered"]);
+              const stored = (await f.saved()).draft;
+              expect(f.client.getSnapshot().draft).toBe(stored);
+              if (typed) expect(stored).toContain("Typed elsewhere");
+              else {
+                expect(stored).toBe("");
+                expect(await f.client.send()).toBe(false);
+                expect(f.sent).toHaveLength(1);
+              }
+            } finally {
+              f.end();
+            }
+          });
   it("a send of the older draft in another tab removes restored text that landed after its message was discarded", async () => {
     const f = await fixture(false);
     try {

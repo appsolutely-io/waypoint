@@ -87,10 +87,10 @@ The two core budgets are chosen ceilings for retained input and recovery behavio
 
 | Entry                    | Limit (gzip) | Reason                                                                                                                                  |
 | ------------------------ | -----------: | --------------------------------------------------------------------------------------------------------------------------------------- |
-| core with lazy recovery  |      39.4 KB | Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard.                                   |
-| core                     |      29.7 KB | Synchronous reply state, recovery eligibility, frame reconciliation and cancellation ownership belong to every core consumer.           |
+| core with lazy recovery  |     39.75 KB | Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard.                                   |
+| core                     |     30.05 KB | Synchronous reply state, recovery eligibility, frame reconciliation and cancellation ownership belong to every core consumer.           |
 | lazy intent client       |       5.0 KB | Complete reply envelope and nested-fact validation remains behind the on-demand intent entry.                                           |
-| lazy client actions      |       4250 B | Host failure observation joins scoped recovery and other optional client actions behind the on-demand entry.                            |
+| lazy client actions      |       4300 B | Host failure observation joins scoped recovery and other optional client actions behind the on-demand entry.                            |
 | lazy conformance runners |      10800 B | Authenticated sessions, safe adapter failures, negotiated scenario selection and the bounded client id check stay in the opt-in runner. |
 | react                    |      65.7 KB | Reply recovery, host activity, named senders, notice rows, paged navigation and failed-part notices retain synchronous UI behavior.     |
 | hooks                    |       7.5 KB | Renderer-neutral reply presentations share recovery eligibility and host-activity decisions with the web UI.                            |

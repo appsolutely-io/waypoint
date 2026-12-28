@@ -2021,20 +2021,17 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   // Edit time, strictly after the draft this client last saw.
   const editTime = () => ({ seen: draftVersion(view) });
-  type ConversationReadOptions = {
-    reportFailure?: (problem: Problem) => void;
-    background?: boolean;
-  };
+  type BackgroundReadFailure = (problem: Problem) => void;
   const persist = (
     owner: OutboxState = outbox,
-    options?: ConversationReadOptions,
+    backgroundFailure?: BackgroundReadFailure,
   ) => {
     if (isDisposed()) return storageWrites;
-    const includeDraft = !options?.background;
+    const includeDraft = backgroundFailure === undefined;
     const port = config.storage;
-    const request = options?.background
-      ? undefined
-      : new Set([...owner.queued, ...owner.committing]);
+    const request = includeDraft
+      ? new Set([...owner.queued, ...owner.committing])
+      : undefined;
     if (request) owner.writeRequests.add(request);
     owner.writes++;
     const work = storageWrites
@@ -2078,7 +2075,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               [...owner.writeRequests].some((write) =>
                 batch.some((operation) => write.has(operation)),
               );
-            (ordinary ? report : (options?.reportFailure ?? report))({
+            (ordinary ? report : (backgroundFailure ?? report))({
               code: "unavailable",
               id: "storage-write",
             });
@@ -2588,7 +2585,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     owner?: ScopeSignal,
     failed?: (cause: StartupFailure) => void,
     selectedMessageIds?: ReadonlySet<string>,
-    options?: ConversationReadOptions,
+    backgroundFailure?: BackgroundReadFailure,
   ): Promise<ConversationReadResult> => {
     if (streamStopped)
       return { kind: "unavailable", conversationId: state.conversationId };
@@ -2601,7 +2598,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const scope = conversationScope.signal;
     const id = state.conversationId;
     const bound = agreement;
-    const reportFailure = options?.reportFailure ?? report;
+    const reportFailure = backgroundFailure ?? report;
     try {
       let candidate: PageCandidate | undefined;
       if (config.transport.readPage)
@@ -2763,7 +2760,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
                 config.formSession?.receive(block.body),
               );
       }
-      await persist(outbox, options);
+      await persist(outbox, backgroundFailure);
       return result;
     } catch (error) {
       if (
@@ -2819,7 +2816,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     owner?: ScopeSignal,
     failed?: (cause: StartupFailure) => void,
     selectedMessageIds?: ReadonlySet<string>,
-    options?: ConversationReadOptions,
+    backgroundFailure?: BackgroundReadFailure,
   ): Promise<ConversationReadResult> => {
     // The order is taken before the read starts: a listener that starts
     // another read from inside this one's synchronous start records the
@@ -2829,7 +2826,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       owner,
       failed,
       selectedMessageIds,
-      options,
+      backgroundFailure,
     );
     if (!readTrack || readTrack.order < order) readTrack = { order, done };
     return done;
@@ -2892,11 +2889,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           : new Set([selectedMessageId]),
       );
     const scope = conversationScope.signal;
-    invalidated(selectedMessageId, {
-      background: true,
-      reportFailure: (problem) => {
-        if (!scope.aborted && !isDisposed() && !state.problem) report(problem);
-      },
+    invalidated(selectedMessageId, (problem) => {
+      if (!scope.aborted && !isDisposed() && !state.problem) report(problem);
     });
   };
   let olderRead:
@@ -3640,7 +3634,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     | {
         scope: ScopeSignal;
         selectedMessageIds: Set<string>;
-        options?: ConversationReadOptions;
+        backgroundFailure?: BackgroundReadFailure;
       }
     | undefined;
   const drainInvalidated = () => {
@@ -3652,16 +3646,17 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     }
     if (reading?.scope === request.scope) return;
     trailing = undefined;
-    const pending = request.options?.background
-      ? readConversation(
-          undefined,
-          undefined,
-          request.selectedMessageIds,
-          request.options,
-        )
-      : refresh(undefined, request.selectedMessageIds);
+    const pending =
+      request.backgroundFailure !== undefined
+        ? readConversation(
+            undefined,
+            undefined,
+            request.selectedMessageIds,
+            request.backgroundFailure,
+          )
+        : refresh(undefined, request.selectedMessageIds);
     void pending.catch(() =>
-      (request.options?.reportFailure ?? report)({
+      (request.backgroundFailure ?? report)({
         code: "unavailable",
         id: "conversation-read",
       }),
@@ -3669,23 +3664,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   const invalidated = (
     selectedMessageId?: string,
-    options?: ConversationReadOptions,
+    backgroundFailure?: BackgroundReadFailure,
   ) => {
     const scope = conversationScope.signal;
     if (scope.aborted || isDisposed()) return;
-    const request = trailing?.scope === scope ? trailing : undefined;
-    if (request) {
-      if (selectedMessageId !== undefined)
-        request.selectedMessageIds.add(selectedMessageId);
-      if (!options?.background) request.options = undefined;
-    } else
-      trailing = {
-        scope,
-        selectedMessageIds: new Set(
-          selectedMessageId === undefined ? [] : [selectedMessageId],
-        ),
-        options,
-      };
+    let request = trailing?.scope === scope ? trailing : undefined;
+    if (!request) {
+      request = { scope, selectedMessageIds: new Set(), backgroundFailure };
+      trailing = request;
+    } else if (backgroundFailure === undefined)
+      request.backgroundFailure = undefined;
+    if (selectedMessageId !== undefined)
+      request.selectedMessageIds.add(selectedMessageId);
     drainInvalidated();
   };
   const dispatch = async (id: string) => {

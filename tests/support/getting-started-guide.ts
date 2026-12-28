@@ -40,13 +40,24 @@ const packageName = "@appsolutely-io/waypoint";
 
 export function extractGuide(markdown: string): GuideBlocks {
   const blocks = new Map<GuideBlock, string>();
-  for (const node of unified().use(remarkParse).parse(markdown).children) {
-    if (node.type !== "code" || !node.meta) continue;
-    const label = guideBlocks.find((name) => name === node.meta);
-    if (!label) throw new Error(`Unknown guide block: ${node.meta}`);
-    if (blocks.has(label)) throw new Error(`Duplicate guide block: ${label}`);
-    blocks.set(label, node.value);
-  }
+  const tree = unified().use(remarkParse).parse(markdown);
+  const collect = (nodes: typeof tree.children): void => {
+    for (const node of nodes) {
+      if (node.type !== "code") {
+        if ("children" in node) collect(node.children);
+        continue;
+      }
+      if (!node.meta?.trim())
+        throw new Error(
+          `Unlabelled guide block: ${node.lang ?? "plain"} at line ${node.position?.start.line ?? "unknown"}`,
+        );
+      const label = guideBlocks.find((name) => name === node.meta);
+      if (!label) throw new Error(`Unknown guide block: ${node.meta}`);
+      if (blocks.has(label)) throw new Error(`Duplicate guide block: ${label}`);
+      blocks.set(label, node.value);
+    }
+  };
+  collect(tree.children);
   for (const label of guideBlocks)
     if (!blocks.get(label)?.trim())
       throw new Error(`Missing guide block: ${label}`);

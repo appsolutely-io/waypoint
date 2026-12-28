@@ -10,6 +10,29 @@ import {
 
 const guide = (): string => readFileSync(guidePath, "utf8");
 
+it.each([
+  {
+    name: "extra",
+    suffix: "\n```ts\nconst unchecked = true;\n```\n",
+    expected: "ts",
+  },
+  {
+    name: "nested",
+    suffix: "\n- Example:\n\n  ```ts\n  const unchecked = true;\n  ```\n",
+    expected: "ts",
+  },
+  { name: "page", suffix: "", expected: "tsx" },
+])("rejects the unlabelled $name code block", ({ name, suffix, expected }) => {
+  const source = guide();
+  const changed =
+    name === "page"
+      ? source.replace("```tsx main.tsx", "```tsx")
+      : source + suffix;
+  expect(() => extractGuide(changed)).toThrow(
+    `Unlabelled guide block: ${expected}`,
+  );
+});
+
 function capture(source: string, pattern: RegExp, label: string): string {
   const match = pattern.exec(source);
   assert.ok(match, label);

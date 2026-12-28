@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createServer, loadConfigFromFile } from "vite";
 import { listenVite } from "../../fixtures/vite-listen";
@@ -107,6 +107,23 @@ test("checks the page's packed public declarations and rejects a renamed import"
     }
   } finally {
     writeFileSync(pageFile, originalPage);
+  }
+});
+
+test("rejects an optional peer absent from the reader's installation", () => {
+  const pageFile = join(root, "main.tsx");
+  const original = readFileSync(pageFile, "utf8");
+  try {
+    expect(existsSync(join(root, "node_modules/antd"))).toBe(false);
+    writeFileSync(
+      pageFile,
+      `${original}\nimport type { ButtonProps } from "antd";\n`,
+    );
+    const mutated = typecheckGuide(root);
+    expect(mutated.status).not.toBe(0);
+    expect(mutated.output).toContain("Cannot find module 'antd'");
+  } finally {
+    writeFileSync(pageFile, original);
   }
 });
 

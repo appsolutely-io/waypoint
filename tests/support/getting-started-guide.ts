@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import ts from "typescript";
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -76,6 +77,76 @@ export function writeGuidePage(root: string, blocks: GuideBlocks): void {
     writeFileSync(join(root, name), blocks.get(name)! + "\n");
 }
 
+function installedManifest(name: string, from: string): string | undefined {
+  let directory = from;
+  for (;;) {
+    const file = join(directory, "node_modules", name, "package.json");
+    if (existsSync(file)) return file;
+    const parent = dirname(directory);
+    if (parent === directory) return undefined;
+    directory = parent;
+  }
+}
+
+function linkGuideDependencies(root: string, blocks: GuideBlocks): void {
+  const names = blocks
+    .get("setup")!
+    .split("\n")
+    .filter((line) => line.startsWith("npm install "))
+    .flatMap((line) =>
+      line
+        .split(/\s+/)
+        .slice(2)
+        .filter((part) => !part.startsWith("-")),
+    )
+    .map((specifier) => {
+      const version = specifier.lastIndexOf("@");
+      return version > 0 ? specifier.slice(0, version) : specifier;
+    });
+  const queue = names.map((name) => {
+    const file =
+      name === packageName
+        ? resolve("package.json")
+        : installedManifest(name, process.cwd());
+    assert.ok(file, `Missing installed guide package: ${name}`);
+    return file;
+  });
+  const visited = new Set<string>();
+  const linked = new Set([packageName]);
+  for (const file of queue) {
+    const canonical = realpathSync(file);
+    if (visited.has(canonical)) continue;
+    visited.add(canonical);
+    const manifest = JSON.parse(readFileSync(file, "utf8")) as {
+      name: string;
+      dependencies?: Record<string, string>;
+      optionalDependencies?: Record<string, string>;
+      peerDependencies?: Record<string, string>;
+      peerDependenciesMeta?: Record<string, { optional?: boolean }>;
+    };
+    if (!linked.has(manifest.name)) {
+      const destination = join(root, "node_modules", manifest.name);
+      mkdirSync(dirname(destination), { recursive: true });
+      symlinkSync(dirname(file), destination, "dir");
+      linked.add(manifest.name);
+    }
+    const dependencies = new Map<string, boolean>(
+      Object.keys(manifest.dependencies ?? {}).map((name) => [name, false]),
+    );
+    for (const name of Object.keys(manifest.peerDependencies ?? {}))
+      if (!manifest.peerDependenciesMeta?.[name]?.optional)
+        dependencies.set(name, false);
+    for (const name of Object.keys(manifest.optionalDependencies ?? {}))
+      dependencies.set(name, true);
+    for (const [name, optional] of dependencies) {
+      const dependency = installedManifest(name, dirname(file));
+      if (!dependency && optional) continue;
+      assert.ok(dependency, `Missing installed guide dependency: ${name}`);
+      queue.push(dependency);
+    }
+  }
+}
+
 export function prepareGuide(blocks: GuideBlocks): {
   root: string;
   installed: string;
@@ -114,22 +185,7 @@ export function prepareGuide(blocks: GuideBlocks): {
         recursive: true,
       },
     );
-    const manifest = JSON.parse(readFileSync("package.json", "utf8")) as {
-      dependencies: Record<string, string>;
-      peerDependencies: Record<string, string>;
-    };
-    const links = new Set([
-      ...Object.keys(manifest.dependencies),
-      ...Object.keys(manifest.peerDependencies),
-      "@types",
-      "scheduler",
-      "vite",
-    ]);
-    for (const name of links) {
-      const destination = join(root, "node_modules", name);
-      mkdirSync(dirname(destination), { recursive: true });
-      symlinkSync(resolve("node_modules", name), destination, "dir");
-    }
+    linkGuideDependencies(root, blocks);
     writeFileSync(
       join(root, "package.json"),
       JSON.stringify({ private: true, type: "module" }),

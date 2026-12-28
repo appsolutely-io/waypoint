@@ -5,6 +5,7 @@ import { namesAppliedAnswer } from "./card-answer";
 import { isStoredMessage, messageReply } from "./message";
 import {
   readAvailable,
+  unanswered,
   readObservation,
   readResponse,
   readStatus,
@@ -281,8 +282,8 @@ async function runSuite(
     content: string,
     read: typeof readBound,
   ): Promise<Message[] | undefined> => {
-    const result = await read(conversationPath(conversationId)).catch(
-      () => undefined,
+    const result = await read(conversationPath(conversationId)).catch((error) =>
+      unanswered(error, true),
     );
     const messages = (result?.body as { messages?: unknown } | null)?.messages;
     return result &&
@@ -573,7 +574,7 @@ async function runSuite(
                 signal: controller.signal,
               }),
         )
-        .catch(() => undefined),
+        .catch((error) => unanswered(error, true)),
       waiting.promise.then(() => undefined),
     ]);
     waiting.cancel();
@@ -666,8 +667,9 @@ async function runSuite(
         }
         return of();
       },
-      close: () => {
+      close: (completed = true) => {
         if (
+          completed &&
           !closed &&
           !runSignal.aborted &&
           (checkedId === undefined ||
@@ -685,10 +687,13 @@ async function runSuite(
       // ever taken for it.
       const clientMessageId = context.id("client-id");
       const starts = await userStarts(id);
+      let completed = false;
       try {
-        return await clientIdCopy(clientMessageId, starts);
+        const result = await clientIdCopy(clientMessageId, starts);
+        completed = true;
+        return result;
       } finally {
-        starts.close();
+        starts.close(completed);
       }
     });
   else
@@ -713,17 +718,23 @@ async function runSuite(
       });
       // A host that refuses the message has answered: nothing to read.
       if (sent.status < 200 || sent.status >= 300) return false;
-      const copy = await readAvailable(async () => {
-        const read = await readBound(conversationPath(id));
-        const messages = (read.body as { messages?: unknown } | null)?.messages;
-        return read.status >= 200 &&
-          read.status < 300 &&
-          Array.isArray(messages)
-          ? (messages as Message[]).find(
-              (message) => message?.clientMessageId === clientMessageId,
-            )
-          : undefined;
-      }, context);
+      const copy = await readAvailable(
+        async () => {
+          const read = await readBound(conversationPath(id));
+          const messages = (read.body as { messages?: unknown } | null)
+            ?.messages;
+          return read.status >= 200 &&
+            read.status < 300 &&
+            Array.isArray(messages)
+            ? (messages as Message[]).find(
+                (message) => message?.clientMessageId === clientMessageId,
+              )
+            : undefined;
+        },
+        context,
+        undefined,
+        true,
+      );
       return (
         copy !== undefined &&
         copy.content === "" &&
@@ -1033,7 +1044,7 @@ async function runSuite(
             headers: as(agreementId),
           });
         const result = held
-          ? await get().catch(() => undefined)
+          ? await get().catch(unanswered)
           : await readResponse(get, context, (body) =>
               Array.isArray((body as Conversation | null)?.messages),
             );

@@ -95,7 +95,9 @@ export function sameOriginRequest(baseUrl: string): HttpRequest {
         url.username ||
         url.password
       )
-        throw new Error("Conformance redirect refused");
+        throw Object.assign(new Error("Conformance redirect refused"), {
+          refusedRedirect: true,
+        });
       const response = await fetch(url, {
         method,
         headers,
@@ -120,13 +122,12 @@ export function sameOriginRequest(baseUrl: string): HttpRequest {
           !["http:", "https:"].includes(next.protocol) ||
           next.username ||
           next.password
-        ) {
-          await response.body?.cancel();
+        )
           throw new Error("Conformance redirect refused");
-        }
       } catch (error) {
+        await response.body?.cancel();
         throw Object.assign(error as Error, {
-          receivedStatus: response.status,
+          refusedRedirect: true,
         });
       }
       if (

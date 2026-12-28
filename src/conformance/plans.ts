@@ -10,6 +10,7 @@ import { createPlanRunner } from "../core/runner";
 import { PLAN_SCENARIOS } from "./scenarios";
 import {
   readAvailable,
+  unanswered,
   readStatus,
   skipOnce,
   sendAvailable,
@@ -113,6 +114,7 @@ export async function runPlanSuite(
           const value = await read(id);
           return value?.plan ? value : undefined;
         } catch (error) {
+          unanswered(error);
           const status = receivedStatus(error);
           return status === undefined ||
             readStatus(status) === undefined ||
@@ -146,7 +148,7 @@ export async function runPlanSuite(
         if (!after) cleanItem = true;
         return { body: item.body, unchanged };
       };
-      const values = await readAvailable(readItem, context);
+      const values = await readAvailable(readItem, context, undefined, true);
       if (!values) throw new Error("Unreadable item baseline");
       const originalCleanItem = cleanItem;
       await post(replies, {
@@ -259,6 +261,7 @@ export async function runPlanSuite(
             headers: { ...headers, ...context.headers },
             body: canonical.body,
           }).catch((error: unknown) => {
+            unanswered(error);
             status = receivedStatus(error);
             return undefined;
           });
@@ -299,7 +302,7 @@ export async function runPlanSuite(
           if (
             !(await refusalUnchanged(async () => {
               if (observedEffect || refusedSteps.size === 0) return false;
-              const current = await read("plan-a").catch(() => undefined);
+              const current = await read("plan-a").catch(unanswered);
               if (observedEffect) return false;
               return typeof current?.state === "string" &&
                 Array.isArray(current?.outcomes)
@@ -318,12 +321,17 @@ export async function runPlanSuite(
             await runner.run("undo-a", (undo!.plan as ImmediatePlan).digest);
           if (interrupted === "renewal-refused") throw new Error(interrupted);
           const restored = originalCleanItem
-            ? await readAvailable(async () => {
-                const item = await request("/items/a", { headers });
-                return item.status === 200
-                  ? !containsAfter(item.body)
-                  : undefined;
-              }, context)
+            ? await readAvailable(
+                async () => {
+                  const item = await request("/items/a", { headers });
+                  return item.status === 200
+                    ? !containsAfter(item.body)
+                    : undefined;
+                },
+                context,
+                undefined,
+                true,
+              )
             : undefined;
           if (restored === undefined) skip("plan undo item");
           else if (!restored) throw new Error("Not restored");

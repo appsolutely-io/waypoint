@@ -1,0 +1,3222 @@
+[
+  {
+    "key": "[\"request\",\"POST\",\"/__conformance/session\",{},\"[\\\"/__conformance/session\\\",{}]\"]",
+    "occurrence": 0,
+    "label": "request POST /__conformance/session {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "test authentication unavailable",
+        "skipped": [],
+        "scenarioCount": 0,
+        "lastScenario": null
+      },
+      {
+        "passed": false,
+        "check": "test authentication unavailable",
+        "skipped": [],
+        "scenarioCount": 0,
+        "lastScenario": null
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations\",{\"title\":\"Compatibility\"},\"[\\\"/conversations\\\",{\\\"title\\\":\\\"Compatibility\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations {\"title\":\"Compatibility\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "unbound 1.0 compatibility",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "unbound 1.0 compatibility",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-1/messages\",{\"kind\":\"message\",\"clientMessageId\":\"compatibility-a\",\"clientReplyId\":\"message-compatibility-a\"},\"[\\\"/conversations/conversation-1/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"compatibility-a\\\",\\\"clientReplyId\\\":\\\"message-compatibility-a\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-1/messages {\"kind\":\"message\",\"clientMessageId\":\"compatibility-a\",\"clientReplyId\":\"message-compatibility-a\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "unbound 1.0 compatibility",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "unbound 1.0 compatibility",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-1/messages\",{\"kind\":\"message\",\"clientMessageId\":\"compatibility-a\",\"clientReplyId\":\"message-compatibility-a\"},\"[\\\"/conversations/conversation-1/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"compatibility-a\\\",\\\"clientReplyId\\\":\\\"message-compatibility-a\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request POST /conversations/conversation-1/messages {\"kind\":\"message\",\"clientMessageId\":\"compatibility-a\",\"clientReplyId\":\"message-compatibility-a\"} observation 2",
+    "expected": [
+      {
+        "passed": false,
+        "check": "unbound 1.0 compatibility",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "unbound 1.0 compatibility",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-1\",{},\"[\\\"/conversations/conversation-1/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"compatibility-a\\\",\\\"clientReplyId\\\":\\\"message-compatibility-a\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations/conversation-1 {} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-1\",{},\"[\\\"/conversations/conversation-1/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"compatibility-a\\\",\\\"clientReplyId\\\":\\\"message-compatibility-a\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request GET /conversations/conversation-1 {} observation 2",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/negotiate\",{},\"[\\\"/negotiate\\\",{}]\"]",
+    "occurrence": 0,
+    "label": "request POST /negotiate {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "negotiation",
+        "skipped": [
+          "plan run",
+          "plan refuse",
+          "form creation replay",
+          "form mode survives refetch",
+          "form subject filtering",
+          "form values and validation replay",
+          "form rejects non-low input",
+          "form child inherits mode and values",
+          "form rejects wrong-subject child",
+          "form refuses general replies",
+          "reply stop",
+          "client message ids",
+          "attachment-only message"
+        ],
+        "scenarioCount": 2,
+        "lastScenario": "negotiation"
+      },
+      {
+        "passed": false,
+        "check": "negotiation",
+        "skipped": [
+          "plan run",
+          "plan refuse",
+          "form creation replay",
+          "form mode survives refetch",
+          "form subject filtering",
+          "form values and validation replay",
+          "form rejects non-low input",
+          "form child inherits mode and values",
+          "form rejects wrong-subject child",
+          "form refuses general replies",
+          "reply stop",
+          "client message ids",
+          "attachment-only message"
+        ],
+        "scenarioCount": 2,
+        "lastScenario": "negotiation"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/__conformance/session\",{},\"[\\\"/__conformance/session\\\",{}]\"]",
+    "occurrence": 1,
+    "label": "request POST /__conformance/session {} observation 2",
+    "expected": [
+      {
+        "passed": false,
+        "check": "test authentication unavailable",
+        "skipped": [],
+        "scenarioCount": 18,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "test authentication unavailable",
+        "skipped": [],
+        "scenarioCount": 18,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations\",{\"title\":\"Form fixture\",\"mode\":\"form-fill\",\"clientCreationId\":\"form-create-a\"},\"[\\\"/conversations\\\",{\\\"title\\\":\\\"Form fixture\\\",\\\"mode\\\":\\\"form-fill\\\",\\\"clientCreationId\\\":\\\"form-create-a\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations {\"title\":\"Form fixture\",\"mode\":\"form-fill\",\"clientCreationId\":\"form-create-a\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "form create",
+        "skipped": [],
+        "scenarioCount": 19,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "form create",
+        "skipped": [],
+        "scenarioCount": 19,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations\",{\"title\":\"Form fixture\",\"mode\":\"form-fill\",\"clientCreationId\":\"form-create-a\"},\"[\\\"/conversations\\\",{\\\"title\\\":\\\"Form fixture\\\",\\\"mode\\\":\\\"form-fill\\\",\\\"clientCreationId\\\":\\\"form-create-a\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request POST /conversations {\"title\":\"Form fixture\",\"mode\":\"form-fill\",\"clientCreationId\":\"form-create-a\"} observation 2",
+    "expected": [
+      {
+        "passed": false,
+        "check": "form creation replay",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "form creation replay",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-2\",{},\"[\\\"/conversations\\\",{\\\"title\\\":\\\"Form fixture\\\",\\\"mode\\\":\\\"form-fill\\\",\\\"clientCreationId\\\":\\\"form-create-a\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations/conversation-2 {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "form mode survives refetch",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "form mode survives refetch",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations\",{\"title\":\"Form fixture\",\"mode\":\"form-fill\",\"clientCreationId\":\"form-create-b\"},\"[\\\"/conversations\\\",{\\\"title\\\":\\\"Form fixture\\\",\\\"mode\\\":\\\"form-fill\\\",\\\"clientCreationId\\\":\\\"form-create-b\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations {\"title\":\"Form fixture\",\"mode\":\"form-fill\",\"clientCreationId\":\"form-create-b\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "form subject filtering",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "form subject filtering",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations?query\",{},\"[\\\"/conversations\\\",{\\\"title\\\":\\\"Form fixture\\\",\\\"mode\\\":\\\"form-fill\\\",\\\"clientCreationId\\\":\\\"form-create-b\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations?query {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "form subject filtering",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "form subject filtering",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-2/replies\",{\"kind\":\"form-fill\",\"clientReplyId\":\"form-fill-root\"},\"[\\\"/conversations/conversation-2/replies\\\",{\\\"kind\\\":\\\"form-fill\\\",\\\"clientReplyId\\\":\\\"form-fill-root\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-2/replies {\"kind\":\"form-fill\",\"clientReplyId\":\"form-fill-root\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "form values and validation replay",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "form values and validation replay",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-2/replies\",{\"kind\":\"form-fill\",\"clientReplyId\":\"form-fill-root\"},\"[\\\"/conversations/conversation-2/replies\\\",{\\\"kind\\\":\\\"form-fill\\\",\\\"clientReplyId\\\":\\\"form-fill-root\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request POST /conversations/conversation-2/replies {\"kind\":\"form-fill\",\"clientReplyId\":\"form-fill-root\"} observation 2",
+    "expected": [
+      {
+        "passed": false,
+        "check": "form values and validation replay",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "form values and validation replay",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-2\",{},\"[\\\"/conversations/conversation-2/replies\\\",{\\\"kind\\\":\\\"form-fill\\\",\\\"clientReplyId\\\":\\\"form-fill-root\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations/conversation-2 {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "form values and validation replay",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "form values and validation replay",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-2/replies\",{\"kind\":\"form-fill\",\"clientReplyId\":\"forbidden\"},\"[\\\"/conversations/conversation-2/replies\\\",{\\\"kind\\\":\\\"form-fill\\\",\\\"clientReplyId\\\":\\\"forbidden\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-2/replies {\"kind\":\"form-fill\",\"clientReplyId\":\"forbidden\"} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-2\",{},\"[\\\"/conversations/conversation-2/replies\\\",{\\\"kind\\\":\\\"form-fill\\\",\\\"clientReplyId\\\":\\\"forbidden\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations/conversation-2 {} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-2\",{},\"[\\\"/conversations/conversation-2/replies\\\",{\\\"kind\\\":\\\"form-fill\\\",\\\"clientReplyId\\\":\\\"forbidden\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request GET /conversations/conversation-2 {} observation 2",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations\",{\"title\":\"Form fixture\",\"mode\":\"form-fill\",\"clientCreationId\":\"form-child-a\"},\"[\\\"/conversations\\\",{\\\"title\\\":\\\"Form fixture\\\",\\\"mode\\\":\\\"form-fill\\\",\\\"clientCreationId\\\":\\\"form-child-a\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations {\"title\":\"Form fixture\",\"mode\":\"form-fill\",\"clientCreationId\":\"form-child-a\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "form child inherits mode and values",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "form child inherits mode and values",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-3/replies\",{\"kind\":\"form-fill\",\"clientReplyId\":\"form-fill-child\"},\"[\\\"/conversations/conversation-3/replies\\\",{\\\"kind\\\":\\\"form-fill\\\",\\\"clientReplyId\\\":\\\"form-fill-child\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-3/replies {\"kind\":\"form-fill\",\"clientReplyId\":\"form-fill-child\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "form child inherits mode and values",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "form child inherits mode and values",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-3/replies\",{\"kind\":\"form-fill\",\"clientReplyId\":\"form-fill-child\"},\"[\\\"/conversations/conversation-3/replies\\\",{\\\"kind\\\":\\\"form-fill\\\",\\\"clientReplyId\\\":\\\"form-fill-child\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request POST /conversations/conversation-3/replies {\"kind\":\"form-fill\",\"clientReplyId\":\"form-fill-child\"} observation 2",
+    "expected": [
+      {
+        "passed": false,
+        "check": "form child inherits mode and values",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "form child inherits mode and values",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-3\",{},\"[\\\"/conversations/conversation-3/replies\\\",{\\\"kind\\\":\\\"form-fill\\\",\\\"clientReplyId\\\":\\\"form-fill-child\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations/conversation-3 {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "form child inherits mode and values",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "form child inherits mode and values",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations?query\",{},\"[\\\"/conversations/conversation-3/replies\\\",{\\\"kind\\\":\\\"form-fill\\\",\\\"clientReplyId\\\":\\\"form-fill-child\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations?query {} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations?query\",{},\"[\\\"/conversations/conversation-3/replies\\\",{\\\"kind\\\":\\\"form-fill\\\",\\\"clientReplyId\\\":\\\"form-fill-child\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request GET /conversations?query {} observation 2",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations\",{\"title\":\"Form fixture\",\"mode\":\"form-fill\",\"clientCreationId\":\"form-child-wrong\"},\"[\\\"/conversations\\\",{\\\"title\\\":\\\"Form fixture\\\",\\\"mode\\\":\\\"form-fill\\\",\\\"clientCreationId\\\":\\\"form-child-wrong\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations {\"title\":\"Form fixture\",\"mode\":\"form-fill\",\"clientCreationId\":\"form-child-wrong\"} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations?query\",{},\"[\\\"/conversations\\\",{\\\"title\\\":\\\"Form fixture\\\",\\\"mode\\\":\\\"form-fill\\\",\\\"clientCreationId\\\":\\\"form-child-wrong\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations?query {} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations?query\",{},\"[\\\"/conversations\\\",{\\\"title\\\":\\\"Form fixture\\\",\\\"mode\\\":\\\"form-fill\\\",\\\"clientCreationId\\\":\\\"form-child-wrong\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request GET /conversations?query {} observation 2",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations?query\",{},\"[\\\"/conversations\\\",{\\\"title\\\":\\\"Form fixture\\\",\\\"mode\\\":\\\"form-fill\\\",\\\"clientCreationId\\\":\\\"form-child-wrong\\\"}]\"]",
+    "occurrence": 2,
+    "label": "request GET /conversations?query {} observation 3",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations?query\",{},\"[\\\"/conversations\\\",{\\\"title\\\":\\\"Form fixture\\\",\\\"mode\\\":\\\"form-fill\\\",\\\"clientCreationId\\\":\\\"form-child-wrong\\\"}]\"]",
+    "occurrence": 3,
+    "label": "request GET /conversations?query {} observation 4",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations\",{\"title\":\"Ordinary fixture\"},\"[\\\"/conversations\\\",{\\\"title\\\":\\\"Ordinary fixture\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations {\"title\":\"Ordinary fixture\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "form refuses general replies",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "form refuses general replies",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-4/messages\",{\"kind\":\"message\",\"clientMessageId\":\"general-message\",\"clientReplyId\":\"message-general-message\"},\"[\\\"/conversations/conversation-4/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"general-message\\\",\\\"clientReplyId\\\":\\\"message-general-message\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-4/messages {\"kind\":\"message\",\"clientMessageId\":\"general-message\",\"clientReplyId\":\"message-general-message\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "form refuses general replies",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "form refuses general replies",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-2/messages\",{\"kind\":\"message\",\"clientMessageId\":\"form-general-message\",\"clientReplyId\":\"message-form-general-message\"},\"[\\\"/conversations/conversation-2/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"form-general-message\\\",\\\"clientReplyId\\\":\\\"message-form-general-message\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-2/messages {\"kind\":\"message\",\"clientMessageId\":\"form-general-message\",\"clientReplyId\":\"message-form-general-message\"} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-2\",{},\"[\\\"/conversations/conversation-2/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"form-general-message\\\",\\\"clientReplyId\\\":\\\"message-form-general-message\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations/conversation-2 {} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-2\",{},\"[\\\"/conversations/conversation-2/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"form-general-message\\\",\\\"clientReplyId\\\":\\\"message-form-general-message\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request GET /conversations/conversation-2 {} observation 2",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations\",{\"title\":\"Fixture\"},\"[\\\"/conversations\\\",{\\\"title\\\":\\\"Fixture\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations {\"title\":\"Fixture\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "conversation creation",
+        "skipped": [],
+        "scenarioCount": 10,
+        "lastScenario": "form refuses general replies"
+      },
+      {
+        "passed": false,
+        "check": "conversation creation",
+        "skipped": [],
+        "scenarioCount": 10,
+        "lastScenario": "form refuses general replies"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/messages\",{\"kind\":\"message\",\"clientMessageId\":\"replay-a\",\"clientReplyId\":\"message-replay-a\"},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"replay-a\\\",\\\"clientReplyId\\\":\\\"message-replay-a\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/messages {\"kind\":\"message\",\"clientMessageId\":\"replay-a\",\"clientReplyId\":\"message-replay-a\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "optimistic replay",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "optimistic replay",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/messages\",{\"kind\":\"message\",\"clientMessageId\":\"replay-a\",\"clientReplyId\":\"message-replay-a\"},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"replay-a\\\",\\\"clientReplyId\\\":\\\"message-replay-a\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request POST /conversations/conversation-5/messages {\"kind\":\"message\",\"clientMessageId\":\"replay-a\",\"clientReplyId\":\"message-replay-a\"} observation 2",
+    "expected": [
+      {
+        "passed": false,
+        "check": "optimistic replay",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "optimistic replay",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5\",{},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"replay-a\\\",\\\"clientReplyId\\\":\\\"message-replay-a\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations/conversation-5 {} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5\",{},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"replay-a\\\",\\\"clientReplyId\\\":\\\"message-replay-a\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request GET /conversations/conversation-5 {} observation 2",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/__conformance/script\",{},\"[\\\"/__conformance/script\\\",{}]\"]",
+    "occurrence": 0,
+    "label": "request POST /__conformance/script {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/messages\",{\"kind\":\"message\",\"clientMessageId\":\"failure-in-doubt\",\"clientReplyId\":\"message-failure-in-doubt\"},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"failure-in-doubt\\\",\\\"clientReplyId\\\":\\\"message-failure-in-doubt\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/messages {\"kind\":\"message\",\"clientMessageId\":\"failure-in-doubt\",\"clientReplyId\":\"message-failure-in-doubt\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/__conformance/script\",{},\"[\\\"/__conformance/script\\\",{}]\"]",
+    "occurrence": 1,
+    "label": "request POST /__conformance/script {} observation 2",
+    "expected": [
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/messages\",{\"kind\":\"message\",\"clientMessageId\":\"failure-replaced\",\"clientReplyId\":\"message-failure-replaced\"},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"failure-replaced\\\",\\\"clientReplyId\\\":\\\"message-failure-replaced\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/messages {\"kind\":\"message\",\"clientMessageId\":\"failure-replaced\",\"clientReplyId\":\"message-failure-replaced\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/__conformance/script\",{},\"[\\\"/__conformance/script\\\",{}]\"]",
+    "occurrence": 2,
+    "label": "request POST /__conformance/script {} observation 3",
+    "expected": [
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/messages\",{\"kind\":\"message\",\"clientMessageId\":\"failure-retryable\",\"clientReplyId\":\"message-failure-retryable\"},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"failure-retryable\\\",\\\"clientReplyId\\\":\\\"message-failure-retryable\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/messages {\"kind\":\"message\",\"clientMessageId\":\"failure-retryable\",\"clientReplyId\":\"message-failure-retryable\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/__conformance/script\",{},\"[\\\"/__conformance/script\\\",{}]\"]",
+    "occurrence": 3,
+    "label": "request POST /__conformance/script {} observation 4",
+    "expected": [
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/messages\",{\"kind\":\"message\",\"clientMessageId\":\"failure-refused\",\"clientReplyId\":\"message-failure-refused\"},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"failure-refused\\\",\\\"clientReplyId\\\":\\\"message-failure-refused\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/messages {\"kind\":\"message\",\"clientMessageId\":\"failure-refused\",\"clientReplyId\":\"message-failure-refused\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/__conformance/script\",{},\"[\\\"/__conformance/script\\\",{}]\"]",
+    "occurrence": 4,
+    "label": "request POST /__conformance/script {} observation 5",
+    "expected": [
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/messages\",{\"kind\":\"message\",\"clientMessageId\":\"failure-closed\",\"clientReplyId\":\"message-failure-closed\"},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"failure-closed\\\",\\\"clientReplyId\\\":\\\"message-failure-closed\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/messages {\"kind\":\"message\",\"clientMessageId\":\"failure-closed\",\"clientReplyId\":\"message-failure-closed\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/__conformance/script\",{},\"[\\\"/__conformance/script\\\",{}]\"]",
+    "occurrence": 5,
+    "label": "request POST /__conformance/script {} observation 6",
+    "expected": [
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/messages\",{\"kind\":\"message\",\"clientMessageId\":\"failure-full\",\"clientReplyId\":\"message-failure-full\"},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"failure-full\\\",\\\"clientReplyId\\\":\\\"message-failure-full\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/messages {\"kind\":\"message\",\"clientMessageId\":\"failure-full\",\"clientReplyId\":\"message-failure-full\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/__conformance/script\",{},\"[\\\"/__conformance/script\\\",{}]\"]",
+    "occurrence": 6,
+    "label": "request POST /__conformance/script {} observation 7",
+    "expected": [
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/messages\",{\"kind\":\"message\",\"clientMessageId\":\"failure-declined\",\"clientReplyId\":\"message-failure-declined\"},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"failure-declined\\\",\\\"clientReplyId\\\":\\\"message-failure-declined\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/messages {\"kind\":\"message\",\"clientMessageId\":\"failure-declined\",\"clientReplyId\":\"message-failure-declined\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/__conformance/script\",{},\"[\\\"/__conformance/script\\\",{}]\"]",
+    "occurrence": 7,
+    "label": "request POST /__conformance/script {} observation 8",
+    "expected": [
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/messages\",{\"kind\":\"message\",\"clientMessageId\":\"failure-unavailable\",\"clientReplyId\":\"message-failure-unavailable\"},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"failure-unavailable\\\",\\\"clientReplyId\\\":\\\"message-failure-unavailable\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/messages {\"kind\":\"message\",\"clientMessageId\":\"failure-unavailable\",\"clientReplyId\":\"message-failure-unavailable\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "closed failures",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/__conformance/script\",{},\"[\\\"/__conformance/script\\\",{}]\"]",
+    "occurrence": 8,
+    "label": "request POST /__conformance/script {} observation 9",
+    "expected": [
+      {
+        "passed": false,
+        "check": "blocks and fallback",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "blocks and fallback",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/messages\",{\"kind\":\"message\",\"clientMessageId\":\"blocks-a\",\"clientReplyId\":\"message-blocks-a\"},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"blocks-a\\\",\\\"clientReplyId\\\":\\\"message-blocks-a\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/messages {\"kind\":\"message\",\"clientMessageId\":\"blocks-a\",\"clientReplyId\":\"message-blocks-a\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "blocks and fallback",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "blocks and fallback",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5\",{},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"blocks-a\\\",\\\"clientReplyId\\\":\\\"message-blocks-a\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations/conversation-5 {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "blocks and fallback",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "blocks and fallback",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/__conformance/script\",{},\"[\\\"/__conformance/script\\\",{}]\"]",
+    "occurrence": 9,
+    "label": "request POST /__conformance/script {} observation 10",
+    "expected": [
+      {
+        "passed": false,
+        "check": "drop then refetch",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "drop then refetch",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/messages\",{\"kind\":\"message\",\"clientMessageId\":\"drop-a\",\"clientReplyId\":\"message-drop-a\"},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"drop-a\\\",\\\"clientReplyId\\\":\\\"message-drop-a\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/messages {\"kind\":\"message\",\"clientMessageId\":\"drop-a\",\"clientReplyId\":\"message-drop-a\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "drop then refetch",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "drop then refetch",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"stream\",\"GET\",\"/conversations/conversation-5/stream?query\",{},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"drop-a\\\",\\\"clientReplyId\\\":\\\"message-drop-a\\\"}]\"]",
+    "occurrence": 0,
+    "label": "stream GET /conversations/conversation-5/stream?query {} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": ["drop then refetch stream"],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": ["drop then refetch stream"],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5\",{},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"drop-a\\\",\\\"clientReplyId\\\":\\\"message-drop-a\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations/conversation-5 {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "drop then refetch",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "drop then refetch",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"stream\",\"GET\",\"/conversations/conversation-5/stream?query\",{},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"drop-a\\\",\\\"clientReplyId\\\":\\\"message-drop-a\\\"}]\"]",
+    "occurrence": 1,
+    "label": "stream GET /conversations/conversation-5/stream?query {} observation 2",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": ["client message ids stream"],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": ["client message ids stream"],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/messages\",{\"kind\":\"message\",\"clientMessageId\":\"client-id\",\"clientReplyId\":\"message-client-id\"},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"client-id\\\",\\\"clientReplyId\\\":\\\"message-client-id\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/messages {\"kind\":\"message\",\"clientMessageId\":\"client-id\",\"clientReplyId\":\"message-client-id\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "client message ids",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "client message ids",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5\",{},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"client-id\\\",\\\"clientReplyId\\\":\\\"message-client-id\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations/conversation-5 {} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/messages\",{\"kind\":\"message\",\"clientMessageId\":\"attachment-only\",\"clientReplyId\":\"message-attachment-only\"},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"attachment-only\\\",\\\"clientReplyId\\\":\\\"message-attachment-only\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/messages {\"kind\":\"message\",\"clientMessageId\":\"attachment-only\",\"clientReplyId\":\"message-attachment-only\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "attachment-only message",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "attachment-only message",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5\",{},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"attachment-only\\\",\\\"clientReplyId\\\":\\\"message-attachment-only\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations/conversation-5 {} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/__conformance/script\",{},\"[\\\"/__conformance/script\\\",{}]\"]",
+    "occurrence": 10,
+    "label": "request POST /__conformance/script {} observation 11",
+    "expected": [
+      {
+        "passed": false,
+        "check": "one answer per card",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "one answer per card",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/messages\",{\"kind\":\"message\",\"clientMessageId\":\"card-message\",\"clientReplyId\":\"message-card-message\"},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"card-message\\\",\\\"clientReplyId\\\":\\\"message-card-message\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/messages {\"kind\":\"message\",\"clientMessageId\":\"card-message\",\"clientReplyId\":\"message-card-message\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "one answer per card",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "one answer per card",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/replies\",{\"kind\":\"action\",\"clientReplyId\":\"card-answer-a\"},\"[\\\"/conversations/conversation-5/replies\\\",{\\\"kind\\\":\\\"action\\\",\\\"clientReplyId\\\":\\\"card-answer-a\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/replies {\"kind\":\"action\",\"clientReplyId\":\"card-answer-a\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "one answer per card",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "one answer per card",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/replies\",{\"kind\":\"action\",\"clientReplyId\":\"card-answer-a\"},\"[\\\"/conversations/conversation-5/replies\\\",{\\\"kind\\\":\\\"action\\\",\\\"clientReplyId\\\":\\\"card-answer-a\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request POST /conversations/conversation-5/replies {\"kind\":\"action\",\"clientReplyId\":\"card-answer-a\"} observation 2",
+    "expected": [
+      {
+        "passed": false,
+        "check": "one answer per card",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "one answer per card",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/replies\",{\"kind\":\"action\",\"clientReplyId\":\"card-answer-a\"},\"[\\\"/conversations/conversation-5/replies\\\",{\\\"kind\\\":\\\"action\\\",\\\"clientReplyId\\\":\\\"card-answer-a\\\"}]\"]",
+    "occurrence": 2,
+    "label": "request POST /conversations/conversation-5/replies {\"kind\":\"action\",\"clientReplyId\":\"card-answer-a\"} observation 3",
+    "expected": [
+      {
+        "passed": false,
+        "check": "one answer per card",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "one answer per card",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/replies\",{\"kind\":\"action\",\"clientReplyId\":\"card-answer-b\"},\"[\\\"/conversations/conversation-5/replies\\\",{\\\"kind\\\":\\\"action\\\",\\\"clientReplyId\\\":\\\"card-answer-b\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/replies {\"kind\":\"action\",\"clientReplyId\":\"card-answer-b\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "one answer per card",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "one answer per card",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5\",{},\"[\\\"/conversations/conversation-5/replies\\\",{\\\"kind\\\":\\\"action\\\",\\\"clientReplyId\\\":\\\"card-answer-b\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations/conversation-5 {} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5\",{},\"[\\\"/conversations/conversation-5/replies\\\",{\\\"kind\\\":\\\"action\\\",\\\"clientReplyId\\\":\\\"card-answer-b\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request GET /conversations/conversation-5 {} observation 2",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/negotiate\",{},\"[\\\"/negotiate\\\",{}]\"]",
+    "occurrence": 1,
+    "label": "request POST /negotiate {} observation 2",
+    "expected": [
+      {
+        "passed": false,
+        "check": "agreement binding",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "agreement binding",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5\",{},\"[\\\"/negotiate\\\",{}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations/conversation-5 {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "agreement binding",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "agreement binding",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/messages\",{\"kind\":\"message\",\"clientMessageId\":\"binding-a\",\"clientReplyId\":\"message-binding-a\"},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"binding-a\\\",\\\"clientReplyId\\\":\\\"message-binding-a\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/messages {\"kind\":\"message\",\"clientMessageId\":\"binding-a\",\"clientReplyId\":\"message-binding-a\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "agreement binding",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "agreement binding",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5\",{},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"binding-a\\\",\\\"clientReplyId\\\":\\\"message-binding-a\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations/conversation-5 {} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5\",{},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"binding-a\\\",\\\"clientReplyId\\\":\\\"message-binding-a\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request GET /conversations/conversation-5 {} observation 2",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5\",{},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"binding-a\\\",\\\"clientReplyId\\\":\\\"message-binding-a\\\"}]\"]",
+    "occurrence": 2,
+    "label": "request GET /conversations/conversation-5 {} observation 3",
+    "expected": [
+      {
+        "passed": false,
+        "check": "agreement binding",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "agreement binding",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5\",{},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"binding-a\\\",\\\"clientReplyId\\\":\\\"message-binding-a\\\"}]\"]",
+    "occurrence": 3,
+    "label": "request GET /conversations/conversation-5 {} observation 4",
+    "expected": [
+      {
+        "passed": false,
+        "check": "agreement malformed id",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "agreement malformed id",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/messages\",{\"kind\":\"message\",\"clientMessageId\":\"malformed-a\",\"clientReplyId\":\"message-malformed-a\"},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"malformed-a\\\",\\\"clientReplyId\\\":\\\"message-malformed-a\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/messages {\"kind\":\"message\",\"clientMessageId\":\"malformed-a\",\"clientReplyId\":\"message-malformed-a\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "agreement malformed id",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "agreement malformed id",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5\",{},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"malformed-a\\\",\\\"clientReplyId\\\":\\\"message-malformed-a\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations/conversation-5 {} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5\",{},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"malformed-a\\\",\\\"clientReplyId\\\":\\\"message-malformed-a\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request GET /conversations/conversation-5 {} observation 2",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5/stream?query\",{},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"malformed-a\\\",\\\"clientReplyId\\\":\\\"message-malformed-a\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations/conversation-5/stream?query {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "agreement bound stream",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "agreement bound stream",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5/stream?query\",{},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"malformed-a\\\",\\\"clientReplyId\\\":\\\"message-malformed-a\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request GET /conversations/conversation-5/stream?query {} observation 2",
+    "expected": [
+      {
+        "passed": false,
+        "check": "agreement bound stream",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "agreement bound stream",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/replies\",{\"kind\":\"stop\",\"clientReplyId\":\"binding-reply-unknown\"},\"[\\\"/conversations/conversation-5/replies\\\",{\\\"kind\\\":\\\"stop\\\",\\\"clientReplyId\\\":\\\"binding-reply-unknown\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/replies {\"kind\":\"stop\",\"clientReplyId\":\"binding-reply-unknown\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "agreement bound replies",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "agreement bound replies",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/replies\",{\"kind\":\"stop\",\"clientReplyId\":\"binding-reply-malformed\"},\"[\\\"/conversations/conversation-5/replies\\\",{\\\"kind\\\":\\\"stop\\\",\\\"clientReplyId\\\":\\\"binding-reply-malformed\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/replies {\"kind\":\"stop\",\"clientReplyId\":\"binding-reply-malformed\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "agreement bound replies",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "agreement bound replies",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/negotiate\",{},\"[\\\"/negotiate\\\",{}]\"]",
+    "occurrence": 2,
+    "label": "request POST /negotiate {} observation 3",
+    "expected": [
+      {
+        "passed": false,
+        "check": "agreement keeps its answer",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "agreement keeps its answer",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/negotiate\",{},\"[\\\"/negotiate\\\",{}]\"]",
+    "occurrence": 3,
+    "label": "request POST /negotiate {} observation 4",
+    "expected": [
+      {
+        "passed": false,
+        "check": "agreement keeps its answer",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "agreement keeps its answer",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5\",{},\"[\\\"/negotiate\\\",{}]\"]",
+    "occurrence": 1,
+    "label": "request GET /conversations/conversation-5 {} observation 2",
+    "expected": [
+      {
+        "passed": false,
+        "check": "agreement keeps its answer",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "agreement keeps its answer",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/negotiate\",{},\"[\\\"/negotiate\\\",{}]\"]",
+    "occurrence": 4,
+    "label": "request POST /negotiate {} observation 5",
+    "expected": [
+      {
+        "passed": false,
+        "check": "reply stop negotiation",
+        "skipped": ["reply stop"],
+        "scenarioCount": 25,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "reply stop negotiation",
+        "skipped": ["reply stop"],
+        "scenarioCount": 25,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/__conformance/script\",{},\"[\\\"/__conformance/script\\\",{}]\"]",
+    "occurrence": 11,
+    "label": "request POST /__conformance/script {} observation 12",
+    "expected": [
+      {
+        "passed": false,
+        "check": "reply stop",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "reply stop",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/messages\",{\"kind\":\"message\",\"clientMessageId\":\"stop-a\",\"clientReplyId\":\"message-stop-a\"},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"stop-a\\\",\\\"clientReplyId\\\":\\\"message-stop-a\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/messages {\"kind\":\"message\",\"clientMessageId\":\"stop-a\",\"clientReplyId\":\"message-stop-a\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "reply stop",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "reply stop",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5\",{},\"[\\\"/conversations/conversation-5/messages\\\",{\\\"kind\\\":\\\"message\\\",\\\"clientMessageId\\\":\\\"stop-a\\\",\\\"clientReplyId\\\":\\\"message-stop-a\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations/conversation-5 {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "reply stop",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "reply stop",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/replies\",{\"kind\":\"stop\",\"clientReplyId\":\"stop-a-other-version\"},\"[\\\"/conversations/conversation-5/replies\\\",{\\\"kind\\\":\\\"stop\\\",\\\"clientReplyId\\\":\\\"stop-a-other-version\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/replies {\"kind\":\"stop\",\"clientReplyId\":\"stop-a-other-version\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "reply stop",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "reply stop",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5\",{},\"[\\\"/conversations/conversation-5/replies\\\",{\\\"kind\\\":\\\"stop\\\",\\\"clientReplyId\\\":\\\"stop-a-other-version\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations/conversation-5 {} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5\",{},\"[\\\"/conversations/conversation-5/replies\\\",{\\\"kind\\\":\\\"stop\\\",\\\"clientReplyId\\\":\\\"stop-a-other-version\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request GET /conversations/conversation-5 {} observation 2",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/replies\",{\"kind\":\"stop\",\"clientReplyId\":\"stop-a-reply\"},\"[\\\"/conversations/conversation-5/replies\\\",{\\\"kind\\\":\\\"stop\\\",\\\"clientReplyId\\\":\\\"stop-a-reply\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/replies {\"kind\":\"stop\",\"clientReplyId\":\"stop-a-reply\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "reply stop",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "reply stop",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/replies\",{\"kind\":\"stop\",\"clientReplyId\":\"stop-a-reply\"},\"[\\\"/conversations/conversation-5/replies\\\",{\\\"kind\\\":\\\"stop\\\",\\\"clientReplyId\\\":\\\"stop-a-reply\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request POST /conversations/conversation-5/replies {\"kind\":\"stop\",\"clientReplyId\":\"stop-a-reply\"} observation 2",
+    "expected": [
+      {
+        "passed": false,
+        "check": "reply stop",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "reply stop",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-5/replies\",{\"kind\":\"stop\",\"clientReplyId\":\"stop-a-reply-2\"},\"[\\\"/conversations/conversation-5/replies\\\",{\\\"kind\\\":\\\"stop\\\",\\\"clientReplyId\\\":\\\"stop-a-reply-2\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-5/replies {\"kind\":\"stop\",\"clientReplyId\":\"stop-a-reply-2\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "reply stop",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "reply stop",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5\",{},\"[\\\"/conversations/conversation-5/replies\\\",{\\\"kind\\\":\\\"stop\\\",\\\"clientReplyId\\\":\\\"stop-a-reply-2\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /conversations/conversation-5 {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "reply stop",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "reply stop",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/negotiate\",{},\"[\\\"/negotiate\\\",{}]\"]",
+    "occurrence": 5,
+    "label": "request POST /negotiate {} observation 6",
+    "expected": [
+      {
+        "passed": false,
+        "check": "reply stop",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "reply stop",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/conversations/conversation-5\",{},\"[\\\"/negotiate\\\",{}]\"]",
+    "occurrence": 2,
+    "label": "request GET /conversations/conversation-5 {} observation 3",
+    "expected": [
+      {
+        "passed": false,
+        "check": "reply stop",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "reply stop",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/__conformance/session\",{},\"[\\\"/__conformance/session\\\",{}]\"]",
+    "occurrence": 2,
+    "label": "request POST /__conformance/session {} observation 3",
+    "expected": [
+      {
+        "passed": false,
+        "check": "test authentication unavailable",
+        "skipped": [],
+        "scenarioCount": 24,
+        "lastScenario": "reply stop"
+      },
+      {
+        "passed": false,
+        "check": "test authentication unavailable",
+        "skipped": [],
+        "scenarioCount": 24,
+        "lastScenario": "reply stop"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/__conformance/script\",{\"planScenario\":\"run\"},\"[\\\"/__conformance/script\\\",{\\\"planScenario\\\":\\\"run\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /__conformance/script {\"planScenario\":\"run\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations\",{\"title\":\"Plan\"},\"[\\\"/conversations\\\",{\\\"title\\\":\\\"Plan\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations {\"title\":\"Plan\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/plans/plan-a\",{},\"[\\\"/conversations\\\",{\\\"title\\\":\\\"Plan\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /plans/plan-a {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/items/a\",{},\"[\\\"/conversations\\\",{\\\"title\\\":\\\"Plan\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /items/a {} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-6/replies\",{\"kind\":\"plan.values\",\"clientReplyId\":\"values-a-run\"},\"[\\\"/conversations/conversation-6/replies\\\",{\\\"kind\\\":\\\"plan.values\\\",\\\"clientReplyId\\\":\\\"values-a-run\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-6/replies {\"kind\":\"plan.values\",\"clientReplyId\":\"values-a-run\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/plans/plan-a\",{},\"[\\\"/conversations/conversation-6/replies\\\",{\\\"kind\\\":\\\"plan.values\\\",\\\"clientReplyId\\\":\\\"values-a-run\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /plans/plan-a {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-6/replies\",{\"kind\":\"confirm\",\"clientReplyId\":\"no-token-run\"},\"[\\\"/conversations/conversation-6/replies\\\",{\\\"kind\\\":\\\"confirm\\\",\\\"clientReplyId\\\":\\\"no-token-run\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-6/replies {\"kind\":\"confirm\",\"clientReplyId\":\"no-token-run\"} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-6/replies\",{\"kind\":\"confirm\",\"clientReplyId\":\"wrong-token-run\"},\"[\\\"/conversations/conversation-6/replies\\\",{\\\"kind\\\":\\\"confirm\\\",\\\"clientReplyId\\\":\\\"wrong-token-run\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-6/replies {\"kind\":\"confirm\",\"clientReplyId\":\"wrong-token-run\"} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-6/replies\",{\"kind\":\"confirm\",\"clientReplyId\":\"confirm-a-run\"},\"[\\\"/conversations/conversation-6/replies\\\",{\\\"kind\\\":\\\"confirm\\\",\\\"clientReplyId\\\":\\\"confirm-a-run\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-6/replies {\"kind\":\"confirm\",\"clientReplyId\":\"confirm-a-run\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-6/replies\",{\"kind\":\"confirm\",\"clientReplyId\":\"confirm-b-run\"},\"[\\\"/conversations/conversation-6/replies\\\",{\\\"kind\\\":\\\"confirm\\\",\\\"clientReplyId\\\":\\\"confirm-b-run\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-6/replies {\"kind\":\"confirm\",\"clientReplyId\":\"confirm-b-run\"} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/plans/plan-a\",{},\"[\\\"/conversations/conversation-6/replies\\\",{\\\"kind\\\":\\\"confirm\\\",\\\"clientReplyId\\\":\\\"confirm-b-run\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /plans/plan-a {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/plans/plan-a\",{},\"[\\\"/conversations/conversation-6/replies\\\",{\\\"kind\\\":\\\"confirm\\\",\\\"clientReplyId\\\":\\\"confirm-b-run\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request GET /plans/plan-a {} observation 2",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/plans/plan-a/heartbeat\",{},\"[\\\"/plans/plan-a/heartbeat\\\",{}]\"]",
+    "occurrence": 0,
+    "label": "request POST /plans/plan-a/heartbeat {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/plans/plan-a\",{},\"[\\\"/plans/plan-a/heartbeat\\\",{}]\"]",
+    "occurrence": 0,
+    "label": "request GET /plans/plan-a {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"PATCH\",\"/items/a\",{\"title\":\"After\"},\"[\\\"/items/a\\\",{\\\"title\\\":\\\"After\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request PATCH /items/a {\"title\":\"After\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/plans/plan-a\",{},\"[\\\"/items/a\\\",{\\\"title\\\":\\\"After\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /plans/plan-a {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/plans/plan-a\",{},\"[\\\"/items/a\\\",{\\\"title\\\":\\\"After\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request GET /plans/plan-a {} observation 2",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/plans/plan-a/stop\",{},\"[\\\"/plans/plan-a/stop\\\",{}]\"]",
+    "occurrence": 0,
+    "label": "request POST /plans/plan-a/stop {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/plans/undo-a\",{},\"[\\\"/plans/plan-a/stop\\\",{}]\"]",
+    "occurrence": 0,
+    "label": "request GET /plans/undo-a {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/plans/undo-a\",{},\"[\\\"/plans/plan-a/stop\\\",{}]\"]",
+    "occurrence": 1,
+    "label": "request GET /plans/undo-a {} observation 2",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/plans/undo-a/heartbeat\",{},\"[\\\"/plans/undo-a/heartbeat\\\",{}]\"]",
+    "occurrence": 0,
+    "label": "request POST /plans/undo-a/heartbeat {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/plans/undo-a\",{},\"[\\\"/plans/undo-a/heartbeat\\\",{}]\"]",
+    "occurrence": 0,
+    "label": "request GET /plans/undo-a {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"PATCH\",\"/items/a\",{\"title\":\"Before\"},\"[\\\"/items/a\\\",{\\\"title\\\":\\\"Before\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request PATCH /items/a {\"title\":\"Before\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/plans/undo-a\",{},\"[\\\"/items/a\\\",{\\\"title\\\":\\\"Before\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /plans/undo-a {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan run",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/items/a\",{},\"[\\\"/items/a\\\",{\\\"title\\\":\\\"Before\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /items/a {} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/__conformance/script\",{\"planScenario\":\"refuse\"},\"[\\\"/__conformance/script\\\",{\\\"planScenario\\\":\\\"refuse\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /__conformance/script {\"planScenario\":\"refuse\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations\",{\"title\":\"Plan\"},\"[\\\"/conversations\\\",{\\\"title\\\":\\\"Plan\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request POST /conversations {\"title\":\"Plan\"} observation 2",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/plans/plan-a\",{},\"[\\\"/conversations\\\",{\\\"title\\\":\\\"Plan\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request GET /plans/plan-a {} observation 2",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/items/a\",{},\"[\\\"/conversations\\\",{\\\"title\\\":\\\"Plan\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request GET /items/a {} observation 2",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-7/replies\",{\"kind\":\"plan.values\",\"clientReplyId\":\"values-a-refuse\"},\"[\\\"/conversations/conversation-7/replies\\\",{\\\"kind\\\":\\\"plan.values\\\",\\\"clientReplyId\\\":\\\"values-a-refuse\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-7/replies {\"kind\":\"plan.values\",\"clientReplyId\":\"values-a-refuse\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/plans/plan-a\",{},\"[\\\"/conversations/conversation-7/replies\\\",{\\\"kind\\\":\\\"plan.values\\\",\\\"clientReplyId\\\":\\\"values-a-refuse\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /plans/plan-a {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-7/replies\",{\"kind\":\"confirm\",\"clientReplyId\":\"no-token-refuse\"},\"[\\\"/conversations/conversation-7/replies\\\",{\\\"kind\\\":\\\"confirm\\\",\\\"clientReplyId\\\":\\\"no-token-refuse\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-7/replies {\"kind\":\"confirm\",\"clientReplyId\":\"no-token-refuse\"} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-7/replies\",{\"kind\":\"confirm\",\"clientReplyId\":\"wrong-token-refuse\"},\"[\\\"/conversations/conversation-7/replies\\\",{\\\"kind\\\":\\\"confirm\\\",\\\"clientReplyId\\\":\\\"wrong-token-refuse\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-7/replies {\"kind\":\"confirm\",\"clientReplyId\":\"wrong-token-refuse\"} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-7/replies\",{\"kind\":\"confirm\",\"clientReplyId\":\"confirm-a-refuse\"},\"[\\\"/conversations/conversation-7/replies\\\",{\\\"kind\\\":\\\"confirm\\\",\\\"clientReplyId\\\":\\\"confirm-a-refuse\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-7/replies {\"kind\":\"confirm\",\"clientReplyId\":\"confirm-a-refuse\"} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/conversations/conversation-7/replies\",{\"kind\":\"confirm\",\"clientReplyId\":\"confirm-b-refuse\"},\"[\\\"/conversations/conversation-7/replies\\\",{\\\"kind\\\":\\\"confirm\\\",\\\"clientReplyId\\\":\\\"confirm-b-refuse\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request POST /conversations/conversation-7/replies {\"kind\":\"confirm\",\"clientReplyId\":\"confirm-b-refuse\"} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/plans/plan-a\",{},\"[\\\"/conversations/conversation-7/replies\\\",{\\\"kind\\\":\\\"confirm\\\",\\\"clientReplyId\\\":\\\"confirm-b-refuse\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /plans/plan-a {} observation 1",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/plans/plan-a\",{},\"[\\\"/conversations/conversation-7/replies\\\",{\\\"kind\\\":\\\"confirm\\\",\\\"clientReplyId\\\":\\\"confirm-b-refuse\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request GET /plans/plan-a {} observation 2",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"POST\",\"/plans/plan-a/heartbeat\",{},\"[\\\"/plans/plan-a/heartbeat\\\",{}]\"]",
+    "occurrence": 1,
+    "label": "request POST /plans/plan-a/heartbeat {} observation 2",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/plans/plan-a\",{},\"[\\\"/plans/plan-a/heartbeat\\\",{}]\"]",
+    "occurrence": 1,
+    "label": "request GET /plans/plan-a {} observation 2",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"PATCH\",\"/items/a\",{\"title\":\"After\"},\"[\\\"/items/a\\\",{\\\"title\\\":\\\"After\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request PATCH /items/a {\"title\":\"After\"} observation 2",
+    "expected": [
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": false,
+        "check": "plan refuse",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/plans/plan-a\",{},\"[\\\"/items/a\\\",{\\\"title\\\":\\\"After\\\"}]\"]",
+    "occurrence": 2,
+    "label": "request GET /plans/plan-a {} observation 3",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/plans/plan-a\",{},\"[\\\"/items/a\\\",{\\\"title\\\":\\\"After\\\"}]\"]",
+    "occurrence": 3,
+    "label": "request GET /plans/plan-a {} observation 4",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/plans/plan-a\",{},\"[\\\"/items/a\\\",{\\\"title\\\":\\\"After\\\"}]\"]",
+    "occurrence": 4,
+    "label": "request GET /plans/plan-a {} observation 5",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/items/a\",{},\"[\\\"/items/a\\\",{\\\"title\\\":\\\"After\\\"}]\"]",
+    "occurrence": 0,
+    "label": "request GET /items/a {} observation 1",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  },
+  {
+    "key": "[\"request\",\"GET\",\"/items/a\",{},\"[\\\"/items/a\\\",{\\\"title\\\":\\\"After\\\"}]\"]",
+    "occurrence": 1,
+    "label": "request GET /items/a {} observation 2",
+    "expected": [
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      },
+      {
+        "passed": true,
+        "check": "",
+        "skipped": [],
+        "scenarioCount": 26,
+        "lastScenario": "plan refuse"
+      }
+    ]
+  }
+]

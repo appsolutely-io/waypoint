@@ -24,12 +24,21 @@ export function waitFor(
   return { promise, cancel };
 }
 
+export function unanswered(error: unknown, recoverRedirect = false): undefined {
+  if (
+    !recoverRedirect &&
+    (error as { refusedRedirect?: boolean } | null)?.refusedRedirect
+  )
+    throw error;
+  return undefined;
+}
+
 export async function allUnchanged(
   reads: readonly (() => Promise<boolean | undefined>)[],
 ): Promise<boolean | undefined> {
   let readable = true;
   for (const read of reads) {
-    const value = await read().catch(() => undefined);
+    const value = await read().catch(unanswered);
     if (value === false) return false;
     if (value === undefined) readable = false;
   }
@@ -40,7 +49,7 @@ export async function readObservation<T>(
   read: () => Promise<T>,
   judge: (value: T) => boolean | undefined,
 ): Promise<boolean | undefined> {
-  const value = await read().catch(() => undefined);
+  const value = await read().catch(unanswered);
   if (value === undefined) return undefined;
   try {
     return judge(value);
@@ -53,11 +62,14 @@ export async function readAvailable<T>(
   read: () => Promise<T | undefined>,
   context: ConformanceRun,
   posted = Date.now(),
+  recoverRedirect = false,
 ): Promise<T | undefined> {
   for (;;) {
     if (context.signal?.aborted) return undefined;
     const last = Date.now() - posted >= context.deadlineMs;
-    const value = await read().catch(() => undefined);
+    const value = await read().catch((error) =>
+      unanswered(error, recoverRedirect),
+    );
     if (context.signal?.aborted) return undefined;
     if (value !== undefined) return value;
     if (last) return undefined;
@@ -74,9 +86,9 @@ export async function refusalUnchanged(
   context: ConformanceRun,
 ): Promise<boolean> {
   const posted = Date.now();
-  if ((await readAvailable(read, context, posted)) !== true) return false;
+  if ((await readAvailable(read, context, posted, true)) !== true) return false;
   await waitFor(context.pollMs, context).promise;
-  return (await readAvailable(read, context, posted)) === true;
+  return (await readAvailable(read, context, posted, true)) === true;
 }
 
 export function refusalMessagesUnchanged(
@@ -123,6 +135,7 @@ export async function received(
   try {
     return await read();
   } catch (error) {
+    unanswered(error);
     const status = receivedStatus(error);
     if (status === undefined) throw error;
     return { status, body: null };
@@ -144,6 +157,7 @@ export function requestRefusal(
     },
     context,
     posted,
+    true,
   );
 }
 
@@ -155,7 +169,7 @@ export async function sendAvailable(
   let last: HttpResult | undefined;
   let unknown = false;
   await readAvailable(async () => {
-    const answer = await received(send).catch(() => undefined);
+    const answer = await received(send).catch(unanswered);
     if (answer) last = answer;
     if (
       !answer ||

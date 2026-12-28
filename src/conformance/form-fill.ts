@@ -255,7 +255,7 @@ export async function runFormFillSuite(
       );
       return clean === true ? ids : clean;
     };
-    const before = await readAvailable(listedIds, context);
+    const before = await readAvailable(listedIds, context, undefined, true);
     if (!before) return false;
     before.add(root.id);
     if (childId !== undefined) before.add(childId);

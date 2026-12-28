@@ -3,7 +3,6 @@ import type {
   ConformanceResult,
   HttpRequest,
 } from "./index";
-import { received } from "./observe";
 
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const HEADER_VALUE = /^[\t\x20-\x7e\x80-\xff]*$/;
@@ -60,12 +59,10 @@ export async function authenticateSession(
   try {
     const supplied = own(options, "headers");
     const bootstrap = supplied === undefined ? {} : readHeaders(supplied);
-    const session = await received(() =>
-      request("/__conformance/session", {
-        method: "POST",
-        headers: bootstrap,
-      }),
-    );
+    const session = await request("/__conformance/session", {
+      method: "POST",
+      headers: bootstrap,
+    });
     if (session.status !== 200) return;
     const callback = own(options, "authenticate");
     let resolved: Record<string, string>;
@@ -105,12 +102,10 @@ export async function authenticateSession(
     return {
       headers,
       request: (path, init) =>
-        received(() =>
-          request(path, {
-            ...init,
-            headers: mergeHeaders(headers, init?.headers ?? {}),
-          }),
-        ),
+        request(path, {
+          ...init,
+          headers: mergeHeaders(headers, init?.headers ?? {}),
+        }),
     };
   } catch {
     return;

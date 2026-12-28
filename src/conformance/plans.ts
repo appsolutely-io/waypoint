@@ -18,6 +18,8 @@ import {
 } from "./observe";
 import { createConformanceRun, type ConformanceRun } from "./run-context";
 
+const NOT_RUNNING_AFTER_CONFIRMATION = "not running after confirmation";
+
 function containsAfter(body: unknown): boolean {
   // Without a body nothing was seen; the read counts as unreadable.
   if (body === null) throw new Error("Unreadable item");
@@ -251,7 +253,7 @@ export async function runPlanSuite(
         if (ran) await runner.run("plan-a", plan.digest);
         if (interrupted === "renewal-refused") throw new Error(interrupted);
         if (!ran && mode === "refuse")
-          throw new Error("not running after confirmation");
+          throw new Error(NOT_RUNNING_AFTER_CONFIRMATION);
         if (mode === "refuse" && unknownStep) {
           failures.push("plan refuse: step refusal unknown");
           continue;
@@ -269,7 +271,7 @@ export async function runPlanSuite(
             throw new Error(
               ran
                 ? (interrupted ?? "Not completed")
-                : "not running after confirmation",
+                : NOT_RUNNING_AFTER_CONFIRMATION,
             );
         }
         if (mode === "refuse") {
@@ -318,7 +320,7 @@ export async function runPlanSuite(
         failures.push(`${name}: ${interrupted}`);
       else if (
         error instanceof Error &&
-        error.message === "not running after confirmation"
+        error.message === NOT_RUNNING_AFTER_CONFIRMATION
       )
         failures.push(`${name}: ${error.message}`);
       noteRefusedId(error, failures);

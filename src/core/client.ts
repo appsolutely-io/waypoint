@@ -2408,7 +2408,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     conversation: Conversation,
     token: number,
     tokens?: ReadonlyMap<string, number>,
-    selectedMessageId?: string,
+    selectedMessageIds?: ReadonlySet<string>,
   ) => {
     const read = conversation;
     const marked: StopMarks = {
@@ -2431,7 +2431,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         marked.ended.set(message.id, stop);
     }
     conversation =
-      held?.adopt(conversation, token, tokens, selectedMessageId) ??
+      held?.adopt(conversation, token, tokens, selectedMessageIds) ??
       conversation;
     // A read the history display holds carries no live text. It ends the
     // freeze of the live reply underneath only when that reply already has
@@ -2566,11 +2566,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   type ConversationReadOptions = {
     reportFailure?: (problem: Problem) => void;
     persistDraft?: boolean;
+    background?: boolean;
   };
   const runConversationRead = async (
     owner?: ScopeSignal,
     failed?: (cause: StartupFailure) => void,
-    selectedMessageId?: string,
+    selectedMessageIds?: ReadonlySet<string>,
     options?: ConversationReadOptions,
   ): Promise<ConversationReadResult> => {
     if (streamStopped)
@@ -2635,7 +2636,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         return { kind: "superseded", conversationId: id };
       if (
         token !== readGeneration &&
-        (knownMode !== undefined ||
+        (options?.background ||
+          knownMode !== undefined ||
           (appliedRead?.scope === scope &&
             appliedRead.token > token &&
             appliedRead.result.kind === "missing"))
@@ -2654,7 +2656,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         conversation,
         token,
         candidate?.tokens,
-        selectedMessageId,
+        selectedMessageIds,
       );
       completedTailId =
         conversation.replyStatus === "complete"
@@ -2798,30 +2800,53 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       return { kind: "unavailable", conversationId: id };
     }
   };
+  const reading = new Map<ScopeSignal, { count: number; detach: () => void }>();
+  const trackConversationRead = (scope: ScopeSignal): (() => void) => {
+    const active = reading.get(scope) ?? { count: 0, detach: () => {} };
+    if (!reading.has(scope)) {
+      reading.set(scope, active);
+      active.detach = onAbort(scope, () => {
+        reading.delete(scope);
+        if (trailing?.scope === scope) trailing = undefined;
+      });
+    }
+    active.count++;
+    return () => {
+      if (--active.count) return;
+      active.detach();
+      if (reading.get(scope) === active) reading.delete(scope);
+      if (trailing?.scope === scope) queueMicrotask(drainInvalidated);
+    };
+  };
   const readConversation = (
     owner?: ScopeSignal,
     failed?: (cause: StartupFailure) => void,
-    selectedMessageId?: string,
+    selectedMessageIds?: ReadonlySet<string>,
     options?: ConversationReadOptions,
   ): Promise<ConversationReadResult> => {
     // The order is taken before the read starts: a listener that starts
     // another read from inside this one's synchronous start records the
     // inner read first, and this call must not write itself back over it.
     const order = ++readOrder;
-    const done = runConversationRead(owner, failed, selectedMessageId, options);
-    if (!readTrack || readTrack.order < order) readTrack = { order, done };
+    const finished = trackConversationRead(conversationScope.signal);
+    const done = runConversationRead(
+      owner,
+      failed,
+      selectedMessageIds,
+      options,
+    );
+    if (!options?.background && (!readTrack || readTrack.order < order))
+      readTrack = { order, done };
+    void done.then(finished, finished);
     return done;
   };
-  let reading: { scope: ScopeSignal; done: Promise<unknown> } | undefined;
   let latestRead: Promise<ConversationReadResult> | undefined;
-  // Every conversation read is recorded here, whichever path started it, so
-  // a walk that a newer read overtook can wait for the newest read to
-  // settle.
+  // Navigation follows explicit reads without waiting for background work.
   let readOrder = 0;
   let readTrack: { order: number; done: Promise<unknown> } | undefined;
   const refresh = async (
     owner?: ScopeSignal,
-    selectedMessageId?: string,
+    selectedMessageIds?: ReadonlySet<string>,
     options?: ConversationReadOptions,
   ): Promise<ConversationReadResult> => {
     retryKeptReads();
@@ -2835,11 +2860,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       reject = fail;
     });
     latestRead = read;
-    const done = readConversation(owner, undefined, selectedMessageId, options);
-    reading = { scope, done };
-    void done.then(resolve, reject).finally(() => {
-      if (reading?.done === done) reading = undefined;
-    });
+    const done = readConversation(
+      owner,
+      undefined,
+      selectedMessageIds,
+      options,
+    );
+    void done.then(resolve, reject);
     let current = read;
     for (;;) {
       const result = await current;
@@ -2863,21 +2890,22 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     selectedMessageId?: string,
     retired = false,
   ) => {
-    if (isDisposed() || id !== state.conversationId) return false;
-    const scope = conversationScope.signal;
-    const failed = (problem: Problem): void => {
-      if (!scope.aborted && !isDisposed() && !state.problem) report(problem);
-    };
-    const pending = refresh(
-      undefined,
-      selectedMessageId,
-      retired ? { reportFailure: failed, persistDraft: false } : undefined,
-    );
-    if (retired)
-      void pending.catch(() =>
-        failed({ code: "unavailable", id: "conversation-read" }),
+    if (isDisposed() || id !== state.conversationId) return;
+    if (!retired)
+      return refresh(
+        undefined,
+        selectedMessageId === undefined
+          ? undefined
+          : new Set([selectedMessageId]),
       );
-    else return pending;
+    const scope = conversationScope.signal;
+    invalidated(selectedMessageId, {
+      background: true,
+      persistDraft: false,
+      reportFailure: (problem) => {
+        if (!scope.aborted && !isDisposed() && !state.problem) report(problem);
+      },
+    });
   };
   let olderRead:
     | {
@@ -2908,6 +2936,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const id = state.conversationId,
       bound = agreement;
     const pager = pages;
+    const finished = trackConversationRead(scope);
     const overtaken = (): boolean =>
       !scope.aborted &&
       !owner?.aborted &&
@@ -2975,6 +3004,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         return false;
       }
     })().finally(() => {
+      finished();
       if (olderRead?.done === done) {
         olderRead = undefined;
         if (
@@ -3616,20 +3646,58 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       streamFailed(binding);
     }
   };
-  // Hints coalesce per conversation scope with whatever read is running for
-  // it, however that read started: at most one more read follows it.
-  let trailing: ScopeSignal | undefined;
-  const invalidated = () => {
-    const scope = conversationScope.signal;
-    const running = reading?.scope === scope ? reading.done : undefined;
-    if (!running) return void refresh();
-    if (trailing === scope) return;
-    trailing = scope;
-    void running.finally(() => {
-      if (trailing !== scope) return;
+  // A trailing hint waits for every active read of its conversation scope.
+  let trailing:
+    | {
+        scope: ScopeSignal;
+        selectedMessageIds: Set<string>;
+        options?: ConversationReadOptions;
+      }
+    | undefined;
+  const drainInvalidated = () => {
+    const request = trailing;
+    if (!request) return;
+    if (request.scope.aborted || isDisposed()) {
       trailing = undefined;
-      if (!scope.aborted) invalidated();
-    });
+      return;
+    }
+    if (reading.has(request.scope)) return;
+    trailing = undefined;
+    const pending = request.options?.background
+      ? readConversation(
+          undefined,
+          undefined,
+          request.selectedMessageIds,
+          request.options,
+        )
+      : refresh(undefined, request.selectedMessageIds);
+    void pending.catch(() =>
+      (request.options?.reportFailure ?? report)({
+        code: "unavailable",
+        id: "conversation-read",
+      }),
+    );
+  };
+  const invalidated = (
+    selectedMessageId?: string,
+    options?: ConversationReadOptions,
+  ) => {
+    const scope = conversationScope.signal;
+    if (scope.aborted || isDisposed()) return;
+    const request = trailing?.scope === scope ? trailing : undefined;
+    if (request) {
+      if (selectedMessageId !== undefined)
+        request.selectedMessageIds.add(selectedMessageId);
+      if (!options?.background) request.options = undefined;
+    } else
+      trailing = {
+        scope,
+        selectedMessageIds: new Set(
+          selectedMessageId === undefined ? [] : [selectedMessageId],
+        ),
+        options,
+      };
+    drainInvalidated();
   };
   const dispatch = async (id: string) => {
     const scope = conversationScope.signal;

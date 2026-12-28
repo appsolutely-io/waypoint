@@ -78,6 +78,51 @@ function setup() {
     },
   };
 }
+it("queues retired acceptance behind an older page without replacing its result", async () => {
+  const h = setup();
+  const accepted = deferred<{ id: string }>();
+  const send = vi.fn(() => accepted.promise);
+  h.cfg.transport.send = send;
+  h.cfg.transport.readPage = async (id, input) => {
+    const response = await h.readPage(id, input);
+    return "stale" in response
+      ? response
+      : { ...response, conversation: { ...response.conversation, id } };
+  };
+  const client = createWaypointClient(h.cfg);
+  const older = deferred<ConversationPage>();
+  try {
+    await client.ready;
+    const pending = client.reply({
+      kind: "action",
+      clientReplyId: "card",
+      blockId: "card",
+      actionId: "accept",
+    });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    await client.switchConversation("conversation-b");
+    await client.switchConversation("conversation-a");
+    const reads = h.readPage.mock.calls.length;
+    h.readPage.mockImplementationOnce(() => older.promise);
+    const loading = client.loadOlder();
+    await vi.waitFor(() => expect(h.readPage).toHaveBeenCalledTimes(reads + 1));
+    accepted.resolve({ id: "card" });
+    await pending;
+    await flush();
+    expect(h.readPage).toHaveBeenCalledTimes(reads + 1);
+    older.resolve(
+      page([message("middle"), message("latest")], {
+        olderCursor: "old-cursor",
+      }),
+    );
+    expect(await loading).toBe(true);
+    await vi.waitFor(() => expect(h.readPage).toHaveBeenCalledTimes(reads + 2));
+  } finally {
+    older.resolve(page());
+    client.dispose();
+  }
+});
+
 for (const always of [false, true])
   it(`renews a refused older-page read despite background subscriber errors, always=${always}`, async () => {
     const h = setup();

@@ -1795,7 +1795,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     committing: Operation[];
     draftEdits: number;
     writes: number;
-    writeRequests: Set<ReadonlySet<Operation>>;
     requests: number;
     hasRead: boolean;
     carriedDraft?: {
@@ -1814,7 +1813,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       committing: [],
       draftEdits: 0,
       writes: 0,
-      writeRequests: new Set(),
       requests: 0,
       hasRead: false,
     };
@@ -2029,34 +2027,28 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (isDisposed()) return storageWrites;
     const includeDraft = backgroundFailure === undefined;
     const port = config.storage;
-    const request = includeDraft
-      ? new Set([...owner.queued, ...owner.committing])
-      : undefined;
-    if (request) owner.writeRequests.add(request);
     owner.writes++;
     const work = storageWrites
       .then(async () => {
-        // A deletion must not remove the durable copy before a held edit lands.
+        // A discard must not delete the durable copy before a held edit lands.
         let heldDraft = false;
-        const batch = [...owner.queued, ...owner.committing].filter(
-          (operation) => {
-            if (includeDraft) return true;
-            if (
-              operation.kind === "draft" ||
-              operation.kind === "edit-restored"
-            ) {
-              heldDraft = true;
-              return false;
-            }
-            return (
-              !heldDraft ||
-              (operation.kind !== "discard" && operation.kind !== "dismiss")
-            );
-          },
-        );
-        owner.committing = owner.committing.filter(
-          (operation) => !batch.includes(operation),
-        );
+        const batch = (
+          includeDraft ? [...owner.queued, ...owner.committing] : owner.queued
+        ).filter((operation) => {
+          if (includeDraft) return true;
+          if (
+            operation.kind === "draft" ||
+            operation.kind === "edit-restored"
+          ) {
+            heldDraft = true;
+            return false;
+          }
+          return !heldDraft || operation.kind !== "discard";
+        });
+        if (includeDraft)
+          owner.committing = owner.committing.filter(
+            (operation) => !batch.includes(operation),
+          );
         let next = owner.stored;
         let committed: number | undefined;
         try {
@@ -2083,12 +2075,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           }
         } catch {
           if (owner === outbox && !isDisposed()) {
-            const ordinary =
-              request !== undefined ||
-              [...owner.writeRequests].some((write) =>
-                batch.some((operation) => write.has(operation)),
-              );
-            (ordinary ? report : (backgroundFailure ?? report))({
+            (backgroundFailure ?? report)({
               code: "unavailable",
               id: "storage-write",
             });
@@ -2115,7 +2102,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         derive({}, owner);
       })
       .finally(() => {
-        if (request) owner.writeRequests.delete(request);
         owner.writes--;
         releaseOutbox(owner);
       });

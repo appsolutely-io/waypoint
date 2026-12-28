@@ -552,8 +552,8 @@ it.each([false, true])(
   },
 );
 
-it.each(["shared", "separate"] as const)(
-  "a background storage failure distinguishes a %s user write",
+it.each(["shared", "separate", "ordinary-fails"] as const)(
+  "a background storage failure leaves reporting to a %s user write",
   async (kind) => {
     const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
     const memory = createMemoryStorage();
@@ -581,9 +581,9 @@ it.each(["shared", "separate"] as const)(
           entered.resolve();
           await release.promise;
         } else if (at === key && failNext) {
-          failNext = false;
+          failNext = kind === "ordinary-fails";
           failures++;
-          throw new Error("Background batch failed once");
+          throw new Error("Storage batch failed");
         }
         return memory.get(at);
       },
@@ -605,7 +605,7 @@ it.each(["shared", "separate"] as const)(
         ),
       );
       const writing =
-        kind === "shared"
+        kind !== "separate"
           ? h.client.discardRestored("restored")
           : h.client.setDraft("Own queued draft");
       h.host.mockRejectedValueOnce({ code: "refused", id: "newer-edit" });
@@ -616,16 +616,21 @@ it.each(["shared", "separate"] as const)(
       release.resolve();
       await Promise.all([blocked, writing]);
       await flush();
-      expect(failures).toBe(1);
-      if (kind === "shared") {
+      expect(failures).toBe(kind === "ordinary-fails" ? 2 : 1);
+      if (kind === "ordinary-fails") {
         expect(h.client.getSnapshot().problem).toMatchObject({
           code: "unavailable",
           id: "storage-write",
         });
-        expect(h.client.getSnapshot().restored).toEqual([]);
       } else {
         expect(h.client.getSnapshot().problem).toBe(problem);
-        expect(h.client.getSnapshot().draft).toBe("Own queued draft");
+        if (kind === "shared") {
+          expect(h.client.getSnapshot().restored).toEqual([]);
+          const stored = JSON.parse((await memory.get(key))!) as {
+            restored: unknown[];
+          };
+          expect(stored.restored).toEqual([]);
+        } else expect(h.client.getSnapshot().draft).toBe("Own queued draft");
       }
     } finally {
       release.resolve();
@@ -1505,3 +1510,66 @@ it("a background write cannot dismiss pending text before its draft is durable",
     await Promise.allSettled([first, draft, dismissed]);
   }
 });
+
+it.each(["withdraw", "dismiss"] as const)(
+  "an ordinary %s survives a failed background storage write",
+  async (kind) => {
+    const h = await durableAcceptance();
+    const text = "Text owned by the pending operation";
+    h.host.mockRejectedValueOnce({ code: "refused", id: "send-refused" });
+    await h.client.setDraft(text);
+    expect(await h.client.send()).toBe(true);
+    await vi.waitFor(() =>
+      expect(h.client.getSnapshot().pending[0]?.failure?.code).toBe("refused"),
+    );
+    const row = h.client.getSnapshot().pending[0]!;
+    const accepted = h.run();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledTimes(2));
+    await h.client.switchConversation("conversation-b");
+    await h.client.switchConversation("conversation-a");
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    const port = h.cfg.storage!;
+    const get = port.get;
+    let reads = 0;
+    port.get = async (key) => {
+      reads++;
+      if (reads === 1) {
+        entered.resolve();
+        await release.promise;
+      } else if (reads === 2) throw new Error("Background storage failed once");
+      return get(key);
+    };
+    const blocked = h.client.setDraft("An earlier ordinary write");
+    let writing: Promise<void> | undefined;
+    try {
+      await entered.promise;
+      h.accept();
+      await accepted;
+      await vi.waitFor(() =>
+        expect(h.client.getSnapshot().conversation?.messages[0]?.content).toBe(
+          "Edited",
+        ),
+      );
+      await flush();
+      writing =
+        kind === "withdraw"
+          ? h.client.withdraw(row.id)
+          : h.client.dismiss(row.id);
+      release.resolve();
+      await Promise.all([blocked, writing]);
+      expect(reads).toBe(3);
+      expect(h.client.getSnapshot().pending).toEqual([]);
+      const stored = await h.stored();
+      expect(stored.pending).toEqual([]);
+      expect(stored.restored).toHaveLength(kind === "withdraw" ? 1 : 0);
+      expect(storedCopies(stored, text)).toBe(kind === "withdraw" ? 1 : 0);
+      const reloaded = await h.reload();
+      expect(reloaded.pending).toEqual([]);
+      expect(storedCopies(reloaded, text)).toBe(kind === "withdraw" ? 1 : 0);
+    } finally {
+      release.resolve();
+      await Promise.allSettled([blocked, writing]);
+    }
+  },
+);

@@ -2,4 +2,4 @@
 "@appsolutely-io/waypoint": patch
 ---
 
-Refresh the currently shown conversation when the host accepts an edit, version selection, recovery, message or reply after the user left and returned, including a conversation that turned to form-fill. Earlier conversation reads cannot overwrite that refresh; current form requests, field edits and instruction drafts are preserved. Another conversation and disposal suppress it; problems, callbacks and plan execution retain their original visit ownership.
+Refresh the currently shown conversation when the host accepts an edit, version selection, recovery, message or reply after the user left and returned, including a conversation that turned to form-fill. Earlier conversation reads cannot overwrite that refresh; current form requests, field edits and instruction drafts are preserved. Another conversation and disposal suppress it; problems, callbacks and plan execution retain their original visit ownership. Failure of a read caused by a prior visit's action keeps a currently shown problem, while a read without one and current-visit reads still report their failures.

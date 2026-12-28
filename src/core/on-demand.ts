@@ -101,7 +101,11 @@ export interface OnDemandContext {
   // code does not carry the observation itself.
   awaited: typeof awaitedCallback;
   emit(event: WaypointEvent): void;
-  refresh(conversationId: string, selectedMessageId?: string): Promise<unknown>;
+  refresh(
+    conversationId: string,
+    selectedMessageId?: string,
+    retired?: boolean,
+  ): Promise<unknown>;
   stopped(planId: string): boolean;
   // A new version of the message was asked for: a stop of the version
   // before it no longer describes the reply.
@@ -269,7 +273,7 @@ export function createOnDemand(context: OnDemandContext) {
           return "refused";
         }
         if (scope.aborted) {
-          await context.refresh(input.conversationId);
+          await context.refresh(input.conversationId, undefined, true);
           return "not-sent";
         }
         if (request.kind === "regenerate")
@@ -278,7 +282,7 @@ export function createOnDemand(context: OnDemandContext) {
           );
         hooks?.onAccepted?.();
         asked?.();
-        await context.refresh(input.conversationId);
+        await context.refresh(input.conversationId, undefined, scope.aborted);
         if (
           !scope.aborted &&
           (request.episode === undefined ||
@@ -451,6 +455,7 @@ export function createOnDemand(context: OnDemandContext) {
           await context.refresh(
             input.conversationId,
             editing ? undefined : messageId,
+            scope.aborted,
           );
         } catch (error) {
           if (!accepted && !scope.aborted) {

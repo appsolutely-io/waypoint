@@ -309,3 +309,58 @@ it.each(["edit", "select", "recover"] as const)(
     expect(h.client.getSnapshot().problem).toBeNull();
   },
 );
+
+it.each(
+  actions.flatMap((action) =>
+    ["return", "current"].map((visit) => ({ action, visit })),
+  ),
+)(
+  "a failing acceptance read preserves the return visit problem: $action/$visit",
+  async ({ action, visit }) => {
+    const h = harness(action);
+    await h.client.ready;
+    const pending = h.run();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+    if (visit === "return") {
+      await h.client.switchConversation("conversation-b");
+      await h.client.switchConversation("conversation-a");
+    }
+    h.host.mockRejectedValueOnce({ code: "refused", id: "newer-edit" });
+    expect(await h.client.editMessage("u", "Second edit")).toBe(false);
+    const problem = h.client.getSnapshot().problem;
+    expect(problem?.code).toBe("refused");
+    const reads = h.read.mock.calls.length;
+    h.read.mockRejectedValueOnce(new Error("read offline"));
+    h.accept();
+    await pending;
+    await vi.waitFor(() => expect(h.read).toHaveBeenCalledTimes(reads + 1));
+    await flush();
+    if (visit === "return")
+      expect(h.client.getSnapshot().problem).toBe(problem);
+    else
+      expect(h.client.getSnapshot().problem).toMatchObject({
+        id: "conversation-read",
+      });
+  },
+);
+
+it.each(actions)(
+  "a failing late accepted %s read reports when no problem is shown",
+  async (action) => {
+    const h = harness(action);
+    await h.client.ready;
+    const pending = h.run();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+    await h.client.switchConversation("conversation-b");
+    await h.client.switchConversation("conversation-a");
+    expect(h.client.getSnapshot().problem).toBeNull();
+    h.read.mockRejectedValueOnce(new Error("read offline"));
+    h.accept();
+    await pending;
+    await vi.waitFor(() =>
+      expect(h.client.getSnapshot().problem).toMatchObject({
+        id: "conversation-read",
+      }),
+    );
+  },
+);

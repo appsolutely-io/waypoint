@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { checkPackedDist, checkPackedImports } from "./packed-dist.mjs";
 import { withConsumerRoot } from "./consumer-root.mjs";
+import { EXAMPLE_PROBE_SUCCESS } from "./consumer-example-probe.mjs";
 
 function checkConsumers(root) {
   const manifest = JSON.parse(readFileSync("package.json", "utf8"));
@@ -224,12 +225,15 @@ import {createHash} from 'node:crypto';import {SUPPORTED_PROTOCOLS} from '${name
       "-e",
       "const {createChatHandler}=await import('./getting-started/server.mjs');await createChatHandler().close();",
     ]);
-    process.stdout.write(
-      run(process.execPath, [
-        resolve("scripts/consumer-example-probe.mjs"),
-        dir,
-      ]),
+    const exampleOutput = run(process.execPath, [
+      resolve("scripts/consumer-example-probe.mjs"),
+      dir,
+    ]);
+    assert.ok(
+      exampleOutput.split(/\r?\n/).includes(EXAMPLE_PROBE_SUCCESS),
+      "Copied example probe did not report success",
     );
+    process.stdout.write(exampleOutput);
     // A native host's text, with no UI peer installed: the formatter and the
     // locale it imports, in both module systems.
     run("node", [

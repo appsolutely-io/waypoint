@@ -7,6 +7,7 @@ import {
   writeFileSync,
   cpSync,
   readFileSync,
+  symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
@@ -240,9 +241,40 @@ it.each([{}, { bin: {} }])(
   },
 );
 
+it.each(["working", "missing folder"] as const)(
+  "checks the example probe through a symlink with %s",
+  (mode) => {
+    const root = mkdtempSync(resolve(tmpdir(), "example-symlink-"));
+    try {
+      const link = resolve(root, "probe.mjs");
+      symlinkSync(resolve("scripts/consumer-example-probe.mjs"), link);
+      if (mode === "working")
+        cpSync("examples/getting-started", resolve(root, "getting-started"), {
+          recursive: true,
+        });
+      const result = spawnSync(
+        process.execPath,
+        [link, mode === "working" ? root : resolve(root, "missing-reader")],
+        { encoding: "utf8", timeout: 8000 },
+      );
+      expect(result.status, result.stderr).toBe(mode === "working" ? 0 : 1);
+      if (mode === "working")
+        expect(result.stdout).toContain("Copied example launcher passed");
+      else expect(result.stderr).toContain("missing-reader");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
 it("the consumer matrix invokes the copied example launcher probe", () => {
   const source = readFileSync("scripts/consumer.mjs", "utf8");
   expect(source).toContain('resolve("scripts/consumer-example-probe.mjs")');
+  expect(
+    /assert\.ok\(\s*exampleOutput\.split\(\/\\r\?\\n\/\)\.includes\(EXAMPLE_PROBE_SUCCESS\)/.test(
+      source,
+    ),
+  ).toBe(true);
   expect(
     source.includes('join(installedRoot, "examples/getting-started")'),
   ).toBe(true);

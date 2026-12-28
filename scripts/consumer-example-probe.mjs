@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+export const EXAMPLE_PROBE_SUCCESS = "Copied example launcher passed";
 
 export async function withExampleServer(
   root,
@@ -75,11 +78,11 @@ export async function withExampleServer(
 
 if (
   process.argv[1] &&
-  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+  realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])
 ) {
   try {
     await withExampleServer(resolve(process.argv[2]), () => {
-      console.log("Copied example launcher passed");
+      console.log(EXAMPLE_PROBE_SUCCESS);
     });
   } catch (error) {
     console.error(error.message);

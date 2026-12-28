@@ -5,6 +5,7 @@ import { namesAppliedAnswer } from "./card-answer";
 import { isStoredMessage, messageReply } from "./message";
 import {
   readAvailable,
+  readObservation,
   readResponse,
   sendAvailable,
   refusalUnchanged,
@@ -120,44 +121,47 @@ export async function runConformance(
       }, requestLimit);
       run.signal.addEventListener("abort", stop, { once: true });
       try {
-        config.request(path, init, { signal: controller.signal }).then(
-          (result) => {
-            if (result.status >= 200 && result.status < 300) {
-              const messages =
-                (init?.method ?? "GET") === "GET" &&
-                /^\/conversations\/[^/?]+(?:\?|$)/.test(path)
-                  ? (result.body as Conversation | null)?.messages
-                  : undefined;
-              if (
-                Array.isArray(messages) &&
-                messages.some(
-                  (message) =>
-                    !Number.isInteger(message?.createdAt) ||
-                    message.createdAt < 0,
+        config
+          .request(path, init, { signal: controller.signal })
+          .then(
+            (result) => {
+              end();
+              if (result.status >= 200 && result.status < 300) {
+                const messages =
+                  (init?.method ?? "GET") === "GET" &&
+                  /^\/conversations\/[^/?]+(?:\?|$)/.test(path)
+                    ? (result.body as Conversation | null)?.messages
+                    : undefined;
+                if (
+                  Array.isArray(messages) &&
+                  messages.some(
+                    (message) =>
+                      !Number.isInteger(message?.createdAt) ||
+                      message.createdAt < 0,
+                  )
                 )
-              )
-                fail("message createdAt");
-              const sent =
-                path.endsWith("/messages") && init?.body
-                  ? (JSON.parse(init.body) as { kind?: string })
-                  : undefined;
-              const receipt = (result.body as { id?: unknown } | null)?.id;
-              if (sent?.kind === "message" && typeof receipt === "string") {
-                const key = JSON.stringify([path.split("/")[2], receipt]);
-                const envelope = JSON.stringify(ordered(sent));
-                if (receipts.has(key) && receipts.get(key) !== envelope)
-                  fail("message id reused");
-                receipts.set(key, envelope);
+                  fail("message createdAt");
+                const sent =
+                  path.endsWith("/messages") && init?.body
+                    ? (JSON.parse(init.body) as { kind?: string })
+                    : undefined;
+                const receipt = (result.body as { id?: unknown } | null)?.id;
+                if (sent?.kind === "message" && typeof receipt === "string") {
+                  const key = JSON.stringify([path.split("/")[2], receipt]);
+                  const envelope = JSON.stringify(ordered(sent));
+                  if (receipts.has(key) && receipts.get(key) !== envelope)
+                    fail("message id reused");
+                  receipts.set(key, envelope);
+                }
               }
-            }
-            end();
-            resolve(result);
-          },
-          (error: unknown) => {
-            end();
-            reject(error);
-          },
-        );
+              resolve(result);
+            },
+            (error: unknown) => {
+              end();
+              reject(error);
+            },
+          )
+          .catch(reject);
       } catch (error) {
         end();
         reject(error);
@@ -459,35 +463,45 @@ async function runSuite(
     acceptedId?: string,
   ) => {
     const before = lastMessages;
-    return readAvailable(async () => {
-      const r = await readBound(conversationPath(id));
-      const c = r.body as Conversation | null;
-      if (r.status < 200 || r.status >= 300 || !Array.isArray(c?.messages))
-        return undefined;
-      if (good(c)) return true;
-      const user = c.messages.findIndex(
-        (message) =>
-          message.role === "user" &&
-          (message.clientMessageId === clientMessageId ||
-            message.id === acceptedId),
-      );
-      const own =
-        user >= 0
-          ? c.messages
-              .slice(user + 1)
-              .find((message) => message.role === "assistant")
-          : before
-            ? c.messages.find(
-                (message) =>
-                  message.role === "assistant" && !before.has(message.id),
-              )
-            : undefined;
-      if (user < 0 && !own) return false;
-      return own?.status === "writing" ||
-        (!own?.status && c.replyStatus === "expected")
-        ? undefined
-        : false;
-    }, context);
+    return readAvailable(
+      () =>
+        readObservation(
+          () => readBound(conversationPath(id)),
+          (r) => {
+            const c = r.body as Conversation | null;
+            if (
+              r.status < 200 ||
+              r.status >= 300 ||
+              !Array.isArray(c?.messages)
+            )
+              return undefined;
+            if (good(c)) return true;
+            const user = c.messages.findIndex(
+              (message) =>
+                message.role === "user" &&
+                (message.clientMessageId === clientMessageId ||
+                  message.id === acceptedId),
+            );
+            const own =
+              user >= 0
+                ? c.messages
+                    .slice(user + 1)
+                    .find((message) => message.role === "assistant")
+                : before
+                  ? c.messages.find(
+                      (message) =>
+                        message.role === "assistant" && !before.has(message.id),
+                    )
+                  : undefined;
+            if (user < 0 && !own) return false;
+            return own?.status === "writing" ||
+              (!own?.status && c.replyStatus === "expected")
+              ? undefined
+              : false;
+          },
+        ),
+      context,
+    );
   };
   await check("blocks and fallback", async () => {
     const types = [
@@ -816,29 +830,44 @@ async function runSuite(
       JSON.stringify(replay.body) === JSON.stringify(first.body) &&
       (refused(changed) || changed.status === 422) &&
       refused(other) &&
-      (await refusalUnchanged(async () => {
-        const read = await readBound(conversationPath(id));
-        const messages = (read.body as Conversation | null)?.messages;
-        if (read.status !== 200 || !Array.isArray(messages)) return undefined;
-        const card = messages
-          .flatMap((message) => message.blocks)
-          .find((block) => block.id === cardId);
-        return (
-          card?.answered === true && namesAppliedAnswer(card.answer, applied)
-        );
-      }, context));
-    if (accepted && first.body === null) skipped.push(CARD_ANSWER_SCENARIO);
+      (await refusalUnchanged(
+        () =>
+          readObservation(
+            () => readBound(conversationPath(id)),
+            (read) => {
+              const messages = (read.body as Conversation | null)?.messages;
+              if (read.status !== 200 || !Array.isArray(messages))
+                return undefined;
+              const card = messages
+                .flatMap((message) => message.blocks)
+                .find((block) => block.id === cardId);
+              return (
+                card?.answered === true &&
+                namesAppliedAnswer(card.answer, applied)
+              );
+            },
+          ),
+        context,
+      ));
+    if (accepted && first.body == null) skipped.push(CARD_ANSWER_SCENARIO);
     return accepted;
   });
   const absentMessage = (
     sent: Pick<ReplyMessage, "clientMessageId" | "content">,
   ) =>
-    refusalUnchanged(async () => {
-      const after = await readBound(conversationPath(id));
-      const messages = (after.body as Conversation | null)?.messages;
-      if (after.status !== 200 || !Array.isArray(messages)) return undefined;
-      return !messages.some((message) => isStoredMessage(message, sent));
-    }, context);
+    refusalUnchanged(
+      () =>
+        readObservation(
+          () => readBound(conversationPath(id)),
+          (after) => {
+            const messages = (after.body as Conversation | null)?.messages;
+            if (after.status !== 200 || !Array.isArray(messages))
+              return undefined;
+            return !messages.some((message) => isStoredMessage(message, sent));
+          },
+        ),
+      context,
+    );
   await check("agreement binding", async () => {
     const bound = await control("/negotiate", {
       supported: SUPPORTED_PROTOCOLS,
@@ -1001,7 +1030,7 @@ async function runSuite(
           : headers;
       const stopAgreement = (stopPeer.body as { agreementId?: string })
         .agreementId;
-      const read = async (agreementId = stopAgreement) => {
+      const read = async (agreementId = stopAgreement, posted?: number) => {
         const result = await readResponse(
           () =>
             request(conversationPath(id), {
@@ -1009,6 +1038,7 @@ async function runSuite(
             }),
           context,
           (body) => Array.isArray((body as Conversation | null)?.messages),
+          posted,
         );
         if (!result) throw new Error("Unreadable reply");
         const messages = (result.body as Conversation | null)?.messages;
@@ -1018,7 +1048,7 @@ async function runSuite(
       };
       // Keep the bounded read opportunities even when the deadline has elapsed.
       const started = Date.now();
-      let reply = await read();
+      let reply = await read(stopAgreement, started);
       for (
         let tries = 0;
         reply?.content !== context.content("Partial answer") &&
@@ -1027,7 +1057,7 @@ async function runSuite(
         tries++
       ) {
         await waitFor(poll, context).promise;
-        reply = await read();
+        reply = await read(stopAgreement, started);
       }
       // Only a host that issues agreements can tell which clients
       // negotiated reply-stop.
@@ -1046,15 +1076,25 @@ async function runSuite(
         messageId: reply.id,
         versionIndex: version + 1,
       });
-      const untouched = await refusalUnchanged(async () => {
-        const current = await read();
-        return (
-          current?.id === reply.id &&
-          current.status === "writing" &&
-          current.content === reply.content &&
-          (current.versionIndex ?? 1) === version
-        );
-      }, context);
+      const untouched = await refusalUnchanged(
+        () =>
+          readObservation(
+            () => request(conversationPath(id), { headers: as(stopAgreement) }),
+            (result) => {
+              const messages = (result.body as Conversation | null)?.messages;
+              if (result.status !== 200 || !Array.isArray(messages))
+                return undefined;
+              const current = messages.at(-1);
+              return (
+                current?.id === reply.id &&
+                current.status === "writing" &&
+                current.content === reply.content &&
+                (current.versionIndex ?? 1) === version
+              );
+            },
+          ),
+        context,
+      );
       if (!untouched) return false;
       const stop = {
         kind: "stop",

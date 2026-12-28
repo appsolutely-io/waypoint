@@ -35,6 +35,19 @@ export async function allUnchanged(
   return readable ? true : undefined;
 }
 
+export async function readObservation<T>(
+  read: () => Promise<T>,
+  judge: (value: T) => boolean | undefined,
+): Promise<boolean | undefined> {
+  const value = await read().catch(() => undefined);
+  if (value === undefined) return undefined;
+  try {
+    return judge(value);
+  } catch {
+    return false;
+  }
+}
+
 export async function readAvailable<T>(
   read: () => Promise<T | undefined>,
   context: ConformanceRun,
@@ -132,13 +145,18 @@ export function readResponse(
   read: () => Promise<HttpResult>,
   context: ConformanceRun,
   readable: (body: unknown) => boolean,
+  posted?: number,
 ): Promise<HttpResult | undefined> {
-  return readAvailable(async () => {
-    const response = await read();
-    return response.status >= 200 &&
-      response.status < 300 &&
-      readable(response.body)
-      ? response
-      : undefined;
-  }, context);
+  return readAvailable(
+    async () => {
+      const response = await read();
+      return response.status >= 200 &&
+        response.status < 300 &&
+        readable(response.body)
+        ? response
+        : undefined;
+    },
+    context,
+    posted,
+  );
 }

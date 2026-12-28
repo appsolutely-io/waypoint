@@ -11,6 +11,7 @@ import { isStoredMessage, messageReply } from "./message";
 import {
   allUnchanged,
   readAvailable,
+  readObservation,
   readResponse,
   sendAvailable,
   refusalUnchanged,
@@ -182,12 +183,19 @@ export async function runFormFillSuite(
   const absent = (
     contains: (message: Conversation["messages"][number]) => boolean,
   ) =>
-    refusalUnchanged(async () => {
-      const after = await read(root.id);
-      const messages = (after.body as Conversation | null)?.messages;
-      if (after.status !== 200 || !Array.isArray(messages)) return undefined;
-      return !messages.some(contains);
-    }, context);
+    refusalUnchanged(
+      () =>
+        readObservation(
+          () => request(conversationPath(root.id), { headers }),
+          (after) => {
+            const messages = (after.body as Conversation | null)?.messages;
+            if (after.status !== 200 || !Array.isArray(messages))
+              return undefined;
+            return !messages.some(contains);
+          },
+        ),
+      context,
+    );
   await check(FORM_SCENARIOS.sensitive, async () => {
     const requestId = context.id("form-forbidden-request");
     const refused = await refuse(conversationPath(root.id, "replies"), {
@@ -247,16 +255,12 @@ export async function runFormFillSuite(
             return true;
           if (result.status !== 200 || !Array.isArray(result.body))
             return undefined;
-          let readable = true;
           for (const conversation of result.body as Conversation[]) {
-            if (typeof conversation?.id !== "string") {
-              readable = false;
-              continue;
-            }
+            if (typeof conversation?.id !== "string") return false;
             if (allowed && !allowed.has(conversation.id)) return false;
             ids.add(conversation.id);
           }
-          return readable ? true : undefined;
+          return true;
         }),
       );
       return clean === true ? ids : clean;

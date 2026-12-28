@@ -148,7 +148,7 @@ export async function runPlanSuite(
       // The host issues the confirmation the user approves; only its
       // single-use token confirms.
       const token = final.confirmation?.token;
-      if (!token) throw new Error("Missing confirmation record");
+      if (!token) throw new Error("Missing confirmation");
       const confirmWith = (clientReplyId: string, extra: object) =>
         once(replies, {
           kind: "confirm",
@@ -183,7 +183,7 @@ export async function runPlanSuite(
           context,
         );
         if (!refused || (id === "wrong-token" && refused.status !== 409))
-          throw new Error("Confirmation without its token accepted");
+          throw new Error("Unconfirmed plan accepted");
       }
       if (
         (
@@ -199,10 +199,11 @@ export async function runPlanSuite(
         context,
       );
       if (!reused || reused.status !== 409)
-        throw new Error("Confirmation token used twice");
+        throw new Error("Confirmation reused");
       const beforeRun = async (id: string) => {
         let seen: PlanRecord | undefined;
         await readAvailable(async () => {
+          seen = undefined;
           const value = await read(id);
           if (!value?.plan) return undefined;
           seen = value;
@@ -293,7 +294,7 @@ export async function runPlanSuite(
             }, context)) ||
             !(await itemUnchanged())
           )
-            throw new Error("Refused step changed the plan or item");
+            throw new Error("Refusal changed state");
         }
         if (mode === "run") {
           await once("/plans/plan-a/stop", {});
@@ -318,7 +319,7 @@ export async function runPlanSuite(
       }
     } catch (error) {
       failures.push(name);
-      if (mode === "run" && interrupted)
+      if (interrupted && (mode === "run" || interrupted === "renewal-refused"))
         failures.push(`${name}: ${interrupted}`);
       else if (
         error instanceof Error &&

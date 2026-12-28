@@ -24,7 +24,9 @@ export interface BrowserStorage extends StoragePort {
   ): Promise<boolean>;
   /**
    * Erases this scope and immediately revokes this handle.
-   * Stop scoped clients in every tab first, then clear before changing credentials.
+   * Each tab must stop scoped clients and clear its own handles.
+   * Wait for every tab's clears before changing credentials or starting a session.
+   * An unreachable tab can still write; wait for its clear confirmation.
    * Do not replay an old sign-out clear after another session starts.
    */
   clear(): Promise<void>;

@@ -198,8 +198,7 @@ export async function runPlanSuite(
         () => confirmWith("confirm-b", { confirmationToken: token }),
         context,
       );
-      if (!reused || reused.status !== 409)
-        throw new Error("Token reused");
+      if (!reused || reused.status !== 409) throw new Error("Token reused");
       const beforeRun = async (id: string) => {
         let seen: PlanRecord | undefined;
         await readAvailable(async () => {

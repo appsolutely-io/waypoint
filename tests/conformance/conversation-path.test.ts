@@ -1,9 +1,13 @@
+import { FAST } from "../support/conformance";
 import { expect, it } from "vitest";
 import { createServer, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createFixtureServer } from "../../fixtures/server/index";
 import { runConformance } from "../../src/conformance/index";
-import { sameOriginRequest } from "../../src/conformance/http";
+import {
+  sameOriginRequest,
+  sameOriginStream,
+} from "../../src/conformance/http";
 import {
   conversationPath,
   isStreamPath,
@@ -216,6 +220,7 @@ it("a stream redirected to the base path itself fails the stream check, not the 
   });
   try {
     const result = await runConformance({
+      ...FAST,
       baseUrl: proxy.url + "/api",
       profile: "app-host",
       requestTimeoutMs: 3000,
@@ -234,6 +239,7 @@ it("a host that names a conversation .. fails conversation id without asking ano
   const sent: string[] = [];
   try {
     const result = await runConformance({
+      ...FAST,
       baseUrl: host.url,
       profile: "admin-host",
       request: async (path, init) => {
@@ -313,6 +319,7 @@ it("runs the whole suite against a host whose conversation ids hold a slash and 
   });
   try {
     const result = await runConformance({
+      ...FAST,
       baseUrl: proxy.url,
       profile: "admin-host",
       request: sameOriginRequest(proxy.url),
@@ -324,3 +331,89 @@ it("runs the whole suite against a host whose conversation ids hold a slash and 
   }
   // Runs the whole conformance suite.
 }, 20000);
+
+for (const prefix of ["", "/api"])
+  it(`uses the same HTTP and stream paths with a trailing slash on base ${prefix || "/"}`, async () => {
+    const seen: string[] = [];
+    const host = await serve((request, response) => {
+      seen.push(request.url ?? "");
+      if (request.url?.endsWith("/stream")) {
+        response.setHeader("Content-Type", "text/event-stream");
+        response.end(": open\n\n");
+      } else {
+        response.setHeader("Content-Type", "application/json");
+        response.end(JSON.stringify({ ok: true }));
+      }
+    });
+    try {
+      for (const trailing of ["", "/", "///"]) {
+        const base = host.url + prefix + trailing;
+        expect(await sameOriginRequest(base)("/conversations/a")).toEqual({
+          status: 200,
+          body: { ok: true },
+        });
+        const controller = new AbortController();
+        const stream = await sameOriginStream(base)("/conversations/a/stream", {
+          headers: {},
+          signal: controller.signal,
+        });
+        for await (const chunk of stream) expect(chunk).toBe(": open\n\n");
+        controller.abort();
+      }
+      expect(seen).toEqual([
+        `${prefix}/conversations/a`,
+        `${prefix}/conversations/a/stream`,
+        `${prefix}/conversations/a`,
+        `${prefix}/conversations/a/stream`,
+        `${prefix}/conversations/a`,
+        `${prefix}/conversations/a/stream`,
+      ]);
+    } finally {
+      await host.close();
+    }
+  });
+
+for (const mediaType of [
+  "application/json",
+  "text/plain",
+  undefined,
+  "Text/Event-Stream; charset=utf-8",
+])
+  it(`reports drop stream availability for ${mediaType ?? "no content type"}`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    let streamRequests = 0;
+    const proxy = await serve((_request, response) => {
+      streamRequests++;
+      if (mediaType) response.setHeader("Content-Type", mediaType);
+      response.end(
+        mediaType?.toLowerCase().startsWith("text/event-stream")
+          ? ": open\n\n"
+          : '{"ok":true}',
+      );
+    });
+    try {
+      const result = await runConformance({
+        ...FAST,
+        baseUrl: host.url,
+        profile: "app-host",
+        clientIdDeadlineMs: 500,
+        clientIdPollMs: 10,
+        request: async (path, init) => {
+          const response = await fetch(host.url + path, init);
+          return { status: response.status, body: await response.json() };
+        },
+        stream: sameOriginStream(proxy.url),
+      });
+      expect(streamRequests).toBe(2);
+      expect(result.failures).toEqual([]);
+      expect(result.skipped?.includes("drop then refetch stream")).toBe(
+        !mediaType?.toLowerCase().startsWith("text/event-stream"),
+      );
+      expect(result.skipped?.includes("client message ids stream")).toBe(
+        !mediaType?.toLowerCase().startsWith("text/event-stream"),
+      );
+    } finally {
+      await proxy.close();
+      await host.close();
+    }
+  }, 20000);

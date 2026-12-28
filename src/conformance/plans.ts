@@ -8,6 +8,21 @@ import { authenticateSession, authFailure } from "./auth";
 import type { PlanRecord, ImmediatePlan } from "../protocol/generated";
 import { createPlanRunner } from "../core/runner";
 import { PLAN_SCENARIOS } from "./scenarios";
+import {
+  readAvailable,
+  receivedStatus,
+  refusalUnchanged,
+  refusalStatus,
+  requestRefusal,
+} from "./observe";
+import { createConformanceRun, type ConformanceRun } from "./run-context";
+
+function containsAfter(body: unknown): boolean {
+  // Without a body nothing was seen; the read counts as unreadable.
+  if (body === null) throw new Error("Unreadable item");
+  return JSON.stringify(body).includes("After");
+}
+
 export async function runPlanConformance(
   rawRequest: HttpRequest,
   options?: ConformanceAuthOptions,
@@ -23,9 +38,11 @@ export async function runPlanSuite(
   rawRequest: HttpRequest,
   options: ConformanceAuthOptions | undefined,
   binding: { protocol: string; agreementId?: string },
+  context: ConformanceRun = createConformanceRun(),
 ): Promise<ConformanceResult> {
   const failures: string[] = [];
   const scenarios: string[] = [];
+  const skipped = new Set<string>();
   const session = await authenticateSession(rawRequest, options);
   if (!session) return authFailure();
   const { request } = session;
@@ -50,15 +67,60 @@ export async function runPlanSuite(
       const created = await post("/conversations", { title: "Plan" });
       const id = (created.body as { id: string }).id;
       const replies = conversationPath(id, "replies");
-      const read = async (id: string) =>
-        (await request(`/plans/${id}`, { headers })).body as PlanRecord;
+      const refusedSteps = new Set<string>();
+      let observedEffect = false;
+      let unknownStep = false;
+      const read = async (id: string): Promise<PlanRecord> => {
+        const result = await request(`/plans/${id}`, { headers });
+        if (result.status !== 200) throw new Error("Unreadable plan");
+        const record = result.body as PlanRecord;
+        if (
+          id === "plan-a" &&
+          refusedSteps.size > 0 &&
+          (record?.state === "completed" ||
+            record?.state === "undoing" ||
+            record?.undoPlanId !== undefined ||
+            (Array.isArray(record?.outcomes) &&
+              record.outcomes.some(
+                (outcome) =>
+                  refusedSteps.has(outcome?.stepId) &&
+                  outcome.attributed === true &&
+                  typeof outcome?.status === "number" &&
+                  outcome.status >= 200 &&
+                  outcome.status < 300,
+              )))
+        )
+          observedEffect = true;
+        return record;
+      };
       const draft = await read("plan-a");
       if (draft.plan.kind !== "immediate" || draft.plan.stage !== "draft")
         throw new Error("Missing draft");
-      const values = await request("/items/a", { headers });
+      let cleanItem = false;
+      let baselineSeen = false;
+      let itemMissing = false;
+      const readItem = async (): Promise<
+        { body: unknown; unchanged: boolean } | false | undefined
+      > => {
+        if (itemMissing) return false;
+        const item = await request("/items/a", { headers });
+        if (baselineSeen && [404, 410].includes(item.status)) {
+          itemMissing = true;
+          return false;
+        }
+        if (item.status !== 200) return undefined;
+        const after = containsAfter(item.body);
+        baselineSeen = true;
+        const unchanged = !cleanItem || !after;
+        if (!after) cleanItem = true;
+        return { body: item.body, unchanged };
+      };
+      const values = await readAvailable(readItem, context);
+      if (!values) throw new Error("Unreadable item baseline");
+      const originalCleanItem = cleanItem;
       await post(replies, {
         kind: "plan.values",
-        clientReplyId: "values-a",
+        clientReplyId: context.id(`values-a-${mode}`),
         planId: "plan-a",
         steps: [{ stepId: "step-a", ...(values.body as object) }],
       });
@@ -73,26 +135,49 @@ export async function runPlanSuite(
       const confirmWith = (clientReplyId: string, extra: object) =>
         post(replies, {
           kind: "confirm",
-          clientReplyId,
+          clientReplyId: context.id(`${clientReplyId}-${mode}`),
           planId: "plan-a",
           digest: plan.digest,
           ...extra,
         });
+      const itemUnchanged = async (): Promise<boolean> => {
+        let changed = false;
+        let inspectable = true;
+        const same = await refusalUnchanged(async () => {
+          const item = await readItem();
+          if (item === undefined) return undefined;
+          if (item === false || !cleanItem) {
+            inspectable = false;
+            return true;
+          }
+          if (!item.unchanged) changed = true;
+          return item.unchanged;
+        }, context);
+        if (changed || context.signal?.aborted) return false;
+        if (!same || !inspectable) skipped.add("plan refuse item");
+        return true;
+      };
       for (const [id, extra] of [
         ["no-token", {}],
         ["wrong-token", { confirmationToken: `${token}x` }],
-      ] as const)
-        if ((await confirmWith(id, extra)).status !== 409)
+      ] as const) {
+        const refused = await requestRefusal(
+          () => confirmWith(id, extra),
+          context,
+        );
+        if (!refused || refused.status !== 409)
           throw new Error("Confirmation without its token accepted");
+      }
       if (
         (await confirmWith("confirm-a", { confirmationToken: token }))
           .status !== 200
       )
         throw new Error("Confirmation refused");
-      if (
-        (await confirmWith("confirm-b", { confirmationToken: token }))
-          .status !== 409
-      )
+      const reused = await requestRefusal(
+        () => confirmWith("confirm-b", { confirmationToken: token }),
+        context,
+      );
+      if (!reused || reused.status !== 409)
         throw new Error("Confirmation token used twice");
       const runner = createPlanRunner({
         read,
@@ -100,39 +185,73 @@ export async function runPlanSuite(
           await post(`/plans/${id}/heartbeat`, {});
         },
         request: async (canonical, context) => {
+          let status: number | undefined;
           const result = await request(canonical.path, {
             method: canonical.method,
             headers: { ...headers, ...context.headers },
             body: canonical.body,
+          }).catch((error: unknown) => {
+            status = receivedStatus(error);
+            return undefined;
           });
-          if (result.status >= 400) throw new Error("Step refused");
+          const refused = refusalStatus(result?.status ?? status);
+          if (refused === undefined) unknownStep = true;
+          if (refused === true) refusedSteps.add(context.stepId);
+          if (!result || result.status >= 400) throw new Error("Step refused");
         },
       });
-      await runner.run("plan-a", plan.digest);
-      const result = await read("plan-a");
-      if (mode === "run" && result.state !== "completed")
-        throw new Error("Not completed");
-      // A refused step stops the run; nothing asks the host for an undo.
-      if (
-        mode === "refuse" &&
-        (result.state === "undoing" || result.undoPlanId !== undefined)
-      )
-        throw new Error("Undo requested automatically");
-      if (mode === "run") {
-        await post("/plans/plan-a/stop", {});
-        await runner.run(
-          "undo-a",
-          ((await read("undo-a")).plan as ImmediatePlan).digest,
-        );
-        const restored = await request("/items/a", { headers });
-        if (JSON.stringify(restored.body).includes("After"))
-          throw new Error("Not restored");
+      try {
+        await runner.run("plan-a", plan.digest);
+        if (mode === "refuse" && unknownStep) {
+          failures.push("plan refuse: step refusal unknown");
+          continue;
+        }
+        if (mode === "run" && (await read("plan-a")).state !== "completed")
+          throw new Error("Not completed");
+        if (mode === "refuse") {
+          if (
+            !(await refusalUnchanged(async () => {
+              if (observedEffect || refusedSteps.size === 0) return false;
+              const current = await read("plan-a").catch(() => undefined);
+              if (observedEffect) return false;
+              return typeof current?.state === "string" &&
+                Array.isArray(current?.outcomes)
+                ? true
+                : undefined;
+            }, context)) ||
+            !(await itemUnchanged())
+          )
+            throw new Error("Refused step changed the plan or item");
+        }
+        if (mode === "run") {
+          await post("/plans/plan-a/stop", {});
+          await runner.run(
+            "undo-a",
+            ((await read("undo-a")).plan as ImmediatePlan).digest,
+          );
+          const restored = originalCleanItem
+            ? await readAvailable(async () => {
+                const item = await request("/items/a", { headers });
+                return item.status === 200
+                  ? !containsAfter(item.body)
+                  : undefined;
+              }, context)
+            : undefined;
+          if (restored === undefined) skipped.add("plan undo item");
+          else if (!restored) throw new Error("Not restored");
+        }
+      } finally {
+        runner.dispose();
       }
-      runner.dispose();
     } catch (error) {
       failures.push(name);
       noteRefusedId(error, failures);
     }
   }
-  return { passed: failures.length === 0, failures, scenarios, skipped: [] };
+  return {
+    passed: failures.length === 0,
+    failures,
+    scenarios,
+    skipped: [...skipped],
+  };
 }

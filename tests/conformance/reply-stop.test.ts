@@ -1,3 +1,4 @@
+import { FAST } from "../support/conformance";
 import { it, expect } from "vitest";
 import { createFixtureServer } from "../../fixtures/server/index";
 import { runConformance } from "../../src/conformance/index";
@@ -168,6 +169,7 @@ const run = async (
   const host = await createFixtureServer({ testMode: true, fault });
   try {
     return await runConformance({
+      ...FAST,
       baseUrl: host.url,
       profile: "admin-host",
       request: async (path, init) => {

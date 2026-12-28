@@ -25,14 +25,15 @@ async function* text(body: ReadableStream<Uint8Array>) {
  * headers reach no other origin.
  */
 export function sameOriginStream(baseUrl: string): ConformanceStream {
+  const base = baseUrl.replace(/\/+$/, "");
   return async (path, init) => {
-    const response = await fetch(new URL(baseUrl + path), {
+    const response = await fetch(new URL(base + path), {
       headers: { ...init.headers, Accept: "text/event-stream" },
       // The runner's signal is a standard AbortSignal.
       signal: init.signal as AbortSignal,
       redirect: "error",
     });
-    if (!response.ok || !response.body) {
+    if (!response.ok || !response.body || !isEventStream(response)) {
       await response.body?.cancel();
       throw new Error("Conformance stream unavailable");
     }
@@ -62,7 +63,8 @@ async function bodyOf(response: Response, path: string): Promise<unknown> {
   }
 }
 export function sameOriginRequest(baseUrl: string): HttpRequest {
-  const base = new URL(baseUrl);
+  const baseAddress = baseUrl.replace(/\/+$/, "");
+  const base = new URL(baseAddress);
   // Escapes are compared in one letter case, as RFC 3986 makes them equal.
   // An escaped unreserved character is not decoded: such a prefix reads as
   // outside the base path, where the path first asked for decides.
@@ -70,10 +72,8 @@ export function sameOriginRequest(baseUrl: string): HttpRequest {
     value.replace(/%[0-9a-f]{2}/gi, (escape) => escape.toUpperCase());
   const prefix = upperEscapes(base.pathname.replace(/\/+$/, ""));
   // A hop's path as the runner would have written it, so a redirected
-  // answer is judged by where it finally came from. The runner appends its
-  // paths to the base URL as written, which may double the slash after the
-  // prefix. A hop outside the base path, or to the base path itself,
-  // names no runner path.
+  // answer is judged by where it finally came from. A hop outside the base
+  // path, or to the base path itself, names no runner path.
   const pathOf = (url: URL) => {
     const pathname = upperEscapes(url.pathname);
     if (!pathname.startsWith(prefix + "/")) return undefined;
@@ -81,7 +81,7 @@ export function sameOriginRequest(baseUrl: string): HttpRequest {
     return rest === "/" ? undefined : rest + url.search;
   };
   return async (path, init, options) => {
-    let url = new URL(baseUrl + path);
+    let url = new URL(baseAddress + path);
     let method = init?.method ?? "GET";
     let body = init?.body;
     const headers = new Headers(init?.headers);
@@ -105,7 +105,15 @@ export function sameOriginRequest(baseUrl: string): HttpRequest {
       if (!REDIRECTS.has(response.status) || location === null)
         return {
           status: response.status,
-          body: await bodyOf(response, pathOf(url) ?? path),
+          // An unreadable body rejects, yet the host has answered.
+          body: await bodyOf(response, pathOf(url) ?? path).catch(
+            (cause: unknown) => {
+              throw Object.assign(
+                new Error("Conformance answer unreadable", { cause }),
+                { receivedStatus: response.status },
+              );
+            },
+          ),
         };
       const next = new URL(location, url);
       // Validate every hop before forwarding its credentials or request body.

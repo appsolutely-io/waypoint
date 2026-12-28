@@ -1,3 +1,4 @@
+import { FAST } from "../support/conformance";
 import { expect, it } from "vitest";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -40,6 +41,7 @@ it("sends every request after negotiation as the negotiated client", async () =>
   const stream = sameOriginStream(host.url);
   try {
     const result = await runConformance({
+      ...FAST,
       baseUrl: host.url,
       profile: "admin-host",
       request: fetchRequest(host.url, sent),
@@ -112,6 +114,7 @@ it("keeps unbound 1.0 traffic as a separately named compatibility check", async 
   const sent: Sent[] = [];
   try {
     const result = await runConformance({
+      ...FAST,
       baseUrl: host.url,
       profile: "app-host",
       request: fetchRequest(host.url, sent),
@@ -135,6 +138,7 @@ it("a 1.0-only host that refuses unbound traffic fails only the compatibility ch
   try {
     const request = fetchRequest(host.url);
     const result = await runConformance({
+      ...FAST,
       baseUrl: host.url,
       profile: "app-host",
       request: async (path, init) =>
@@ -168,6 +172,7 @@ for (const [fault, expected] of [
     const host = await createFixtureServer({ testMode: true, fault });
     try {
       const result = await runConformance({
+        ...FAST,
         baseUrl: host.url,
         profile: "app-host",
         request: fetchRequest(host.url),
@@ -186,6 +191,7 @@ it("a host that issues agreements passes every agreement check", async () => {
   const host = await createFixtureServer({ testMode: true });
   try {
     const result = await runConformance({
+      ...FAST,
       baseUrl: host.url,
       profile: "app-host",
       request: fetchRequest(host.url),
@@ -246,6 +252,7 @@ it("a host that refuses with an empty 400 body still passes the agreement checks
   const url = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
   try {
     const result = await runConformance({
+      ...FAST,
       baseUrl: url,
       profile: "app-host",
       request: sameOriginRequest(url),
@@ -273,6 +280,7 @@ it("a host that opens the stream under an unknown agreement fails the stream che
   const request = sameOriginRequest(host.url);
   try {
     const result = await runConformance({
+      ...FAST,
       baseUrl: host.url,
       profile: "app-host",
       requestTimeoutMs: 3000,
@@ -336,6 +344,7 @@ for (const contentType of ["Text/Event-Stream", undefined])
     const url = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
     try {
       const result = await runConformance({
+        ...FAST,
         baseUrl: url,
         profile: "app-host",
         requestTimeoutMs: 3000,

@@ -1,3 +1,4 @@
+import { FAST } from "../support/conformance";
 import { expect, it } from "vitest";
 import {
   createFixtureServer,
@@ -11,7 +12,7 @@ import {
   type HttpResult,
 } from "../../src/conformance/index";
 import { sameOriginStream } from "../../src/conformance/http";
-import { CLIENT_ID_CHECK_CONTENT } from "../../src/conformance/scenarios";
+import { isClientIdCheckContent } from "../../src/conformance/scenarios";
 
 type Selection = {
   profile?: ConformanceConfig["profile"];
@@ -71,7 +72,7 @@ async function run(options: Selection = {}) {
         return (options.stream ?? sameOriginStream(host.url))(path, init);
       },
     };
-    const result = await runConformance(config);
+    const result = await runConformance({ ...FAST, ...config });
     return { result, offers, planRequests, formRequests, streams };
   } finally {
     await host.close();
@@ -212,13 +213,12 @@ it("legacy default fixture runs all its existing scenarios", async () => {
   expect(h.result.skipped).toEqual([]);
 });
 const CLIENT_ID_SCENARIO = "client message ids";
-// A short bound keeps each run inside the default test timeout.
-const FAST = { clientIdDeadlineMs: 300, clientIdPollMs: 25 };
 const isCheckPost = (path: string, init: HttpInit | undefined) =>
   path.endsWith("/messages") &&
   init?.method === "POST" &&
-  (JSON.parse(init.body ?? "{}") as { content?: unknown }).content ===
-    CLIENT_ID_CHECK_CONTENT;
+  isClientIdCheckContent(
+    (JSON.parse(init.body ?? "{}") as { content?: unknown }).content,
+  );
 const isRead = (path: string, init: HttpInit | undefined) =>
   /^\/conversations\/[^/]+$/.test(path) && (init?.method ?? "GET") === "GET";
 // Counts the conversation reads the runner makes after the check's post.
@@ -341,7 +341,7 @@ it("a copy stored at the deadline is found by the last read", async () => {
         body: {
           ...body,
           messages: (body.messages ?? []).filter(
-            (message) => message.content !== CLIENT_ID_CHECK_CONTENT,
+            (message) => !isClientIdCheckContent(message.content),
           ),
         },
       };
@@ -412,4 +412,64 @@ it("a run without attachmentReference skips the attachment-only check", async ()
   expect(h.result.passed, h.result.failures.join(", ")).toBe(true);
   expect(h.result.scenarios).not.toContain(ATTACHMENT_ONLY_SCENARIO);
   expect(h.result.skipped).toContain(ATTACHMENT_ONLY_SCENARIO);
+});
+
+for (const fault of ["html", "json", "read-error"] as const)
+  it(`reports unreadable client-id stream ${fault} once without failing the read check`, async () => {
+    const h = await run({
+      ...FAST,
+      plans: false,
+      form: false,
+      noAttachmentReference: true,
+      stream: async () => ({
+        async *[Symbol.asyncIterator]() {
+          if (fault === "read-error")
+            throw new Error("Synthetic stream read error");
+          yield fault === "html"
+            ? "<html>Not a stream</html>\n"
+            : "data: {broken json\n\n";
+        },
+      }),
+    });
+    expect(h.result.failures).toEqual([]);
+    expect(
+      h.result.skipped?.filter((name) => name === "client message ids stream"),
+    ).toHaveLength(1);
+    expect(h.result.skipped).not.toContain("drop then refetch stream");
+  });
+
+it("does not skip a checked start when decoding fails after it arrived", async () => {
+  let arrive: (value: {
+    id: string;
+    clientMessageId: string;
+  }) => void = () => {};
+  const sent = new Promise<{ id: string; clientMessageId: string }>(
+    (resolve) => {
+      arrive = resolve;
+    },
+  );
+  const h = await run({
+    ...FAST,
+    plans: false,
+    form: false,
+    noAttachmentReference: true,
+    wrap: async (path, init, inner) => {
+      const result = await inner();
+      if (isCheckPost(path, init))
+        arrive({
+          id: (result.body as { id: string }).id,
+          clientMessageId: JSON.parse(init!.body!).clientMessageId,
+        });
+      return result;
+    },
+    stream: async () => ({
+      async *[Symbol.asyncIterator]() {
+        const message = await sent;
+        yield `data: ${JSON.stringify({ type: "message.start", role: "user", messageId: message.id, clientMessageId: message.clientMessageId })}\n\n`;
+        yield "data: {broken json\n\n";
+      },
+    }),
+  });
+  expect(h.result.failures).toEqual([]);
+  expect(h.result.skipped).not.toContain("client message ids stream");
 });

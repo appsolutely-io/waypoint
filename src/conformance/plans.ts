@@ -19,6 +19,7 @@ import {
 import { createConformanceRun, type ConformanceRun } from "./run-context";
 
 const NOT_RUNNING_AFTER_CONFIRMATION = "not running after confirmation";
+const UNREADABLE_PLAN = "unreadable plan record";
 
 function containsAfter(body: unknown): boolean {
   // Without a body nothing was seen; the read counts as unreadable.
@@ -199,16 +200,21 @@ export async function runPlanSuite(
       );
       if (!reused || reused.status !== 409)
         throw new Error("Confirmation token used twice");
-      const beforeRun = (id: string) =>
-        readAvailable(async () => {
+      const beforeRun = async (id: string) => {
+        let seen: PlanRecord | undefined;
+        await readAvailable(async () => {
           const value = await read(id);
-          return !value?.plan ||
-            (value.plan.kind === "immediate" &&
-              (value.plan.stage === "draft" ||
-                value.state === "awaiting-confirmation"))
+          if (!value?.plan) return undefined;
+          seen = value;
+          return value.plan.kind === "immediate" &&
+            (value.plan.stage === "draft" ||
+              value.state === "awaiting-confirmation")
             ? undefined
             : value;
         }, context);
+        if (!seen) throw new Error(UNREADABLE_PLAN);
+        return seen;
+      };
       const running = (value: PlanRecord | undefined) =>
         value?.plan.kind === "immediate" &&
         value.plan.stage === "final" &&
@@ -312,15 +318,13 @@ export async function runPlanSuite(
       }
     } catch (error) {
       failures.push(name);
-      if (
-        interrupted &&
-        error instanceof Error &&
-        error.message === interrupted
-      )
+      if (mode === "run" && interrupted)
         failures.push(`${name}: ${interrupted}`);
       else if (
         error instanceof Error &&
-        error.message === NOT_RUNNING_AFTER_CONFIRMATION
+        [NOT_RUNNING_AFTER_CONFIRMATION, UNREADABLE_PLAN].includes(
+          error.message,
+        )
       )
         failures.push(`${name}: ${error.message}`);
       noteRefusedId(error, failures);

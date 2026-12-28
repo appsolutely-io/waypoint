@@ -1119,3 +1119,120 @@ for (const target of ["heartbeat", "item", "card"] as const)
     expect(hits).toBeGreaterThan(0);
     expect(result.failures).toEqual([]);
   }, 20000);
+
+for (const [planId, selectedMode] of [
+  ["undo-a", "run"],
+  ["plan-a", "run"],
+  ["plan-a", "refuse"],
+] as const)
+  for (const fault of [404, 500, "missing plan"] as const)
+    it(`fails ${selectedMode} when ${planId} stays unreadable with ${fault}`, async () => {
+      let mode = "",
+        active = false,
+        reads = 0,
+        items = 0;
+      const result = await probe(async (p, b, m, go) => {
+        if (b?.planScenario) {
+          mode = b.planScenario;
+          active = false;
+        }
+        const r = await go();
+        if (
+          mode === selectedMode &&
+          (planId === "undo-a"
+            ? p === "/plans/plan-a/stop"
+            : b?.clientReplyId?.startsWith("confirm-a-"))
+        )
+          active = true;
+        if (active && m === "GET" && p === `/plans/${planId}`) {
+          reads++;
+          return fault === "missing plan"
+            ? { status: 200, body: { state: "running" } }
+            : { status: fault, body: null };
+        }
+        if (active && m === "GET" && p === "/items/a") {
+          items++;
+          return { status: 503, body: null };
+        }
+        return r;
+      });
+      expect(reads).toBeGreaterThan(0);
+      expect(result.failures).toContain(`plan ${selectedMode}`);
+      expect(result.failures).toContain(
+        `plan ${selectedMode}: unreadable plan record`,
+      );
+      expect(items).toBe(0);
+    }, 20000);
+
+it("recovers an unreadable Undo plan before allowing an unavailable item check", async () => {
+  let undo = false,
+    reads = 0,
+    items = 0;
+  const result = await probe(async (p, b, m, go) => {
+    if (b?.planScenario) undo = false;
+    const r = await go();
+    if (p === "/plans/plan-a/stop") undo = true;
+    if (undo && p === "/plans/undo-a" && m === "GET" && ++reads === 1)
+      return { status: 500, body: null };
+    if (undo && p === "/items/a" && m === "GET") {
+      items++;
+      return { status: 503, body: null };
+    }
+    return r;
+  });
+  expect(reads).toBeGreaterThan(1);
+  expect(items).toBeGreaterThan(0);
+  expect(result.failures).toEqual([]);
+  expect(result.skipped).toContain("plan undo item");
+}, 20000);
+
+for (const refusal of ["step", "renewal"] as const)
+  it(`retains the failed Undo ${refusal} interruption exactly once`, async () => {
+    let undo = false,
+      hits = 0;
+    const result = await probe(async (p, b, m, go) => {
+      if (b?.planScenario) undo = false;
+      if (
+        undo &&
+        (refusal === "step"
+          ? p === "/items/a" && m === "PATCH"
+          : p === "/plans/undo-a/heartbeat")
+      ) {
+        hits++;
+        return { status: 403, body: null };
+      }
+      const r = await go();
+      if (p === "/plans/plan-a/stop") undo = true;
+      return r;
+    });
+    expect(hits).toBeGreaterThan(0);
+    expect(result.failures).toContain("plan run");
+    expect(
+      result.failures.filter(
+        (name) =>
+          name ===
+          `plan run: ${refusal === "step" ? "step-failed" : "renewal-refused"}`,
+      ),
+    ).toHaveLength(1);
+  }, 20000);
+
+it("does not report an expected refusal interruption as a failure cause", async () => {
+  let mode = "",
+    refused = false,
+    hits = 0;
+  const result = await probe(async (p, b, m, go) => {
+    if (b?.planScenario) {
+      mode = b.planScenario;
+      refused = false;
+    }
+    const r = await go();
+    if (mode === "refuse" && p === "/items/a" && m === "PATCH") {
+      refused = true;
+      hits++;
+    }
+    if (refused && p === "/items/a" && m === "GET") r.body = { note: "After" };
+    return r;
+  });
+  expect(hits).toBeGreaterThan(0);
+  expect(result.failures).toEqual(["plan refuse"]);
+}, 20000);

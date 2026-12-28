@@ -218,6 +218,14 @@ it("warns reply authors about the example server capacity", () => {
   );
   expect(limits).toContain("Further messages are refused");
   expect(limits).toContain("can still open, read and send");
+  const retrySeconds = capture(
+    readFileSync("src/browser/http.ts", "utf8"),
+    /MAX_RETRY_MS = (\d+) \* SECOND_MS/,
+    "Browser retry cap",
+  );
+  expect(limits).toContain(
+    `catching up on retries up to ${retrySeconds} seconds apart`,
+  );
   const reply = guide()
     .split("## Use your reply\n")[1]!
     .split("## Before production")[0]!;

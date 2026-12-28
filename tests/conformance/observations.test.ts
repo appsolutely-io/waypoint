@@ -1236,3 +1236,55 @@ it("does not report an expected refusal interruption as a failure cause", async 
   expect(hits).toBeGreaterThan(0);
   expect(result.failures).toEqual(["plan refuse"]);
 }, 20000);
+
+for (const [target, names] of [
+  ["blocks", ["blocks and fallback"]],
+  ["drop", ["drop then refetch"]],
+  ["client-id", ["client message ids"]],
+  ["card", ["one answer per card"]],
+  ["held", ["reply stop"]],
+  ["values", ["plan run", "plan refuse"]],
+  ["second-subject", ["form subject filtering"]],
+] as const)
+  for (const fault of [
+    "executed-no-answer",
+    "not-executed",
+    "503",
+    "empty",
+  ] as const)
+    it(`judges persistent ${fault} for ${target} by whether a send answered`, async () => {
+      let hits = 0;
+      const result = await probe(async (_path, body, _method, go) => {
+        const selected =
+          target === "values"
+            ? body?.kind === "plan.values"
+            : target === "second-subject"
+              ? body?.clientCreationId?.startsWith("form-create-b-")
+              : isTurn(
+                  body,
+                  target === "card"
+                    ? "card-message-"
+                    : target === "held"
+                      ? "stop-a-"
+                      : `${target}-`,
+                );
+        if (!selected) return go();
+        hits++;
+        if (fault !== "not-executed") await go();
+        if (fault === "not-executed" || fault === "executed-no-answer")
+          throw new Error("Connection closed");
+        return { status: fault === "503" ? 503 : 200, body: null };
+      });
+      expect(hits).toBeGreaterThan(0);
+      const unanswered =
+        fault === "not-executed" || fault === "executed-no-answer";
+      expect(result.failures).toEqual(unanswered ? [...names] : []);
+      for (const name of names) {
+        expect(result.failures.filter((value) => value === name)).toHaveLength(
+          unanswered ? 1 : 0,
+        );
+        expect(result.skipped?.includes(name) ?? false).toBe(
+          target === "second-subject" && fault === "503",
+        );
+      }
+    });

@@ -93,19 +93,32 @@ it("while a reply is written, a finished block is parsed with no other", async (
     ).toBeLessThan(12);
 });
 
-// A long reply whose paragraphs cite link definitions, given before
-// them or after them, streamed in chunks of 20 characters.
-function cited(count: number, definitionsFirst: boolean) {
-  const uses = Array.from(
-    { length: count },
-    (_, index) =>
-      `Paragraph ${index + 1} cites [source ${index + 1}][r${index + 1}] here.`,
-  ).join("\n\n");
-  const definitions = Array.from(
-    { length: count },
-    (_, index) => `[r${index + 1}]: https://example.com/${index + 1}`,
-  ).join("\n");
-  return `${definitionsFirst ? `${definitions}\n\n${uses}` : `${uses}\n\n${definitions}`}\n`;
+const STREAM_CHUNK_SIZE = 20;
+const MAX_PARAGRAPHS_PER_FRAME = 4;
+
+function cited(definitionsFirst: boolean) {
+  // A whole-reply parse must exceed the frame limit by a wide margin.
+  const references = Array.from(
+    { length: MAX_PARAGRAPHS_PER_FRAME * 3 },
+    (_, index) => ({
+      label: index === 0 ? "source one" : `r${index + 1}`,
+      url: `https://example.com/${index + 1}`,
+    }),
+  );
+  const uses = references
+    .map(({ label }, index) => {
+      const reference = index === 0 ? "SOURCE   One" : label;
+      return `Paragraph ${index + 1} cites [source ${index + 1}][${reference}].`;
+    })
+    .join("\n\n");
+  const definitions = [
+    ...references.map(({ label, url }) => `[${label}]: ${url}`),
+    `[${references[0]!.label}]: https://example.com/other`,
+  ].join("\n");
+  return {
+    text: `${definitionsFirst ? `${definitions}\n\n${uses}` : `${uses}\n\n${definitions}`}\n`,
+    destinations: references.map(({ url }) => url),
+  };
 }
 
 for (const definitionsFirst of [false, true])
@@ -120,12 +133,13 @@ for (const definitionsFirst of [false, true])
           removeEventListener() {},
         }) as unknown as MediaQueryList,
     );
-    const text = cited(110, definitionsFirst);
+    const { text, destinations } = cited(definitionsFirst);
     const { container, rerender, unmount } = render(
       <Markdown text="" writing />,
     );
     let widest = 0;
-    for (let at = 20; at < text.length + 20; at += 20) {
+    for (let at = 0; at < text.length;) {
+      at += STREAM_CHUNK_SIZE;
       parses.length = 0;
       rerender(<Markdown text={text.slice(0, at)} writing />);
       // Paragraphs parsed in this frame: the open block, and a finished
@@ -133,16 +147,20 @@ for (const definitionsFirst of [false, true])
       const frame = parses.join("").split("Paragraph ").length - 1;
       widest = Math.max(widest, frame);
     }
-    expect(widest).toBeLessThanOrEqual(4);
+    expect(
+      widest,
+      "paragraphs parsed in a streaming frame",
+    ).toBeLessThanOrEqual(MAX_PARAGRAPHS_PER_FRAME);
     const streamed = container.innerHTML
       .replace(/ data-fade=""/g, "")
       .replace(/>\s+</g, "><");
+    expect(
+      Array.from(container.querySelectorAll("a"), (link) => link.href),
+      "streamed link destinations in paragraph order",
+    ).toEqual(destinations);
     unmount();
     const { container: whole } = render(<Markdown text={text} />);
     expect(streamed).toBe(whole.innerHTML.replace(/>\s+</g, "><"));
-    expect(
-      whole.querySelectorAll('a[href^="https://example.com/"]'),
-    ).toHaveLength(110);
   });
 
 it("a fence still open keeps its blank lines in the open block", async () => {

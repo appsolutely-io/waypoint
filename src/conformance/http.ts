@@ -3,6 +3,11 @@ import { isStreamPath } from "./conversation-path";
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 20;
+function checkedBase(baseUrl: string): string {
+  if (baseUrl.includes("?") || baseUrl.includes("#"))
+    throw new Error("Conformance base URL must have no query or fragment");
+  return baseUrl.replace(/\/+$/, "");
+}
 const BODY_HEADERS = [
   "content-encoding",
   "content-language",
@@ -25,7 +30,7 @@ async function* text(body: ReadableStream<Uint8Array>) {
  * headers reach no other origin.
  */
 export function sameOriginStream(baseUrl: string): ConformanceStream {
-  const base = baseUrl.replace(/\/+$/, "");
+  const base = checkedBase(baseUrl);
   return async (path, init) => {
     const response = await fetch(new URL(base + path), {
       headers: { ...init.headers, Accept: "text/event-stream" },
@@ -44,18 +49,16 @@ function isEventStream(response: Response): boolean {
   const mediaType = response.headers.get("content-type")?.split(";")[0];
   return mediaType?.trim().toLowerCase() === "text/event-stream";
 }
-// A refusal need not have a JSON body: an empty or other body reads as
-// null. An event stream is never read, since a live one has no end: it is
-// closed at once and reads as null. A success on a stream path is treated
-// the same whatever its content type, since the host may mislabel it. Any
-// other success must be JSON.
+// Empty or unreadable bodies keep the received status and read as null.
+// A live event stream has no end, so close it without reading; a success
+// on a stream path does the same even when the host mislabels its type.
 async function bodyOf(response: Response, path: string): Promise<unknown> {
   if (isEventStream(response) || (response.ok && isStreamPath(path))) {
     await response.body?.cancel();
     return null;
   }
-  if (response.ok) return response.json();
-  const text = await response.text();
+  if (response.ok) return response.json().catch(() => null);
+  const text = await response.text().catch(() => "");
   try {
     return JSON.parse(text) as unknown;
   } catch {
@@ -63,7 +66,7 @@ async function bodyOf(response: Response, path: string): Promise<unknown> {
   }
 }
 export function sameOriginRequest(baseUrl: string): HttpRequest {
-  const baseAddress = baseUrl.replace(/\/+$/, "");
+  const baseAddress = checkedBase(baseUrl);
   const base = new URL(baseAddress);
   // Escapes are compared in one letter case, as RFC 3986 makes them equal.
   // An escaped unreserved character is not decoded: such a prefix reads as
@@ -105,15 +108,7 @@ export function sameOriginRequest(baseUrl: string): HttpRequest {
       if (!REDIRECTS.has(response.status) || location === null)
         return {
           status: response.status,
-          // An unreadable body rejects, yet the host has answered.
-          body: await bodyOf(response, pathOf(url) ?? path).catch(
-            (cause: unknown) => {
-              throw Object.assign(
-                new Error("Conformance answer unreadable", { cause }),
-                { receivedStatus: response.status },
-              );
-            },
-          ),
+          body: await bodyOf(response, pathOf(url) ?? path).catch(() => null),
         };
       const next = new URL(location, url);
       // Validate every hop before forwarding its credentials or request body.

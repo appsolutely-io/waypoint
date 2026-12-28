@@ -611,9 +611,10 @@ export interface WaypointClient {
    * resolves `false` and reports nothing. Once the client is disposed or its
    * conversation left, a call made after that resolves `false`; one already
    * in flight still resolves with whether the port took it, and reports
-   * nothing about the port. A failed load of the code behind this action is
-   * still reported, as `on-demand-load` in the conversation shown then, and
-   * the call resolves `false`. After a return, the same rating joins a
+   * nothing about the port. A failed load of the code behind this action
+   * reports `on-demand-load` only while its originating conversation visit
+   * is current; leaving, including returning, suppresses that report. The
+   * call resolves `false`. After a return, the same rating joins a
    * request still in flight from before and resolves with its result, also
    * without a report.
    */
@@ -4123,8 +4124,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   let onDemand: Promise<OnDemand> | undefined;
   let actionCode: OnDemand | undefined;
-  const later = <T = void>(use: (actions: OnDemand) => Promise<T>) =>
-    (onDemand ??= recoverActionLoad(
+  const later = <T = void>(use: (actions: OnDemand) => Promise<T>) => {
+    const scope = conversationScope.signal;
+    return (onDemand ??= recoverActionLoad(
       loadActionModule().then(async (module) => {
         held ??= (await import("./version-display")).createVersionDisplay(
           () => state,
@@ -4201,9 +4203,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       onDemand = undefined;
       throw error;
     })).then(use, () => {
+      if (scope.aborted || scope !== conversationScope.signal) return;
       actionLoadProblem = { code: "retryable", id: "on-demand-load" };
       report(actionLoadProblem);
     });
+  };
   // Every plan record, from any source, is adopted only through the gate.
   const adoptPlan = (plan: PlanRecord): boolean => {
     if (restricted()) return false;

@@ -5,7 +5,11 @@ import type {
   TransportEvent,
   WaypointClient,
 } from "../../src/core/client";
-import type { Conversation, ManifestEntry } from "../../src/protocol/generated";
+import type {
+  Conversation,
+  ManifestEntry,
+  PlanRecord,
+} from "../../src/protocol/generated";
 import samples from "../protocol/samples.json";
 import { config, createManualClock, flush } from "../support/client";
 
@@ -286,6 +290,81 @@ it("an edit reports false when its action chunk could not load", async () => {
   expect(await client.editMessage("user", "Keep this text")).toBe(true);
   expect(edit).toHaveBeenCalledTimes(1);
 });
+for (const part of ["on-demand", "version-display"] as const)
+  it.each(["stay", "switch", "return", "dispose"] as const)(
+    `keeps ${part} failure within the action visit (%s)`,
+    async (navigation) => {
+      const base = config();
+      const read = vi.fn(
+        async () => structuredClone(samples.PlanRecord) as PlanRecord,
+      );
+      const client = await load({
+        transport: { ...base.transport, read: async (id) => ordinary(id) },
+        plans: { read, request: async () => {}, heartbeat: async () => {} },
+      });
+      await client.ready;
+      let release!: () => void;
+      chunk.wait = new Promise<void>((resolve) => {
+        release = resolve;
+        chunk.release = resolve;
+      });
+      chunk.fail = part === "on-demand";
+      if (part === "version-display")
+        vi.doMock("../../src/core/version-display", async () => {
+          await chunk.wait;
+          throw new Error("display download unavailable");
+        });
+      const pending = client.readPlan("plan-a");
+      await vi.waitFor(() => expect(chunk.loads).toBe(1));
+      if (navigation !== "stay")
+        await client.switchConversation("conversation-b");
+      if (navigation === "return")
+        await client.switchConversation("conversation-a");
+      if (navigation === "dispose") client.dispose();
+      release();
+      await pending;
+      expect(read).not.toHaveBeenCalled();
+      expect(client.getSnapshot().problem?.id).toBe(
+        navigation === "stay" ? "on-demand-load" : undefined,
+      );
+      if (navigation === "dispose") return;
+      await recoverChunk();
+      vi.doMock("../../src/core/version-display", async () =>
+        vi.importActual("../../src/core/version-display"),
+      );
+      await client.readPlan("plan-a");
+      expect(read).toHaveBeenCalledOnce();
+      expect(client.getSnapshot().problem).toBeNull();
+    },
+  );
+
+it("a shared rejected action load reports only the current invocation", async () => {
+  const base = config();
+  const client = await load({
+    transport: { ...base.transport, read: async (id) => ordinary(id) },
+  });
+  await client.ready;
+  let release!: () => void;
+  chunk.wait = new Promise<void>((resolve) => {
+    release = resolve;
+    chunk.release = resolve;
+  });
+  chunk.fail = true;
+  const old = client.readPlan("plan-a");
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  await client.switchConversation("conversation-b");
+  const current = client.readPlan("plan-b");
+  const problems = vi.fn();
+  const off = client.on((event) => {
+    if (event.type === "problem") problems();
+  });
+  release();
+  await Promise.all([old, current]);
+  expect(problems).toHaveBeenCalledOnce();
+  expect(client.getSnapshot().problem?.id).toBe("on-demand-load");
+  off();
+});
+
 it("a later action retries a rejected shared module after it recovers", async () => {
   const list = vi.fn(() => []);
   const client = await load({

@@ -121,16 +121,7 @@ export function extractGuide(markdown: string): GuideBlocks {
   for (const label of guideBlocks)
     if (!blocks.get(label)?.trim())
       throw new Error(`Missing guide block: ${label}`);
-  assert.equal(
-    blocks.get("setup"),
-    [
-      "npm init -y",
-      "npm pkg set type=module",
-      "npm install --save-exact @appsolutely-io/waypoint@next react@19 react-dom@19",
-      "npm install --save-dev --save-exact vite@7 typescript@5 @types/node@22 @types/react@19 @types/react-dom@19",
-    ].join("\n"),
-    "Guide setup commands must install the shown peers and tools",
-  );
+  guideDependencyManifests(blocks.get("setup")!);
   const server = blocks.get("server")!.split("\n");
   assert.equal(server[0], copyCommand, "Copy the installed example directory");
   assert.equal(server.length, 2, "Server block needs copy and launch commands");
@@ -159,29 +150,62 @@ function installedManifest(name: string, from: string): string | undefined {
   }
 }
 
-function linkGuideDependencies(root: string, blocks: GuideBlocks): void {
-  const names = blocks
-    .get("setup")!
-    .split("\n")
-    .filter((line) => line.startsWith("npm install "))
-    .flatMap((line) =>
-      line
-        .split(/\s+/)
-        .slice(2)
-        .filter((part) => !part.startsWith("-")),
-    )
-    .map((specifier) => {
-      const version = specifier.lastIndexOf("@");
-      return version > 0 ? specifier.slice(0, version) : specifier;
-    });
-  const queue = names.map((name) => {
-    const file =
-      name === packageName
-        ? resolve("package.json")
-        : installedManifest(name, process.cwd());
-    assert.ok(file, `Missing installed guide package: ${name}`);
-    return file;
+export function guideDependencyManifests(setup: string): string[] {
+  const lines = setup.split("\n");
+  assert.deepEqual(
+    lines.slice(0, 2),
+    ["npm init -y", "npm pkg set type=module"],
+    "Guide setup commands initialise the project",
+  );
+  const manifests = lines.slice(2).flatMap((line) => {
+    const install = /^npm install (?:--save-dev )?--save-exact (.+)$/.exec(
+      line,
+    );
+    assert.ok(install, "Unsupported guide install command");
+    return install[1]!
+      .trim()
+      .split(/\s+/)
+      .map((specifier) => {
+        const selection =
+          /^((?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*)@(next|0|[1-9]\d*)$/.exec(
+            specifier,
+          );
+        assert.ok(
+          selection,
+          `Unsupported guide package selection: ${specifier}`,
+        );
+        const name = selection[1]!;
+        const requested = selection[2]!;
+        const file =
+          name === packageName
+            ? resolve("package.json")
+            : installedManifest(name, process.cwd());
+        assert.ok(file, `Missing installed guide package: ${name}`);
+        if (requested === "next")
+          assert.equal(
+            name,
+            packageName,
+            "Only the packed candidate uses next",
+          );
+        else {
+          const manifest = JSON.parse(readFileSync(file, "utf8")) as {
+            version?: string;
+          };
+          assert.equal(
+            Number(manifest.version?.split(".")[0]),
+            Number(requested),
+            `Installed guide major does not match: ${name}`,
+          );
+        }
+        return file;
+      });
   });
+  assert.ok(manifests.length, "Guide setup commands must install packages");
+  return manifests;
+}
+
+function linkGuideDependencies(root: string, blocks: GuideBlocks): void {
+  const queue = guideDependencyManifests(blocks.get("setup")!);
   const visited = new Set<string>();
   const linked = new Set([packageName]);
   for (const file of queue) {

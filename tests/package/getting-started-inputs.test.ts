@@ -1,6 +1,11 @@
 import { expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { guidePath, readGuideTexts } from "../support/getting-started-guide";
+import {
+  extractGuide,
+  guideDependencyManifests,
+  guidePath,
+  readGuideTexts,
+} from "../support/getting-started-guide";
 
 const guide = (): string => readFileSync(guidePath, "utf8");
 
@@ -51,6 +56,30 @@ it.each([
     expect(() => readGuideTexts(changed)).toThrow(`Guide prose: ${name}`);
   },
 );
+
+it.each(["npm i", "npm add", "  npm install"])(
+  "rejects unsupported setup command %s on a copy",
+  (command) => {
+    const setup = extractGuide(guide()).get("setup")!;
+    const changed = setup.replace("npm install", command);
+    expect(() => guideDependencyManifests(changed)).toThrow(
+      "Unsupported guide install command",
+    );
+  },
+);
+
+it("checks the requested installed major on a setup copy", () => {
+  const setup = extractGuide(guide()).get("setup")!;
+  const installed = JSON.parse(
+    readFileSync("node_modules/vite/package.json", "utf8"),
+  ) as { version: string };
+  const major = Number(installed.version.split(".")[0]);
+  const changed = setup.replace(/vite@\d+/, `vite@${major + 1}`);
+  expect(changed).not.toBe(setup);
+  expect(() => guideDependencyManifests(changed)).toThrow(
+    "Installed guide major does not match: vite",
+  );
+});
 
 it("keeps the packed guide declaration probe in the consumer gate", () => {
   const source = readFileSync("scripts/consumer.mjs", "utf8");

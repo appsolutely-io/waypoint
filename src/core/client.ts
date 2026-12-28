@@ -2019,14 +2019,23 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   // Edit time, strictly after the draft this client last saw.
   const editTime = () => ({ seen: draftVersion(view) });
-  const persist = (owner: OutboxState = outbox) => {
+  const persist = (
+    owner: OutboxState = outbox,
+    includeDraft: boolean = true,
+  ) => {
     if (isDisposed()) return storageWrites;
     const port = config.storage;
     owner.writes++;
     const work = storageWrites
       .then(async () => {
-        const batch = [...owner.queued, ...owner.committing];
-        owner.committing = [];
+        const batch = [...owner.queued, ...owner.committing].filter(
+          (operation) =>
+            includeDraft ||
+            (operation.kind !== "draft" && operation.kind !== "edit-restored"),
+        );
+        owner.committing = owner.committing.filter(
+          (operation) => !batch.includes(operation),
+        );
         let next = owner.stored;
         let committed: number | undefined;
         try {
@@ -2061,7 +2070,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         owner.queued = owner.queued.filter(
           (operation) => !batch.includes(operation),
         );
-        owner.carriedDraft = undefined;
+        if (includeDraft) owner.carriedDraft = undefined;
         owner.hasRead = true;
         const shown = outboxes.get(owner.key);
         if (
@@ -2554,11 +2563,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (message.clientMessageId) held.add(message.clientMessageId);
     for (const id of held) if (viewRow(id)) remove(id);
   };
+  type ConversationReadOptions = {
+    reportFailure?: (problem: Problem) => void;
+    persistDraft?: boolean;
+  };
   const runConversationRead = async (
     owner?: ScopeSignal,
     failed?: (cause: StartupFailure) => void,
     selectedMessageId?: string,
-    reportFailure: (problem: Problem) => void = report,
+    options?: ConversationReadOptions,
   ): Promise<ConversationReadResult> => {
     if (streamStopped)
       return { kind: "unavailable", conversationId: state.conversationId };
@@ -2571,6 +2584,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const scope = conversationScope.signal;
     const id = state.conversationId;
     const bound = agreement;
+    const reportFailure = options?.reportFailure ?? report;
     try {
       let candidate: PageCandidate | undefined;
       if (config.transport.readPage)
@@ -2731,7 +2745,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
                 config.formSession?.receive(block.body),
               );
       }
-      await persist();
+      await persist(outbox, options?.persistDraft !== false);
       return result;
     } catch (error) {
       if (
@@ -2786,18 +2800,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     owner?: ScopeSignal,
     failed?: (cause: StartupFailure) => void,
     selectedMessageId?: string,
-    reportFailure?: (problem: Problem) => void,
+    options?: ConversationReadOptions,
   ): Promise<ConversationReadResult> => {
     // The order is taken before the read starts: a listener that starts
     // another read from inside this one's synchronous start records the
     // inner read first, and this call must not write itself back over it.
     const order = ++readOrder;
-    const done = runConversationRead(
-      owner,
-      failed,
-      selectedMessageId,
-      reportFailure,
-    );
+    const done = runConversationRead(owner, failed, selectedMessageId, options);
     if (!readTrack || readTrack.order < order) readTrack = { order, done };
     return done;
   };
@@ -2811,7 +2820,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const refresh = async (
     owner?: ScopeSignal,
     selectedMessageId?: string,
-    reportFailure?: (problem: Problem) => void,
+    options?: ConversationReadOptions,
   ): Promise<ConversationReadResult> => {
     retryKeptReads();
     const scope = conversationScope.signal;
@@ -2824,12 +2833,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       reject = fail;
     });
     latestRead = read;
-    const done = readConversation(
-      owner,
-      undefined,
-      selectedMessageId,
-      reportFailure,
-    );
+    const done = readConversation(owner, undefined, selectedMessageId, options);
     reading = { scope, done };
     void done.then(resolve, reject).finally(() => {
       if (reading?.done === done) reading = undefined;
@@ -2863,7 +2867,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const pending = refresh(
       undefined,
       selectedMessageId,
-      retired ? failed : undefined,
+      retired ? { reportFailure: failed, persistDraft: false } : undefined,
     );
     if (retired)
       void pending.catch(() =>

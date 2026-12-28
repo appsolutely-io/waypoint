@@ -166,6 +166,7 @@ function harness(
     }
   };
   return {
+    cfg,
     client,
     read,
     host,
@@ -1248,3 +1249,189 @@ it("a hint still waits for the newest refresh even when an older refresh ends", 
   await Promise.all([one, two]);
   await vi.waitFor(() => expect(h.read).toHaveBeenCalledTimes(reads + 3));
 });
+
+async function durableAcceptance() {
+  const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+  const memory = createMemoryStorage();
+  let broken = false;
+  const get = vi.fn((at: string) => memory.get(at));
+  const h = harness("edit", undefined, false, {
+    ...memory,
+    get,
+    compareAndSet: async (at, expected, value) => {
+      if (broken) throw new Error("Storage temporarily unavailable");
+      return memory.compareAndSet!(at, expected, value);
+    },
+  });
+  await h.client.ready;
+  return {
+    ...h,
+    get,
+    memory,
+    fail(value: boolean) {
+      broken = value;
+    },
+    async stored() {
+      return JSON.parse((await memory.get(key))!) as {
+        draft: string;
+        pending: { id: string; content: string }[];
+        restored: { id: string; content: string }[];
+      };
+    },
+    async reload() {
+      const reader = createWaypointClient(config({ storage: memory }));
+      clients.push(reader);
+      await reader.ready;
+      return reader.getSnapshot();
+    },
+  };
+}
+
+function storedCopies(
+  value: {
+    draft: string;
+    pending: readonly { content: string }[];
+    restored: readonly { content: string }[];
+  },
+  text: string,
+): number {
+  return [
+    value.draft,
+    ...value.pending.map((row) => row.content),
+    ...value.restored.map((row) => row.content),
+  ].filter((content) => content === text).length;
+}
+
+it.each([
+  "restored",
+  "typed",
+  "two-restored",
+  "discard-first",
+  "plain-discard",
+] as const)(
+  "a background write preserves durable text across %s operations",
+  async (kind) => {
+    const h = await durableAcceptance();
+    const text = "Only restored text";
+    const other = "Other restored text";
+    const texts =
+      kind === "restored" || kind === "typed" ? [text] : [text, other];
+    for (const content of texts) {
+      h.host.mockRejectedValueOnce({ code: "refused", id: "send-refused" });
+      await h.client.setDraft(content);
+      expect(await h.client.send()).toBe(true);
+      await vi.waitFor(() =>
+        expect(
+          h.client.getSnapshot().pending.find((row) => row.content === content)
+            ?.failure?.code,
+        ).toBe("refused"),
+      );
+      const row = h.client
+        .getSnapshot()
+        .pending.find((item) => item.content === content)!;
+      await h.client.withdraw(row.id);
+    }
+    const first = h.client
+      .getSnapshot()
+      .restored.find((item) => item.content === text)!;
+    const second = h.client
+      .getSnapshot()
+      .restored.find((item) => item.content === other);
+    const calls = h.host.mock.calls.length;
+    const accepted = h.run();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledTimes(calls + 1));
+    await h.client.switchConversation("conversation-b");
+    await h.client.switchConversation("conversation-a");
+    h.fail(true);
+    if (kind === "discard-first") await h.client.discardRestored(second!.id);
+    if (kind !== "plain-discard") {
+      if (kind === "typed") await h.client.setDraft(text);
+      else await h.client.editRestored(first.id);
+      await h.client.discardRestored(first.id);
+    }
+    if (kind === "two-restored" || kind === "plain-discard")
+      await h.client.discardRestored(second!.id);
+    expect(h.client.getSnapshot().problem?.id).toBe("storage-write");
+    h.fail(false);
+    const gets = h.get.mock.calls.length;
+    h.accept();
+    await accepted;
+    await vi.waitFor(() =>
+      expect(h.get.mock.calls.length).toBeGreaterThan(gets),
+    );
+    await flush();
+    const stored = await h.stored();
+    expect(stored.draft).toBe("");
+    expect(storedCopies(stored, text)).toBe(1);
+    expect(stored.restored.some((item) => item.id === first.id)).toBe(true);
+    if (second)
+      expect(stored.restored.some((item) => item.id === second.id)).toBe(
+        kind === "two-restored",
+      );
+    expect(storedCopies(await h.reload(), text)).toBe(1);
+    await h.client.setDraft(h.client.getSnapshot().draft);
+    const written = await h.stored();
+    expect(storedCopies(written, text)).toBe(1);
+    expect(written.draft).toBe(kind === "plain-discard" ? "" : text);
+    expect(written.restored.some((item) => item.id === first.id)).toBe(
+      kind === "plain-discard",
+    );
+    if (second)
+      expect(written.restored.some((item) => item.id === second.id)).toBe(
+        false,
+      );
+    expect(storedCopies(await h.reload(), text)).toBe(1);
+  },
+);
+
+it.each(["send-check", "unwritten-draft"] as const)(
+  "a background read does not publish the present visit's %s",
+  async (kind) => {
+    const h = await durableAcceptance();
+    await h.client.setDraft("Previously saved");
+    const accepted = h.run();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+    await h.client.switchConversation("conversation-b");
+    await h.client.switchConversation("conversation-a");
+    h.fail(true);
+    const text =
+      kind === "send-check"
+        ? "New send still being checked"
+        : "Unwritten present visit";
+    await h.client.setDraft(text);
+    expect(h.client.getSnapshot().draft).toBe(text);
+    expect((await h.stored()).draft).toBe("Previously saved");
+    h.fail(false);
+    const check = deferred<false>();
+    const beforeSend = vi.fn(() => check.promise);
+    h.cfg.beforeSend = beforeSend;
+    let sending: Promise<boolean> | undefined;
+    try {
+      if (kind === "send-check") {
+        sending = h.client.send();
+        await vi.waitFor(() => expect(beforeSend).toHaveBeenCalledOnce());
+        expect(h.client.getSnapshot().sending).toBe(true);
+      }
+      const gets = h.get.mock.calls.length;
+      h.accept();
+      await accepted;
+      await vi.waitFor(() =>
+        expect(h.get.mock.calls.length).toBeGreaterThan(gets),
+      );
+      await flush();
+      expect((await h.stored()).draft).toBe("Previously saved");
+      expect((await h.reload()).draft).toBe("Previously saved");
+      expect(h.client.getSnapshot().draft).toBe(text);
+      if (kind === "send-check") {
+        expect(h.client.getSnapshot().sending).toBe(true);
+        expect(h.host).toHaveBeenCalledOnce();
+      }
+    } finally {
+      check.resolve(false);
+      await sending;
+    }
+    await h.client.setDraft(text);
+    expect((await h.stored()).draft).toBe(text);
+    expect((await h.reload()).draft).toBe(text);
+  },
+);

@@ -626,11 +626,23 @@ it.each(["switch", "revisit", "dispose"] as const)(
       const answer = new Promise<void>((resolve) => {
         release = resolve;
       });
+      let accepted = false;
       const send = vi.fn(async () => {
         await answer;
         if (fails) throw new Error("late stop failure");
+        accepted = true;
         return { id: "stop" };
       });
+      const read = vi.fn(async (id: string): Promise<Conversation> => ({
+        protocol: "1.0",
+        id,
+        title: "Chat",
+        messages: [
+          accepted
+            ? { ...writing, content: "Stopped by host", status: "stopped" }
+            : writing,
+        ],
+      }));
       const client = createWaypointClient({
         ...base,
         transport: {
@@ -640,12 +652,7 @@ it.each(["switch", "revisit", "dispose"] as const)(
             capabilities: ["reply-stop"],
             agreementId: "binding",
           }),
-          read: async (id) => ({
-            protocol: "1.0",
-            id,
-            title: "Chat",
-            messages: [writing],
-          }),
+          read,
           send,
         },
       });
@@ -661,11 +668,20 @@ it.each(["switch", "revisit", "dispose"] as const)(
         }
         await stopping;
         const before = client.getSnapshot();
+        const reads = read.mock.calls.length;
         release();
         await flush();
-        if (operation === "revisit" && !fails)
-          expect(client.getSnapshot()).not.toBe(before);
-        else expect(client.getSnapshot()).toBe(before);
+        if (operation === "revisit" && !fails) {
+          await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(reads + 1));
+          await vi.waitFor(() =>
+            expect(
+              client.getSnapshot().conversation?.messages[0],
+            ).toMatchObject({ content: "Stopped by host", status: "stopped" }),
+          );
+        } else {
+          expect(read).toHaveBeenCalledTimes(reads);
+          expect(client.getSnapshot()).toBe(before);
+        }
         expect(client.getSnapshot().problem).toBeNull();
         expect(send).toHaveBeenCalledOnce();
       } finally {

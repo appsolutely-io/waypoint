@@ -18,14 +18,14 @@ const actions = [
   "stop",
   "confirm",
 ] as const;
-type Action = (typeof actions)[number];
+type Action = (typeof actions)[number] | "message" | "form";
 
 function harness(
   action: Action,
   formSession?: ReturnType<typeof createFormSession>,
 ) {
   let accepted = false;
-  let form = false;
+  let form = action === "form";
   const held = deferred<void>();
   const host = vi.fn(() => held.promise);
   const conversation = (id = "conversation-a"): Conversation => ({
@@ -68,7 +68,14 @@ function harness(
   const cfg = config({
     versions: { edit: host, select: host, regenerate: host },
     replies: { recover: host },
-    formSession,
+    formSession:
+      formSession ??
+      (action === "form"
+        ? createFormSession({
+            fields: [{ name: "title", label: "Title", tier: "low", value: "" }],
+            ids: () => "form-request",
+          })
+        : undefined),
   });
   const read = vi.fn(async (id: string) => conversation(id));
   cfg.transport = {
@@ -105,6 +112,23 @@ function harness(
         });
       case "stop":
         return client.stopReply();
+      case "message":
+        return client.reply({
+          kind: "message",
+          clientReplyId: "direct",
+          clientMessageId: "direct",
+          content: "Direct message",
+        });
+      case "form": {
+        const request = cfg.formSession!.begin({
+          text: "Original instruction",
+        });
+        return client.reply({
+          kind: "form-fill",
+          clientReplyId: request.requestId,
+          request,
+        });
+      }
       case "confirm":
         return client.reply({
           kind: "confirm",
@@ -118,6 +142,7 @@ function harness(
     client,
     read,
     host,
+    session: cfg.formSession,
     run,
     conversation,
     accept() {
@@ -442,3 +467,36 @@ it("a refresh started by a switch form listener keeps its original conversation 
     unsubscribe();
   }
 });
+
+it.each(["message", "form"] as const)(
+  "direct %s acceptance after revisiting refreshes facts without replacing current work",
+  async (action) => {
+    const h = harness(action);
+    await h.client.ready;
+    const pending = h.run();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+    await h.client.switchConversation("conversation-b");
+    await h.client.switchConversation("conversation-a");
+    if (action === "form") {
+      h.session!.begin({ text: "Current instruction" });
+      h.session!.edit("title", "Current field");
+    }
+    await h.client.setDraft("Current draft");
+    await h.client.editMessage("missing", "New edit");
+    const problem = h.client.getSnapshot().problem;
+    expect(problem?.code).toBe("refused");
+    const form = h.session?.getSnapshot();
+    const reads = h.read.mock.calls.length;
+    h.accept();
+    await pending;
+    await vi.waitFor(() =>
+      expect(h.client.getSnapshot().conversation?.messages[0]?.content).toBe(
+        "Edited",
+      ),
+    );
+    expect(h.read).toHaveBeenCalledTimes(reads + 1);
+    expect(h.client.getSnapshot().draft).toBe("Current draft");
+    expect(h.client.getSnapshot().problem).toBe(problem);
+    if (action === "form") expect(h.session!.getSnapshot()).toBe(form);
+  },
+);

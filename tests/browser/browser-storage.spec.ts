@@ -458,6 +458,62 @@ test("clear revokes a write that was waiting for the shared open", async ({
   await state(page, "rejected");
 });
 
+test("each tab's own clear revokes a write waiting for its first open", async ({
+  page,
+  context,
+}) => {
+  const other = await context.newPage();
+  await loaded(other);
+  await page.evaluate(() => window.storageLab.holdTerminal("open"));
+  await pendingWrite(page);
+  await expect
+    .poll(() => page.evaluate(() => window.storageLab.held.seen))
+    .toBe(true);
+  await other.evaluate(async () => {
+    const lab = window.storageLab;
+    lab.port = lab.create({ scope: "scope" });
+    await lab.port.clear();
+  });
+  expect(
+    await other.evaluate(() =>
+      window.storageLab.create({ scope: "scope" }).get("k"),
+    ),
+  ).toBe(null);
+  await page.evaluate(async () => {
+    const lab = window.storageLab;
+    const clearing = lab.port!.clear();
+    lab.held.release();
+    await clearing;
+  });
+  await state(page, "rejected");
+  expect(
+    await Promise.all(
+      [page, other].map((tab) =>
+        tab.evaluate(() =>
+          window.storageLab.create({ scope: "scope" }).get("k"),
+        ),
+      ),
+    ),
+  ).toEqual([null, null]);
+  expect(
+    await Promise.all(
+      [page, other].map((tab) =>
+        tab.evaluate(() =>
+          window.storageLab.port!.set("k", "revived").then(
+            () => false,
+            () => true,
+          ),
+        ),
+      ),
+    ),
+  ).toEqual([true, true]);
+  expect(
+    await other.evaluate(() =>
+      window.storageLab.create({ scope: "scope" }).get("k"),
+    ),
+  ).toBe(null);
+});
+
 test("an old binding still clears data after another handle changed generation", async ({
   page,
 }) => {

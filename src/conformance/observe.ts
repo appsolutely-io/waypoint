@@ -112,9 +112,21 @@ export function refusalStatus(status?: number): boolean | undefined {
     : status >= 400 && status < 500;
 }
 
-/** The status an answer had when only its body could not be read. */
+/** The status received before the adapter rejected the answer. */
 export function receivedStatus(error: unknown): number | undefined {
   return (error as { receivedStatus?: number } | null)?.receivedStatus;
+}
+
+export async function received(
+  read: () => Promise<HttpResult>,
+): Promise<HttpResult> {
+  try {
+    return await read();
+  } catch (error) {
+    const status = receivedStatus(error);
+    if (status === undefined) throw error;
+    return { status, body: null };
+  }
 }
 
 export function requestRefusal(
@@ -126,11 +138,7 @@ export function requestRefusal(
   return readAvailable(
     async () => {
       if (expired()) return undefined;
-      const response = await send().catch((error: unknown) => {
-        const status = receivedStatus(error);
-        if (status === undefined) throw error;
-        return { status, body: null };
-      });
+      const response = await received(send);
       const refused = refusalStatus(response.status);
       return refused === undefined ? undefined : refused && response;
     },
@@ -147,10 +155,7 @@ export async function sendAvailable(
   let last: HttpResult | undefined;
   let unknown = false;
   await readAvailable(async () => {
-    const answer = await send().catch((error: unknown) => {
-      const status = receivedStatus(error);
-      return status === undefined ? undefined : { status, body: null };
-    });
+    const answer = await received(send).catch(() => undefined);
     if (answer) last = answer;
     if (
       !answer ||

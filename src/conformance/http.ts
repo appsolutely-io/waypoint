@@ -110,17 +110,24 @@ export function sameOriginRequest(baseUrl: string): HttpRequest {
           status: response.status,
           body: await bodyOf(response, pathOf(url) ?? path).catch(() => null),
         };
-      const next = new URL(location, url);
-      // Validate every hop before forwarding its credentials or request body.
-      if (
-        redirects === MAX_REDIRECTS ||
-        next.origin !== base.origin ||
-        !["http:", "https:"].includes(next.protocol) ||
-        next.username ||
-        next.password
-      ) {
-        await response.body?.cancel();
-        throw new Error("Conformance redirect refused");
+      let next: URL;
+      try {
+        next = new URL(location, url);
+        // Validate every hop before forwarding its credentials or request body.
+        if (
+          redirects === MAX_REDIRECTS ||
+          next.origin !== base.origin ||
+          !["http:", "https:"].includes(next.protocol) ||
+          next.username ||
+          next.password
+        ) {
+          await response.body?.cancel();
+          throw new Error("Conformance redirect refused");
+        }
+      } catch (error) {
+        throw Object.assign(error as Error, {
+          receivedStatus: response.status,
+        });
       }
       if (
         ((response.status === 301 || response.status === 302) &&

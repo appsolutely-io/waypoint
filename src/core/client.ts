@@ -2653,8 +2653,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         return { kind: "superseded", conversationId: id };
       if (
         token !== readGeneration &&
-        (options?.background ||
-          knownMode !== undefined ||
+        (knownMode !== undefined ||
           (appliedRead?.scope === scope &&
             appliedRead.token > token &&
             appliedRead.result.kind === "missing"))
@@ -2817,24 +2816,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       return { kind: "unavailable", conversationId: id };
     }
   };
-  const reading = new Map<ScopeSignal, { count: number; detach: () => void }>();
-  const trackConversationRead = (scope: ScopeSignal): (() => void) => {
-    const active = reading.get(scope) ?? { count: 0, detach: () => {} };
-    if (!reading.has(scope)) {
-      reading.set(scope, active);
-      active.detach = onAbort(scope, () => {
-        reading.delete(scope);
-        if (trailing?.scope === scope) trailing = undefined;
-      });
-    }
-    active.count++;
-    return () => {
-      if (--active.count) return;
-      active.detach();
-      if (reading.get(scope) === active) reading.delete(scope);
-      if (trailing?.scope === scope) queueMicrotask(drainInvalidated);
-    };
-  };
   const readConversation = (
     owner?: ScopeSignal,
     failed?: (cause: StartupFailure) => void,
@@ -2845,7 +2826,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // another read from inside this one's synchronous start records the
     // inner read first, and this call must not write itself back over it.
     const order = ++readOrder;
-    const finished = trackConversationRead(conversationScope.signal);
     const done = runConversationRead(
       owner,
       failed,
@@ -2854,9 +2834,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     );
     if (!options?.background && (!readTrack || readTrack.order < order))
       readTrack = { order, done };
-    void done.then(finished, finished);
     return done;
   };
+  let reading: { scope: ScopeSignal; done: Promise<unknown> } | undefined;
   let latestRead: Promise<ConversationReadResult> | undefined;
   // Navigation follows explicit reads without waiting for background work.
   let readOrder = 0;
@@ -2883,7 +2863,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       selectedMessageIds,
       options,
     );
-    void done.then(resolve, reject);
+    if (latestRead === read) reading = { scope, done };
+    void done.then(resolve, reject).finally(() => {
+      if (reading?.done !== done) return;
+      reading = undefined;
+      if (trailing?.scope === scope) drainInvalidated();
+    });
     let current = read;
     for (;;) {
       const result = await current;
@@ -2953,7 +2938,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const id = state.conversationId,
       bound = agreement;
     const pager = pages;
-    const finished = trackConversationRead(scope);
     const overtaken = (): boolean =>
       !scope.aborted &&
       !owner?.aborted &&
@@ -3021,7 +3005,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         return false;
       }
     })().finally(() => {
-      finished();
       if (olderRead?.done === done) {
         olderRead = undefined;
         if (
@@ -3663,7 +3646,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       streamFailed(binding);
     }
   };
-  // A trailing hint waits for every active read of its conversation scope.
   let trailing:
     | {
         scope: ScopeSignal;
@@ -3678,7 +3660,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       trailing = undefined;
       return;
     }
-    if (reading.has(request.scope)) return;
+    if (reading?.scope === request.scope) return;
     trailing = undefined;
     const pending = request.options?.background
       ? readConversation(

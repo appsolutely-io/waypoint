@@ -829,7 +829,7 @@ it.each(["leave", "dispose"] as const)(
   },
 );
 
-it("waits for every active read before starting a queued acceptance read", async () => {
+it("acceptance ignores an older read once the newest refresh has ended", async () => {
   const h = harness("edit");
   await h.client.ready;
   const pending = h.run();
@@ -849,8 +849,13 @@ it("waits for every active read before starting a queued acceptance read", async
   await pending;
   second.resolve(before);
   try {
-    await two;
-    expect(h.read).toHaveBeenCalledTimes(reads + 2);
+    expect((await two).kind).toBe("loaded");
+    await vi.waitFor(() =>
+      expect(h.client.getSnapshot().conversation?.messages[0]?.content).toBe(
+        "Edited",
+      ),
+    );
+    expect(h.read).toHaveBeenCalledTimes(reads + 3);
   } finally {
     first.resolve(before);
     await one;
@@ -863,7 +868,7 @@ it("waits for every active read before starting a queued acceptance read", async
   expect(h.read).toHaveBeenCalledTimes(reads + 3);
 });
 
-it("queues acceptance behind the direct read of a replacement agreement", async () => {
+it("acceptance ignores a direct replacement-agreement read after refresh ended", async () => {
   const h = harness("edit");
   await h.client.ready;
   const pending = h.run();
@@ -877,10 +882,16 @@ it("queues acceptance behind the direct read of a replacement agreement", async 
     .mockImplementationOnce(() => current.promise);
   const refreshed = h.client.refresh();
   await vi.waitFor(() => expect(h.read).toHaveBeenCalledTimes(reads + 2));
+  expect((await h.client.refresh()).kind).toBe("loaded");
   h.accept();
   await pending;
   try {
-    expect(h.read).toHaveBeenCalledTimes(reads + 2);
+    await vi.waitFor(() =>
+      expect(h.client.getSnapshot().conversation?.messages[0]?.content).toBe(
+        "Edited",
+      ),
+    );
+    expect(h.read).toHaveBeenCalledTimes(reads + 4);
   } finally {
     current.resolve(h.conversation());
     await refreshed;
@@ -890,7 +901,7 @@ it("queues acceptance behind the direct read of a replacement agreement", async 
       "Edited",
     ),
   );
-  expect(h.read).toHaveBeenCalledTimes(reads + 3);
+  expect(h.read).toHaveBeenCalledTimes(reads + 4);
 });
 
 it.each(["success", "failure"] as const)(
@@ -1074,3 +1085,166 @@ it.each(["message", "form"] as const)(
     if (action === "form") expect(h.session!.getSnapshot()).toBe(form);
   },
 );
+
+it.each([
+  "superseded-refresh",
+  "background",
+  "background-then-refresh",
+] as const)("a host hint ignores a hanging %s", async (running) => {
+  const h = harness("edit");
+  await h.client.ready;
+  let accepted: ReturnType<typeof h.run> | undefined;
+  if (running !== "superseded-refresh") {
+    accepted = h.run();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+    await h.client.switchConversation("conversation-b");
+    await h.client.switchConversation("conversation-a");
+  }
+  const before = h.conversation();
+  const hanging = deferred<Conversation>();
+  const reads = h.read.mock.calls.length;
+  h.read.mockImplementationOnce(() => hanging.promise);
+  const oldest =
+    running === "superseded-refresh" ? h.client.refresh() : undefined;
+  if (running !== "superseded-refresh") {
+    h.accept();
+    await accepted;
+  }
+  await vi.waitFor(() => expect(h.read).toHaveBeenCalledTimes(reads + 1));
+  if (running !== "background")
+    expect((await h.client.refresh()).kind).toBe("loaded");
+  const latest: Conversation = {
+    ...h.conversation(),
+    messages: h.conversation().messages.map((message) => ({
+      ...message,
+      content: "Host hint text",
+    })),
+  };
+  h.read.mockResolvedValue(latest);
+  try {
+    h.invalidate();
+    h.invalidate();
+    await vi.waitFor(() =>
+      expect(h.client.getSnapshot().conversation?.messages[0]?.content).toBe(
+        "Host hint text",
+      ),
+    );
+  } finally {
+    hanging.resolve(before);
+    await oldest;
+  }
+  await flush();
+  expect(h.client.getSnapshot().conversation?.messages[0]?.content).toBe(
+    "Host hint text",
+  );
+});
+
+it.each(["refresh", "switch", "edit"] as const)(
+  "an ordinary hint cannot take over a current %s caller",
+  async (action) => {
+    const h = harness("edit");
+    await h.client.ready;
+    if (action === "switch")
+      await h.client.switchConversation("conversation-b");
+    if (action === "edit") h.host.mockResolvedValueOnce(undefined);
+    const current = deferred<Conversation>();
+    const trailing = deferred<Conversation>();
+    const reads = h.read.mock.calls.length;
+    h.read
+      .mockImplementationOnce(() => current.promise)
+      .mockImplementationOnce(() => trailing.promise);
+    let result: unknown;
+    const pending = (
+      action === "refresh"
+        ? h.client.refresh()
+        : action === "switch"
+          ? h.client.switchConversation("conversation-a")
+          : h.client.editMessage("u", "Edited")
+    ).then((value) => {
+      result = value;
+      return value;
+    });
+    await vi.waitFor(() => expect(h.read).toHaveBeenCalledTimes(reads + 1));
+    h.invalidate();
+    try {
+      current.resolve(h.conversation());
+      await vi.waitFor(() =>
+        action === "edit"
+          ? expect(result).toBe(true)
+          : expect(result).toMatchObject({
+              kind: "loaded",
+              conversationId: "conversation-a",
+            }),
+      );
+      await vi.waitFor(() => expect(h.read).toHaveBeenCalledTimes(reads + 2));
+    } finally {
+      current.resolve(h.conversation());
+      trailing.resolve(h.conversation());
+      await pending;
+    }
+  },
+);
+
+it("three consecutive hints never make an answered refresh follow their reads", async () => {
+  const h = harness("edit");
+  await h.client.ready;
+  const replies = Array.from({ length: 4 }, () => deferred<Conversation>());
+  for (const reply of replies)
+    h.read.mockImplementationOnce(() => reply.promise);
+  const reads = h.read.mock.calls.length;
+  let result: Awaited<ReturnType<WaypointClient["refresh"]>> | undefined;
+  const refreshed = h.client.refresh().then((value) => {
+    result = value;
+    return value;
+  });
+  try {
+    for (let index = 0; index < 3; index++) {
+      h.invalidate();
+      replies[index]!.resolve(h.conversation());
+      await vi.waitFor(() =>
+        expect(h.read).toHaveBeenCalledTimes(reads + index + 2),
+      );
+      expect(result).toMatchObject({
+        kind: "loaded",
+        conversationId: "conversation-a",
+      });
+    }
+    const latest: Conversation = {
+      ...h.conversation(),
+      messages: h.conversation().messages.map((message) => ({
+        ...message,
+        content: "Final host text",
+      })),
+    };
+    replies[3]!.resolve(latest);
+    await vi.waitFor(() =>
+      expect(h.client.getSnapshot().conversation?.messages[0]?.content).toBe(
+        "Final host text",
+      ),
+    );
+  } finally {
+    for (const reply of replies) reply.resolve(h.conversation());
+    await refreshed;
+  }
+});
+
+it("a hint still waits for the newest refresh even when an older refresh ends", async () => {
+  const h = harness("edit");
+  await h.client.ready;
+  const first = deferred<Conversation>();
+  const newest = deferred<Conversation>();
+  const reads = h.read.mock.calls.length;
+  h.read
+    .mockImplementationOnce(() => first.promise)
+    .mockImplementationOnce(() => newest.promise);
+  const one = h.client.refresh();
+  const two = h.client.refresh();
+  h.invalidate();
+  h.invalidate();
+  first.resolve(h.conversation());
+  await flush();
+  expect(h.read).toHaveBeenCalledTimes(reads + 2);
+  newest.resolve(h.conversation());
+  await Promise.all([one, two]);
+  await vi.waitFor(() => expect(h.read).toHaveBeenCalledTimes(reads + 3));
+});

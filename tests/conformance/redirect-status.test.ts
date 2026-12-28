@@ -28,6 +28,10 @@ interface RequestExpectation {
   label: string;
   expected: {
     passed: boolean;
+    source: "base" | "not sent on base" | "documented difference";
+    baseFailures?: string[];
+    failures: string[];
+    contract?: string;
     check: string;
     skipped: string[];
     scenarioCount: number;
@@ -202,21 +206,15 @@ it("derives the redirect inventory from all enabled suite requests", async () =>
 for (const row of inventory)
   for (const [index, executed] of [false, true].entries()) {
     const expected = row.expected[index]!;
-    it(`${expected.passed ? "preserves base PASS" : "fails its own check"} for ${row.label}, host ${executed ? "executed" : "did not execute"}`, async () => {
+    it(`${expected.source === "not sent on base" ? "uses the documented result, not sent on base" : expected.passed ? "preserves base PASS" : "fails its own check"} for ${row.label}, host ${executed ? "executed" : "did not execute"}`, async () => {
       const { result } = await requestProbe(row, executed);
       if (expected.passed) {
         expect(result.failures).toEqual([]);
         expect(result.passed).toBe(true);
       } else {
-        expect(
-          result.failures.some(
-            (value) =>
-              value === expected.check ||
-              value.startsWith(expected.check + ":"),
-          ),
-        ).toBe(true);
         expect(result.passed).toBe(false);
       }
+      expect(result.failures).toEqual(expected.failures);
       expect(result.skipped).toEqual(expected.skipped);
       expect(result.scenarios).toHaveLength(expected.scenarioCount);
       expect(result.scenarios.at(-1) ?? null).toBe(expected.lastScenario);

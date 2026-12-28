@@ -9,14 +9,20 @@
         "check": "test authentication unavailable",
         "skipped": [],
         "scenarioCount": 0,
-        "lastScenario": null
+        "lastScenario": null,
+        "source": "base",
+        "failures": ["test authentication unavailable"],
+        "baseFailures": ["test authentication unavailable"]
       },
       {
         "passed": false,
         "check": "test authentication unavailable",
         "skipped": [],
         "scenarioCount": 0,
-        "lastScenario": null
+        "lastScenario": null,
+        "source": "base",
+        "failures": ["test authentication unavailable"],
+        "baseFailures": ["test authentication unavailable"]
       }
     ]
   },
@@ -30,14 +36,20 @@
         "check": "unbound 1.0 compatibility",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["unbound 1.0 compatibility"],
+        "baseFailures": ["unbound 1.0 compatibility"]
       },
       {
         "passed": false,
         "check": "unbound 1.0 compatibility",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["unbound 1.0 compatibility"],
+        "baseFailures": ["unbound 1.0 compatibility"]
       }
     ]
   },
@@ -51,14 +63,20 @@
         "check": "unbound 1.0 compatibility",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["unbound 1.0 compatibility"],
+        "baseFailures": ["unbound 1.0 compatibility"]
       },
       {
         "passed": false,
         "check": "unbound 1.0 compatibility",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["unbound 1.0 compatibility"],
+        "baseFailures": ["unbound 1.0 compatibility"]
       }
     ]
   },
@@ -72,14 +90,20 @@
         "check": "unbound 1.0 compatibility",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["unbound 1.0 compatibility"],
+        "baseFailures": ["unbound 1.0 compatibility"]
       },
       {
         "passed": false,
         "check": "unbound 1.0 compatibility",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["unbound 1.0 compatibility"],
+        "baseFailures": ["unbound 1.0 compatibility"]
       }
     ]
   },
@@ -93,14 +117,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -114,14 +144,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -149,7 +185,10 @@
           "attachment-only message"
         ],
         "scenarioCount": 2,
-        "lastScenario": "negotiation"
+        "lastScenario": "negotiation",
+        "source": "base",
+        "failures": ["negotiation"],
+        "baseFailures": ["negotiation"]
       },
       {
         "passed": false,
@@ -170,7 +209,10 @@
           "attachment-only message"
         ],
         "scenarioCount": 2,
-        "lastScenario": "negotiation"
+        "lastScenario": "negotiation",
+        "source": "base",
+        "failures": ["negotiation"],
+        "baseFailures": ["negotiation"]
       }
     ]
   },
@@ -184,14 +226,20 @@
         "check": "test authentication unavailable",
         "skipped": [],
         "scenarioCount": 18,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["test authentication unavailable"],
+        "baseFailures": ["test authentication unavailable"]
       },
       {
         "passed": false,
         "check": "test authentication unavailable",
         "skipped": [],
         "scenarioCount": 18,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["test authentication unavailable"],
+        "baseFailures": ["test authentication unavailable"]
       }
     ]
   },
@@ -205,14 +253,20 @@
         "check": "form create",
         "skipped": [],
         "scenarioCount": 19,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form create"],
+        "baseFailures": ["form create"]
       },
       {
         "passed": false,
         "check": "form create",
         "skipped": [],
         "scenarioCount": 19,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form create"],
+        "baseFailures": ["form create"]
       }
     ]
   },
@@ -226,14 +280,20 @@
         "check": "form creation replay",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form creation replay"],
+        "baseFailures": ["form creation replay"]
       },
       {
         "passed": false,
         "check": "form creation replay",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form creation replay"],
+        "baseFailures": ["form creation replay"]
       }
     ]
   },
@@ -247,14 +307,20 @@
         "check": "form mode survives refetch",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form mode survives refetch"],
+        "baseFailures": ["form mode survives refetch"]
       },
       {
         "passed": false,
         "check": "form mode survives refetch",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form mode survives refetch"],
+        "baseFailures": ["form mode survives refetch"]
       }
     ]
   },
@@ -268,14 +334,20 @@
         "check": "form subject filtering",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form subject filtering"],
+        "baseFailures": ["form subject filtering"]
       },
       {
         "passed": false,
         "check": "form subject filtering",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form subject filtering"],
+        "baseFailures": ["form subject filtering"]
       }
     ]
   },
@@ -289,14 +361,20 @@
         "check": "form subject filtering",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form subject filtering"],
+        "baseFailures": ["form subject filtering"]
       },
       {
         "passed": false,
         "check": "form subject filtering",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form subject filtering"],
+        "baseFailures": ["form subject filtering"]
       }
     ]
   },
@@ -310,14 +388,20 @@
         "check": "form values and validation replay",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form values and validation replay"],
+        "baseFailures": ["form values and validation replay"]
       },
       {
         "passed": false,
         "check": "form values and validation replay",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form values and validation replay"],
+        "baseFailures": ["form values and validation replay"]
       }
     ]
   },
@@ -331,14 +415,20 @@
         "check": "form values and validation replay",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form values and validation replay"],
+        "baseFailures": ["form values and validation replay"]
       },
       {
         "passed": false,
         "check": "form values and validation replay",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form values and validation replay"],
+        "baseFailures": ["form values and validation replay"]
       }
     ]
   },
@@ -352,14 +442,20 @@
         "check": "form values and validation replay",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form values and validation replay"],
+        "baseFailures": ["form values and validation replay"]
       },
       {
         "passed": false,
         "check": "form values and validation replay",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form values and validation replay"],
+        "baseFailures": ["form values and validation replay"]
       }
     ]
   },
@@ -373,14 +469,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -394,14 +496,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -415,14 +523,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -436,14 +550,20 @@
         "check": "form child inherits mode and values",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form child inherits mode and values"],
+        "baseFailures": ["form child inherits mode and values"]
       },
       {
         "passed": false,
         "check": "form child inherits mode and values",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form child inherits mode and values"],
+        "baseFailures": ["form child inherits mode and values"]
       }
     ]
   },
@@ -457,14 +577,20 @@
         "check": "form child inherits mode and values",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form child inherits mode and values"],
+        "baseFailures": ["form child inherits mode and values"]
       },
       {
         "passed": false,
         "check": "form child inherits mode and values",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form child inherits mode and values"],
+        "baseFailures": ["form child inherits mode and values"]
       }
     ]
   },
@@ -478,14 +604,20 @@
         "check": "form child inherits mode and values",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form child inherits mode and values"],
+        "baseFailures": ["form child inherits mode and values"]
       },
       {
         "passed": false,
         "check": "form child inherits mode and values",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form child inherits mode and values"],
+        "baseFailures": ["form child inherits mode and values"]
       }
     ]
   },
@@ -499,14 +631,20 @@
         "check": "form child inherits mode and values",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form child inherits mode and values"],
+        "baseFailures": ["form child inherits mode and values"]
       },
       {
         "passed": false,
         "check": "form child inherits mode and values",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form child inherits mode and values"],
+        "baseFailures": ["form child inherits mode and values"]
       }
     ]
   },
@@ -520,14 +658,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -541,14 +685,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -562,14 +712,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -583,14 +739,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -604,14 +766,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -625,14 +793,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -646,14 +820,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -667,14 +847,20 @@
         "check": "form refuses general replies",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form refuses general replies"],
+        "baseFailures": ["form refuses general replies"]
       },
       {
         "passed": false,
         "check": "form refuses general replies",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form refuses general replies"],
+        "baseFailures": ["form refuses general replies"]
       }
     ]
   },
@@ -688,14 +874,20 @@
         "check": "form refuses general replies",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form refuses general replies"],
+        "baseFailures": ["form refuses general replies"]
       },
       {
         "passed": false,
         "check": "form refuses general replies",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["form refuses general replies"],
+        "baseFailures": ["form refuses general replies"]
       }
     ]
   },
@@ -709,14 +901,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -730,14 +928,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -751,14 +955,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -772,14 +982,20 @@
         "check": "conversation creation",
         "skipped": [],
         "scenarioCount": 10,
-        "lastScenario": "form refuses general replies"
+        "lastScenario": "form refuses general replies",
+        "source": "base",
+        "failures": ["conversation creation"],
+        "baseFailures": ["conversation creation"]
       },
       {
         "passed": false,
         "check": "conversation creation",
         "skipped": [],
         "scenarioCount": 10,
-        "lastScenario": "form refuses general replies"
+        "lastScenario": "form refuses general replies",
+        "source": "base",
+        "failures": ["conversation creation"],
+        "baseFailures": ["conversation creation"]
       }
     ]
   },
@@ -793,14 +1009,20 @@
         "check": "optimistic replay",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["optimistic replay"],
+        "baseFailures": ["optimistic replay"]
       },
       {
         "passed": false,
         "check": "optimistic replay",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["optimistic replay"],
+        "baseFailures": ["optimistic replay"]
       }
     ]
   },
@@ -814,14 +1036,20 @@
         "check": "optimistic replay",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["optimistic replay"],
+        "baseFailures": ["optimistic replay"]
       },
       {
         "passed": false,
         "check": "optimistic replay",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["optimistic replay"],
+        "baseFailures": ["optimistic replay"]
       }
     ]
   },
@@ -835,14 +1063,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -856,14 +1090,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -877,14 +1117,20 @@
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       },
       {
         "passed": false,
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       }
     ]
   },
@@ -898,14 +1144,20 @@
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       },
       {
         "passed": false,
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       }
     ]
   },
@@ -919,14 +1171,20 @@
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       },
       {
         "passed": false,
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       }
     ]
   },
@@ -940,14 +1198,20 @@
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       },
       {
         "passed": false,
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       }
     ]
   },
@@ -961,14 +1225,20 @@
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       },
       {
         "passed": false,
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       }
     ]
   },
@@ -982,14 +1252,20 @@
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       },
       {
         "passed": false,
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       }
     ]
   },
@@ -1003,14 +1279,20 @@
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       },
       {
         "passed": false,
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       }
     ]
   },
@@ -1024,14 +1306,20 @@
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       },
       {
         "passed": false,
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       }
     ]
   },
@@ -1045,14 +1333,20 @@
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       },
       {
         "passed": false,
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       }
     ]
   },
@@ -1066,14 +1360,20 @@
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       },
       {
         "passed": false,
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       }
     ]
   },
@@ -1087,14 +1387,20 @@
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       },
       {
         "passed": false,
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       }
     ]
   },
@@ -1108,14 +1414,20 @@
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       },
       {
         "passed": false,
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       }
     ]
   },
@@ -1129,14 +1441,20 @@
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       },
       {
         "passed": false,
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       }
     ]
   },
@@ -1150,14 +1468,20 @@
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       },
       {
         "passed": false,
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       }
     ]
   },
@@ -1171,14 +1495,20 @@
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       },
       {
         "passed": false,
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       }
     ]
   },
@@ -1192,14 +1522,20 @@
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       },
       {
         "passed": false,
         "check": "closed failures",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["closed failures"],
+        "baseFailures": ["closed failures"]
       }
     ]
   },
@@ -1213,14 +1549,20 @@
         "check": "blocks and fallback",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["blocks and fallback"],
+        "baseFailures": ["blocks and fallback"]
       },
       {
         "passed": false,
         "check": "blocks and fallback",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["blocks and fallback"],
+        "baseFailures": ["blocks and fallback"]
       }
     ]
   },
@@ -1234,14 +1576,20 @@
         "check": "blocks and fallback",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["blocks and fallback"],
+        "baseFailures": ["blocks and fallback"]
       },
       {
         "passed": false,
         "check": "blocks and fallback",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["blocks and fallback"],
+        "baseFailures": ["blocks and fallback"]
       }
     ]
   },
@@ -1255,14 +1603,20 @@
         "check": "blocks and fallback",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["blocks and fallback"],
+        "baseFailures": ["blocks and fallback"]
       },
       {
         "passed": false,
         "check": "blocks and fallback",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["blocks and fallback"],
+        "baseFailures": ["blocks and fallback"]
       }
     ]
   },
@@ -1276,14 +1630,20 @@
         "check": "drop then refetch",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["drop then refetch"],
+        "baseFailures": ["drop then refetch"]
       },
       {
         "passed": false,
         "check": "drop then refetch",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["drop then refetch"],
+        "baseFailures": ["drop then refetch"]
       }
     ]
   },
@@ -1297,14 +1657,20 @@
         "check": "drop then refetch",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["drop then refetch"],
+        "baseFailures": ["drop then refetch"]
       },
       {
         "passed": false,
         "check": "drop then refetch",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["drop then refetch"],
+        "baseFailures": ["drop then refetch"]
       }
     ]
   },
@@ -1318,14 +1684,20 @@
         "check": "",
         "skipped": ["drop then refetch stream"],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": ["drop then refetch stream"],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -1339,14 +1711,20 @@
         "check": "drop then refetch",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["drop then refetch"],
+        "baseFailures": ["drop then refetch"]
       },
       {
         "passed": false,
         "check": "drop then refetch",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["drop then refetch"],
+        "baseFailures": ["drop then refetch"]
       }
     ]
   },
@@ -1360,14 +1738,20 @@
         "check": "",
         "skipped": ["client message ids stream"],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": ["client message ids stream"],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -1381,14 +1765,20 @@
         "check": "client message ids",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["client message ids"],
+        "baseFailures": ["client message ids"]
       },
       {
         "passed": false,
         "check": "client message ids",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["client message ids"],
+        "baseFailures": ["client message ids"]
       }
     ]
   },
@@ -1402,14 +1792,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -1423,14 +1819,20 @@
         "check": "attachment-only message",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["attachment-only message"],
+        "baseFailures": ["attachment-only message"]
       },
       {
         "passed": false,
         "check": "attachment-only message",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["attachment-only message"],
+        "baseFailures": ["attachment-only message"]
       }
     ]
   },
@@ -1444,14 +1846,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -1465,14 +1873,20 @@
         "check": "one answer per card",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["one answer per card"],
+        "baseFailures": ["one answer per card"]
       },
       {
         "passed": false,
         "check": "one answer per card",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["one answer per card"],
+        "baseFailures": ["one answer per card"]
       }
     ]
   },
@@ -1486,14 +1900,20 @@
         "check": "one answer per card",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["one answer per card"],
+        "baseFailures": ["one answer per card"]
       },
       {
         "passed": false,
         "check": "one answer per card",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["one answer per card"],
+        "baseFailures": ["one answer per card"]
       }
     ]
   },
@@ -1507,14 +1927,20 @@
         "check": "one answer per card",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["one answer per card"],
+        "baseFailures": ["one answer per card"]
       },
       {
         "passed": false,
         "check": "one answer per card",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["one answer per card"],
+        "baseFailures": ["one answer per card"]
       }
     ]
   },
@@ -1528,14 +1954,20 @@
         "check": "one answer per card",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["one answer per card"],
+        "baseFailures": ["one answer per card"]
       },
       {
         "passed": false,
         "check": "one answer per card",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["one answer per card"],
+        "baseFailures": ["one answer per card"]
       }
     ]
   },
@@ -1549,14 +1981,20 @@
         "check": "one answer per card",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["one answer per card"],
+        "baseFailures": ["one answer per card"]
       },
       {
         "passed": false,
         "check": "one answer per card",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["one answer per card"],
+        "baseFailures": ["one answer per card"]
       }
     ]
   },
@@ -1570,14 +2008,20 @@
         "check": "one answer per card",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["one answer per card"],
+        "baseFailures": ["one answer per card"]
       },
       {
         "passed": false,
         "check": "one answer per card",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["one answer per card"],
+        "baseFailures": ["one answer per card"]
       }
     ]
   },
@@ -1591,14 +2035,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -1612,14 +2062,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -1633,14 +2089,20 @@
         "check": "agreement binding",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement binding"],
+        "baseFailures": ["agreement binding"]
       },
       {
         "passed": false,
         "check": "agreement binding",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement binding"],
+        "baseFailures": ["agreement binding"]
       }
     ]
   },
@@ -1654,14 +2116,20 @@
         "check": "agreement binding",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement binding"],
+        "baseFailures": ["agreement binding"]
       },
       {
         "passed": false,
         "check": "agreement binding",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement binding"],
+        "baseFailures": ["agreement binding"]
       }
     ]
   },
@@ -1675,14 +2143,20 @@
         "check": "agreement binding",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement binding"],
+        "baseFailures": ["agreement binding"]
       },
       {
         "passed": false,
         "check": "agreement binding",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement binding"],
+        "baseFailures": ["agreement binding"]
       }
     ]
   },
@@ -1696,14 +2170,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -1717,14 +2197,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -1738,14 +2224,20 @@
         "check": "agreement binding",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement binding"],
+        "baseFailures": ["agreement binding"]
       },
       {
         "passed": false,
         "check": "agreement binding",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement binding"],
+        "baseFailures": ["agreement binding"]
       }
     ]
   },
@@ -1759,14 +2251,20 @@
         "check": "agreement malformed id",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement malformed id"],
+        "baseFailures": ["agreement malformed id"]
       },
       {
         "passed": false,
         "check": "agreement malformed id",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement malformed id"],
+        "baseFailures": ["agreement malformed id"]
       }
     ]
   },
@@ -1780,14 +2278,20 @@
         "check": "agreement malformed id",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement malformed id"],
+        "baseFailures": ["agreement malformed id"]
       },
       {
         "passed": false,
         "check": "agreement malformed id",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement malformed id"],
+        "baseFailures": ["agreement malformed id"]
       }
     ]
   },
@@ -1801,14 +2305,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -1822,14 +2332,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -1843,14 +2359,20 @@
         "check": "agreement bound stream",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement bound stream"],
+        "baseFailures": ["agreement bound stream"]
       },
       {
         "passed": false,
         "check": "agreement bound stream",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement bound stream"],
+        "baseFailures": ["agreement bound stream"]
       }
     ]
   },
@@ -1864,14 +2386,20 @@
         "check": "agreement bound stream",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement bound stream"],
+        "baseFailures": ["agreement bound stream"]
       },
       {
         "passed": false,
         "check": "agreement bound stream",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement bound stream"],
+        "baseFailures": ["agreement bound stream"]
       }
     ]
   },
@@ -1885,14 +2413,20 @@
         "check": "agreement bound replies",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement bound replies"],
+        "baseFailures": ["agreement bound replies"]
       },
       {
         "passed": false,
         "check": "agreement bound replies",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement bound replies"],
+        "baseFailures": ["agreement bound replies"]
       }
     ]
   },
@@ -1906,14 +2440,20 @@
         "check": "agreement bound replies",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement bound replies"],
+        "baseFailures": ["agreement bound replies"]
       },
       {
         "passed": false,
         "check": "agreement bound replies",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement bound replies"],
+        "baseFailures": ["agreement bound replies"]
       }
     ]
   },
@@ -1927,14 +2467,20 @@
         "check": "agreement keeps its answer",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement keeps its answer"],
+        "baseFailures": ["agreement keeps its answer"]
       },
       {
         "passed": false,
         "check": "agreement keeps its answer",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement keeps its answer"],
+        "baseFailures": ["agreement keeps its answer"]
       }
     ]
   },
@@ -1948,14 +2494,20 @@
         "check": "agreement keeps its answer",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement keeps its answer"],
+        "baseFailures": ["agreement keeps its answer"]
       },
       {
         "passed": false,
         "check": "agreement keeps its answer",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement keeps its answer"],
+        "baseFailures": ["agreement keeps its answer"]
       }
     ]
   },
@@ -1969,14 +2521,20 @@
         "check": "agreement keeps its answer",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement keeps its answer"],
+        "baseFailures": ["agreement keeps its answer"]
       },
       {
         "passed": false,
         "check": "agreement keeps its answer",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["agreement keeps its answer"],
+        "baseFailures": ["agreement keeps its answer"]
       }
     ]
   },
@@ -1990,14 +2548,20 @@
         "check": "reply stop negotiation",
         "skipped": ["reply stop"],
         "scenarioCount": 25,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop negotiation"],
+        "baseFailures": ["reply stop negotiation"]
       },
       {
         "passed": false,
         "check": "reply stop negotiation",
         "skipped": ["reply stop"],
         "scenarioCount": 25,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop negotiation"],
+        "baseFailures": ["reply stop negotiation"]
       }
     ]
   },
@@ -2011,14 +2575,20 @@
         "check": "reply stop",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop"],
+        "baseFailures": ["reply stop"]
       },
       {
         "passed": false,
         "check": "reply stop",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop"],
+        "baseFailures": ["reply stop"]
       }
     ]
   },
@@ -2032,14 +2602,20 @@
         "check": "reply stop",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop"],
+        "baseFailures": ["reply stop"]
       },
       {
         "passed": false,
         "check": "reply stop",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop"],
+        "baseFailures": ["reply stop"]
       }
     ]
   },
@@ -2053,14 +2629,20 @@
         "check": "reply stop",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop"],
+        "baseFailures": ["reply stop"]
       },
       {
         "passed": false,
         "check": "reply stop",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop"],
+        "baseFailures": ["reply stop"]
       }
     ]
   },
@@ -2074,14 +2656,20 @@
         "check": "reply stop",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop"],
+        "baseFailures": ["reply stop"]
       },
       {
         "passed": false,
         "check": "reply stop",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop"],
+        "baseFailures": ["reply stop"]
       }
     ]
   },
@@ -2095,14 +2683,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -2116,14 +2710,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -2137,14 +2737,20 @@
         "check": "reply stop",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop"],
+        "baseFailures": ["reply stop"]
       },
       {
         "passed": false,
         "check": "reply stop",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop"],
+        "baseFailures": ["reply stop"]
       }
     ]
   },
@@ -2158,14 +2764,20 @@
         "check": "reply stop",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop"],
+        "baseFailures": ["reply stop"]
       },
       {
         "passed": false,
         "check": "reply stop",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop"],
+        "baseFailures": ["reply stop"]
       }
     ]
   },
@@ -2179,14 +2791,20 @@
         "check": "reply stop",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop"],
+        "baseFailures": ["reply stop"]
       },
       {
         "passed": false,
         "check": "reply stop",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop"],
+        "baseFailures": ["reply stop"]
       }
     ]
   },
@@ -2200,14 +2818,20 @@
         "check": "reply stop",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop"],
+        "baseFailures": ["reply stop"]
       },
       {
         "passed": false,
         "check": "reply stop",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop"],
+        "baseFailures": ["reply stop"]
       }
     ]
   },
@@ -2221,14 +2845,20 @@
         "check": "reply stop",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop"],
+        "baseFailures": ["reply stop"]
       },
       {
         "passed": false,
         "check": "reply stop",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop"],
+        "baseFailures": ["reply stop"]
       }
     ]
   },
@@ -2242,14 +2872,20 @@
         "check": "reply stop",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop"],
+        "baseFailures": ["reply stop"]
       },
       {
         "passed": false,
         "check": "reply stop",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["reply stop"],
+        "baseFailures": ["reply stop"]
       }
     ]
   },
@@ -2263,14 +2899,20 @@
         "check": "test authentication unavailable",
         "skipped": [],
         "scenarioCount": 24,
-        "lastScenario": "reply stop"
+        "lastScenario": "reply stop",
+        "source": "base",
+        "failures": ["test authentication unavailable"],
+        "baseFailures": ["test authentication unavailable"]
       },
       {
         "passed": false,
         "check": "test authentication unavailable",
         "skipped": [],
         "scenarioCount": 24,
-        "lastScenario": "reply stop"
+        "lastScenario": "reply stop",
+        "source": "base",
+        "failures": ["test authentication unavailable"],
+        "baseFailures": ["test authentication unavailable"]
       }
     ]
   },
@@ -2284,14 +2926,20 @@
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       },
       {
         "passed": false,
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       }
     ]
   },
@@ -2305,14 +2953,20 @@
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       },
       {
         "passed": false,
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       }
     ]
   },
@@ -2326,14 +2980,20 @@
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       },
       {
         "passed": false,
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       }
     ]
   },
@@ -2347,14 +3007,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -2368,14 +3034,20 @@
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       },
       {
         "passed": false,
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       }
     ]
   },
@@ -2389,14 +3061,20 @@
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       },
       {
         "passed": false,
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       }
     ]
   },
@@ -2410,14 +3088,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -2431,14 +3115,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -2452,14 +3142,20 @@
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       },
       {
         "passed": false,
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       }
     ]
   },
@@ -2473,14 +3169,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -2494,14 +3196,20 @@
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       },
       {
         "passed": false,
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       }
     ]
   },
@@ -2515,14 +3223,20 @@
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "not sent on base",
+        "failures": ["plan run"],
+        "contract": "A failed plan observation prevents item inspection."
       },
       {
         "passed": false,
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "not sent on base",
+        "failures": ["plan run"],
+        "contract": "A failed plan observation prevents item inspection."
       }
     ]
   },
@@ -2536,14 +3250,22 @@
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "documented difference",
+        "failures": ["plan run", "plan run: renewal-refused"],
+        "baseFailures": ["plan run"],
+        "contract": "A `run` scenario that fails while interrupted retains its cause once in results, even if a different check reports the failure."
       },
       {
         "passed": false,
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "documented difference",
+        "failures": ["plan run", "plan run: renewal-refused"],
+        "baseFailures": ["plan run"],
+        "contract": "A `run` scenario that fails while interrupted retains its cause once in results, even if a different check reports the failure."
       }
     ]
   },
@@ -2557,14 +3279,22 @@
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "documented difference",
+        "failures": ["plan run", "plan run: connection-lost"],
+        "baseFailures": ["plan run"],
+        "contract": "A `run` scenario that fails while interrupted retains its cause once in results, even if a different check reports the failure."
       },
       {
         "passed": false,
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "documented difference",
+        "failures": ["plan run", "plan run: connection-lost"],
+        "baseFailures": ["plan run"],
+        "contract": "A `run` scenario that fails while interrupted retains its cause once in results, even if a different check reports the failure."
       }
     ]
   },
@@ -2578,14 +3308,21 @@
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "documented difference",
+        "failures": ["plan run", "plan run: step-failed"],
+        "baseFailures": ["plan run"],
+        "contract": "A `run` scenario that fails while interrupted retains its cause once in results, even if a different check reports the failure."
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -2599,14 +3336,22 @@
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "documented difference",
+        "failures": ["plan run", "plan run: connection-lost"],
+        "baseFailures": ["plan run"],
+        "contract": "A `run` scenario that fails while interrupted retains its cause once in results, even if a different check reports the failure."
       },
       {
         "passed": false,
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "documented difference",
+        "failures": ["plan run", "plan run: connection-lost"],
+        "baseFailures": ["plan run"],
+        "contract": "A `run` scenario that fails while interrupted retains its cause once in results, even if a different check reports the failure."
       }
     ]
   },
@@ -2620,14 +3365,20 @@
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       },
       {
         "passed": false,
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       }
     ]
   },
@@ -2641,14 +3392,20 @@
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       },
       {
         "passed": false,
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       }
     ]
   },
@@ -2662,14 +3419,20 @@
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       },
       {
         "passed": false,
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       }
     ]
   },
@@ -2683,14 +3446,20 @@
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       },
       {
         "passed": false,
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan run"],
+        "baseFailures": ["plan run"]
       }
     ]
   },
@@ -2704,14 +3473,22 @@
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "documented difference",
+        "failures": ["plan run", "plan run: renewal-refused"],
+        "baseFailures": ["plan run"],
+        "contract": "A `run` scenario that fails while interrupted retains its cause once in results, even if a different check reports the failure."
       },
       {
         "passed": false,
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "documented difference",
+        "failures": ["plan run", "plan run: renewal-refused"],
+        "baseFailures": ["plan run"],
+        "contract": "A `run` scenario that fails while interrupted retains its cause once in results, even if a different check reports the failure."
       }
     ]
   },
@@ -2725,14 +3502,22 @@
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "documented difference",
+        "failures": ["plan run", "plan run: connection-lost"],
+        "baseFailures": ["plan run"],
+        "contract": "A `run` scenario that fails while interrupted retains its cause once in results, even if a different check reports the failure."
       },
       {
         "passed": false,
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "documented difference",
+        "failures": ["plan run", "plan run: connection-lost"],
+        "baseFailures": ["plan run"],
+        "contract": "A `run` scenario that fails while interrupted retains its cause once in results, even if a different check reports the failure."
       }
     ]
   },
@@ -2746,14 +3531,21 @@
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "documented difference",
+        "failures": ["plan run", "plan run: step-failed"],
+        "baseFailures": ["plan run"],
+        "contract": "A `run` scenario that fails while interrupted retains its cause once in results, even if a different check reports the failure."
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -2767,14 +3559,22 @@
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "documented difference",
+        "failures": ["plan run", "plan run: connection-lost"],
+        "baseFailures": ["plan run"],
+        "contract": "A `run` scenario that fails while interrupted retains its cause once in results, even if a different check reports the failure."
       },
       {
         "passed": false,
         "check": "plan run",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "documented difference",
+        "failures": ["plan run", "plan run: connection-lost"],
+        "baseFailures": ["plan run"],
+        "contract": "A `run` scenario that fails while interrupted retains its cause once in results, even if a different check reports the failure."
       }
     ]
   },
@@ -2788,14 +3588,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -2809,14 +3615,20 @@
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan refuse"],
+        "baseFailures": ["plan refuse"]
       },
       {
         "passed": false,
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan refuse"],
+        "baseFailures": ["plan refuse"]
       }
     ]
   },
@@ -2830,14 +3642,20 @@
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan refuse"],
+        "baseFailures": ["plan refuse"]
       },
       {
         "passed": false,
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan refuse"],
+        "baseFailures": ["plan refuse"]
       }
     ]
   },
@@ -2851,14 +3669,20 @@
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan refuse"],
+        "baseFailures": ["plan refuse"]
       },
       {
         "passed": false,
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan refuse"],
+        "baseFailures": ["plan refuse"]
       }
     ]
   },
@@ -2872,14 +3696,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -2893,14 +3723,20 @@
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan refuse"],
+        "baseFailures": ["plan refuse"]
       },
       {
         "passed": false,
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan refuse"],
+        "baseFailures": ["plan refuse"]
       }
     ]
   },
@@ -2914,14 +3750,20 @@
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan refuse"],
+        "baseFailures": ["plan refuse"]
       },
       {
         "passed": false,
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan refuse"],
+        "baseFailures": ["plan refuse"]
       }
     ]
   },
@@ -2935,14 +3777,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -2956,14 +3804,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -2977,14 +3831,20 @@
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan refuse"],
+        "baseFailures": ["plan refuse"]
       },
       {
         "passed": false,
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan refuse"],
+        "baseFailures": ["plan refuse"]
       }
     ]
   },
@@ -2998,14 +3858,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -3019,14 +3885,20 @@
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan refuse"],
+        "baseFailures": ["plan refuse"]
       },
       {
         "passed": false,
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan refuse"],
+        "baseFailures": ["plan refuse"]
       }
     ]
   },
@@ -3040,14 +3912,20 @@
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "not sent on base",
+        "failures": ["plan refuse"],
+        "contract": "A failed plan observation prevents item inspection."
       },
       {
         "passed": false,
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "not sent on base",
+        "failures": ["plan refuse"],
+        "contract": "A failed plan observation prevents item inspection."
       }
     ]
   },
@@ -3061,14 +3939,22 @@
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "documented difference",
+        "failures": ["plan refuse", "plan refuse: renewal-refused"],
+        "baseFailures": ["plan refuse"],
+        "contract": "A refused renewal also retains its cause once in a failed refusal scenario; a refused step is the expected interruption there and adds no cause."
       },
       {
         "passed": false,
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "documented difference",
+        "failures": ["plan refuse", "plan refuse: renewal-refused"],
+        "baseFailures": ["plan refuse"],
+        "contract": "A refused renewal also retains its cause once in a failed refusal scenario; a refused step is the expected interruption there and adds no cause."
       }
     ]
   },
@@ -3082,14 +3968,20 @@
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan refuse"],
+        "baseFailures": ["plan refuse"]
       },
       {
         "passed": false,
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan refuse"],
+        "baseFailures": ["plan refuse"]
       }
     ]
   },
@@ -3103,14 +3995,20 @@
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan refuse: step refusal unknown"],
+        "baseFailures": ["plan refuse: step refusal unknown"]
       },
       {
         "passed": false,
         "check": "plan refuse",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": ["plan refuse: step refusal unknown"],
+        "baseFailures": ["plan refuse: step refusal unknown"]
       }
     ]
   },
@@ -3124,14 +4022,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -3145,14 +4049,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -3166,14 +4076,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -3187,14 +4103,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   },
@@ -3208,14 +4130,20 @@
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       },
       {
         "passed": true,
         "check": "",
         "skipped": [],
         "scenarioCount": 26,
-        "lastScenario": "plan refuse"
+        "lastScenario": "plan refuse",
+        "source": "base",
+        "failures": [],
+        "baseFailures": []
       }
     ]
   }

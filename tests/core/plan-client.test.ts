@@ -255,3 +255,71 @@ it("a permanently stopped plan reports through the normal problem channel", asyn
   expect(events).toEqual(["problem"]);
   client.dispose();
 });
+
+it.each(["run", "confirm", "resume"] as const)(
+  "keeps stopped plans within their conversation for %s and remembers returning visits",
+  async (action) => {
+    const record = structuredClone(samples.PlanRecord) as PlanRecord;
+    record.state = "awaiting-confirmation";
+    if (action === "resume")
+      record.plan = {
+        ...structuredClone(samples.TimedPlan),
+        kind: "timed",
+        id: record.id,
+      };
+    const base = config();
+    const request = vi.fn(async () => {
+      record.outcomes = [{ stepId: "step-a", status: 200, attributed: true }];
+      record.state = "completed";
+    });
+    const resume = vi.fn(async () => record);
+    const send = vi.fn(
+      async (reply: Parameters<typeof base.transport.send>[0]) => {
+        record.state = "running";
+        return { id: reply.clientReplyId };
+      },
+    );
+    const client = createWaypointClient({
+      ...base,
+      transport: { ...base.transport, send },
+      plans: {
+        read: async () => record,
+        heartbeat: async () => {},
+        request,
+        resume,
+      },
+    });
+    const invoke = () =>
+      action === "run"
+        ? client.runPlan(record.id, "plan-digest")
+        : action === "confirm"
+          ? client.confirmPlan()
+          : client.resumePlan();
+    try {
+      await client.ready;
+      client.setPlan(record);
+      client.stopPlan(record.id);
+      await client.switchConversation("conversation-b");
+      if (action === "run") record.state = "running";
+      if (record.confirmation)
+        record.confirmation.conversationId = "conversation-b";
+      client.setPlan(record);
+      await invoke();
+      expect(client.getSnapshot().problem?.code).not.toBe("stopped");
+      expect(action === "resume" ? resume : request).toHaveBeenCalledOnce();
+      for (const returning of ["conversation-a", "conversation-a"]) {
+        await client.switchConversation(returning);
+        client.setPlan(record);
+        await invoke();
+        expect(client.getSnapshot().problem).toEqual({
+          code: "stopped",
+          id: record.id,
+        });
+      }
+      expect(action === "resume" ? resume : request).toHaveBeenCalledOnce();
+      if (action === "confirm") expect(send).toHaveBeenCalledOnce();
+    } finally {
+      client.dispose();
+    }
+  },
+);

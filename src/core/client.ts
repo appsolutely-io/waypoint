@@ -4064,13 +4064,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     string,
     { id: string; planId: string; active?: Promise<void> }
   >();
-  const approvalKey = (planId: string) =>
-    JSON.stringify([state.conversationId, planId]);
   // Stops the plan locally at once (any pending handoff included); returns
   // whether this window had a run of it in progress.
   const inhibit = (planId: string) => {
     const running = clearPlanMemory(planId);
-    stoppedPlans.add(planId);
+    stoppedPlans.add(gateKey(planId));
     runner?.stop(planId);
     return running;
   };
@@ -4082,7 +4080,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         running ||= !!attempt.active;
         confirmations.delete(key);
       }
-    confirmedDigests.delete(approvalKey(planId));
+    confirmedDigests.delete(gateKey(planId));
     return running;
   };
   // Actions that wait for readiness first and are not needed for the
@@ -4141,7 +4139,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           },
           emit,
           refresh: refreshAccepted,
-          stopped: (id) => stoppedPlans.has(id),
+          stopped: (id) => stoppedPlans.has(gateKey(id)),
           versionAsking: (id) => {
             const message = state.conversation?.messages.find(
               (m) => m.id === id,
@@ -4162,7 +4160,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           },
           refusedPending,
           readOnly: (id) => readOnly(adoptedRecord(id)),
-          confirmedDigest: (id) => confirmedDigests.get(approvalKey(id)),
+          confirmedDigest: (id) => confirmedDigests.get(gateKey(id)),
           finishPlanRead,
           showPlan,
           switchTo,
@@ -4170,7 +4168,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           tabSelected: () => tabSelected,
           sendReply,
           confirmed: (planId, digest) =>
-            confirmedDigests.set(approvalKey(planId), digest),
+            confirmedDigests.set(gateKey(planId), digest),
           run: (scope, planId, digest, acceptance) =>
             acceptance
               ? runner?.run(planId, digest, acceptance).catch((error) => {
@@ -4881,7 +4879,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         report({ code: "refused", id: plan.id });
         return sendsNothing;
       }
-      if (stoppedPlans.has(plan.id)) {
+      if (stoppedPlans.has(gateKey(plan.id))) {
         report({ code: "stopped", id: plan.id });
         return sendsNothing;
       }
@@ -4939,7 +4937,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       await ready;
       if (restricted()) return;
       if (isDisposed()) return;
-      if (stoppedPlans.has(id)) {
+      if (stoppedPlans.has(gateKey(id))) {
         report({ code: "stopped", id });
         return;
       }

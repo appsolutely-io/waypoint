@@ -462,6 +462,60 @@ it.each(
   },
 );
 
+it.each(["draft", "restored"] as const)(
+  "a background read keeps carried %s ownership until the next ordinary write",
+  async (kind) => {
+    const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+    const memory = createMemoryStorage();
+    await memory.set(
+      key,
+      JSON.stringify({
+        revision: 1,
+        draft: "Saved",
+        draftRevision: 3,
+        draftWriter: "seed",
+        pending: [],
+        restored: [{ id: "restored", content: "Recovered" }],
+      }),
+    );
+    let broken = false;
+    const get = vi.fn((at: string) => memory.get(at));
+    const h = harness("edit", undefined, false, {
+      ...memory,
+      get,
+      compareAndSet: async (at, expected, value) => {
+        if (broken) throw new Error("Unwritten carried draft");
+        return memory.compareAndSet!(at, expected, value);
+      },
+    });
+    await h.client.ready;
+    const pending = h.run();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+    broken = true;
+    if (kind === "draft") await h.client.setDraft("Unwritten local");
+    else await h.client.editRestored("restored");
+    await h.client.switchConversation("conversation-b");
+    await h.client.switchConversation("conversation-a");
+    expect(h.client.getSnapshot().draft).toBe(
+      kind === "draft" ? "Unwritten local" : "Saved\n\nRecovered",
+    );
+    expect(h.client.getSnapshot().problem?.id).toBe("storage-write");
+    const other = createWaypointClient(config({ storage: memory }));
+    clients.push(other);
+    await other.ready;
+    await other.setDraft("Other tab");
+    broken = false;
+    const gets = get.mock.calls.length;
+    h.accept();
+    await pending;
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(gets + 1));
+    await h.client.refresh();
+    const saved = JSON.parse((await memory.get(key))!) as { draft: string };
+    expect(saved.draft).toBe("Other tab");
+    expect(h.client.getSnapshot().draft).toBe("Other tab");
+  },
+);
+
 it.each([false, true])(
   "a background storage failure preserves a shown problem (shown=%s)",
   async (shown) => {

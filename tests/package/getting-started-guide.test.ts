@@ -140,6 +140,21 @@ it("includes Vite client types in the copied page itself", () => {
   );
 });
 
+it("warns reply authors about the example server capacity", () => {
+  const reference = readFileSync("docs/browser-adapters.md", "utf8");
+  const limits = reference.split("## Example server limits\n")[1]!;
+  expect(limits).toContain(
+    "limits each conversation's messages and open pages",
+  );
+  expect(limits).toContain("further messages or pages are refused");
+  const reply = guide()
+    .split("## Use your reply\n")[1]!
+    .split("## Before production")[0]!;
+  expect(reply).toContain(
+    "[message and open-page limits](browser-adapters.md#example-server-limits)",
+  );
+});
+
 it("provides the complete page, server commands and browser persistence", () => {
   const source = guide();
   const blocks = extractGuide(source);

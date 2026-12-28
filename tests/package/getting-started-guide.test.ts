@@ -144,14 +144,15 @@ it("warns reply authors about the example server capacity", () => {
   const reference = readFileSync("docs/browser-adapters.md", "utf8");
   const limits = reference.split("## Example server limits\n")[1]!;
   expect(limits).toContain(
-    "limits each conversation's messages and open pages",
+    "limits each conversation's messages and live streams",
   );
-  expect(limits).toContain("further messages or pages are refused");
+  expect(limits).toContain("Further messages are refused");
+  expect(limits).toContain("can still open, read and send");
   const reply = guide()
     .split("## Use your reply\n")[1]!
     .split("## Before production")[0]!;
   expect(reply).toContain(
-    "[message and open-page limits](browser-adapters.md#example-server-limits)",
+    "[message and live-stream limits](browser-adapters.md#example-server-limits)",
   );
 });
 

@@ -163,7 +163,7 @@ server.listen(Number(process.env.PORT?.trim() || 3001), "127.0.0.1", () =>
 
 Run `node getting-started/start.mjs` again, open the page and send `Hello`; the reply is now `You wrote: Hello`.
 After restarting the example and reloading the page, you see an empty chat with your saved draft: the example keeps its messages only in memory.
-Repeated testing can reach the example's [message and open-page limits](browser-adapters.md#example-server-limits).
+Repeated testing can reach the example's [message and live-stream limits](browser-adapters.md#example-server-limits).
 Your function can also return an async iterable of text pieces; the supplied `echo` function in `server.mjs` does that.
 For an external reply service, use the callback's second argument, `{ signal }`, to cancel work when the server closes.
 

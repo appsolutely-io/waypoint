@@ -95,7 +95,7 @@ The two core budgets are chosen ceilings for retained input and recovery behavio
 | core                     |      29.7 KB | Synchronous reply state, recovery eligibility, frame reconciliation and cancellation ownership belong to every core consumer.           |
 | lazy intent client       |       5.0 KB | Complete reply envelope and nested-fact validation remains behind the on-demand intent entry.                                           |
 | lazy client actions      |       4250 B | Host failure observation joins scoped recovery and other optional client actions behind the on-demand entry.                            |
-| lazy conformance runners |      12050 B | Authenticated sessions, safe adapter failures, negotiated scenario selection and the bounded client id check stay in the opt-in runner. |
+| lazy conformance runners |      12100 B | Authenticated sessions, safe adapter failures, negotiated scenario selection and the bounded client id check stay in the opt-in runner. |
 | react                    |      65.7 KB | Reply recovery, host activity, named senders, notice rows, paged navigation and failed-part notices retain synchronous UI behavior.     |
 | hooks                    |       7.5 KB | Renderer-neutral reply presentations share recovery eligibility and host-activity decisions with the web UI.                            |
 | browser                  |       3500 B | Browser platform, HTTP and storage adapters measure 3,309 B on Node 22.                                                                 |

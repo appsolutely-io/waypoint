@@ -1435,3 +1435,73 @@ it.each(["send-check", "unwritten-draft"] as const)(
     expect((await h.reload()).draft).toBe(text);
   },
 );
+
+it("a background write cannot dismiss pending text before its draft is durable", async () => {
+  const h = await durableAcceptance();
+  const text = "Pending text copied into draft";
+  h.host.mockRejectedValueOnce({ code: "refused", id: "send-refused" });
+  await h.client.setDraft(text);
+  expect(await h.client.send()).toBe(true);
+  await vi.waitFor(() =>
+    expect(h.client.getSnapshot().pending[0]?.failure?.code).toBe("refused"),
+  );
+  const row = h.client.getSnapshot().pending[0]!;
+  const accepted = h.run();
+  await vi.waitFor(() => expect(h.host).toHaveBeenCalledTimes(2));
+  await h.client.switchConversation("conversation-b");
+  await h.client.switchConversation("conversation-a");
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  const port = h.cfg.storage!;
+  const get = port.get;
+  const compareAndSet = port.compareAndSet!;
+  let hold = true;
+  let broken = true;
+  port.get = async (key) => {
+    if (hold) {
+      hold = false;
+      entered.resolve();
+      await release.promise;
+    }
+    return get(key);
+  };
+  port.compareAndSet = async (key, expected, value) => {
+    const next = JSON.parse(value) as { draft: string };
+    if (broken && next.draft === text)
+      throw new Error("Later ordinary write failed");
+    return compareAndSet(key, expected, value);
+  };
+  const first = h.client.setDraft("Different durable draft");
+  let draft: Promise<void> | undefined;
+  let dismissed: Promise<void> | undefined;
+  try {
+    await entered.promise;
+    h.accept();
+    await accepted;
+    await vi.waitFor(() =>
+      expect(h.client.getSnapshot().conversation?.messages[0]?.content).toBe(
+        "Edited",
+      ),
+    );
+    await flush();
+    draft = h.client.setDraft(text);
+    dismissed = h.client.dismiss(row.id);
+    release.resolve();
+    await Promise.all([first, draft, dismissed]);
+    const stored = await h.stored();
+    expect(stored.draft).toBe("Different durable draft");
+    expect(storedCopies(stored, text)).toBe(1);
+    expect(stored.pending.some((pending) => pending.id === row.id)).toBe(true);
+    expect(storedCopies(await h.reload(), text)).toBe(1);
+    broken = false;
+    await h.client.dismiss(row.id);
+    const written = await h.stored();
+    expect(written.draft).toBe(text);
+    expect(written.pending).toEqual([]);
+    expect(storedCopies(written, text)).toBe(1);
+    expect(storedCopies(await h.reload(), text)).toBe(1);
+  } finally {
+    release.resolve();
+    await Promise.allSettled([first, draft, dismissed]);
+  }
+});

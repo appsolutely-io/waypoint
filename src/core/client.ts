@@ -2847,7 +2847,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (
           result.kind === "unavailable" &&
           appliedRead !== previousApplied &&
-          appliedRead?.scope === scope
+          appliedRead?.scope === scope &&
+          appliedRead.result.conversationId === id
         )
           return appliedRead.result;
         return result;

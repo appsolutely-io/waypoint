@@ -447,6 +447,38 @@ it("a detached acceptance read observes an unexpected rejection", async () => {
   });
 });
 
+it("a failed switch never borrows another conversation's loaded result", async () => {
+  const session = createFormSession({ fields: [], ids: () => "request" });
+  const h = harness("edit", session);
+  await h.client.ready;
+  const previous = deferred<Conversation>();
+  const missing = deferred<Conversation>();
+  h.read.mockImplementation((id) =>
+    id === "conversation-b" ? missing.promise : previous.promise,
+  );
+  let reading: ReturnType<WaypointClient["refresh"]> | undefined;
+  const unsubscribe = session.subscribe(() => {
+    reading ??= h.client.refresh();
+  });
+  try {
+    const switched = h.client.switchConversation("conversation-b");
+    await vi.waitFor(() => expect(h.read).toHaveBeenCalledTimes(3));
+    previous.resolve(h.conversation());
+    await reading;
+    missing.reject(new Error("Cannot read conversation"));
+    expect(await switched).toEqual({
+      kind: "unavailable",
+      conversationId: "conversation-b",
+    });
+    expect(await reading).toEqual({
+      kind: "superseded",
+      conversationId: "conversation-a",
+    });
+  } finally {
+    unsubscribe();
+  }
+});
+
 it("a refresh started by a switch form listener keeps its original conversation identity", async () => {
   const session = createFormSession({ fields: [], ids: () => "request" });
   const h = harness("edit", session);

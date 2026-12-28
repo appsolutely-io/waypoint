@@ -9,6 +9,7 @@ export interface ConformanceRun {
   pollMs: number;
   deadlineMs: number;
   signal?: ScopeSignal;
+  progress?: { failures: string[]; scenarios: string[]; skipped: string[] };
 }
 
 let serial = 0;

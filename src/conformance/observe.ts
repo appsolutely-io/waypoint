@@ -97,3 +97,48 @@ export function requestRefusal(
     posted,
   );
 }
+
+export async function sendAvailable(
+  send: () => Promise<HttpResult>,
+  context: ConformanceRun,
+  card = false,
+): Promise<HttpResult> {
+  let last: HttpResult | undefined;
+  let unknown = false;
+  await readAvailable(async () => {
+    const answer = await send().catch((error: unknown) => {
+      const status = receivedStatus(error);
+      return status === undefined ? undefined : { status, body: null };
+    });
+    if (answer) last = answer;
+    if (
+      !answer ||
+      refusalStatus(answer.status) === undefined ||
+      answer.status >= 500 ||
+      (card &&
+        unknown &&
+        answer.status === 409 &&
+        (answer.body as { code?: string } | null)?.code !== "refused")
+    ) {
+      unknown = true;
+      return undefined;
+    }
+    return true;
+  }, context);
+  return last ?? { status: 0, body: null };
+}
+
+export function readResponse(
+  read: () => Promise<HttpResult>,
+  context: ConformanceRun,
+  readable: (body: unknown) => boolean,
+): Promise<HttpResult | undefined> {
+  return readAvailable(async () => {
+    const response = await read();
+    return response.status >= 200 &&
+      response.status < 300 &&
+      readable(response.body)
+      ? response
+      : undefined;
+  }, context);
+}

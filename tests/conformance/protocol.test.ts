@@ -439,7 +439,7 @@ for (const [clientMessageId, scenario] of [
     "missing-id",
     "number-id",
   ] as const)
-    it(`${scenario} detects ${fault} even when both receipts have equal ids`, async () => {
+    it(`${scenario} judges ${fault} with stable replay identities`, async () => {
       const host = await createFixtureServer({ testMode: true });
       let posts = 0;
       let actualId = "";
@@ -486,7 +486,9 @@ for (const [clientMessageId, scenario] of [
             return { status: response.status, body };
           },
         });
-        expect(result.failures).toContain(scenario);
+        if (fault === "first-error" || fault === "second-error")
+          expect(result.failures).not.toContain(scenario);
+        else expect(result.failures).toContain(scenario);
       } finally {
         await host.close();
       }

@@ -76,6 +76,13 @@ it("keeps held rereads after an unreadable answer beyond the deadline", async ()
   expect(result.failures).not.toContain("reply stop");
 });
 
+it("keeps held rereads after an empty 200 body", async () => {
+  const { result, reads, faults } = await heldProbe(200);
+  expect(faults).toBe(1);
+  expect(result.failures).not.toContain("reply stop");
+  expect(reads).toBe(80);
+});
+
 it("uses exactly the held opportunities when every reread is unreadable", async () => {
   const { result, reads, faults, firstFaultAt } = await heldProbe(503, true);
   expect(reads).toBe(101);
@@ -90,6 +97,52 @@ for (const status of [403, 404, 302])
     expect(reads).toBe(5);
     expect(result.failures).toContain("reply stop");
   });
+
+it("does not retry a definite blocks answer whose own reply is writing", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  const real = sameOriginRequest(host.url);
+  let target = "",
+    faults = 0;
+  try {
+    const result = await runConformance({
+      baseUrl: host.url,
+      stream: sameOriginStream(host.url),
+      clientIdDeadlineMs: 1000,
+      clientIdPollMs: 2,
+      request: async (path, init, options) => {
+        const sent = init?.body
+          ? (JSON.parse(init.body) as {
+              kind?: string;
+              clientMessageId?: string;
+            })
+          : undefined;
+        if (sent?.kind === "message")
+          target = sent.clientMessageId?.startsWith("blocks-a")
+            ? path.replace(/\/messages$/, "")
+            : "";
+        const answer = await real(path, init, options);
+        if (
+          target &&
+          path === target &&
+          (init?.method ?? "GET") === "GET" &&
+          !faults
+        ) {
+          faults++;
+          const view = answer.body as Conversation;
+          const own = view.messages.at(-1)!;
+          own.status = "writing";
+          own.blocks = [];
+          return { status: 403, body: view };
+        }
+        return answer;
+      },
+    });
+    expect(faults).toBe(1);
+    expect(result.failures).toContain("blocks and fallback");
+  } finally {
+    await host.close();
+  }
+});
 
 for (const unknownFirst of [false, true])
   it(`only retries a pending card conflict after ${unknownFirst ? "an unknown answer" : "no unknown answer"}`, async () => {

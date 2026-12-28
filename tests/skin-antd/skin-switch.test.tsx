@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { StrictMode, useLayoutEffect, type ReactNode } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import {
   act,
   cleanup,
@@ -562,6 +562,14 @@ for (const strict of [false, true]) {
   for (const trigger of triggers) {
     for (const action of ["Retry", "Generate draft"])
       it(`${action} recovers a failed form request across ${trigger} remounts, StrictMode=${strict}`, async () => {
+        // Retained antd sheets make jsdom's role queries spend time matching unrelated styles.
+        const styles = [
+          ...document.head.querySelectorAll("style[data-css-hash]"),
+        ].map((style) => ({ style, css: style.textContent }));
+        onTestFinished(() => {
+          for (const { style, css } of styles) style.textContent = css;
+        });
+        for (const { style } of styles) style.textContent = "";
         const h = await formPopup(strict, trigger);
         // The popup is the only modal; scoping to it keeps the name queries
         // off the chat tree without losing the role-and-name check.

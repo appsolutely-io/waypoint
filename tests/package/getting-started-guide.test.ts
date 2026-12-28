@@ -18,7 +18,7 @@ it("detects a changed health-check conversation id on a copy", () => {
   );
   assert.notEqual(changed, source);
   expect(() => assertGuideConnections(changed)).toThrow(
-    "Health check conversation id agrees with page",
+    "Health check path agrees with page",
   );
 });
 
@@ -43,6 +43,26 @@ it.each([
   expect(() => extractGuide(changed)).toThrow(
     `Unlabelled guide block: ${expected}`,
   );
+});
+
+it.each([
+  {
+    name: "health route prefix",
+    change: (source: string): string =>
+      source.replace("/conversations/", "/wrong/"),
+    failure: "Health check path agrees with page",
+  },
+  {
+    name: "JSON id in prose",
+    change: (source: string): string =>
+      source.replace(/id: "[^"]+"/, 'id: "different-conversation"'),
+    failure: "Prose conversation id agrees with page",
+  },
+])("rejects changed $name on a copy", ({ change, failure }) => {
+  const source = guide();
+  const changed = change(source);
+  expect(changed).not.toBe(source);
+  expect(() => assertGuideConnections(changed)).toThrow(failure);
 });
 
 function capture(source: string, pattern: RegExp, label: string): string {
@@ -78,14 +98,20 @@ function assertGuideConnections(source: string): void {
     target.origin,
     "Server address agrees with proxy",
   );
+  const conversationId = capture(
+    blocks.get("main.tsx")!,
+    /conversationId:\s*"([^"]+)"/,
+    "Page conversation id",
+  );
   assert.equal(
-    decodeURIComponent(addresses[0]!.pathname.split("/").pop()!),
-    capture(
-      blocks.get("main.tsx")!,
-      /conversationId:\s*"([^"]+)"/,
-      "Page conversation id",
-    ),
-    "Health check conversation id agrees with page",
+    addresses[0]!.pathname,
+    `/conversations/${encodeURIComponent(conversationId)}`,
+    "Health check path agrees with page",
+  );
+  assert.equal(
+    capture(prose, /JSON has `id: "([^"]+)"`/, "Prose conversation id"),
+    conversationId,
+    "Prose conversation id agrees with page",
   );
   assert.equal(
     capture(prose, /prints `Chat server: ([^`]+)`/, "Printed server address"),

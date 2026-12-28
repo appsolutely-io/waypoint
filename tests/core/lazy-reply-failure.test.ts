@@ -270,6 +270,22 @@ it("a later refresh retries an observer import after the module recovers", async
   ]);
   expect(client.canRetryReply()).toBe(true);
 });
+it("an edit reports false when its action chunk could not load", async () => {
+  const edit = vi.fn(async () => {});
+  const base = config();
+  const client = await load({
+    versions: { edit, regenerate: async () => {}, select: async () => {} },
+    transport: { ...base.transport, read: async () => ordinary() },
+  });
+  await client.ready;
+  chunk.fail = true;
+  expect(await client.editMessage("user", "Keep this text")).toBe(false);
+  expect(edit).not.toHaveBeenCalled();
+  expect(client.getSnapshot().problem?.id).toBe("on-demand-load");
+  await recoverChunk();
+  expect(await client.editMessage("user", "Keep this text")).toBe(true);
+  expect(edit).toHaveBeenCalledTimes(1);
+});
 it("a later action retries a rejected shared module after it recovers", async () => {
   const list = vi.fn(() => []);
   const client = await load({

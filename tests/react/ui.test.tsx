@@ -18,6 +18,7 @@ import {
 } from "../../src/react/index";
 import {
   createWaypointClient,
+  createMemoryStorage,
   ConversationReadError,
   type TransportEvent,
 } from "../../src/core/client";
@@ -25,10 +26,320 @@ import { createPortal } from "react-dom";
 import { useState } from "react";
 import type { ButtonProps } from "../../src/react/ui";
 import { createFormSession } from "../../src/core/form-session";
-import { config, flush } from "../support/client";
+import { config, flush, deferred } from "../support/client";
 import samples from "../protocol/samples.json";
 import type { ImmediateDraft } from "../../src/protocol/generated";
 afterEach(cleanup);
+it.each([
+  ["", "Suggested"],
+  [" \n\t", "Suggested"],
+  ["Keep", "Keep Suggested"],
+  ["Keep ", "Keep Suggested"],
+  ["Keep\n", "Keep\nSuggested"],
+  ["Keep\t", "Keep\tSuggested"],
+])(
+  "inserts a suggestion after %j and places the caret at the end",
+  async (draft, expected) => {
+    const client = createWaypointClient(config());
+    await client.ready;
+    await client.setDraft(draft);
+    render(<WaypointChat client={client} suggestions={["Suggested"]} />);
+    const field = screen.getByRole("textbox", {
+      name: "Message",
+    }) as HTMLTextAreaElement;
+    const button = screen.getByRole("button", { name: "Suggested" });
+    button.focus();
+    fireEvent.click(button);
+    expect(client.getSnapshot().draft).toBe(expected);
+    expect(field.value).toBe(expected);
+    expect(document.activeElement).toBe(field);
+    expect(field.selectionStart).toBe(expected.length);
+    expect(field.selectionEnd).toBe(expected.length);
+    client.dispose();
+  },
+);
+it("ignores the second click of a suggestion double click but accepts separate presses", async () => {
+  const client = createWaypointClient(config());
+  await client.ready;
+  render(<WaypointChat client={client} suggestions={["Suggested"]} />);
+  const button = screen.getByRole("button", { name: "Suggested" });
+  fireEvent.click(button, { detail: 1 });
+  button.focus();
+  fireEvent.click(button, { detail: 2 });
+  expect(client.getSnapshot().draft).toBe("Suggested");
+  const field = screen.getByRole("textbox", {
+    name: "Message",
+  }) as HTMLTextAreaElement;
+  expect(document.activeElement).toBe(field);
+  expect([field.selectionStart, field.selectionEnd]).toEqual([9, 9]);
+  fireEvent.click(button, { detail: 1 });
+  expect(client.getSnapshot().draft).toBe("Suggested Suggested");
+  client.dispose();
+});
+it.each(
+  ["stock", "own", "wrapped", "remounted"].flatMap((composer) =>
+    ["accepted", "refused", "throws", "disposed"].map((outcome) => ({
+      composer,
+      outcome,
+    })),
+  ),
+)(
+  "keeps submitted input while $composer composer checks a send ending $outcome",
+  async ({ composer, outcome }) => {
+    const check = deferred<false | undefined>();
+    const beforeSend = vi.fn(() => check.promise);
+    const storage = createMemoryStorage();
+    const inner = createWaypointClient(config({ beforeSend, storage }));
+    const client =
+      composer === "wrapped"
+        ? { ...inner, setDraft: (text: string) => inner.setDraft(text) }
+        : inner;
+    try {
+      await client.ready;
+      await client.setDraft("Captured");
+      const chat = () => (
+        <WaypointChat
+          client={client}
+          suggestions={["Suggested"]}
+          slots={
+            composer === "own"
+              ? {
+                  composer: () => (
+                    <button onClick={() => void client.send()}>Own send</button>
+                  ),
+                }
+              : undefined
+          }
+        />
+      );
+      const mounted = render(chat());
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: composer === "own" ? "Own send" : "Send",
+        }),
+      );
+      await waitFor(() => expect(beforeSend).toHaveBeenCalledTimes(1));
+      if (composer === "remounted") {
+        mounted.unmount();
+        render(chat());
+      }
+      const suggestion = screen.getByRole("button", { name: "Suggested" });
+      expect(suggestion.getAttribute("aria-disabled")).toBe("true");
+      expect(
+        document.getElementById(suggestion.getAttribute("aria-describedby")!)
+          ?.textContent,
+      ).toBe("Sending");
+      expect(suggestion.hasAttribute("disabled")).toBe(false);
+      suggestion.focus();
+      fireEvent.click(suggestion);
+      expect(document.activeElement).toBe(suggestion);
+      expect(inner.getSnapshot().draft).toBe("Captured");
+      await act(async () => {
+        if (outcome === "disposed") inner.dispose();
+        if (outcome === "throws") check.reject(new Error("check failed"));
+        else check.resolve(outcome === "accepted" ? undefined : false);
+        await flush();
+      });
+      expect(inner.getSnapshot().draft).toBe(
+        outcome === "accepted" ? "" : "Captured",
+      );
+      const reopened = createWaypointClient(config({ storage }));
+      await reopened.ready;
+      expect(reopened.getSnapshot().draft).toBe(
+        outcome === "accepted" ? "" : "Captured",
+      );
+      reopened.dispose();
+    } finally {
+      check.resolve(false);
+      inner.dispose();
+    }
+  },
+);
+
+it.each(["", " \n\t"])(
+  "fills %j during an open send without clearing the new input",
+  async (empty) => {
+    const check = deferred<undefined>();
+    const beforeSend = vi.fn(() => check.promise);
+    const client = createWaypointClient(config({ beforeSend }));
+    try {
+      await client.ready;
+      await client.setDraft("Captured");
+      render(<WaypointChat client={client} suggestions={["Suggested"]} />);
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(beforeSend).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await client.setDraft(empty);
+      });
+      const suggestion = screen.getByRole("button", { name: "Suggested" });
+      expect(suggestion.getAttribute("aria-disabled")).toBeNull();
+      fireEvent.click(suggestion);
+      expect(client.getSnapshot().draft).toBe("Suggested");
+      await act(async () => {
+        check.resolve(undefined);
+        await flush();
+      });
+      expect(client.getSnapshot().draft).toBe("Suggested");
+    } finally {
+      check.resolve(undefined);
+      client.dispose();
+    }
+  },
+);
+
+it.each(["accepted", "refused"])(
+  "keeps appended text after returning to a form request ending %s",
+  async (outcome) => {
+    const delivery = deferred<{ id: string }>();
+    const base = config({
+      formSession: createFormSession({
+        fields: [{ name: "title", label: "Title", tier: "low", value: "" }],
+        ids: () => "request",
+      }),
+    });
+    const send = vi.fn(() => delivery.promise);
+    const client = createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        send,
+        negotiate: async () => ({
+          protocol: "1.1",
+          capabilities: ["form-fill"],
+        }),
+        read: async (id) => ({
+          protocol: "1.1",
+          id,
+          title: "Form",
+          mode: "form-fill",
+          messages: [],
+        }),
+      },
+    });
+    try {
+      await client.ready;
+      await client.setDraft("Captured");
+      render(<WaypointChat client={client} suggestions={["Suggested"]} />);
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      const button = screen.getByRole("button", { name: "Suggested" });
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(button);
+      expect(client.getSnapshot().draft).toBe("Captured");
+      await act(async () => {
+        await client.switchConversation("other");
+        await client.switchConversation("conversation-a");
+      });
+      expect(client.getSnapshot().sending).toBe(false);
+      fireEvent.click(screen.getByRole("button", { name: "Suggested" }));
+      expect(client.getSnapshot().draft).toBe("Captured Suggested");
+      await act(async () => {
+        if (outcome === "accepted") delivery.resolve({ id: "accepted" });
+        else delivery.reject({ code: "refused" });
+        await flush();
+      });
+      expect(client.getSnapshot().draft).toBe("Captured Suggested");
+    } finally {
+      delivery.resolve({ id: "cleanup" });
+      client.dispose();
+    }
+  },
+);
+
+it("checks suggestion availability against the current snapshot before React renders", async () => {
+  const check = deferred<false>();
+  const beforeSend = vi.fn(() => check.promise);
+  const client = createWaypointClient(config({ beforeSend }));
+  try {
+    await client.ready;
+    await client.setDraft("Captured");
+    render(<WaypointChat client={client} suggestions={["Suggested"]} />);
+    const button = screen.getByRole("button", { name: "Suggested" });
+    await act(async () => {
+      void client.send();
+      await flush();
+      button.click();
+    });
+    expect(beforeSend).toHaveBeenCalledTimes(1);
+    expect(client.getSnapshot().draft).toBe("Captured");
+  } finally {
+    check.resolve(false);
+    await act(async () => {
+      await flush();
+    });
+    client.dispose();
+  }
+});
+
+it.each(["", "Foreign text"])(
+  "preserves another tab's %j after a send is refused",
+  async (foreign) => {
+    const storage = createMemoryStorage();
+    const check = deferred<false>();
+    const beforeSend = vi.fn(() => check.promise);
+    const client = createWaypointClient(config({ storage, beforeSend }));
+    const other = createWaypointClient(config({ storage }));
+    try {
+      await Promise.all([client.ready, other.ready]);
+      await client.setDraft("Captured");
+      render(<WaypointChat client={client} suggestions={["Suggested"]} />);
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(beforeSend).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByRole("button", { name: "Suggested" }));
+      await other.setDraft(foreign);
+      await act(async () => {
+        check.resolve(false);
+        await flush();
+        await client.switchConversation("other");
+        await client.switchConversation("conversation-a");
+      });
+      expect(client.getSnapshot().draft).toBe(foreign);
+      const reload = createWaypointClient(config({ storage }));
+      await reload.ready;
+      expect(reload.getSnapshot().draft).toBe(foreign);
+      reload.dispose();
+    } finally {
+      check.resolve(false);
+      client.dispose();
+      other.dispose();
+    }
+  },
+);
+
+it.each(["", "Replacement"])(
+  "keeps an explicit clear during a refused send before %s",
+  async (later) => {
+    const checking = deferred<false>();
+    const beforeSend = vi.fn(() => checking.promise);
+    const client = createWaypointClient(config({ beforeSend }));
+    try {
+      await client.ready;
+      await client.setDraft("Captured");
+      const sending = client.send();
+      await waitFor(() => expect(beforeSend).toHaveBeenCalledTimes(1));
+      await client.setDraft("");
+      if (later) await client.setDraft(later);
+      checking.resolve(false);
+      await sending;
+      expect(client.getSnapshot().draft).toBe(later);
+    } finally {
+      checking.resolve(false);
+      client.dispose();
+    }
+  },
+);
+
+it("inserts consecutive suggestions using the current draft", async () => {
+  const client = createWaypointClient(config());
+  await client.ready;
+  render(<WaypointChat client={client} suggestions={["One", "Two"]} />);
+  act(() => {
+    fireEvent.click(screen.getByRole("button", { name: "One" }));
+    fireEvent.click(screen.getByRole("button", { name: "Two" }));
+  });
+  expect(client.getSnapshot().draft).toBe("One Two");
+  client.dispose();
+});
 it("sends with Enter, preserves Shift/IME input, scopes shortcuts and supports hooks-only UI", async () => {
   const client = createWaypointClient(config());
   await client.ready;
@@ -70,6 +381,39 @@ it("sends with Enter, preserves Shift/IME input, scopes shortcuts and supports h
   await waitFor(() => expect(client.getSnapshot().draft).toBe(""));
   client.dispose();
 });
+it.each([
+  { send: "Enter", key: "Enter", ctrlKey: false },
+  { send: "Ctrl+Enter", key: "Enter", ctrlKey: true },
+])(
+  "does not send or insert a line break for repeated $send",
+  async ({ send, key, ctrlKey }) => {
+    const cfg = config();
+    cfg.transport.send = vi.fn(cfg.transport.send);
+    const client = createWaypointClient(cfg);
+    await client.ready;
+    await client.setDraft("Keep");
+    render(<WaypointChat client={client} shortcuts={{ send }} />);
+    const field = screen.getByRole("textbox", { name: "Message" });
+    field.focus();
+    expect(fireEvent.keyDown(field, { key, ctrlKey, repeat: true })).toBe(
+      false,
+    );
+    expect(client.getSnapshot().draft).toBe("Keep");
+    await flush();
+    expect(cfg.transport.send).not.toHaveBeenCalled();
+    for (const input of [
+      { shiftKey: true },
+      { isComposing: true },
+      { keyCode: 229 },
+    ]) {
+      expect(
+        fireEvent.keyDown(field, { key, ctrlKey, repeat: true, ...input }),
+      ).toBe(true);
+      expect(client.getSnapshot().draft).toBe("Keep");
+    }
+    client.dispose();
+  },
+);
 it("capabilities hide unavailable UI and theme changes preserve draft, plan and focus", async () => {
   const client = createWaypointClient(config());
   await client.ready;
@@ -1115,3 +1459,117 @@ it("a retained host answer stays usable while its client and renderer stay mount
     underlying.dispose();
   }
 });
+
+it.each(["keyup", "window blur", "outside focus", "fresh press"])(
+  "suppresses suggestion-origin Enter repeats until %s with a different send shortcut",
+  async (release) => {
+    const base = config();
+    const send = vi.fn(base.transport.send);
+    const client = createWaypointClient({
+      ...base,
+      transport: { ...base.transport, send },
+    });
+    try {
+      await client.ready;
+      render(
+        <>
+          <input aria-label="Outside" />
+          <WaypointChat
+            client={client}
+            suggestions={["Suggested"]}
+            shortcuts={{ send: "Mod+Enter" }}
+          />
+        </>,
+      );
+      const button = screen.getByRole("button", { name: "Suggested" });
+      const field = screen.getByRole("textbox", { name: "Message" });
+      button.focus();
+      fireEvent.keyDown(button, { key: "Enter" });
+      fireEvent.click(button);
+      expect(document.activeElement).toBe(field);
+      expect(fireEvent.keyDown(field, { key: "Enter", repeat: true })).toBe(
+        false,
+      );
+      expect(
+        fireEvent.keyDown(field, {
+          key: "Enter",
+          repeat: true,
+          isComposing: true,
+        }),
+      ).toBe(true);
+      if (release === "keyup") fireEvent.keyUp(document, { key: "Enter" });
+      else if (release === "window blur") fireEvent(window, new Event("blur"));
+      else if (release === "outside focus") {
+        screen.getByRole("textbox", { name: "Outside" }).focus();
+        field.focus();
+      } else fireEvent.keyDown(field, { key: "Enter", repeat: false });
+      expect(fireEvent.keyDown(field, { key: "Enter", repeat: true })).toBe(
+        true,
+      );
+      expect(client.getSnapshot().draft).toBe("Suggested");
+      await flush();
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      client.dispose();
+    }
+  },
+);
+
+it("lets an available second click insert when the first click was refused", async () => {
+  const checking = deferred<void>();
+  const beforeSend = vi.fn(() => checking.promise);
+  const client = createWaypointClient(config({ beforeSend }));
+  try {
+    await client.ready;
+    await client.setDraft("Captured");
+    render(<WaypointChat client={client} suggestions={["Suggested"]} />);
+    const sending = client.send();
+    await waitFor(() => expect(beforeSend).toHaveBeenCalledOnce());
+    const button = screen.getByRole("button", { name: "Suggested" });
+    button.focus();
+    fireEvent.click(button, { detail: 1 });
+    expect(client.getSnapshot().draft).toBe("Captured");
+    await act(async () => {
+      checking.resolve();
+      await sending;
+    });
+    await waitFor(() => expect(client.getSnapshot().sending).toBe(false));
+    button.focus();
+    fireEvent.click(button, { detail: 2 });
+    expect(client.getSnapshot().draft).toBe("Suggested");
+    expect(document.activeElement).toBe(
+      screen.getByRole("textbox", { name: "Message" }),
+    );
+  } finally {
+    checking.resolve();
+    client.dispose();
+  }
+});
+
+it.each([false, true])(
+  "hands a suggestion focus from body but never an outside control (%s)",
+  async (outside) => {
+    const client = createWaypointClient(config());
+    try {
+      await client.ready;
+      render(
+        <>
+          <input aria-label="Outside" />
+          <WaypointChat client={client} suggestions={["Suggested"]} />
+        </>,
+      );
+      const external = screen.getByRole("textbox", { name: "Outside" });
+      if (outside) external.focus();
+      fireEvent.click(screen.getByRole("button", { name: "Suggested" }));
+      expect(client.getSnapshot().draft).toBe("Suggested");
+      const field = screen.getByRole("textbox", {
+        name: "Message",
+      }) as HTMLTextAreaElement;
+      expect(document.activeElement).toBe(outside ? external : field);
+      if (!outside)
+        expect([field.selectionStart, field.selectionEnd]).toEqual([9, 9]);
+    } finally {
+      client.dispose();
+    }
+  },
+);

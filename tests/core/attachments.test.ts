@@ -2,6 +2,7 @@ import { it, expect, vi } from "vitest";
 import {
   ConversationReadError,
   createWaypointClient,
+  createMemoryStorage,
   type AttachmentPort,
   type AttachmentUpload,
   type ClientConfig,
@@ -14,7 +15,7 @@ import {
   acceptsMediaType,
   MAX_ATTACHMENTS,
 } from "../../src/core/attachment-shape";
-import { config, flush } from "../support/client";
+import { config, deferred, flush } from "../support/client";
 import { memoryStorage } from "../support/storage";
 
 // Pauses in the upload chunk: a test that sets one holds the send at the
@@ -984,7 +985,7 @@ it("keeps a commit that lands during the abroad settle", async () => {
   client.dispose();
 });
 
-it("reports an abroad settle whose write fails", async () => {
+it("keeps an abroad settle failure out of the current conversation", async () => {
   const values = new Map<string, string>();
   // Writes work until the settle is armed, so the row is stored; then the
   // disk goes away under exactly the settle's own write.
@@ -1003,8 +1004,7 @@ it("reports an abroad settle whose write fails", async () => {
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  // The switch's own read would clear the reported problem on success, so
-  // it waits until the settle has been observed.
+  // A pending read cannot hide the previous conversation's misreported failure.
   let releaseRead: () => void = () => {};
   const readGate = new Promise<void>((resolve) => {
     releaseRead = resolve;
@@ -1038,9 +1038,8 @@ it("reports an abroad settle whose write fails", async () => {
   release();
   await sending;
   await flush();
-  const problem = client.getSnapshot().problem;
-  expect(problem?.code).toBe("unavailable");
-  expect(problem?.id).toBe("storage-write");
+  expect(client.getSnapshot().conversationId).toBe("conversation-b");
+  expect(client.getSnapshot().problem).toBeNull();
   releaseRead();
   await switched;
   client.dispose();
@@ -2585,8 +2584,540 @@ for (const content of ["Other", null])
     } else {
       // The unchanged draft went out with A's files; only B's requirement
       // is left, so discarding B alone clears it.
+      expect(h.client.getSnapshot().draft).toBe("");
       await h.client.discardRestored("B");
       expect(h.client.getSnapshot().draftAttachmentsUnavailable).toBe(false);
     }
     h.client.dispose();
   });
+
+for (const write of ["normal", "failed", "landed then failed"] as const) {
+  for (const recovery of ["refresh", "return"] as const) {
+    it(`consumes only sent restored sources while preserving a foreign draft (${write}, ${recovery})`, async () => {
+      const memory = createMemoryStorage();
+      const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+      await memory.set(
+        key,
+        JSON.stringify({
+          revision: 1,
+          draft: "",
+          pending: [],
+          restored: [
+            { id: "sent", content: "Report", files: ["report.txt"] },
+            { id: "foreign", content: "Other", files: ["other.txt"] },
+          ],
+        }),
+      );
+      const checking = deferred<void>();
+      const beforeSend = vi.fn(() => checking.promise);
+      let inject = write !== "normal";
+      const other = createWaypointClient(config({ storage: memory }));
+      const storage = {
+        ...memory,
+        compareAndSet: async (
+          at: string,
+          expected: string | null,
+          value: string,
+        ) => {
+          if (inject && JSON.parse(value).pending.length) {
+            inject = false;
+            if (write === "landed then failed")
+              await memory.compareAndSet!(at, expected, value);
+            await other.setDraft("Foreign");
+            await other.editRestored("foreign");
+            throw new Error("Synthetic write failure");
+          }
+          return memory.compareAndSet!(at, expected, value);
+        },
+      };
+      const h = harness({ storage, beforeSend });
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await Promise.all([h.client.ready, other.ready]);
+        await h.client.editRestored("sent");
+        const sending = h.client.send([file("report.txt", "hello")]);
+        await vi.waitFor(() => expect(beforeSend).toHaveBeenCalledOnce());
+        if (write === "normal") {
+          await other.setDraft("Foreign");
+          await other.editRestored("foreign");
+          await h.client.refresh();
+        }
+        checking.resolve();
+        expect(await sending).toBe(true);
+        await vi.waitFor(() =>
+          expect(h.client.getSnapshot().sending).toBe(false),
+        );
+        if (recovery === "return") {
+          await h.client.switchConversation("other");
+          await h.client.switchConversation("conversation-a");
+        } else await h.client.refresh();
+        const saved = JSON.parse((await memory.get(key))!);
+        expect(saved.draft).toBe("Foreign\n\nOther");
+        expect(saved.draftAttachmentSources).toEqual(["foreign"]);
+        expect(h.client.getSnapshot().draft).toBe("Foreign\n\nOther");
+        expect(h.client.getSnapshot().draftAttachmentsUnavailable).toBe(true);
+        await h.client.discardRestored("foreign");
+        expect(h.client.getSnapshot().draftAttachmentsUnavailable).toBe(false);
+        expect(
+          h.client.getSnapshot().restored.find((item) => item.id === "sent")
+            ?.content,
+        ).toBe("Report");
+      } finally {
+        checking.resolve();
+        h.client.dispose();
+        other.dispose();
+        error.mockRestore();
+      }
+    });
+  }
+}
+
+for (const disposed of [false, true]) {
+  it(`clears accepted text after discarding its restored source during the check (disposed=${disposed})`, async () => {
+    const memory = createMemoryStorage();
+    const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+    await memory.set(
+      key,
+      JSON.stringify({
+        revision: 1,
+        draft: "",
+        pending: [],
+        restored: [{ id: "sent", content: "Report", files: ["report.txt"] }],
+      }),
+    );
+    const checking = deferred<void>();
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    let hold = false;
+    const storage = {
+      ...memory,
+      get: async (at: string) => {
+        if (hold) {
+          hold = false;
+          entered.resolve();
+          await release.promise;
+        }
+        return memory.get(at);
+      },
+    };
+    const beforeSend = vi.fn(() => checking.promise);
+    const h = harness({
+      storage,
+      beforeSend,
+      send: () => new Promise(() => {}),
+    });
+    try {
+      await h.client.ready;
+      await h.client.editRestored("sent");
+      const sending = h.client.send([file("report.txt", "hello")]);
+      await vi.waitFor(() => expect(beforeSend).toHaveBeenCalledOnce());
+      await h.client.discardRestored("sent");
+      hold = true;
+      checking.resolve();
+      expect(await sending).toBe(true);
+      await entered.promise;
+      if (disposed) h.client.dispose();
+      release.resolve();
+      await vi.waitFor(async () =>
+        expect(JSON.parse((await memory.get(key))!).draft).toBe(""),
+      );
+      const saved = JSON.parse((await memory.get(key))!);
+      expect(
+        saved.pending.map((row: { content: string }) => row.content),
+      ).toEqual(["Report"]);
+      expect(saved.draftAttachmentSources).toEqual([]);
+    } finally {
+      checking.resolve();
+      release.resolve();
+      h.client.dispose();
+    }
+  });
+}
+
+it("a send takes only its files out of a draft another tab replaced during the check", async () => {
+  const memory = createMemoryStorage();
+  const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+  await memory.set(
+    key,
+    JSON.stringify({
+      revision: 1,
+      draft: "Report",
+      draftRevision: 3,
+      draftWriter: "seed",
+      pending: [],
+      restored: [
+        { id: "sent", content: "Report", files: ["report.txt"] },
+        { id: "spare", content: "Spare" },
+      ],
+      draftAttachmentSources: ["sent"],
+    }),
+  );
+  const checking = deferred<void>();
+  const beforeSend = vi.fn(() => checking.promise);
+  const h = harness({ storage: memory, beforeSend });
+  const other = createWaypointClient(config({ storage: memory }));
+  try {
+    await Promise.all([h.client.ready, other.ready]);
+    const sending = h.client.send([file("report.txt", "hello")]);
+    await vi.waitFor(() => expect(beforeSend).toHaveBeenCalledOnce());
+    await other.setDraft("Foreign");
+    const foreign = JSON.parse((await memory.get(key))!);
+    expect(foreign.draftAttachmentSources).toEqual(["sent"]);
+    // The write of the discard brings the other tab's draft in.
+    await h.client.discardRestored("spare");
+    expect(h.client.getSnapshot().draft).toBe("Foreign");
+    checking.resolve();
+    expect(await sending).toBe(true);
+    await flush(20);
+    const saved = JSON.parse((await memory.get(key))!);
+    expect(saved).toMatchObject({
+      draft: "Foreign",
+      draftRevision: foreign.draftRevision,
+      draftWriter: foreign.draftWriter,
+      draftAttachmentSources: [],
+    });
+    expect(h.client.getSnapshot()).toMatchObject({
+      draft: "Foreign",
+      draftAttachmentsUnavailable: false,
+    });
+  } finally {
+    checking.resolve();
+    h.client.dispose();
+    other.dispose();
+  }
+});
+
+it("releases sent sources after a failed send write, navigation and a foreign draft", async () => {
+  const memory = createMemoryStorage();
+  const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+  await memory.set(
+    key,
+    JSON.stringify({
+      revision: 1,
+      draft: "",
+      pending: [],
+      restored: [{ id: "sent", content: "Report", files: ["report.txt"] }],
+    }),
+  );
+  let broken = false;
+  const storage = {
+    ...memory,
+    compareAndSet: async (
+      at: string,
+      expected: string | null,
+      value: string,
+    ) => {
+      if (broken) throw new Error("Synthetic write failure");
+      return memory.compareAndSet!(at, expected, value);
+    },
+  };
+  const h = harness({ storage });
+  const other = createWaypointClient(config({ storage: memory }));
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await Promise.all([h.client.ready, other.ready]);
+    await h.client.editRestored("sent");
+    broken = true;
+    expect(await h.client.send([file("report.txt", "hello")])).toBe(true);
+    await flush(20);
+    await h.client.switchConversation("other");
+    await other.setDraft("Foreign");
+    expect(JSON.parse((await memory.get(key))!).draftAttachmentSources).toEqual(
+      ["sent"],
+    );
+    broken = false;
+    await h.client.switchConversation("conversation-a");
+    const saved = JSON.parse((await memory.get(key))!);
+    expect(saved.draft).toBe("Foreign");
+    expect(saved.draftAttachmentSources).toEqual([]);
+    expect(h.client.getSnapshot().draft).toBe("Foreign");
+    expect(h.client.getSnapshot().draftAttachmentsUnavailable).toBe(false);
+  } finally {
+    broken = false;
+    h.client.dispose();
+    other.dispose();
+    error.mockRestore();
+  }
+});
+
+for (const mode of ["failed", "slow", "not started"] as const) {
+  for (const disposed of [false, true]) {
+    it(`preserves foreign draft identity after ${mode} source disposal with disposed=${disposed}`, async () => {
+      const memory = createMemoryStorage();
+      const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+      await memory.set(
+        key,
+        JSON.stringify({
+          revision: 1,
+          draft: "Report",
+          draftRevision: 3,
+          draftWriter: "seed",
+          pending: [],
+          restored: [{ id: "sent", content: "Report", files: ["report.txt"] }],
+          draftAttachmentSources: ["sent"],
+        }),
+      );
+      const checking = deferred<void>();
+      const entered = deferred<void>();
+      const release = deferred<void>();
+      let armed = false;
+      const storage: StoragePort = {
+        ...memory,
+        get: async (at) => {
+          if (armed && mode === "not started") {
+            entered.resolve();
+            await release.promise;
+          }
+          return memory.get(at);
+        },
+        compareAndSet: async (at, expected, value) => {
+          if (armed) {
+            if (mode === "failed") throw new Error("Synthetic write failure");
+            entered.resolve();
+            await release.promise;
+          }
+          return memory.compareAndSet!(at, expected, value);
+        },
+      };
+      const beforeSend = vi.fn(() => checking.promise);
+      const h = harness({
+        storage,
+        beforeSend,
+        send: () => new Promise(() => {}),
+      });
+      const other = createWaypointClient(config({ storage: memory }));
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await Promise.all([h.client.ready, other.ready]);
+        const sending = h.client.send([file("report.txt", "hello")]);
+        await vi.waitFor(() => expect(beforeSend).toHaveBeenCalledOnce());
+        armed = true;
+        const discarding = h.client.discardRestored("sent");
+        if (mode === "failed") await discarding;
+        else await entered.promise;
+        await other.setDraft("Foreign");
+        const foreign = JSON.parse((await memory.get(key))!);
+        if (disposed)
+          h.client.on((event) => {
+            if (event.type === "send")
+              queueMicrotask(() => queueMicrotask(() => h.client.dispose()));
+          });
+        checking.resolve();
+        expect(await sending).toBe(true);
+        armed = false;
+        release.resolve();
+        await discarding;
+        await vi.waitFor(async () => {
+          const saved = JSON.parse((await memory.get(key))!);
+          expect(saved.pending).toHaveLength(1);
+          expect(saved.draftAttachmentSources).toEqual([]);
+          expect(saved.restored).toEqual([]);
+          expect(saved.draft).toBe("Foreign");
+          expect(saved.draftRevision).toBe(foreign.draftRevision);
+          expect(saved.draftWriter).toBe(foreign.draftWriter);
+        });
+      } finally {
+        armed = false;
+        checking.resolve();
+        release.resolve();
+        h.client.dispose();
+        other.dispose();
+        error.mockRestore();
+      }
+    });
+  }
+}
+
+it("keeps queued clears and foreign source disposal unchanged when a subscriber throws", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const run = async (foreign: boolean, throwing: boolean) => {
+    const memory = createMemoryStorage();
+    const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+    await memory.set(
+      key,
+      JSON.stringify({
+        revision: 1,
+        draft: "Report",
+        draftRevision: 3,
+        draftWriter: "seed",
+        pending: [],
+        restored: [{ id: "sent", content: "Report", files: ["report.txt"] }],
+        draftAttachmentSources: ["sent"],
+      }),
+    );
+    const checking = deferred<void>();
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    let hold = false;
+    const storage: StoragePort = {
+      ...memory,
+      get: async (at) => {
+        if (hold) {
+          entered.resolve();
+          await release.promise;
+        }
+        return memory.get(at);
+      },
+    };
+    const beforeSend = vi.fn(() => checking.promise);
+    const h = harness({
+      storage,
+      beforeSend,
+      send: () => new Promise(() => {}),
+    });
+    const other = createWaypointClient(config({ storage: memory }));
+    let notifications = 0;
+    try {
+      await Promise.all([h.client.ready, other.ready]);
+      const sending = h.client.send([file("report.txt", "hello")]);
+      await vi.waitFor(() => expect(beforeSend).toHaveBeenCalledOnce());
+      hold = foreign;
+      const discarding = h.client.discardRestored("sent");
+      if (foreign) {
+        await entered.promise;
+        await other.setDraft("Foreign");
+      } else await discarding;
+      h.client.subscribe(() => {
+        const snapshot = h.client.getSnapshot();
+        if (snapshot.draft !== "" || !snapshot.pending.length) return;
+        notifications++;
+        if (throwing) throw new Error("Synthetic subscriber failure");
+      });
+      checking.resolve();
+      const accepted = await sending.then(
+        (value) => value,
+        () => false,
+      );
+      hold = false;
+      release.resolve();
+      const discarded = await discarding.then(
+        () => true,
+        () => false,
+      );
+      await flush(30);
+      expect(notifications).toBeGreaterThan(0);
+      const saved = JSON.parse((await memory.get(key))!) as {
+        draft: string;
+        draftAttachmentSources: string[];
+        pending: { content: string }[];
+        restored: { id: string }[];
+      };
+      const snapshot = h.client.getSnapshot();
+      return {
+        stored: {
+          text: saved.draft,
+          sources: saved.draftAttachmentSources,
+          queue: saved.pending.map((row) => row.content),
+          restored: saved.restored.map((row) => row.id),
+        },
+        shown: {
+          text: snapshot.draft,
+          sources: snapshot.draftAttachmentsUnavailable,
+          queue: snapshot.pending.map((row) => row.content),
+          restored: snapshot.restored.map((row) => row.id),
+        },
+        accepted,
+        discarded,
+      };
+    } finally {
+      hold = false;
+      checking.resolve();
+      release.resolve();
+      h.client.dispose();
+      other.dispose();
+    }
+  };
+  try {
+    const controls: Awaited<ReturnType<typeof run>>[] = [];
+    const outcomes: Awaited<ReturnType<typeof run>>[] = [];
+    for (const foreign of [false, true]) {
+      const control = await run(foreign, false);
+      const throwing = await run(foreign, true);
+      const text = foreign ? "Foreign" : "";
+      expect(control).toEqual({
+        stored: { text, sources: [], queue: ["Report"], restored: [] },
+        shown: { text, sources: false, queue: ["Report"], restored: [] },
+        accepted: true,
+        discarded: true,
+      });
+      controls.push(control);
+      outcomes.push(throwing);
+    }
+    expect(outcomes).toEqual(controls);
+    expect(error).toHaveBeenCalledWith(
+      "Waypoint subscribe failed",
+      expect.any(Error),
+    );
+  } finally {
+    error.mockRestore();
+  }
+});
+
+for (const discarder of ["sender", "another tab"] as const) {
+  it(`clears a sent draft when ${discarder} discards its source during the check`, async () => {
+    const memory = createMemoryStorage();
+    const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+    await memory.set(
+      key,
+      JSON.stringify({
+        revision: 1,
+        draft: "Report",
+        draftRevision: 3,
+        draftWriter: "seed",
+        pending: [],
+        restored: [{ id: "sent", content: "Report", files: ["report.txt"] }],
+        draftAttachmentSources: ["sent"],
+      }),
+    );
+    const checking = deferred<void>();
+    const beforeSend = vi.fn(() => checking.promise);
+    const h = harness({ storage: memory, beforeSend });
+    const base = config();
+    const otherSend = vi.fn(async () => ({ id: "unexpected" }));
+    const other = createWaypointClient({
+      ...base,
+      storage: memory,
+      transport: { ...base.transport, send: otherSend },
+    });
+    try {
+      await Promise.all([h.client.ready, other.ready]);
+      const sending = h.client.send([file("report.txt", "hello")]);
+      await vi.waitFor(() => expect(beforeSend).toHaveBeenCalledOnce());
+      await (discarder === "sender" ? h.client : other).discardRestored("sent");
+      const afterDiscard = JSON.parse((await memory.get(key))!);
+      checking.resolve();
+      expect(await sending).toBe(true);
+      await vi.waitFor(() => expect(h.sent).toHaveLength(1));
+      await Promise.all([h.client.refresh(), other.refresh()]);
+      const saved = JSON.parse((await memory.get(key))!);
+      expect({
+        identity: [
+          afterDiscard.draft,
+          afterDiscard.draftRevision,
+          afterDiscard.draftWriter,
+        ],
+        sources: afterDiscard.draftAttachmentSources,
+        restored: afterDiscard.restored,
+        stored: saved.draft,
+        sender: h.client.getSnapshot().draft,
+        other: other.getSnapshot().draft,
+      }).toEqual({
+        identity: ["Report", 3, "seed"],
+        sources: [],
+        restored: [],
+        stored: "",
+        sender: "",
+        other: "",
+      });
+      expect(h.client.getSnapshot().draftAttachmentsUnavailable).toBe(false);
+      expect(other.getSnapshot().draftAttachmentsUnavailable).toBe(false);
+      expect(await other.send()).toBe(false);
+      expect(otherSend).not.toHaveBeenCalled();
+      expect(h.sent).toHaveLength(1);
+    } finally {
+      checking.resolve();
+      h.client.dispose();
+      other.dispose();
+    }
+  });
+}

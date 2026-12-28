@@ -438,7 +438,21 @@ export const antdPrimitives: PrimitiveComponents = {
         aria-describedby={describedBy}
         aria-required={required || undefined}
         status={invalid ? "error" : undefined}
-        onChange={(e) => onChange(e.target.value)}
+        onInput={
+          type === "number"
+            ? (event) =>
+                onChange(event.currentTarget.value, {
+                  badInput: event.currentTarget.validity.badInput,
+                })
+            : undefined
+        }
+        onChange={(event) => {
+          if (type !== "number") onChange(event.target.value);
+          else if (event.nativeEvent.type !== "input")
+            onChange(event.target.value, {
+              badInput: event.target.validity.badInput,
+            });
+        }}
       />
     </label>
   ),
@@ -502,6 +516,13 @@ function AntdDrawer({
       // second click lands on the mask, as a click continuing a sequence
       // (detail 2 or more). A click of its own on the mask still closes it.
       onClose={(event) => {
+        if (
+          "key" in event &&
+          (event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.nativeEvent.keyCode === 229)
+        )
+          return;
         if (
           event?.type === "click" &&
           (event as { detail?: number }).detail! > 1

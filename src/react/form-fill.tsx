@@ -186,8 +186,8 @@ export function FormFillFields({
                   as={Input}
                   owner={session}
                   value={draft.localText ?? String(value)}
-                  onChange={(text) => {
-                    const next = asNumber(text);
+                  onChange={(text, details) => {
+                    const next = details?.badInput ? undefined : asNumber(text);
                     if (next === undefined) session.markEdited(name, text);
                     else session.edit(name, next);
                   }}

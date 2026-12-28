@@ -44,9 +44,9 @@ export function NumberInput({
       {...props}
       type="number"
       value={text}
-      onChange={(next) => {
+      onChange={(next, details) => {
         setEntry({ text: next, owner });
-        onChange(next);
+        onChange(next, details);
       }}
     />
   );

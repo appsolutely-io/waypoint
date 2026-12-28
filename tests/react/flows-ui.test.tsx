@@ -103,6 +103,74 @@ const settle = () =>
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
 
+it.each([
+  ["neutral", {}, 2],
+  ["neutral", {}, undefined],
+  ["antd", { primitives: antdPrimitives }, 2],
+  ["antd", { primitives: antdPrimitives }, undefined],
+] as const)(
+  "blocks bad optional numbers but accepts a real clear (%s, default %s)",
+  async (_name, skin, fallback) => {
+    const client = createWaypointClient(config());
+    await client.ready;
+    const run = vi.fn();
+    render(
+      <WaypointProvider client={client} {...skin}>
+        <FlowDrawer
+          flow={{ id: "flow-a", title: "Number" }}
+          prepare={async () =>
+            flowDocument([
+              {
+                name: "count",
+                label: "Count",
+                type: "number",
+                required: false,
+                ...(fallback !== undefined && { default: fallback }),
+              },
+            ])
+          }
+          onRun={run}
+          onCancel={() => {}}
+        />
+      </WaypointProvider>,
+    );
+    try {
+      const input = (await screen.findByRole("spinbutton", {
+        name: "Count",
+      })) as HTMLInputElement;
+      const bad = vi
+        .spyOn(input.validity, "badInput", "get")
+        .mockReturnValue(true);
+      fireEvent.input(input, { target: { value: "" } });
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+      const reason = document.getElementById(
+        input.getAttribute("aria-describedby")!,
+      )!;
+      expect(reason.getAttribute("role")).toBe("status");
+      expect(reason.classList.contains("wp-invalid")).toBe(true);
+      expect(within(reason).getByText("Invalid").tagName).toBe("STRONG");
+      expect(within(reason).getByText("Enter a number.")).toBeTruthy();
+      const button = screen.getByRole("button", { name: "Run" });
+      expect(
+        document.getElementById(button.getAttribute("aria-describedby")!)
+          ?.textContent,
+      ).toBe("Count: Enter a number.");
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(button);
+      fireEvent.submit(input.closest("form")!);
+      expect(run).not.toHaveBeenCalled();
+      bad.mockReturnValue(false);
+      fireEvent.input(input, { target: { value: "" } });
+      expect(input.getAttribute("aria-invalid")).not.toBe("true");
+      fireEvent.submit(input.closest("form")!);
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(run.mock.calls[0]![0]).toEqual({ count: undefined });
+      bad.mockRestore();
+    } finally {
+      client.dispose();
+    }
+  },
+);
 describe.each([
   ["neutral", {}],
   ["antd", { primitives: antdPrimitives }],
@@ -135,7 +203,31 @@ describe.each([
       const user = userEvent.setup();
       await user.keyboard("{Enter}");
       const dialog = await screen.findByRole("dialog", { name: "Rename" });
-      await within(dialog).findByRole("textbox", { name: "Title (required)" });
+      const input = await within(dialog).findByRole("textbox", {
+        name: "Title (required)",
+      });
+      input.focus();
+      fireEvent.change(input, { target: { value: "Kept title" } });
+      fireEvent.compositionStart(input);
+      for (const event of [
+        { key: "Escape", keyCode: 27, isComposing: true },
+        { key: "Escape", keyCode: 229 },
+      ]) {
+        fireEvent.keyDown(input, event);
+        expect(screen.getByRole("dialog", { name: "Rename" })).toBe(dialog);
+        expect(input).toHaveProperty("value", "Kept title");
+        expect(document.activeElement).toBe(input);
+      }
+      fireEvent.compositionEnd(input);
+      const consumed = new KeyboardEvent("keydown", {
+        key: "Escape",
+        keyCode: 27,
+        bubbles: true,
+        cancelable: true,
+      });
+      consumed.preventDefault();
+      fireEvent(input, consumed);
+      expect(screen.getByRole("dialog", { name: "Rename" })).toBe(dialog);
       await waitFor(() =>
         expect(dialog.contains(document.activeElement)).toBe(true),
       );

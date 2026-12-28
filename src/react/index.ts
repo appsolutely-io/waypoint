@@ -28,6 +28,7 @@ export type {
   PartPending,
   PartStep,
   InputProps,
+  InputChangeDetails,
   CheckboxProps,
   ButtonProps,
   DrawerProps,

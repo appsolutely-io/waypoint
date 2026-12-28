@@ -25,6 +25,7 @@ export type BlockMessageKey =
   | "chat.block.state.cancelled"
   | "chat.block.run"
   | "chat.block.runMissing"
+  | "chat.block.numberInvalid"
   | "chat.block.favourite"
   | "chat.block.flowLoading"
   | "chat.block.flowsLoading"
@@ -60,6 +61,7 @@ export const blockEnglish: BlockCatalogue = {
   "chat.block.state.cancelled": "Cancelled",
   "chat.block.run": "Run",
   "chat.block.runMissing": "Fill in the required fields to run.",
+  "chat.block.numberInvalid": "{field}: Enter a number.",
   "chat.block.favourite": "Favourite: {title}",
   "chat.block.flowLoading": "Loading request…",
   "chat.block.flowsLoading": "Loading saved requests…",
@@ -96,6 +98,7 @@ export const blockSimplifiedChinese: BlockCatalogue = {
   "chat.block.state.cancelled": "已取消",
   "chat.block.run": "运行",
   "chat.block.runMissing": "请先填写必填字段再运行。",
+  "chat.block.numberInvalid": "{field}：请输入数字。",
   "chat.block.favourite": "收藏：{title}",
   "chat.block.flowLoading": "正在加载请求……",
   "chat.block.flowsLoading": "正在加载已保存的请求……",

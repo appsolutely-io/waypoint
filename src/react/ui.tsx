@@ -79,6 +79,8 @@ import {
 import { createPopupGenerations, PopupGenerations } from "./form-generation";
 import { confirmationOf } from "../core/confirmation";
 import { flowTabId } from "../core/flow-tabs";
+import { appendComposerText } from "../core/composer-text";
+import { messageEdits } from "./message-edits";
 import type {
   ReplyState,
   ReplyFailureRecord,
@@ -111,6 +113,7 @@ import {
   deepTarget,
   FOCUSABLE,
   focusable,
+  moveFocus,
   retireOrigin,
   useHandoff,
 } from "./focus";
@@ -504,9 +507,12 @@ export interface PartProps<N extends PartName = PartName> {
    */
   onChoose?: () => void;
 }
+export interface InputChangeDetails {
+  badInput: boolean;
+}
 export interface InputProps {
   value: string;
-  onChange(value: string): void;
+  onChange(value: string, details?: InputChangeDetails): void;
   label: string;
   type?: string;
   disabled?: boolean;
@@ -820,7 +826,21 @@ function Input({
         aria-invalid={invalid}
         aria-describedby={describedBy}
         aria-required={required || undefined}
-        onChange={(e) => onChange(e.target.value)}
+        onInput={
+          type === "number"
+            ? (event) =>
+                onChange(event.currentTarget.value, {
+                  badInput: event.currentTarget.validity.badInput,
+                })
+            : undefined
+        }
+        onChange={(event) => {
+          if (type !== "number") onChange(event.target.value);
+          else if (event.nativeEvent.type !== "input")
+            onChange(event.target.value, {
+              badInput: event.target.validity.badInput,
+            });
+        }}
       />
     </label>
   );
@@ -879,7 +899,13 @@ function Drawer({
       aria-modal="true"
       aria-labelledby={heading}
       onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
+        if (
+          e.key === "Escape" &&
+          !e.defaultPrevented &&
+          !e.nativeEvent.isComposing &&
+          e.nativeEvent.keyCode !== 229
+        )
+          onClose();
       }}
     >
       <div className="wp-drawer-header">
@@ -2221,6 +2247,55 @@ function ChatBody({
   const clientOwner = ownerKey(client, "");
   const root = useRef<HTMLElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const suggestionFocus = useRef<(() => void) | undefined>(undefined);
+  const suggestionEnter = useRef(false);
+  const insertedSuggestion = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    suggestionEnter.current = false;
+    insertedSuggestion.current = undefined;
+    const document = root.current?.ownerDocument;
+    if (!document) return;
+    const clear = () => {
+      suggestionEnter.current = false;
+    };
+    const keyup = (event: KeyboardEvent) => {
+      if (event.key === "Enter") clear();
+    };
+    const focusout = (event: FocusEvent) => {
+      if (
+        !root.current ||
+        !composedContains(root.current, event.relatedTarget as Node | null)
+      )
+        clear();
+    };
+    document.addEventListener("keyup", keyup);
+    document.addEventListener("focusout", focusout);
+    document.addEventListener("visibilitychange", clear);
+    document.defaultView?.addEventListener("blur", clear);
+    return () => {
+      clear();
+      document.removeEventListener("keyup", keyup);
+      document.removeEventListener("focusout", focusout);
+      document.removeEventListener("visibilitychange", clear);
+      document.defaultView?.removeEventListener("blur", clear);
+    };
+  }, [client, state.conversationId]);
+  const edits = messageEdits(client);
+  const editProblem = useSyncExternalStore(
+    edits.subscribe,
+    edits.shownProblem,
+    edits.shownProblem,
+  );
+  const changeDraft = (value: string) => {
+    void client.setDraft(value);
+  };
+  const suggestionUnavailable =
+    state.conversationUnavailable || (state.sending && !!state.draft.trim());
+  useLayoutEffect(() => {
+    const move = suggestionFocus.current;
+    suggestionFocus.current = undefined;
+    move?.();
+  });
   // The files the user picked for the next message. Nothing is uploaded
   // until it is sent, and the message that carries them keeps them. The
   // mirror lets the picker read, in the same tick, what its change kept.
@@ -2320,12 +2395,10 @@ function ChatBody({
   const send = () => {
     if (!hasMessage || replyInFlight(state) || reading || filesRequired) return;
     setFormDropped(false);
-    if (formMode) {
-      void client.send();
-      return;
-    }
     const chosen = ownFiles;
-    void client.send(chosen).then((queued) => {
+    const request = client.send(formMode ? undefined : chosen);
+    if (formMode) return;
+    void request.then((queued) => {
       if (!queued) return;
       // Only the files this message took leave: ones picked while it was
       // on its way stay for the next message.
@@ -2442,6 +2515,46 @@ function ChatBody({
     (id) => ownerKey(client, id),
     conversationAlert,
   );
+  const focusSuggestion = (draft: string) => {
+    const owner = chatFocus.value.owner();
+    const origin = chatFocus.value.originFor("suggestion");
+    return () => {
+      const chat = chatFocus.value.root();
+      const document = chat?.ownerDocument;
+      const canFocusFromAncestor = (): boolean => {
+        const active = document && deepActiveElement(document);
+        return (
+          !!document &&
+          (!active ||
+            active === document.body ||
+            (!!chat && composedContains(active, chat)))
+        );
+      };
+      const nowhere = canFocusFromAncestor();
+      const guard = {
+        origin,
+        owner,
+        stillCurrent: () =>
+          !isReplaced(period) && chatFocus.value.owner() === owner,
+      };
+      if (
+        client.getSnapshot().draft === draft &&
+        (nowhere && origin && chat
+          ? moveFocus(field.current, {
+              ...guard,
+              root: chat,
+              preventScroll: true,
+              authorize: () =>
+                origin.valid &&
+                origin.owner === owner &&
+                canFocusFromAncestor(),
+            })
+          : focusFor(chatFocus.value, field.current, guard))
+      )
+        field.current?.setSelectionRange(draft.length, draft.length);
+      if (nowhere) retireOrigin(origin);
+    };
+  };
   // Notices can disappear and a composer can become disabled after a handoff.
   const transcriptHandoff = useHandoff(() => [chatFocus.value.transcript()]);
   const messages = state.conversation?.messages ?? [];
@@ -3501,7 +3614,10 @@ function ChatBody({
     state.pending.some((row) => row.failure && row.id === shownProblem.id)
       ? shownProblem
       : undefined;
-  const conversationProblem = messageProblem ? undefined : shownProblem;
+  const conversationProblem =
+    messageProblem || (shownProblem && editProblem === shownProblem)
+      ? undefined
+      : shownProblem;
   const problemFocus = useRef<{ element: Element; owner: string } | null>(null);
   useLayoutEffect(() => {
     const was = problemFocus.current;
@@ -4542,9 +4658,7 @@ function ChatBody({
               data={{ sending: state.sending }}
               disabled={state.conversationUnavailable}
               value={state.draft}
-              onChange={(value) => {
-                void client.setDraft(value);
-              }}
+              onChange={changeDraft}
             >
               {state.attachmentPolicy &&
               state.conversation?.mode !== "form-fill" ? (
@@ -4586,9 +4700,7 @@ function ChatBody({
                 inputRef={field}
                 disabled={state.conversationUnavailable}
                 value={state.draft}
-                onChange={(value) => {
-                  void client.setDraft(value);
-                }}
+                onChange={changeDraft}
                 label={t("chat.message")}
                 describedBy={
                   [
@@ -4597,6 +4709,18 @@ function ChatBody({
                   ].join(" ") || undefined
                 }
                 onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.nativeEvent.repeat)
+                    suggestionEnter.current = false;
+                  if (
+                    event.key === "Enter" &&
+                    event.nativeEvent.repeat &&
+                    suggestionEnter.current &&
+                    !event.nativeEvent.isComposing &&
+                    event.keyCode !== 229
+                  ) {
+                    event.preventDefault();
+                    return;
+                  }
                   const chat = root.current;
                   if (
                     chat &&
@@ -4612,7 +4736,7 @@ function ChatBody({
                     !chat.querySelector(MODAL_SELECTOR)
                   ) {
                     event.preventDefault();
-                    send();
+                    if (!event.nativeEvent.repeat) send();
                   }
                 }}
               />
@@ -4650,28 +4774,76 @@ function ChatBody({
               ))}
             </Part>
             <Part name="actionBar" slots={slots}>
-              {state.conversationUnavailable && suggestions.length ? (
+              {suggestionUnavailable && suggestions.length ? (
                 <span id={suggestionReasonId} className="wp-sr">
-                  {t("chat.conversationUnavailable")}
+                  {t(
+                    state.conversationUnavailable
+                      ? "chat.conversationUnavailable"
+                      : "chat.sending",
+                  )}
                 </span>
               ) : null}
               {suggestions.map((suggestion) => (
-                <B
+                <span
                   key={suggestion}
-                  aria-disabled={state.conversationUnavailable || undefined}
-                  aria-describedby={
-                    state.conversationUnavailable
-                      ? suggestionReasonId
-                      : undefined
-                  }
-                  onPress={() => {
-                    // Enter and Space activate a button through this click.
-                    if (state.conversationUnavailable) return;
-                    void client.setDraft(suggestion);
+                  onKeyDownCapture={(event) => {
+                    if (
+                      event.key === "Enter" &&
+                      !event.repeat &&
+                      !event.nativeEvent.isComposing &&
+                      event.keyCode !== 229
+                    )
+                      suggestionEnter.current = true;
+                    if (
+                      event.key === "Enter" &&
+                      event.repeat &&
+                      !event.nativeEvent.isComposing &&
+                      event.keyCode !== 229
+                    )
+                      event.preventDefault();
+                  }}
+                  onClickCapture={(event) => {
+                    if (event.detail <= 1)
+                      insertedSuggestion.current = undefined;
+                    if (
+                      event.detail <= 1 ||
+                      insertedSuggestion.current !== suggestion
+                    )
+                      return;
+                    event.stopPropagation();
+                    const now = client.getSnapshot();
+                    if (
+                      !now.conversationUnavailable &&
+                      !(now.sending && !!now.draft.trim()) &&
+                      !isReplaced(period)
+                    )
+                      focusSuggestion(now.draft)();
                   }}
                 >
-                  {suggestion}
-                </B>
+                  <B
+                    aria-disabled={suggestionUnavailable || undefined}
+                    aria-describedby={
+                      suggestionUnavailable ? suggestionReasonId : undefined
+                    }
+                    onPress={() => {
+                      // Enter and Space activate a button through this click.
+                      const now = client.getSnapshot();
+                      if (
+                        now.conversationUnavailable ||
+                        (now.sending && !!now.draft.trim()) ||
+                        isReplaced(period)
+                      )
+                        return;
+                      const next = appendComposerText(now.draft, suggestion);
+                      suggestionFocus.current = focusSuggestion(next);
+                      void client.setDraft(next);
+                      if (client.getSnapshot().draft === next)
+                        insertedSuggestion.current = suggestion;
+                    }}
+                  >
+                    {suggestion}
+                  </B>
+                </span>
               ))}
             </Part>
             <Part

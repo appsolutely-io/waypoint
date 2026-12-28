@@ -62,32 +62,34 @@ export function createHttpTransport(
     path: string,
     body: unknown,
     context?: ReaderRequestContext,
+    signInId?: string,
   ) => {
     const r = await request(path, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...binding(context) },
       body: JSON.stringify(body),
     });
+    if (r.status === 401 && signInId) throw { code: "sign-in", id: signInId };
     if (r.status < 200 || r.status >= 300) throw r.body;
     return r.body;
   };
   return {
     // Negotiation never carries an old agreement.
     negotiate: async (supported, offer) => {
-      const r = await request("/negotiate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const body = await post(
+        "/negotiate",
+        {
           protocol: "1.0",
           supported,
           ...(offer
             ? { offer: { capabilities: [...offer.capabilities] } }
             : {}),
-        }),
-      });
-      if (r.status === 401) throw { code: "sign-in", id: "negotiation" };
-      if (r.status < 200 || r.status >= 300) throw r.body;
-      return r.body as {
+        },
+        undefined,
+        "negotiation",
+      );
+      if (body === null) throw body;
+      return body as {
         protocol: string;
         capabilities: string[];
         agreementId?: string;
@@ -98,7 +100,7 @@ export function createHttpTransport(
         `/conversations/${encodeURIComponent(id)}`,
         context ? { headers: binding(context) } : undefined,
       );
-      if (r.status !== 200)
+      if (r.status !== 200 || r.body === null)
         throw new ConversationReadError(id, r.status, r.body);
       return r.body as Conversation;
     },
@@ -196,7 +198,8 @@ export function createHttpConversationSource(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),
       });
-      if (result.status < 200 || result.status >= 300) throw result.body;
+      if (result.status < 200 || result.status >= 300 || result.body === null)
+        throw result.body;
       return result.body as Conversation;
     },
   };

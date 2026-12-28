@@ -96,9 +96,10 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
   return {
     async request(path, init, options) {
       const started = ++requestsStarted;
+      const signal = options?.signal as AbortSignal | undefined;
       const response = await fetch(resolve(path), {
         ...init,
-        signal: options?.signal as AbortSignal | undefined,
+        signal,
         credentials: COOKIE_CREDENTIALS,
         redirect: "error",
       });
@@ -106,23 +107,16 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
         lastSuccess = Math.max(lastSuccess, started);
         for (const recover of successes) recover(started);
       }
-      if (eventStream(response) || (response.ok && isStreamPath(path))) {
-        await response.body?.cancel();
-        return { status: response.status, body: null };
-      }
-      if (response.ok)
-        return {
-          status: response.status,
-          body: (await response.json()) as unknown,
-        };
-      const text = await response.text();
       let body: unknown = null;
       try {
-        body = JSON.parse(text) as unknown;
+        if (eventStream(response) || (response.ok && isStreamPath(path)))
+          await response.body?.cancel();
+        else body = (await response.json()) as unknown;
       } catch {
-        /* Empty refusals need no JSON payload. */
+        // A received status still describes delivery when its body is unreadable.
       }
-      const seconds = retryAfter(response);
+      signal?.throwIfAborted();
+      const seconds = response.ok ? undefined : retryAfter(response);
       if (
         seconds !== undefined &&
         body !== null &&

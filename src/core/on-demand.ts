@@ -492,7 +492,7 @@ export function createOnDemand(context: OnDemandContext) {
           ...(digest && { digest }),
         },
         (delivery) => {
-          if (delivery.acceptance?.planId === planId)
+          if (delivery?.acceptance?.planId === planId)
             acceptance = delivery.acceptance;
         },
         input.canSend,

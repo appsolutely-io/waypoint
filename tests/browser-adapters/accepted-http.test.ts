@@ -1,0 +1,366 @@
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { afterEach, expect, it, vi } from "vitest";
+import { createBrowserHttp } from "../../src/browser/http";
+import {
+  createWaypointClient,
+  ConversationReadError,
+} from "../../src/core/client";
+import {
+  createHttpTransport,
+  createHttpConversationSource,
+} from "../../src/core/transports";
+import type {
+  Conversation,
+  PlanIntentReply,
+  PlanRecord,
+} from "../../src/protocol/generated";
+import { config, deferred } from "../support/client";
+import samples from "../protocol/samples.json";
+import { protectedHost } from "../support/protected";
+
+const stream = { subscribe: () => () => {} };
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it.each([204, "empty", "invalid"] as const)(
+  "a real client keeps accepted sends and Stops with a %s body",
+  async (answer) => {
+    let accepted = false;
+    let reads = 0;
+    let sends = 0;
+    const server = createServer((req, res) => {
+      res.setHeader("Content-Type", "application/json");
+      if (req.url === "/negotiate") {
+        res.end(
+          JSON.stringify({
+            protocol: "1.1",
+            capabilities: ["reply-stop"],
+            agreementId: "binding",
+          }),
+        );
+      } else if (req.method === "POST") {
+        accepted = true;
+        sends++;
+        res.statusCode = answer === 204 ? 204 : 200;
+        res.end(answer === "invalid" ? "not JSON" : undefined);
+      } else {
+        reads++;
+        res.end(
+          JSON.stringify({
+            protocol: "1.1",
+            id: "conversation-a",
+            title: "Chat",
+            messages: accepted
+              ? [
+                  {
+                    id: "u",
+                    role: "user",
+                    content: "Question",
+                    blocks: [],
+                    createdAt: 0,
+                  },
+                  {
+                    id: "a",
+                    role: "assistant",
+                    content: "Answer",
+                    blocks: [],
+                    createdAt: 1,
+                    status: "writing",
+                  },
+                ]
+              : [],
+          }),
+        );
+      }
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing test server address");
+    const http = createBrowserHttp(`http://127.0.0.1:${address.port}`);
+    const client = createWaypointClient(
+      config({ transport: createHttpTransport(http.request, stream) }),
+    );
+    try {
+      await client.ready;
+      await client.setDraft("Question");
+      expect(await client.send()).toBe(true);
+      await vi.waitFor(() =>
+        expect(
+          client.getSnapshot().pending.some((row) => row.failure === null),
+        ).toBe(false),
+      );
+      expect(client.getSnapshot().pending).toEqual([]);
+      expect(client.getSnapshot().problem).toBeNull();
+      await vi.waitFor(() =>
+        expect(client.getSnapshot().conversation?.messages[0]?.content).toBe(
+          "Question",
+        ),
+      );
+      await client.stopReply();
+      expect(client.getSnapshot().problem).toBeNull();
+      expect(sends).toBe(2);
+      expect(reads).toBe(3);
+    } finally {
+      client.dispose();
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+  },
+);
+
+it.each([200, 204, 400, 503])(
+  "preserves status %s when an ordinary body is empty, invalid or unreadable",
+  async (status) => {
+    const http = createBrowserHttp("https://example.test");
+    for (const kind of ["empty", "invalid", "unreadable"] as const) {
+      if (status === 204 && kind !== "empty") continue;
+      const response = new Response(
+        kind === "empty"
+          ? null
+          : kind === "invalid"
+            ? "{"
+            : new ReadableStream({
+                start(controller) {
+                  controller.error(new Error("body read failed"));
+                },
+              }),
+        { status },
+      );
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => response),
+      );
+      await expect(http.request("/read")).resolves.toEqual({
+        status,
+        body: null,
+      });
+    }
+  },
+);
+
+it("preserves a received event-stream status even when cancellation fails", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(
+          new ReadableStream({
+            cancel() {
+              throw new Error("cancel failed");
+            },
+          }),
+          { headers: { "Content-Type": "text/event-stream" } },
+        ),
+    ),
+  );
+  await expect(
+    createBrowserHttp("https://example.test").request("/read"),
+  ).resolves.toEqual({ status: 200, body: null });
+});
+
+it("still rejects a request with no response", async () => {
+  const failure = new TypeError("network unavailable");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => {
+      throw failure;
+    }),
+  );
+  await expect(
+    createBrowserHttp("https://example.test").request("/read"),
+  ).rejects.toBe(failure);
+});
+
+it.each(["ordinary", "stream"] as const)(
+  "still rejects caller cancellation during a %s body",
+  async (kind) => {
+    const controller = new AbortController();
+    const reason = new Error("caller cancelled");
+    const response = new Response("{}", {
+      headers: kind === "stream" ? { "Content-Type": "text/event-stream" } : {},
+    });
+    if (kind === "ordinary")
+      vi.spyOn(response, "json").mockImplementation(async () => {
+        controller.abort(reason);
+        throw reason;
+      });
+    else
+      vi.spyOn(response.body!, "cancel").mockImplementation(async () => {
+        controller.abort(reason);
+        throw reason;
+      });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => response),
+    );
+    await expect(
+      createBrowserHttp("https://example.test").request("/read", undefined, {
+        signal: controller.signal,
+      }),
+    ).rejects.toBe(reason);
+  },
+);
+
+it("turns a null conversation read into a failed read and keeps the last conversation", async () => {
+  const conversation: Conversation = {
+    protocol: "1.0",
+    id: "conversation-a",
+    title: "Chat",
+    messages: [],
+  };
+  let empty = false;
+  const transport = createHttpTransport(
+    async (path) => ({
+      status: 200,
+      body:
+        path === "/negotiate"
+          ? { protocol: "1.0", capabilities: [] }
+          : empty
+            ? null
+            : conversation,
+    }),
+    stream,
+  );
+  const client = createWaypointClient(config({ transport }));
+  try {
+    await client.ready;
+    const before = client.getSnapshot().conversation;
+    empty = true;
+    await expect(transport.read("conversation-a")).rejects.toBeInstanceOf(
+      ConversationReadError,
+    );
+    expect((await client.refresh()).kind).toBe("unavailable");
+    expect(client.getSnapshot().conversation).toBe(before);
+    expect(client.getSnapshot().problem).toMatchObject({
+      code: "unavailable",
+      id: "conversation-read",
+    });
+  } finally {
+    client.dispose();
+  }
+});
+
+it("rejects null negotiation, list and creation data at their HTTP boundary", async () => {
+  const request = async () => ({ status: 200, body: null });
+  await expect(
+    createHttpTransport(request, stream).negotiate(["1.0"]),
+  ).rejects.toBeNull();
+  const source = createHttpConversationSource(request);
+  await expect(source.list()).rejects.toThrow("Conversation list unavailable");
+  await expect(
+    source.create({ protocol: "1.0", title: "Chat" }),
+  ).rejects.toBeNull();
+});
+
+it("a bodyless successful confirmation reads host facts without inventing acceptance data", async () => {
+  let reads = 0;
+  const record = structuredClone(samples.PlanRecord) as PlanRecord;
+  record.state = "awaiting-confirmation";
+  const request = async (path: string, init?: { method?: string }) => {
+    if (path === "/negotiate")
+      return {
+        status: 200,
+        body: { protocol: "1.0", capabilities: ["plans"] },
+      };
+    if (init?.method === "POST") return { status: 204, body: null };
+    reads++;
+    return {
+      status: 200,
+      body: {
+        protocol: "1.0",
+        id: "conversation-a",
+        title: "Chat",
+        messages: [],
+      },
+    };
+  };
+  const client = createWaypointClient(
+    config({ transport: createHttpTransport(request, stream) }),
+  );
+  try {
+    await client.ready;
+    client.setPlan(record);
+    await expect(client.confirmPlan()).resolves.toBeUndefined();
+    expect(reads).toBe(2);
+    expect(client.getSnapshot().problem).toBeNull();
+  } finally {
+    client.dispose();
+  }
+});
+
+it("an empty protected confirmation refreshes without authorizing execution", async () => {
+  const host = await protectedHost();
+  const writes = vi.fn(async () => {});
+  const heartbeat = vi.fn(async () => {});
+  const accepted: unknown[] = [];
+  const request: typeof host.request = async (path, init) => {
+    const response = await host.request(path, init);
+    if (path.endsWith("/replies") && init?.method === "POST") {
+      expect(response.status).toBe(200);
+      accepted.push(response.body);
+      return { status: 204, body: null };
+    }
+    return response;
+  };
+  const transport = createHttpTransport(request, stream);
+  const read = vi.spyOn(transport, "read");
+  const client = createWaypointClient(
+    config({
+      conversationId: host.conversation,
+      transport,
+      plans: {
+        read: (id) => host.read(id),
+        request: writes,
+        heartbeat,
+        intent: async (input) =>
+          (await host.post(`/plans/${input.planId}/safety-control`, input))
+            .body as PlanIntentReply,
+      },
+    }),
+  );
+  try {
+    await client.ready;
+    const record = await host.read();
+    client.setPlan(record);
+    await expect(client.confirmPlan()).resolves.toBeUndefined();
+    expect(accepted).toHaveLength(1);
+    expect(accepted[0]).toMatchObject({ acceptance: { planId: record.id } });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(client.getSnapshot().problem).toBeNull();
+    expect(writes).not.toHaveBeenCalled();
+    expect(heartbeat).not.toHaveBeenCalled();
+  } finally {
+    client.dispose();
+    await host.close();
+  }
+});
+
+it("a body read cancelled after headers preserves cancellation rather than returning null", async () => {
+  const controller = new AbortController();
+  const reading = deferred<unknown>();
+  const response = new Response("{}");
+  vi.spyOn(response, "json").mockImplementation(() => reading.promise);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => response),
+  );
+  const pending = createBrowserHttp("https://example.test").request(
+    "/read",
+    undefined,
+    { signal: controller.signal },
+  );
+  const rejection = expect(pending).rejects.toMatchObject({
+    name: "AbortError",
+  });
+  await vi.waitFor(() => expect(response.json).toHaveBeenCalledOnce());
+  controller.abort();
+  reading.reject(controller.signal.reason);
+  await rejection;
+});

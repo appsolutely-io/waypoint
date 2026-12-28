@@ -1859,13 +1859,21 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       return operations;
     const dropped = new Set<string>();
     return operations.filter((operation) => {
+      if (operation.kind === "discard" && dropped.has(operation.id))
+        return false;
       if (!carried.operations.has(operation)) return true;
       if (operation.kind === "edit-restored") {
-        if (!operation.sent) dropped.add(operation.id);
+        if (
+          !operation.sent &&
+          !read.restoredEdits.some(
+            (edit) => edit.operation === operation.operation,
+          )
+        )
+          dropped.add(operation.id);
         return false;
       }
       if (operation.kind === "draft" && !operation.unchanged) return false;
-      return operation.kind !== "discard" || !dropped.has(operation.id);
+      return true;
     });
   };
   const livePendingIds = new Set<string>();

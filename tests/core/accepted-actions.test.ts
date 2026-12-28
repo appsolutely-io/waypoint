@@ -2416,3 +2416,146 @@ it("a discard made after its restored edit was dropped lands without a captured 
   await h.client.discardRestored(h.original.id);
   expect(storedCopies(await h.reload(), restoredSource)).toBe(0);
 });
+
+async function refusedRestoredText(
+  session?: ReturnType<typeof createFormSession>,
+) {
+  const h = await durableAcceptance(session);
+  h.host.mockRejectedValueOnce({ code: "refused", id: "send-refused" });
+  await h.client.setDraft(restoredSource);
+  expect(await h.client.send()).toBe(true);
+  await vi.waitFor(() =>
+    expect(h.client.getSnapshot().pending[0]?.failure?.code).toBe("refused"),
+  );
+  await h.client.withdraw(h.client.getSnapshot().pending[0]!.id);
+  const original = h.client.getSnapshot().restored[0]!;
+  const tab = createWaypointClient(
+    config({ storage: h.memory, platform: h.cfg.platform }),
+  );
+  clients.push(tab);
+  await tab.ready;
+  return { ...h, original, tab };
+}
+
+it("a discard during a held return cannot erase its dropped unsaved restored edit", async () => {
+  const h = await refusedRestoredText();
+  h.fail(true);
+  await h.client.editRestored(h.original.id);
+  await h.client.switchConversation("conversation-b");
+  await h.tab.setDraft("Other tab draft");
+  const release = deferred<void>();
+  const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+  let held = false;
+  h.get.mockImplementation(async (at) => {
+    if (at === key && !held) {
+      held = true;
+      await release.promise;
+    }
+    return h.memory.get(at);
+  });
+  h.fail(false);
+  const returning = h.client.switchConversation("conversation-a");
+  try {
+    await vi.waitFor(() => expect(held).toBe(true));
+    await h.client.discardRestored(h.original.id);
+    release.resolve();
+    await returning;
+    const fresh = await h.reload();
+    expect(fresh.draft).toBe("Other tab draft");
+    expect(storedCopies(fresh, restoredSource)).toBe(1);
+    expect(fresh.restored.some((item) => item.id === h.original.id)).toBe(true);
+  } finally {
+    release.resolve();
+    await returning;
+  }
+});
+
+it.each(["extends", "replaces"] as const)(
+  "a committed restored edit with a lost acknowledgement stays committed when another tab %s the draft",
+  async (kind) => {
+    const h = await refusedRestoredText();
+    const port = h.cfg.storage!;
+    const cas = port.compareAndSet!;
+    let lose = true;
+    port.compareAndSet = async (at, expected, value) => {
+      const committed = await cas(at, expected, value);
+      if (committed && lose) {
+        lose = false;
+        throw new Error("Acknowledgement lost after commit");
+      }
+      return committed;
+    };
+    await h.client.editRestored(h.original.id);
+    expect((await h.stored()).draft).toBe(restoredSource);
+    expect(h.client.getSnapshot().problem?.id).toBe("storage-write");
+    h.fail(true);
+    await h.client.discardRestored(h.original.id);
+    await h.client.switchConversation("conversation-b");
+    const foreign =
+      kind === "extends"
+        ? restoredSource + " with another tab's addition"
+        : "Other tab replacement";
+    await h.tab.setDraft(foreign);
+    h.fail(false);
+    await h.client.switchConversation("conversation-a");
+    const fresh = await h.reload();
+    expect(fresh.draft).toBe(foreign);
+    expect(fresh.restored.some((item) => item.id === h.original.id)).toBe(
+      false,
+    );
+    expect(restoredSourceCopies(fresh)).toBe(kind === "extends" ? 1 : 0);
+  },
+);
+
+it("restoring the same item again after form Send keeps exactly that unsent item", async () => {
+  const session = createFormSession({
+    fields: [{ name: "title", label: "Title", tier: "low", value: "Value" }],
+    ids: () => "second-restoration-form",
+  });
+  const h = await refusedRestoredText(session);
+  h.read.mockImplementation(async (id) => ({
+    ...h.conversation(id),
+    mode: "form-fill" as const,
+  }));
+  await h.client.refresh();
+  h.fail(true);
+  await h.client.editRestored(h.original.id);
+  const accepted = deferred<void>();
+  const send = vi.fn(
+    async (request: Parameters<ClientConfig["transport"]["send"]>[0]) => {
+      await accepted.promise;
+      return { id: request.clientReplyId };
+    },
+  );
+  h.cfg.transport.send = send;
+  const sending = h.client.send();
+  void sending.catch(() => {});
+  try {
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    const request = send.mock.calls[0]![0];
+    expect(request.kind).toBe("form-fill");
+    if (request.kind === "form-fill")
+      expect(request.request.text).toBe(restoredSource);
+    await h.client.switchConversation("conversation-b");
+    await h.tab.setDraft("Other tab draft");
+    await h.client.switchConversation("conversation-a");
+    await h.client.editRestored(h.original.id);
+    await h.client.discardRestored(h.original.id);
+    await h.client.switchConversation("conversation-b");
+    await h.tab.setDraft("Other tab replacement");
+    h.fail(false);
+    await h.client.switchConversation("conversation-a");
+    accepted.resolve();
+    expect(await sending).toBe(true);
+    await flush(30);
+    const fresh = await h.reload();
+    expect(
+      fresh.restored.filter((item) => item.id === h.original.id),
+    ).toHaveLength(1);
+    expect(storedCopies(fresh, restoredSource)).toBe(1);
+    expect(send).toHaveBeenCalledOnce();
+  } finally {
+    accepted.resolve();
+    await sending;
+  }
+});

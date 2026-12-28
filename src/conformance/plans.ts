@@ -82,7 +82,7 @@ export async function runPlanSuite(
       let unknownStep = false;
       const read = async (id: string): Promise<PlanRecord> => {
         const result = await request(`/plans/${id}`, { headers });
-        if (result.status !== 200) throw new Error("Unreadable plan");
+        if (result.status !== 200) throw new Error(UNREADABLE_PLAN);
         const record = result.body as PlanRecord;
         if (
           id === "plan-a" &&
@@ -148,7 +148,7 @@ export async function runPlanSuite(
       // The host issues the confirmation the user approves; only its
       // single-use token confirms.
       const token = final.confirmation?.token;
-      if (!token) throw new Error("Missing confirmation");
+      if (!token) throw new Error("No confirmation");
       const confirmWith = (clientReplyId: string, extra: object) =>
         once(replies, {
           kind: "confirm",
@@ -183,7 +183,7 @@ export async function runPlanSuite(
           context,
         );
         if (!refused || (id === "wrong-token" && refused.status !== 409))
-          throw new Error("Unconfirmed plan accepted");
+          throw new Error("Unconfirmed accepted");
       }
       if (
         (
@@ -199,7 +199,7 @@ export async function runPlanSuite(
         context,
       );
       if (!reused || reused.status !== 409)
-        throw new Error("Confirmation reused");
+        throw new Error("Token reused");
       const beforeRun = async (id: string) => {
         let seen: PlanRecord | undefined;
         await readAvailable(async () => {
@@ -294,7 +294,7 @@ export async function runPlanSuite(
             }, context)) ||
             !(await itemUnchanged())
           )
-            throw new Error("Refusal changed state");
+            throw new Error("Refusal effect");
         }
         if (mode === "run") {
           await once("/plans/plan-a/stop", {});

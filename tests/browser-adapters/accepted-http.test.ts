@@ -121,30 +121,166 @@ it.each(["send", "cut-send", "stop", "confirm"] as const)(
   },
 );
 
-it.each([200, 201, 202])(
-  "rejects nonempty declared HTML at status %s but preserves non-2xx HTML",
-  async (status) => {
-    const http = createBrowserHttp("https://example.test");
-    for (const body of ["<html>Sign in</html>", " ", "{}"])
-      for (const received of [status, 401, 503]) {
-        vi.stubGlobal(
-          "fetch",
-          vi.fn(
-            async () =>
-              new Response(body, {
-                status: received,
-                headers: { "Content-Type": "text/html; charset=utf-8" },
-              }),
+it.each(
+  [
+    "Application/JSON; charset=utf-8",
+    "Application/Problem+JSON; charset=utf-8",
+    "text/html",
+    "application/xhtml+xml",
+    "text/plain",
+    undefined,
+  ].flatMap((type) =>
+    (["json", "empty", "invalid", "cut", "aborted", 204, 205] as const).map(
+      (body) => ({ type, body }),
+    ),
+  ),
+)(
+  "ordinary HTTP body $body with type $type has the same outcome through a real server and client",
+  async ({ type, body }) => {
+    const jsonType = type?.toLowerCase().includes("json") === true;
+    const delivered =
+      body === "json" ||
+      body === "empty" ||
+      typeof body === "number" ||
+      (jsonType && body !== "aborted");
+    const reason = new Error("caller cancelled");
+    let abortRead: (() => void) | undefined;
+    let accepted = false;
+    let streamReads = 0;
+    const conversation: Conversation = {
+      protocol: "1.1",
+      id: "conversation-a",
+      title: "Chat",
+      messages: [],
+    };
+    const server = createServer(async (request, response) => {
+      for await (const chunk of request) void chunk;
+      if (request.url === "/stream") {
+        streamReads++;
+        response.statusCode = 401;
+        response.end();
+      } else if (request.url === "/negotiate") {
+        response.setHeader("Content-Type", "application/json");
+        response.end(
+          JSON.stringify({
+            protocol: "1.1",
+            capabilities: [],
+            agreementId: "binding",
+          }),
+        );
+      } else if (request.method === "POST") {
+        if (type !== undefined) response.setHeader("Content-Type", type);
+        if (typeof body === "number") response.statusCode = body;
+        accepted = delivered;
+        if (body === "cut" || body === "aborted") {
+          response.setHeader("Content-Length", "128");
+          response.flushHeaders();
+          response.write("<html>Sign");
+          setTimeout(() => {
+            if (body === "aborted") abortRead?.();
+            else response.destroy();
+          }, 20);
+        } else
+          response.end(
+            body === "json"
+              ? '{"id":"host"}'
+              : body === "invalid"
+                ? "<html>Sign in</html>"
+                : undefined,
+          );
+      } else {
+        response.setHeader("Content-Type", "application/json");
+        response.end(
+          JSON.stringify({
+            ...conversation,
+            messages: accepted
+              ? [
+                  {
+                    id: "host",
+                    role: "user",
+                    content: "Keep this message",
+                    blocks: [],
+                    createdAt: 0,
+                  },
+                ]
+              : [],
+          }),
+        );
+      }
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing test server address");
+    const http = createBrowserHttp(`http://127.0.0.1:${address.port}`);
+    const statuses = vi.fn();
+    const stop = http.stream.subscribe("/stream", vi.fn(), statuses);
+    let dispose: (() => void) | undefined;
+    try {
+      await vi.waitFor(() =>
+        expect(statuses).toHaveBeenCalledWith("unavailable"),
+      );
+      const controller = new AbortController();
+      abortRead = () => controller.abort(reason);
+      const pending = http.request(
+        "/probe",
+        { method: "POST", body: "{}" },
+        { signal: controller.signal },
+      );
+      if (delivered)
+        await expect(pending).resolves.toEqual({
+          status: typeof body === "number" ? body : 200,
+          body: body === "json" ? { id: "host" } : null,
+        });
+      else if (body === "aborted") await expect(pending).rejects.toBe(reason);
+      else await expect(pending).rejects.toBeInstanceOf(Error);
+      if (delivered) await vi.waitFor(() => expect(streamReads).toBe(2));
+      else {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(streamReads).toBe(1);
+      }
+      stop();
+      accepted = false;
+      const client = createWaypointClient(
+        config({
+          transport: createHttpTransport(async (path, init, options) => {
+            if (body !== "aborted") return http.request(path, init, options);
+            const controller = new AbortController();
+            abortRead = () => controller.abort(reason);
+            return http.request(path, init, { signal: controller.signal });
+          }, stream),
+        }),
+      );
+      dispose = () => client.dispose();
+      await client.ready;
+      await client.setDraft("Keep this message");
+      await client.send();
+      if (delivered) {
+        await vi.waitFor(() =>
+          expect(client.getSnapshot().conversation?.messages[0]?.content).toBe(
+            "Keep this message",
           ),
         );
-        const request = http.request("/send");
-        if (received === status) await expect(request).rejects.toThrow();
-        else
-          await expect(request).resolves.toEqual({
-            status: received,
-            body: body === "{}" ? {} : null,
-          });
+        expect(client.getSnapshot().pending).toEqual([]);
+      } else {
+        await vi.waitFor(() =>
+          expect(client.getSnapshot().pending[0]?.failure?.code).toBe(
+            "in-doubt",
+          ),
+        );
+        expect(client.getSnapshot().pending[0]?.content).toBe(
+          "Keep this message",
+        );
       }
+    } finally {
+      stop();
+      dispose?.();
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
   },
 );
 
@@ -261,7 +397,7 @@ it.each([200, 204, 400, 503])(
                   controller.error(new Error("body read failed"));
                 },
               }),
-        { status },
+        { status, headers: { "Content-Type": "application/json" } },
       );
       vi.stubGlobal(
         "fetch",
@@ -317,7 +453,7 @@ it.each(["ordinary", "stream"] as const)(
       headers: kind === "stream" ? { "Content-Type": "text/event-stream" } : {},
     });
     if (kind === "ordinary")
-      vi.spyOn(response, "json").mockImplementation(async () => {
+      vi.spyOn(response, "text").mockImplementation(async () => {
         controller.abort(reason);
         throw reason;
       });
@@ -527,9 +663,9 @@ it.each([false, true])(
 
 it("a body read cancelled after headers preserves cancellation rather than returning null", async () => {
   const controller = new AbortController();
-  const reading = deferred<unknown>();
+  const reading = deferred<string>();
   const response = new Response("{}");
-  vi.spyOn(response, "json").mockImplementation(() => reading.promise);
+  vi.spyOn(response, "text").mockImplementation(() => reading.promise);
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => response),
@@ -542,7 +678,7 @@ it("a body read cancelled after headers preserves cancellation rather than retur
   const rejection = expect(pending).rejects.toMatchObject({
     name: "AbortError",
   });
-  await vi.waitFor(() => expect(response.json).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(response.text).toHaveBeenCalledOnce());
   controller.abort();
   reading.reject(controller.signal.reason);
   await rejection;

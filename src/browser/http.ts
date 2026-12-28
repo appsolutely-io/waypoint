@@ -101,30 +101,31 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
         credentials: COOKIE_CREDENTIALS,
         redirect: "error",
       });
-      const html = response.ok && contentType(response) === "text/html";
-      if (html) {
-        const text = await response.text();
+      const type = contentType(response);
+      const stream =
+        type === EVENT_STREAM || (response.ok && isStreamPath(path));
+      let body: unknown = null;
+      try {
+        if (stream) await response.body?.cancel();
+        else {
+          const text = await response.text();
+          if (text) body = JSON.parse(text) as unknown;
+        }
+      } catch (error) {
+        if (
+          response.ok &&
+          !stream &&
+          type !== "application/json" &&
+          !type?.endsWith("+json")
+        )
+          throw error;
+      } finally {
         signal?.throwIfAborted();
-        if (text) throw new Error("Unexpected HTML response");
       }
       if (response.ok) {
         lastSuccess = Math.max(lastSuccess, started);
         for (const recover of successes) recover(started);
       }
-      let body: unknown = null;
-      try {
-        if (!html) {
-          if (
-            contentType(response) === EVENT_STREAM ||
-            (response.ok && isStreamPath(path))
-          )
-            await response.body?.cancel();
-          else body = (await response.json()) as unknown;
-        }
-      } catch {
-        // A received status still describes delivery when its body is unreadable.
-      }
-      signal?.throwIfAborted();
       const seconds = response.ok ? undefined : retryAfter(response);
       if (
         seconds !== undefined &&

@@ -1483,6 +1483,7 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
     const first = deferred<{ id: string }>();
     const sent: string[] = [];
     let broken = false;
+    let lost = false;
     let check: Promise<false | void> | undefined;
     let pause: Promise<void> | undefined;
     let paused: (() => void) | undefined;
@@ -1500,7 +1501,9 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
         },
         compareAndSet: async (at, expected, value) => {
           if (broken) throw new Error("Synthetic write failure");
-          return memory.compareAndSet!(at, expected, value);
+          const saved = await memory.compareAndSet!(at, expected, value);
+          if (lost) throw new Error("Synthetic lost acknowledgement");
+          return saved;
         },
       },
       ...(seed.form && {
@@ -1559,6 +1562,10 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
       acceptUnseen: () => first.resolve({ id: "accepted" }),
       fail: (value: boolean) => {
         broken = value;
+      },
+      // Every write is saved, and then reported as failed.
+      loseAcknowledgement: (value: boolean) => {
+        lost = value;
       },
       // Holds the check before a send until the returned function is called.
       checking: () => {
@@ -1882,6 +1889,21 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
               f.end();
             }
           });
+  it("applies a saved edit once after its lost acknowledgement and 33 discards of other messages", async () => {
+    const f = await fixture(false, { more: 33 });
+    try {
+      f.loseAcknowledgement(true);
+      await f.client.editRestored("restored");
+      f.loseAcknowledgement(false);
+      for (let index = 0; index < 33; index++)
+        await f.other.discardRestored(`more-${index}`);
+      await f.reopen(f.client);
+      expect((await f.saved()).draft).toBe("Typed\n\nRecovered");
+      expect(f.client.getSnapshot().draft).toBe("Typed\n\nRecovered");
+    } finally {
+      f.end();
+    }
+  });
   it("a send of the older draft in another tab removes restored text that landed after its message was discarded", async () => {
     const f = await fixture(false);
     try {
@@ -1899,7 +1921,7 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
       f.end();
     }
   });
-  it("keeps at most 32 entries about restored messages in a record", async () => {
+  it("keeps at most 32 entries about discarded messages in a record", async () => {
     const f = await fixture(false, { more: 32 });
     try {
       await f.other.discardRestored("restored");

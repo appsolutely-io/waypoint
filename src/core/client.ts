@@ -1525,12 +1525,19 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     draftRevision: record.draftRevision + 1,
     draftWriter: writer,
   });
-  // Only the latest entries are kept, so a record does not grow for ever. An
-  // unwritten edit of a discarded item lands only while an entry remains.
-  const noteEdit = (record: Outbox, id: string, operation = ""): Outbox => ({
-    ...record,
-    restoredEdits: [...record.restoredEdits, { id, operation }].slice(-32),
-  });
+  // An item keeps all its entries. Of the discarded items only the latest
+  // entries are kept, so a record does not grow for ever; an unwritten edit
+  // of such an item lands only while an entry remains.
+  const noteEdit = (record: Outbox, id: string, operation = ""): Outbox => {
+    const edits = [...record.restoredEdits, { id, operation }];
+    const gone = edits
+      .filter((edit) => !record.restored.some((item) => item.id === edit.id))
+      .slice(0, -32);
+    return {
+      ...record,
+      restoredEdits: edits.filter((edit) => !gone.includes(edit)),
+    };
+  };
   const applyOperation = (record: Outbox, operation: Operation): Outbox => {
     // The draft is ordered by commit, not by any clock: each applied edit
     // advances the record's persisted draft revision, and the later commit
@@ -1591,18 +1598,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         ? record
         : { ...record, pending: [...record.pending, operation.row] };
     if (operation.kind === "discard") {
-      const restored = record.restored.filter(
-        (item) => item.id !== operation.id,
-      );
-      return {
-        ...(restored.length < record.restored.length
-          ? noteEdit(record, operation.id)
-          : record),
-        restored,
+      const next = {
+        ...record,
+        restored: record.restored.filter((item) => item.id !== operation.id),
         draftAttachmentSources: record.draftAttachmentSources.filter(
           (id) => id !== operation.id,
         ),
       };
+      return record.restored.some((item) => item.id === operation.id)
+        ? noteEdit(next, operation.id)
+        : next;
     }
     const current = record.pending.find((row) => row.id === operation.id);
     if (!current) return record;

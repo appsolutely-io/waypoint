@@ -1,6 +1,109 @@
 import { test, expect } from "@playwright/test";
 
 for (const skin of ["neutral", "antd"]) {
+  test(`composition Escape preserves drawer values and focus: ${skin}`, async ({
+    page,
+  }) => {
+    await page.goto(`/tests/browser/flows.html?skin=${skin}`);
+    const open = page.getByRole("button", { name: "Rename item", exact: true });
+    await open.click();
+    const input = page.getByRole("textbox", { name: "Title (required)" });
+    await input.fill("Kept input");
+    await input.dispatchEvent("compositionstart");
+    for (const event of [
+      { key: "Escape", keyCode: 27, isComposing: true },
+      { key: "Escape", keyCode: 229 },
+    ]) {
+      await input.dispatchEvent("keydown", event);
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await expect(input).toHaveValue("Kept input");
+      await expect(input).toBeFocused();
+    }
+    await input.dispatchEvent("compositionend");
+    await input.evaluate((element) =>
+      element.addEventListener("keydown", (event) => event.preventDefault(), {
+        once: true,
+      }),
+    );
+    await input.press("Escape");
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await input.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(open).toBeFocused();
+    await open.click();
+    await input.fill("Cancel intentionally");
+    await input.dispatchEvent("compositionstart");
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(open).toBeFocused();
+  });
+  for (const text of ["1e", "-"])
+    for (const noDefault of [false, true]) {
+      test(`optional invalid ${text} blocks Run; empty uses its default=${!noDefault}: ${skin}`, async ({
+        page,
+      }, testInfo) => {
+        await page.goto(
+          `/tests/browser/flows.html?skin=${skin}${noDefault ? "&no-default=1" : ""}`,
+        );
+        await page
+          .getByRole("button", { name: "Rename item", exact: true })
+          .click();
+        await page
+          .getByRole("textbox", { name: "Title (required)" })
+          .fill("New");
+        const input = page.getByRole("spinbutton", {
+          name: "Count",
+          exact: true,
+        });
+        await input.fill("");
+        await input.pressSequentially(text);
+        await expect
+          .poll(() =>
+            input.evaluate(
+              (element: HTMLInputElement) => element.validity.badInput,
+            ),
+          )
+          .toBe(true);
+        await expect(input).toHaveAttribute("aria-invalid", "true");
+        const reason = await input.getAttribute("aria-describedby");
+        expect(reason).toBeTruthy();
+        await expect(page.locator(`[id="${reason}"]`)).toHaveText(
+          /Invalid\s*Enter a number\./,
+        );
+        await expect(page.locator(`[id="${reason}"]`)).toBeVisible();
+        const run = page.getByRole("button", { name: "Run", exact: true });
+        await expect(run).toHaveAttribute("aria-disabled", "true");
+        await input.press("Enter");
+        expect(
+          await page.evaluate(
+            () => (window as unknown as { runs: unknown[] }).runs,
+          ),
+        ).toEqual([]);
+        if (text === "1e" && !noDefault)
+          await page.screenshot({
+            path: testInfo.outputPath("invalid-number.png"),
+          });
+        await input.fill("");
+        await expect(input).not.toHaveAttribute("aria-invalid", "true");
+        await run.click();
+        await expect
+          .poll(() =>
+            page.evaluate(
+              () => (window as unknown as { runs: unknown[] }).runs,
+            ),
+          )
+          .toEqual([
+            {
+              id: "flow-a",
+              values: {
+                title: "New",
+                notify: false,
+                ...(!noDefault && { count: 2 }),
+              },
+            },
+          ]);
+      });
+    }
   test(`required numbers keep Run blocked until valid and reset on reopening: ${skin}`, async ({
     page,
   }) => {

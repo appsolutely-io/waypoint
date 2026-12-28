@@ -1,4 +1,12 @@
+import type { Problem } from "../protocol/generated";
 import type { ScopeSignal } from "./scope";
+
+// Every promise `editMessage` returned, with the problem its call reported,
+// if any. A promise that is not here was made by the host.
+export const editProblems = new WeakMap<
+  Promise<unknown>,
+  Problem | undefined
+>();
 
 const visits = new WeakMap<
   object,

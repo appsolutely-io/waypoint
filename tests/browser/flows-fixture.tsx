@@ -28,7 +28,7 @@ const document_ = (id: string, title: string): Flow => ({
             type: "number",
             required: params.has("required"),
             label: "Count",
-            default: 2,
+            ...(params.has("no-default") ? {} : { default: 2 }),
           },
           { name: "notify", type: "boolean", required: false, label: "Notify" },
         ]

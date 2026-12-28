@@ -26,9 +26,9 @@ it("releases version ownership after a synchronous failure and throwing problem 
   const off = h.client.subscribe(() => {
     if (h.client.getSnapshot().problem?.code === "unavailable") throw error;
   });
-  await expect(h.client.editMessage("u", "Edited")).resolves.toBeUndefined();
+  await expect(h.client.editMessage("u", "Edited")).resolves.toBe(false);
   off();
-  await expect(h.client.editMessage("u", "Edited")).resolves.toBeUndefined();
+  await expect(h.client.editMessage("u", "Edited")).resolves.toBe(true);
   expect(h.versions.edit).toHaveBeenCalledTimes(2);
 });
 
@@ -238,6 +238,63 @@ it("form-fill mode reports no regenerate refusal", async () => {
   await client.regenerate("missing");
   expect(regenerate).not.toHaveBeenCalled();
   expect(client.getSnapshot().problem).toBeNull();
+});
+
+it("form-fill mode refuses a version selection and reports it", async () => {
+  const cfg = config();
+  cfg.transport.read = async () => ({
+    protocol: "1.0",
+    id: "conversation-a",
+    title: "Form",
+    mode: "form-fill",
+    messages: [{ ...assistant, versionIndex: 2, versionCount: 2 }],
+  });
+  const select = vi.fn();
+  cfg.versions = { regenerate: vi.fn(), edit: vi.fn(), select };
+  const client = createWaypointClient(cfg);
+  clients.push(client);
+  await client.ready;
+  await client.selectVersion(assistant.id, 1);
+  expect(select).not.toHaveBeenCalled();
+  expect(client.getSnapshot().problem).toEqual({
+    code: "refused",
+    id: "message-version",
+  });
+});
+
+it("an identical edit joins the request in flight after the conversation turned to form-fill", async () => {
+  const cfg = config();
+  let form = false;
+  cfg.transport.negotiate = async () => ({
+    protocol: "1.1",
+    capabilities: ["form-fill"],
+  });
+  cfg.transport.read = async () => ({
+    protocol: "1.1",
+    id: "conversation-a",
+    title: "Form",
+    ...(form && { mode: "form-fill" as const }),
+    messages: [user],
+  });
+  let accept!: () => void;
+  const edit = vi.fn(() => new Promise<void>((resolve) => (accept = resolve)));
+  cfg.versions = { regenerate: vi.fn(), edit, select: vi.fn() };
+  const client = createWaypointClient(cfg);
+  clients.push(client);
+  await client.ready;
+  const first = client.editMessage("u", "Edited");
+  await vi.waitFor(() => expect(edit).toHaveBeenCalledOnce());
+  form = true;
+  await client.refresh();
+  expect(client.getSnapshot().conversation?.mode).toBe("form-fill");
+  const problems: unknown[] = [];
+  client.subscribe(() => problems.push(client.getSnapshot().problem?.id));
+  const second = client.editMessage("u", "Edited");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  accept();
+  expect(await Promise.all([first, second])).toEqual([true, true]);
+  expect(edit).toHaveBeenCalledOnce();
+  expect(problems).not.toContain("message-version");
 });
 
 it("Retry on an ended reply with only a retired failure record reports nothing", async () => {

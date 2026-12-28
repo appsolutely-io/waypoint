@@ -1,11 +1,23 @@
 // The default actions under each message: copy, regenerate, edit and
 // resend, and feedback. A lazy chunk, loaded with the first message; a
 // host's `messageActions` part replaces it.
-import { useContext, useEffect, useId, useRef, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { FocusOrigin } from "./focus";
 import { ChatFocusContext, focusFor } from "./chat-focus";
-import type { Message } from "../protocol/generated";
+import type { Message, Problem } from "../protocol/generated";
+import { asProblem } from "../core/problem";
+import { problemView } from "./problem-view";
+import { messageEdits } from "./message-edits";
 import { versionWalk, type WaypointClient } from "../core/client";
+import { editProblems } from "../core/client-visit";
 import { rateable } from "../core/reply-recovery";
 import { addMessages } from "./i18n";
 import { replyEnglish, replySimplifiedChinese } from "./reply-messages";
@@ -21,7 +33,7 @@ export function MessageActions({
   client: WaypointClient;
   message: Message;
 }) {
-  const { format: t, primitives: ui, period } = context();
+  const { format: t, primitives: ui, period, problemText } = context();
   const canRegenerate = useWaypointSelector(
     () => client.canRegenerate?.(message.id) ?? client.canChangeVersions(),
     Object.is,
@@ -32,8 +44,38 @@ export function MessageActions({
   const field = useRef<HTMLTextAreaElement>(null);
   // What the last Copy did, said in the status beside the buttons.
   const [copied, setCopied] = useState<"copied" | "copyFailed">();
-  const [editing, setEditing] = useState<string>();
-  const [rating, setRating] = useState<Rating>();
+  const conversation = useWaypointSelector(
+    (snapshot) => snapshot.conversationId,
+    Object.is,
+    client,
+  );
+  const memory = messageEdits(client);
+  const editKey = JSON.stringify([conversation, message.id]);
+  const draft = useSyncExternalStore(
+    memory.subscribe,
+    () => memory.get(editKey),
+    () => memory.get(editKey),
+  );
+  const editing = draft?.text;
+  const editFailure = draft?.failure;
+  useLayoutEffect(() => {
+    if (editFailure) memory.showProblem(editFailure);
+  }, [editFailure, memory]);
+  const running = useRef(false);
+  const [ratings, setRatings] = useState(
+    () => new Map<number | undefined, Rating>(),
+  );
+  const content = useRef({ value: message.content });
+  if (content.current.value !== message.content) {
+    content.current = { value: message.content };
+    if (ratings.has(undefined))
+      setRatings((values) => {
+        const next = new Map(values);
+        next.delete(undefined);
+        return next;
+      });
+  }
+  const rating = ratings.get(message.versionIndex);
   // One call at a time from these buttons; the client also sends one
   // request for identical calls in flight.
   const [busy, setBusy] = useState(false);
@@ -42,7 +84,10 @@ export function MessageActions({
   const pressed = useRef<FocusOrigin>(undefined);
   const press = (action: string, value?: string) => {
     pressed.current = focus?.originFor(action);
-    setEditing(value);
+    memory.set(
+      editKey,
+      value === undefined ? undefined : { text: value, generation: {} },
+    );
   };
   useEffect(() => {
     if (!pressed.current) return;
@@ -59,12 +104,16 @@ export function MessageActions({
   // A reply still being written has nothing to act on yet.
   if (message.status === "writing") return null;
   const act = (call: () => Promise<unknown>) => {
-    if (busy || isReplaced(period)) return;
+    if (running.current || isReplaced(period)) return;
+    running.current = true;
     setBusy(true);
     // The client reports a failed call itself; this only ends the wait.
     void call()
       .catch(() => {})
-      .finally(() => setBusy(false));
+      .finally(() => {
+        running.current = false;
+        setBusy(false);
+      });
   };
   const reply = message.role === "assistant";
   if (editing !== undefined)
@@ -73,23 +122,71 @@ export function MessageActions({
         data-message-edit=""
         onSubmit={(event) => {
           event.preventDefault();
-          // Taken in the press: by the end of the call it is gone.
+          if (!draft || draft.pending || !editing.trim()) return;
           const origin = focus?.originFor("message-edit-send");
-          if (editing.trim())
-            act(async () => {
-              await client.editMessage(message.id, editing);
-              pressed.current = origin;
-              setEditing(undefined);
+          const current = () =>
+            !isReplaced(period) &&
+            client.getSnapshot().conversationId === conversation;
+          act(async () => {
+            const previous = client.getSnapshot().problem;
+            memory.set(editKey, {
+              ...draft,
+              failure: undefined,
+              pending: true,
             });
+            let failure: Problem | undefined;
+            let accepted = false;
+            try {
+              const call = client.editMessage(message.id, editing);
+              accepted = (await call) !== false;
+              if (!accepted) {
+                const snapshot = client.getSnapshot();
+                // The library keeps the problem of each promise it made. For
+                // any other, as when the host replaced the method, a new
+                // problem in the same conversation is taken for this edit's.
+                const problem = editProblems.has(call)
+                  ? editProblems.get(call)
+                  : snapshot.conversationId === conversation &&
+                    snapshot.problem !== previous &&
+                    snapshot.problem;
+                // Nothing was reported, as when the conversation was left
+                // meanwhile: the host may have accepted the edit, or it was
+                // never sent because the actions were still loading.
+                failure = problem || { code: "in-doubt", id: message.id };
+              }
+            } catch (error) {
+              failure = asProblem(error, message.id);
+            }
+            const kept = memory.get(editKey);
+            if (kept?.generation !== draft.generation) return;
+            if (accepted && kept.text === editing) {
+              if (current()) pressed.current = origin;
+              memory.set(editKey, undefined);
+            } else {
+              memory.set(editKey, { ...kept, pending: undefined, failure });
+            }
+          });
         }}
       >
         <ui.textarea
           label={t("chat.message.editLabel")}
           value={editing}
           inputRef={field}
-          onChange={setEditing}
+          describedBy={editFailure ? `${id}-edit-reason` : undefined}
+          onChange={(text) => {
+            if (draft) memory.set(editKey, { ...draft, text });
+          }}
         />
-        <button type="submit" aria-disabled={busy || !editing.trim()}>
+        <p id={`${id}-edit-reason`} role="status">
+          {editFailure
+            ? (problemText?.(editFailure)?.text ??
+              t(problemView(editFailure).key))
+            : ""}
+        </p>
+        <button
+          type="submit"
+          aria-disabled={busy || !!draft?.pending || !editing.trim()}
+        >
           {t("chat.message.resend")}
         </button>
         <B onPress={() => press("message-edit-cancel")}>{t("chat.cancel")}</B>
@@ -99,11 +196,20 @@ export function MessageActions({
     <B
       aria-pressed={rating === value}
       aria-disabled={busy}
-      onPress={() =>
+      onPress={() => {
+        const index = message.versionIndex;
+        const ratedContent = content.current;
         act(async () => {
-          if (await client.sendFeedback(message.id, value)) setRating(value);
-        })
-      }
+          if (await client.sendFeedback(message.id, value)) {
+            if (
+              isReplaced(period) ||
+              (index === undefined && ratedContent !== content.current)
+            )
+              return;
+            setRatings((values) => new Map(values).set(index, value));
+          }
+        });
+      }}
     >
       {t(label === "good" ? "chat.message.good" : "chat.message.bad")}
     </B>

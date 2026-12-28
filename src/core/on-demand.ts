@@ -65,13 +65,9 @@ export function observeReplyFailure(
       if (message.role === "assistant") messageId = message.id;
     }
   const message = conversation.messages.find((entry) => entry.id === messageId);
-  const status =
-    conversation.replyStatus === "failed" ||
-    conversation.replyStatus === "unavailable"
-      ? conversation.replyStatus
-      : message?.status === "failed" || message?.status === "unavailable"
-        ? message.status
-        : old?.status;
+  const status = [conversation.replyStatus, message?.status, old?.status].find(
+    (status) => status === "failed" || status === "unavailable",
+  );
   if (!status) return;
   if (messageId)
     for (const [id, record] of memory)
@@ -96,7 +92,8 @@ export interface OnDemandContext {
   disposed(): boolean;
   restricted(): boolean;
   formMode(): boolean;
-  report(problem: Problem): void;
+  // Reports the problem and returns that same object.
+  report(problem: Problem): Problem;
   // An id from the host's platform, reported once if the host throws.
   readId(): string;
   // Calls a host callback this module awaits and reports its failure, unless
@@ -167,7 +164,12 @@ export function createOnDemand(context: OnDemandContext) {
   const { config, client, report } = context;
   const versionAttempts = new Map<
     string,
-    { id: string; active?: Promise<void> }
+    {
+      id: string;
+      messageKey: string;
+      problem?: Problem;
+      active?: Promise<boolean | Problem>;
+    }
   >();
   // One prepared flow document, for the conversation it was prepared in;
   // each preparation supersedes the ones still loading.
@@ -177,6 +179,11 @@ export function createOnDemand(context: OnDemandContext) {
   let preparation = 0;
   const feedbackAttempts = new Map<string, Promise<boolean>>();
   const replyReplay = new Map<string, string>();
+  const retireVersions = (messageKey: string) => {
+    for (const [key, attempt] of versionAttempts)
+      if (attempt.messageKey === messageKey && !attempt.active)
+        versionAttempts.delete(key);
+  };
   // A document runs as the selected request only when it is that request's
   // own, or one the host declares an alias of it.
   const checkIdentity = (id: string, document: Flow) => {
@@ -261,6 +268,10 @@ export function createOnDemand(context: OnDemandContext) {
           report(asProblem(result.problem, clientReplyId));
           return "refused";
         }
+        if (request.kind === "regenerate")
+          retireVersions(
+            JSON.stringify([input.conversationId, input.messageId]),
+          );
         hooks?.onAccepted?.();
         asked?.();
         await context.refresh();
@@ -282,6 +293,7 @@ export function createOnDemand(context: OnDemandContext) {
       scope: ScopeSignal,
       messageId: string,
       rating: "positive" | "negative",
+      target: { versionIndex?: number; content: string } | undefined,
     ): Promise<boolean> {
       await context.ready;
       if (!context.live() || scope.aborted || !config.feedback) return false;
@@ -289,11 +301,22 @@ export function createOnDemand(context: OnDemandContext) {
       const message = state.conversation?.messages.find(
         (message) => message.id === messageId,
       );
-      if (!rateable(message)) {
+      if (
+        !rateable(message) ||
+        !target ||
+        message?.versionIndex !== target.versionIndex ||
+        (target.versionIndex === undefined &&
+          message?.content !== target.content)
+      ) {
         report({ code: "refused", id: "message-feedback" });
         return false;
       }
-      const key = JSON.stringify([state.conversationId, messageId, rating]);
+      const key = JSON.stringify([
+        state.conversationId,
+        messageId,
+        target.versionIndex ?? target.content,
+        rating,
+      ]);
       const active = feedbackAttempts.get(key);
       if (active) return active;
       const input = {
@@ -301,6 +324,9 @@ export function createOnDemand(context: OnDemandContext) {
         messageId,
         clientReplyId: context.readId(),
         rating,
+        ...(target.versionIndex !== undefined && {
+          versionIndex: target.versionIndex,
+        }),
       };
       const attempt = (async () => {
         try {
@@ -338,37 +364,22 @@ export function createOnDemand(context: OnDemandContext) {
         ...(versionIndex !== undefined && { versionIndex }),
       });
     },
-    // Edits or selects a message version, once per identical
-    // request while it is in flight. A regenerate reaches here only when the
-    // client found no way to ask for it again: it is refused under the same
-    // checks as an edit or a select.
+    // Edits or selects a message version. An identical request in flight is
+    // joined before any check. A form-fill conversation refuses both; the
+    // client sends no regenerate from one here. Elsewhere a regenerate reaches
+    // here only when the client found no way to ask for it again, and is
+    // refused. Resolves with whether the host accepted it, or with the problem
+    // reported for it.
     async version(
       scope: ScopeSignal,
       operation: "edit" | "select" | "regenerate",
       messageId: string,
       content?: string,
       index?: number,
-    ): Promise<void> {
+    ): Promise<boolean | Problem> {
       await context.ready;
-      if (!context.live() || context.formMode() || scope.aborted) return;
-      const state = context.client.getSnapshot();
-      const message = state.conversation?.messages.find(
-        (message) => message.id === messageId,
-      );
-      if (
-        operation === "regenerate" ||
-        !config.versions ||
-        !message ||
-        message.role === "notice" ||
-        (operation === "edit" && message.role !== "user") ||
-        (operation === "select" &&
-          (!Number.isInteger(index) ||
-            index! < 1 ||
-            index! > (message.versionCount ?? 1)))
-      ) {
-        report({ code: "refused", id: "message-version" });
-        return;
-      }
+      if (!context.live() || scope.aborted) return false;
+      const state = client.getSnapshot();
       const key = JSON.stringify([
         state.conversationId,
         operation,
@@ -378,8 +389,27 @@ export function createOnDemand(context: OnDemandContext) {
       ]);
       const previous = versionAttempts.get(key);
       if (previous?.active) return previous.active;
-      const attempt = previous ?? {
+      const message = state.conversation?.messages.find(
+        (message) => message.id === messageId,
+      );
+      if (
+        operation === "regenerate" ||
+        context.formMode() ||
+        !config.versions ||
+        !message ||
+        (operation === "edit"
+          ? message.role !== "user"
+          : message.role === "notice" ||
+            !Number.isInteger(index) ||
+            index! < 1 ||
+            index! > (message.versionCount ?? 1))
+      ) {
+        return report({ code: "refused", id: "message-version" });
+      }
+      const messageKey = JSON.stringify([state.conversationId, messageId]);
+      const attempt: NonNullable<typeof previous> = previous ?? {
         id: context.readId(),
+        messageKey,
       };
       versionAttempts.set(key, attempt);
       const input = {
@@ -392,9 +422,10 @@ export function createOnDemand(context: OnDemandContext) {
         context.emit({
           type: "reply",
           conversationId: input.conversationId,
-          replyId: input.clientReplyId,
+          replyId: attempt.id,
         });
         const editing = operation === "edit";
+        let accepted = false;
         try {
           await context.awaited(
             editing ? "versions.edit" : "versions.select",
@@ -404,14 +435,26 @@ export function createOnDemand(context: OnDemandContext) {
                 : config.versions!.select({ ...input, index: index! }),
             () => scope.aborted,
           );
-          versionAttempts.delete(key);
+          accepted = true;
+          delete attempt.active;
+          retireVersions(messageKey);
+          if (
+            editing &&
+            !scope.aborted &&
+            context.state().problem === attempt.problem
+          )
+            context.update({ problem: null });
           if (!scope.aborted)
             await context.refresh(
               operation === "select" ? messageId : undefined,
             );
         } catch (error) {
-          if (!scope.aborted) report(asProblem(error, input.clientReplyId));
+          if (!accepted && !scope.aborted) {
+            attempt.problem = asProblem(error, attempt.id);
+            return report(attempt.problem);
+          }
         }
+        return accepted;
       })().finally(() => {
         delete attempt.active;
       });

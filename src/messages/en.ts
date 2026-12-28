@@ -395,6 +395,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.block.state.cancelled": "Cancelled",
   "chat.block.run": "Run",
   "chat.block.runMissing": "Fill in the required fields to run.",
+  "chat.block.numberInvalid": "{field}: Enter a number.",
   "chat.block.favourite": "Favourite: {title}",
   "chat.block.flowLoading": "Loading request…",
   "chat.block.flowsLoading": "Loading saved requests…",

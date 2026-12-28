@@ -576,7 +576,7 @@ test("a latest control removed after the replacement commit hands focus to the c
   await page.keyboard.press("Tab");
   await expect(left.getByTestId("after-list")).toBeFocused();
 });
-test("a same-client host revisit keeps the existing editor removal behavior", async ({
+test("a same-client host revisit retains edit text without moving focus", async ({
   page,
 }) => {
   const left = await open(page);
@@ -591,9 +591,12 @@ test("a same-client host revisit keeps the existing editor removal behavior", as
     left.getByRole("textbox", { name: "Edit message" }),
   ).toBeFocused();
   await page.evaluate(() => window.replacementFixture.revisit());
-  await expect(left.getByRole("textbox", { name: "Edit message" })).toHaveCount(
-    0,
+  await expect(left.getByRole("textbox", { name: "Edit message" })).toHaveValue(
+    "Revisited note",
   );
+  await expect(
+    left.getByRole("textbox", { name: "Edit message" }),
+  ).not.toBeFocused();
   await expect(page.locator("body")).toBeFocused();
 });
 test("filtering away a focused row leaves focus in the conversation list", async ({

@@ -19,6 +19,7 @@ import type { Message } from "../../src/protocol/generated";
 import { MessageVersionActions } from "../../docs/examples/message-versions";
 import { config } from "../support/client";
 import { harness } from "../support/reply-version";
+import { problemEnglish } from "../../src/react/problem-messages";
 afterEach(cleanup);
 
 const messages: Message[] = [
@@ -124,6 +125,94 @@ describe("message versions are the host's controls", () => {
     ).toBeNull();
     client.dispose();
   });
+
+  it("the documented editor keeps a failed edit and replays the same request", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const edit = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Response lost"))
+      .mockResolvedValue(undefined);
+    const client = await chat(
+      { messageActions: (props) => <MessageVersionActions {...props} /> },
+      { edit, regenerate: async () => {}, select: async () => {} },
+    );
+    try {
+      const own = within(screen.getByText("Hello").closest("article")!);
+      fireEvent.click(own.getByRole("button", { name: "Edit" }));
+      const status = own.getByRole("status");
+      expect(status.textContent).toBe("");
+      fireEvent.change(own.getByRole("textbox", { name: "Edit message" }), {
+        target: { value: "Recoverable example edit" },
+      });
+      await waitFor(() =>
+        expect(
+          own
+            .getByRole("button", { name: "Send" })
+            .getAttribute("aria-disabled"),
+        ).toBe("false"),
+      );
+      fireEvent.click(own.getByRole("button", { name: "Send" }));
+      await waitFor(() =>
+        expect(own.getByRole("status").textContent).not.toBe(""),
+      );
+      expect(own.getByRole("textbox", { name: "Edit message" })).toHaveProperty(
+        "value",
+        "Recoverable example edit",
+      );
+      fireEvent.click(own.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(edit).toHaveBeenCalledTimes(2));
+      expect(edit.mock.calls[1]![0].clientReplyId).toBe(
+        edit.mock.calls[0]![0].clientReplyId,
+      );
+      await waitFor(() =>
+        expect(own.queryByRole("textbox", { name: "Edit message" })).toBeNull(),
+      );
+    } finally {
+      client.dispose();
+      error.mockRestore();
+    }
+  });
+  it.each([false, true])(
+    "the example uses only a new edit problem (reported=%s)",
+    async (reported) => {
+      const client = await chat(
+        { messageActions: (props) => <MessageVersionActions {...props} /> },
+        {
+          edit: async () => {},
+          select: async () => {},
+          regenerate: async () => {},
+        },
+      );
+      try {
+        act(() => client.report({ code: "rate-limited", id: "unrelated" }));
+        const before = client.getSnapshot().problem;
+        vi.spyOn(client, "editMessage").mockImplementation(async () => {
+          if (reported) client.report({ code: "rate-limited", id: "edited" });
+          return false;
+        });
+        const own = within(screen.getByText("Hello").closest("article")!);
+        fireEvent.click(own.getByRole("button", { name: "Edit" }));
+        await waitFor(() =>
+          expect(
+            own
+              .getByRole("button", { name: "Send" })
+              .getAttribute("aria-disabled"),
+          ).toBe("false"),
+        );
+        fireEvent.click(own.getByRole("button", { name: "Send" }));
+        await waitFor(() =>
+          expect(own.getByRole("status").textContent).toBe(
+            problemEnglish[
+              reported ? "chat.problem.rateLimited" : "chat.problem.inDoubt"
+            ],
+          ),
+        );
+        if (!reported) expect(client.getSnapshot().problem).toBe(before);
+      } finally {
+        client.dispose();
+      }
+    },
+  );
 
   it("the example's actions are unavailable while a reply is written, and a queued send has none", async () => {
     const versions: MessageVersionPort = {

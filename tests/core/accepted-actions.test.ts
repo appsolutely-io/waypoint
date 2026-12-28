@@ -421,3 +421,24 @@ it("a detached acceptance read observes an unexpected rejection", async () => {
     id: "conversation-read",
   });
 });
+
+it("a refresh started by a switch form listener keeps its original conversation identity", async () => {
+  const session = createFormSession({ fields: [], ids: () => "request" });
+  const h = harness("edit", session);
+  await h.client.ready;
+  let reading: ReturnType<WaypointClient["refresh"]> | undefined;
+  const unsubscribe = session.subscribe(() => {
+    reading ??= h.client.refresh();
+  });
+  try {
+    await h.client.switchConversation("conversation-b");
+    expect(reading).toBeDefined();
+    expect(await reading).toEqual({
+      kind: "superseded",
+      conversationId: "conversation-a",
+    });
+    expect(h.client.getSnapshot().conversationId).toBe("conversation-b");
+  } finally {
+    unsubscribe();
+  }
+});

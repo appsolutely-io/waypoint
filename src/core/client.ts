@@ -2841,7 +2841,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     let current = read;
     for (;;) {
       const result = await current;
-      if (scope.aborted) return { kind: "superseded", conversationId: id };
+      if (scope.aborted || id !== state.conversationId)
+        return { kind: "superseded", conversationId: id };
       if (latestRead === current) {
         if (
           result.kind === "unavailable" &&

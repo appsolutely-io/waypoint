@@ -20,6 +20,7 @@ function harness(
     syncStatus?: TransportEvent;
     // Subscriptions (by 0-based index) that fail inside subscribe.
     failInside?: (index: number) => boolean;
+    throwInside?: (index: number) => boolean;
   } = {},
 ) {
   const bound = options.bound ?? true;
@@ -89,6 +90,8 @@ function harness(
         closed: false,
       };
       subscriptions.push(subscription);
+      if (options.throwInside?.(subscriptions.length - 1))
+        throw new Error("subscription unavailable");
       if (options.syncStatus) listener(options.syncStatus);
       if (options.failInside?.(subscriptions.length - 1))
         listener({ type: "status", status: "reconnecting" });
@@ -140,6 +143,38 @@ function harness(
   };
 }
 const DELAYS = [250, 500, 1000, 2000, 4000];
+
+it.each([false, true])(
+  "owns synchronous reopen failures, exhausted=%s",
+  async (exhausted) => {
+    const h = harness({
+      throwInside: (index) => (exhausted ? index > 0 : index === 1),
+    });
+    try {
+      await h.start();
+      h.status("reconnecting");
+      for (const delay of exhausted ? DELAYS : DELAYS.slice(0, 2))
+        await h.manual.advance(delay);
+      await flush();
+      if (exhausted) {
+        expect(h.subscriptions).toHaveLength(6);
+        expect(h.client.getSnapshot()).toMatchObject({
+          status: "unavailable",
+          streamUnavailable: true,
+          problem: { id: "stream" },
+        });
+        expect(h.manual.pending()).toBe(0);
+      } else {
+        expect(h.subscriptions).toHaveLength(3);
+        h.status("open");
+        h.status("unavailable", h.subscriptions[1]);
+        expect(h.client.getSnapshot().status).toBe("open");
+      }
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
 
 describe("bound stream recovery", () => {
   it("closes a failed subscription at once, probes after the first delay and reopens under the agreement", async () => {

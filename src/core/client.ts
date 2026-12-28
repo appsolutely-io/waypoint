@@ -3611,7 +3611,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (result.kind === "loaded") {
           // Ownership passes to the reopened connection before it can fail.
           binding.episode = undefined;
-          return connect(binding);
+          try {
+            return connect(binding);
+          } catch {
+            close();
+            binding.episode = episode;
+          }
         }
         if (result.kind === "missing") return;
         if (cause !== "unavailable") return stop(cause, false);

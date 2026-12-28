@@ -129,7 +129,8 @@ export async function runFormFillSuite(
     const items = result.body as Conversation[];
     return (
       result.status === 200 &&
-      items.some((item) => item.id === root.id) &&
+      items.length === 1 &&
+      items[0]!.id === root.id &&
       items.every((item) => item.subject?.key === subject.key)
     );
   });
@@ -222,7 +223,20 @@ export async function runFormFillSuite(
       })
     ).body as Conversation;
     if (typeof child.id === "string") childId = child.id;
+    const listed = await readResponse(
+      () => request(`/conversations?subject=${subject.key}`, { headers }),
+      context,
+      Array.isArray,
+    );
+    if (!listed || listed.status !== 200) return false;
+    const items = listed.body as Conversation[];
     return (
+      new Set(items.map((item) => item.id)).size === items.length &&
+      items.every(
+        (item) =>
+          (item.id === root.id || item.id === child.id) &&
+          item.subject?.key === subject.key,
+      ) &&
       child.parentConversationId === root.id &&
       child.mode === "form-fill" &&
       child.subject?.key === subject.key &&

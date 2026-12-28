@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import {
   extractGuide,
+  guideBlocks,
   guideDependencyManifests,
   guidePath,
   readGuideTexts,
@@ -80,6 +81,19 @@ it("checks the requested installed major on a setup copy", () => {
     "Installed guide major does not match: vite",
   );
 });
+
+it.each(guideBlocks)(
+  "accepts trailing whitespace after the %s label",
+  (label) => {
+    const source = guide();
+    const pattern = new RegExp(
+      "(```[^\\n]+ " + label.replaceAll(".", "\\.") + ")\\n",
+    );
+    const changed = source.replace(pattern, "$1   \n");
+    expect(changed).not.toBe(source);
+    expect([...extractGuide(changed)]).toEqual([...extractGuide(source)]);
+  },
+);
 
 it("keeps the packed guide declaration probe in the consumer gate", () => {
   const source = readFileSync("scripts/consumer.mjs", "utf8");

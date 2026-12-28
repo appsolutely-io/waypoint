@@ -111,7 +111,7 @@ export function extractGuide(markdown: string): GuideBlocks {
         throw new Error(
           `Unlabelled guide block: ${node.lang ?? "plain"} at line ${node.position?.start.line ?? "unknown"}`,
         );
-      const label = guideBlocks.find((name) => name === node.meta);
+      const label = guideBlocks.find((name) => name === node.meta!.trim());
       if (!label) throw new Error(`Unknown guide block: ${node.meta}`);
       if (blocks.has(label)) throw new Error(`Duplicate guide block: ${label}`);
       blocks.set(label, node.value);

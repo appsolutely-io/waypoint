@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
   createWaypointClient,
+  createMemoryStorage,
+  type ClientConfig,
   type WaypointClient,
 } from "../../src/core/client";
 import type { Conversation } from "../../src/protocol/generated";
@@ -24,6 +26,7 @@ function harness(
   action: Action,
   formSession?: ReturnType<typeof createFormSession>,
   paged = false,
+  storage?: ClientConfig["storage"],
 ) {
   let accepted = false;
   let form = action === "form";
@@ -68,6 +71,7 @@ function harness(
       }),
   });
   const cfg = config({
+    storage,
     versions: { edit: host, select: host, regenerate: host },
     replies: { recover: host },
     formSession:
@@ -454,6 +458,123 @@ it.each(
     } finally {
       heldRead.resolve(h.conversation());
       await pending;
+    }
+  },
+);
+
+it.each([false, true])(
+  "a background storage failure preserves a shown problem (shown=%s)",
+  async (shown) => {
+    const memory = createMemoryStorage();
+    let broken = false;
+    const get = vi.fn(async (key: string) => {
+      if (broken) throw new Error("Background storage read failed");
+      return memory.get(key);
+    });
+    const h = harness("edit", undefined, false, { ...memory, get });
+    await h.client.ready;
+    const pending = h.run();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+    await h.client.switchConversation("conversation-b");
+    await h.client.switchConversation("conversation-a");
+    if (shown) {
+      h.host.mockRejectedValueOnce({ code: "refused", id: "newer-edit" });
+      expect(await h.client.editMessage("u", "Second edit")).toBe(false);
+    }
+    const problem = h.client.getSnapshot().problem;
+    const gets = get.mock.calls.length;
+    broken = true;
+    h.accept();
+    await pending;
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(gets + 1));
+    await flush();
+    if (shown) expect(h.client.getSnapshot().problem).toBe(problem);
+    else
+      expect(h.client.getSnapshot().problem).toMatchObject({
+        code: "unavailable",
+        id: "storage-write",
+      });
+  },
+);
+
+it.each(["shared", "separate"] as const)(
+  "a background storage failure distinguishes a %s user write",
+  async (kind) => {
+    const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+    const memory = createMemoryStorage();
+    await memory.set(
+      key,
+      JSON.stringify({
+        revision: 1,
+        draft: "",
+        draftRevision: 1,
+        draftWriter: "seed",
+        pending: [],
+        restored: [{ id: "restored", content: "Recovered" }],
+      }),
+    );
+    let holding = false;
+    let failNext = false;
+    let failures = 0;
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    const h = harness("edit", undefined, false, {
+      ...memory,
+      get: async (at) => {
+        if (at === key && holding) {
+          holding = false;
+          entered.resolve();
+          await release.promise;
+        } else if (at === key && failNext) {
+          failNext = false;
+          failures++;
+          throw new Error("Background batch failed once");
+        }
+        return memory.get(at);
+      },
+    });
+    await h.client.ready;
+    const pending = h.run();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+    await h.client.switchConversation("conversation-b");
+    await h.client.switchConversation("conversation-a");
+    holding = true;
+    const blocked = h.client.setDraft("Held write");
+    await entered.promise;
+    try {
+      h.accept();
+      await pending;
+      await vi.waitFor(() =>
+        expect(h.client.getSnapshot().conversation?.messages[0]?.content).toBe(
+          "Edited",
+        ),
+      );
+      const writing =
+        kind === "shared"
+          ? h.client.discardRestored("restored")
+          : h.client.setDraft("Own queued draft");
+      h.host.mockRejectedValueOnce({ code: "refused", id: "newer-edit" });
+      expect(await h.client.editMessage("u", "Second edit")).toBe(false);
+      const problem = h.client.getSnapshot().problem;
+      expect(problem?.code).toBe("refused");
+      failNext = true;
+      release.resolve();
+      await Promise.all([blocked, writing]);
+      await flush();
+      expect(failures).toBe(1);
+      if (kind === "shared") {
+        expect(h.client.getSnapshot().problem).toMatchObject({
+          code: "unavailable",
+          id: "storage-write",
+        });
+        expect(h.client.getSnapshot().restored).toEqual([]);
+      } else {
+        expect(h.client.getSnapshot().problem).toBe(problem);
+        expect(h.client.getSnapshot().draft).toBe("Own queued draft");
+      }
+    } finally {
+      release.resolve();
+      await blocked;
     }
   },
 );

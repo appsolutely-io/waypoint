@@ -1795,6 +1795,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     committing: Operation[];
     draftEdits: number;
     writes: number;
+    writeRequests: Set<ReadonlySet<Operation>>;
     requests: number;
     hasRead: boolean;
     carriedDraft?: {
@@ -1813,6 +1814,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       committing: [],
       draftEdits: 0,
       writes: 0,
+      writeRequests: new Set(),
       requests: 0,
       hasRead: false,
     };
@@ -2019,12 +2021,22 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   // Edit time, strictly after the draft this client last saw.
   const editTime = () => ({ seen: draftVersion(view) });
+  type ConversationReadOptions = {
+    reportFailure?: (problem: Problem) => void;
+    persistDraft?: boolean;
+    background?: boolean;
+  };
   const persist = (
     owner: OutboxState = outbox,
-    includeDraft: boolean = true,
+    options?: ConversationReadOptions,
   ) => {
     if (isDisposed()) return storageWrites;
+    const includeDraft = options?.persistDraft !== false;
     const port = config.storage;
+    const request = options?.background
+      ? undefined
+      : new Set([...owner.queued, ...owner.committing]);
+    if (request) owner.writeRequests.add(request);
     owner.writes++;
     const work = storageWrites
       .then(async () => {
@@ -2061,8 +2073,17 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               next = { ...next, revision: owner.stored.revision + 1 };
           }
         } catch {
-          if (owner === outbox && !isDisposed())
-            report({ code: "unavailable", id: "storage-write" });
+          if (owner === outbox && !isDisposed()) {
+            const ordinary =
+              request !== undefined ||
+              [...owner.writeRequests].some((write) =>
+                batch.some((operation) => write.has(operation)),
+              );
+            (ordinary ? report : (options?.reportFailure ?? report))({
+              code: "unavailable",
+              id: "storage-write",
+            });
+          }
           return;
         }
         owner.stored = { ...next, revision: committed ?? next.revision };
@@ -2085,6 +2106,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         derive({}, owner);
       })
       .finally(() => {
+        if (request) owner.writeRequests.delete(request);
         owner.writes--;
         releaseOutbox(owner);
       });
@@ -2563,11 +2585,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (message.clientMessageId) held.add(message.clientMessageId);
     for (const id of held) if (viewRow(id)) remove(id);
   };
-  type ConversationReadOptions = {
-    reportFailure?: (problem: Problem) => void;
-    persistDraft?: boolean;
-    background?: boolean;
-  };
   const runConversationRead = async (
     owner?: ScopeSignal,
     failed?: (cause: StartupFailure) => void,
@@ -2748,7 +2765,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
                 config.formSession?.receive(block.body),
               );
       }
-      await persist(outbox, options?.persistDraft !== false);
+      await persist(outbox, options);
       return result;
     } catch (error) {
       if (

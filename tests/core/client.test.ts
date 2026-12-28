@@ -1983,6 +1983,32 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
       }
     },
   );
+  it.each([
+    [30, "Recovered"],
+    [31, ""],
+  ])(
+    "after an edit saved elsewhere and %i other discards, one later discard leaves an unwritten edit as '%s'",
+    async (others, draft) => {
+      const f = await fixture(false, { more: others });
+      try {
+        await f.other.editRestored("restored");
+        await f.other.setDraft("");
+        for (let index = 0; index < others; index++)
+          await f.other.discardRestored(`more-${index}`);
+        await f.reopen(f.client);
+        f.fail(true);
+        await f.client.editRestored("restored");
+        f.fail(false);
+        expect(f.client.getSnapshot().draft).toBe("Recovered");
+        await f.other.discardRestored("restored");
+        await f.reopen(f.client);
+        expect((await f.saved()).draft).toBe(draft);
+        expect(f.client.getSnapshot().draft).toBe(draft);
+      } finally {
+        f.end();
+      }
+    },
+  );
   it("a send whose composer was emptied during the check keeps another tab's draft", async () => {
     const f = await fixture(false, { restored: "" });
     try {

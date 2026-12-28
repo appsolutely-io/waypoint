@@ -1,3 +1,4 @@
+import type { Conversation } from "../protocol/generated";
 import type { HttpResult } from "./index";
 import type { ConformanceRun } from "./run-context";
 
@@ -76,6 +77,23 @@ export async function refusalUnchanged(
   if ((await readAvailable(read, context, posted)) !== true) return false;
   await waitFor(context.pollMs, context).promise;
   return (await readAvailable(read, context, posted)) === true;
+}
+
+export function refusalMessagesUnchanged(
+  read: () => Promise<HttpResult>,
+  judge: (messages: Conversation["messages"]) => boolean,
+  context: ConformanceRun,
+): Promise<boolean> {
+  return refusalUnchanged(
+    () =>
+      readObservation(read, (response) => {
+        const messages = (response.body as Conversation | null)?.messages;
+        return response.status === 200 && Array.isArray(messages)
+          ? judge(messages)
+          : undefined;
+      }),
+    context,
+  );
 }
 
 export function refusalStatus(status?: number): boolean | undefined {

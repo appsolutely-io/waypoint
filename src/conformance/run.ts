@@ -8,7 +8,7 @@ import {
   readObservation,
   readResponse,
   sendAvailable,
-  refusalUnchanged,
+  refusalMessagesUnchanged,
   waitFor,
 } from "./observe";
 import {
@@ -830,23 +830,16 @@ async function runSuite(
       JSON.stringify(replay.body) === JSON.stringify(first.body) &&
       (refused(changed) || changed.status === 422) &&
       refused(other) &&
-      (await refusalUnchanged(
-        () =>
-          readObservation(
-            () => readBound(conversationPath(id)),
-            (read) => {
-              const messages = (read.body as Conversation | null)?.messages;
-              if (read.status !== 200 || !Array.isArray(messages))
-                return undefined;
-              const card = messages
-                .flatMap((message) => message.blocks)
-                .find((block) => block.id === cardId);
-              return (
-                card?.answered === true &&
-                namesAppliedAnswer(card.answer, applied)
-              );
-            },
-          ),
+      (await refusalMessagesUnchanged(
+        () => readBound(conversationPath(id)),
+        (messages) => {
+          const card = messages
+            .flatMap((message) => message.blocks)
+            .find((block) => block.id === cardId);
+          return (
+            card?.answered === true && namesAppliedAnswer(card.answer, applied)
+          );
+        },
         context,
       ));
     if (accepted && first.body == null) skipped.push(CARD_ANSWER_SCENARIO);
@@ -855,17 +848,9 @@ async function runSuite(
   const absentMessage = (
     sent: Pick<ReplyMessage, "clientMessageId" | "content">,
   ) =>
-    refusalUnchanged(
-      () =>
-        readObservation(
-          () => readBound(conversationPath(id)),
-          (after) => {
-            const messages = (after.body as Conversation | null)?.messages;
-            if (after.status !== 200 || !Array.isArray(messages))
-              return undefined;
-            return !messages.some((message) => isStoredMessage(message, sent));
-          },
-        ),
+    refusalMessagesUnchanged(
+      () => readBound(conversationPath(id)),
+      (messages) => !messages.some((message) => isStoredMessage(message, sent)),
       context,
     );
   await check("agreement binding", async () => {
@@ -1076,23 +1061,17 @@ async function runSuite(
         messageId: reply.id,
         versionIndex: version + 1,
       });
-      const untouched = await refusalUnchanged(
-        () =>
-          readObservation(
-            () => request(conversationPath(id), { headers: as(stopAgreement) }),
-            (result) => {
-              const messages = (result.body as Conversation | null)?.messages;
-              if (result.status !== 200 || !Array.isArray(messages))
-                return undefined;
-              const current = messages.at(-1);
-              return (
-                current?.id === reply.id &&
-                current.status === "writing" &&
-                current.content === reply.content &&
-                (current.versionIndex ?? 1) === version
-              );
-            },
-          ),
+      const untouched = await refusalMessagesUnchanged(
+        () => request(conversationPath(id), { headers: as(stopAgreement) }),
+        (messages) => {
+          const current = messages.at(-1);
+          return (
+            current?.id === reply.id &&
+            current.status === "writing" &&
+            current.content === reply.content &&
+            (current.versionIndex ?? 1) === version
+          );
+        },
         context,
       );
       if (!untouched) return false;

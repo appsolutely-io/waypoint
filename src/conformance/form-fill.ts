@@ -11,7 +11,7 @@ import { isStoredMessage, messageReply } from "./message";
 import {
   allUnchanged,
   readAvailable,
-  readObservation,
+  refusalMessagesUnchanged,
   readResponse,
   sendAvailable,
   refusalUnchanged,
@@ -183,17 +183,9 @@ export async function runFormFillSuite(
   const absent = (
     contains: (message: Conversation["messages"][number]) => boolean,
   ) =>
-    refusalUnchanged(
-      () =>
-        readObservation(
-          () => request(conversationPath(root.id), { headers }),
-          (after) => {
-            const messages = (after.body as Conversation | null)?.messages;
-            if (after.status !== 200 || !Array.isArray(messages))
-              return undefined;
-            return !messages.some(contains);
-          },
-        ),
+    refusalMessagesUnchanged(
+      () => request(conversationPath(root.id), { headers }),
+      (messages) => !messages.some(contains),
       context,
     );
   await check(FORM_SCENARIOS.sensitive, async () => {

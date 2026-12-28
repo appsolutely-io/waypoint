@@ -229,10 +229,12 @@ for (const always of [false, true])
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
     resolve = done;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 for (const older of [false, true])
@@ -941,3 +943,426 @@ it("rejects a page whose message carries more attachments than the protocol allo
   expect(client.getSnapshot().conversation).toBe(before);
   client.dispose();
 });
+
+async function pageHint(kind: "acceptance" | "host") {
+  const h = setup();
+  const accepted = deferred<void>();
+  const sent = deferred<void>();
+  const edit = vi.fn(() => {
+    sent.resolve();
+    return accepted.promise;
+  });
+  h.cfg.versions = { edit, select: async () => {}, regenerate: async () => {} };
+  let changed = false;
+  const response = (
+    id: string,
+    snapshotId: string,
+    older: boolean,
+  ): ConversationPage => {
+    const latest: Message = {
+      ...message(
+        "latest",
+        snapshotId === "updated" ? "Host update" : "Original",
+      ),
+      role: "user",
+    };
+    const bodies = [
+      message("old", `${snapshotId} old`),
+      message("middle"),
+      latest,
+    ];
+    return page(older ? bodies : [latest], {
+      conversation: {
+        protocol: "1.0",
+        id,
+        title: "Chat",
+        messages: older ? bodies : [latest],
+      },
+      snapshotId,
+      olderCursor: older ? null : "middle-cursor",
+      outline: bodies.map((body) => ({
+        id: body.id,
+        role: body.role,
+        text: body.content,
+        revision: `${snapshotId}-${body.id}`,
+      })),
+    });
+  };
+  h.readPage.mockImplementation(async (id, input) =>
+    response(
+      id,
+      input.snapshotId ?? (changed ? "updated" : "original"),
+      input.cursor !== undefined,
+    ),
+  );
+  const client = createWaypointClient(h.cfg);
+  await client.ready;
+  let action: Promise<boolean | void> | undefined;
+  if (kind === "acceptance") {
+    action = client.editMessage("latest", "Host update");
+    await sent.promise;
+    await client.switchConversation("conversation-b");
+    await client.switchConversation("conversation-a");
+  }
+  return {
+    client,
+    readPage: h.readPage,
+    latest: () => response("conversation-a", "updated", false),
+    older: (snapshotId: string) => response("conversation-a", snapshotId, true),
+    async fire() {
+      changed = true;
+      if (kind === "acceptance") {
+        accepted.resolve();
+        await action;
+      } else h.invalidate();
+    },
+  };
+}
+
+it.each(
+  (["acceptance", "host"] as const).flatMap((kind) =>
+    (["loadMessage", "loadOlder"] as const).flatMap((via) =>
+      (["page", "read"] as const).flatMap((first) =>
+        (["page", "read"] as const).flatMap((ending) =>
+          (["success", "failure"] as const).map((outcome) => ({
+            kind,
+            via,
+            first,
+            ending,
+            outcome,
+          })),
+        ),
+      ),
+    ),
+  ),
+)(
+  "$kind hint with $via: $first starts first, $ending ends first, page $outcome",
+  async ({ kind, via, first, ending, outcome }) => {
+    const h = await pageHint(kind);
+    const reading = deferred<ConversationPage>();
+    const paging = deferred<ConversationPage>();
+    const reads = h.readPage.mock.calls.length;
+    let walk: Promise<boolean> | undefined;
+    const start = () =>
+      via === "loadMessage"
+        ? h.client.loadMessage("old")
+        : h.client.loadOlder();
+    const finishPage = () =>
+      outcome === "success"
+        ? paging.resolve(h.older("original"))
+        : paging.reject({
+            code: "rate-limited",
+            id: "conversation-read",
+            retryAfter: 30,
+          });
+    try {
+      if (first === "page") {
+        h.readPage
+          .mockImplementationOnce(() => paging.promise)
+          .mockImplementationOnce(() => reading.promise);
+        walk = start();
+        await vi.waitFor(() =>
+          expect(h.readPage).toHaveBeenCalledTimes(reads + 1),
+        );
+        await h.fire();
+      } else {
+        h.readPage
+          .mockImplementationOnce(() => reading.promise)
+          .mockImplementationOnce(() => paging.promise);
+        await h.fire();
+        await vi.waitFor(() =>
+          expect(h.readPage).toHaveBeenCalledTimes(reads + 1),
+        );
+        walk = start();
+      }
+      await vi.waitFor(() =>
+        expect(h.readPage.mock.calls.length).toBeGreaterThanOrEqual(reads + 2),
+      );
+      const overtaken = first === "page" || ending === "read";
+      if (ending === "page") {
+        finishPage();
+        await flush();
+        if (!overtaken && outcome === "failure")
+          expect(h.client.getSnapshot().problem).toMatchObject({
+            code: "rate-limited",
+            retryAfter: 30,
+          });
+        else expect(h.client.getSnapshot().problem).toBeNull();
+        reading.resolve(h.latest());
+      } else {
+        reading.resolve(h.latest());
+        await vi.waitFor(() =>
+          expect(
+            h.client
+              .getSnapshot()
+              .conversation?.messages.find((body) => body.id === "latest")
+              ?.content,
+          ).toBe("Host update"),
+        );
+        finishPage();
+      }
+      expect(await walk).toBe(
+        via === "loadMessage"
+          ? outcome === "success" || overtaken
+          : outcome === "success" && !overtaken,
+      );
+      await vi.waitFor(() =>
+        expect(
+          h.client
+            .getSnapshot()
+            .conversation?.messages.find((body) => body.id === "latest")
+            ?.content,
+        ).toBe("Host update"),
+      );
+      if (via === "loadOlder" && overtaken)
+        expect(await h.client.loadOlder()).toBe(true);
+      expect(
+        h.client
+          .getSnapshot()
+          .history?.outline.find((body) => body.id === "latest")?.text,
+      ).toBe("Host update");
+      expect(h.client.getSnapshot().history?.failed).toBe(false);
+      expect(h.client.getSnapshot().history?.loading).toBe(false);
+      expect(h.client.getSnapshot().problem).toBeNull();
+    } finally {
+      reading.resolve(h.latest());
+      paging.resolve(h.older("original"));
+      h.client.dispose();
+      await walk;
+    }
+  },
+);
+
+it.each(
+  (["acceptance", "host"] as const).flatMap((kind) =>
+    (["loadMessage", "loadOlder"] as const).flatMap((via) =>
+      (["success", "failure"] as const).map((outcome) => ({
+        kind,
+        via,
+        outcome,
+      })),
+    ),
+  ),
+)(
+  "$kind hint read fails before its $via page $outcome",
+  async ({ kind, via, outcome }) => {
+    const h = await pageHint(kind);
+    const reading = deferred<ConversationPage>();
+    const paging = deferred<ConversationPage>();
+    const reads = h.readPage.mock.calls.length;
+    h.readPage
+      .mockImplementationOnce(() => reading.promise)
+      .mockImplementationOnce(() => paging.promise);
+    let walk: Promise<boolean> | undefined;
+    try {
+      await h.fire();
+      await vi.waitFor(() =>
+        expect(h.readPage).toHaveBeenCalledTimes(reads + 1),
+      );
+      walk =
+        via === "loadMessage"
+          ? h.client.loadMessage("old")
+          : h.client.loadOlder();
+      await vi.waitFor(() =>
+        expect(h.readPage).toHaveBeenCalledTimes(reads + 2),
+      );
+      reading.reject(new Error("Latest read failed"));
+      await flush();
+      expect(h.client.getSnapshot().problem).toMatchObject({
+        code: "unavailable",
+        id: "conversation-read",
+      });
+      if (outcome === "success") paging.resolve(h.older("original"));
+      else
+        paging.reject({
+          code: "rate-limited",
+          id: "conversation-read",
+          retryAfter: 30,
+        });
+      expect(await walk).toBe(outcome === "success");
+      if (outcome === "success")
+        expect(h.client.getSnapshot().problem).toBeNull();
+      else
+        expect(h.client.getSnapshot().problem).toMatchObject({
+          code: "rate-limited",
+          retryAfter: 30,
+        });
+      expect(h.client.getSnapshot().history?.failed).toBe(
+        outcome === "failure",
+      );
+      expect(h.client.getSnapshot().history?.loading).toBe(false);
+    } finally {
+      reading.resolve(h.latest());
+      paging.resolve(h.older("original"));
+      h.client.dispose();
+      await walk;
+    }
+  },
+);
+
+it.each(
+  (["acceptance", "host"] as const).flatMap((kind) =>
+    (["loadMessage", "loadOlder"] as const).flatMap((via) =>
+      (["leave", "dispose"] as const).map((ending) => ({ kind, via, ending })),
+    ),
+  ),
+)(
+  "$kind hint with $via retires on $ending during the walk",
+  async ({ kind, via, ending }) => {
+    const h = await pageHint(kind);
+    const reading = deferred<ConversationPage>();
+    const paging = deferred<ConversationPage>();
+    h.readPage
+      .mockImplementationOnce(() => paging.promise)
+      .mockImplementationOnce(() => reading.promise);
+    const reads = h.readPage.mock.calls.length;
+    const walk =
+      via === "loadMessage"
+        ? h.client.loadMessage("old")
+        : h.client.loadOlder();
+    try {
+      await vi.waitFor(() =>
+        expect(h.readPage).toHaveBeenCalledTimes(reads + 1),
+      );
+      await h.fire();
+      await vi.waitFor(() =>
+        expect(h.readPage.mock.calls.length).toBeGreaterThanOrEqual(reads + 2),
+      );
+      if (ending === "leave")
+        await h.client.switchConversation("conversation-b");
+      else h.client.dispose();
+      expect(await walk).toBe(false);
+      paging.reject({
+        code: "rate-limited",
+        id: "conversation-read",
+        retryAfter: 30,
+      });
+      reading.resolve(h.latest());
+      await flush();
+      expect(h.client.getSnapshot().problem).toBeNull();
+      expect(h.client.getSnapshot().history?.failed).not.toBe(true);
+      expect(h.client.getSnapshot().conversationId).toBe(
+        ending === "leave" ? "conversation-b" : "conversation-a",
+      );
+    } finally {
+      paging.resolve(h.older("original"));
+      reading.resolve(h.latest());
+      h.client.dispose();
+      await walk;
+    }
+  },
+);
+
+it.each(["acceptance", "host"] as const)(
+  "a %s hint lets a newer message walk replace the first",
+  async (kind) => {
+    const h = await pageHint(kind);
+    const firstPage = deferred<ConversationPage>();
+    const reading = deferred<ConversationPage>();
+    const secondPage = deferred<ConversationPage>();
+    h.readPage
+      .mockImplementationOnce(() => firstPage.promise)
+      .mockImplementationOnce(() => reading.promise)
+      .mockImplementationOnce(() => secondPage.promise);
+    const reads = h.readPage.mock.calls.length;
+    const first = h.client.loadMessage("old");
+    let second: Promise<boolean> | undefined;
+    try {
+      await vi.waitFor(() =>
+        expect(h.readPage).toHaveBeenCalledTimes(reads + 1),
+      );
+      await h.fire();
+      await vi.waitFor(() =>
+        expect(h.readPage.mock.calls.length).toBeGreaterThanOrEqual(reads + 2),
+      );
+      second = h.client.loadMessage("old");
+      await vi.waitFor(() =>
+        expect(h.readPage.mock.calls.length).toBeGreaterThanOrEqual(reads + 3),
+      );
+      reading.resolve(h.latest());
+      await vi.waitFor(() =>
+        expect(
+          h.client
+            .getSnapshot()
+            .conversation?.messages.find((body) => body.id === "latest")
+            ?.content,
+        ).toBe("Host update"),
+      );
+      secondPage.resolve(h.older("original"));
+      firstPage.resolve(h.older("original"));
+      expect(await first).toBe(false);
+      expect(await second).toBe(true);
+      expect(
+        h.client
+          .getSnapshot()
+          .conversation?.messages.find((body) => body.id === "old")?.content,
+      ).toBe("updated old");
+      expect(h.client.getSnapshot().problem).toBeNull();
+    } finally {
+      firstPage.resolve(h.older("original"));
+      reading.resolve(h.latest());
+      secondPage.resolve(h.older("original"));
+      h.client.dispose();
+      await Promise.all([first, second]);
+    }
+  },
+);
+
+it.each(["acceptance", "host"] as const)(
+  "a %s hint makes a new older-page call use the adopted base",
+  async (kind) => {
+    const h = await pageHint(kind);
+    const reading = deferred<ConversationPage>();
+    const firstPage = deferred<ConversationPage>();
+    const secondPage = deferred<ConversationPage>();
+    h.readPage
+      .mockImplementationOnce(() => reading.promise)
+      .mockImplementationOnce(() => firstPage.promise)
+      .mockImplementationOnce(() => secondPage.promise);
+    const reads = h.readPage.mock.calls.length;
+    let first: Promise<boolean> | undefined;
+    let second: Promise<boolean> | undefined;
+    try {
+      await h.fire();
+      await vi.waitFor(() =>
+        expect(h.readPage).toHaveBeenCalledTimes(reads + 1),
+      );
+      first = h.client.loadOlder();
+      await vi.waitFor(() =>
+        expect(h.readPage).toHaveBeenCalledTimes(reads + 2),
+      );
+      reading.resolve(h.latest());
+      await vi.waitFor(() =>
+        expect(
+          h.client
+            .getSnapshot()
+            .conversation?.messages.find((body) => body.id === "latest")
+            ?.content,
+        ).toBe("Host update"),
+      );
+      second = h.client.loadOlder();
+      await vi.waitFor(() =>
+        expect(h.readPage).toHaveBeenCalledTimes(reads + 3),
+      );
+      firstPage.resolve(h.older("original"));
+      expect(await first).toBe(false);
+      expect(h.client.getSnapshot().history?.loading).toBe(true);
+      secondPage.resolve(h.older("updated"));
+      expect(await second).toBe(true);
+      expect(h.client.getSnapshot().history?.loading).toBe(false);
+      expect(h.client.getSnapshot().history?.failed).toBe(false);
+      expect(h.client.getSnapshot().problem).toBeNull();
+      expect(
+        h.client
+          .getSnapshot()
+          .conversation?.messages.find((body) => body.id === "latest")?.content,
+      ).toBe("Host update");
+    } finally {
+      reading.resolve(h.latest());
+      firstPage.resolve(h.older("original"));
+      secondPage.resolve(h.older("updated"));
+      h.client.dispose();
+      await Promise.all([first, second]);
+    }
+  },
+);

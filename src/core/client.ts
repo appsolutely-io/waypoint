@@ -2832,13 +2832,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       selectedMessageIds,
       options,
     );
-    if (!options?.background && (!readTrack || readTrack.order < order))
-      readTrack = { order, done };
+    if (!readTrack || readTrack.order < order) readTrack = { order, done };
     return done;
   };
   let reading: { scope: ScopeSignal; done: Promise<unknown> } | undefined;
   let latestRead: Promise<ConversationReadResult> | undefined;
-  // Navigation follows explicit reads without waiting for background work.
   let readOrder = 0;
   let readTrack: { order: number; done: Promise<unknown> } | undefined;
   const refresh = async (
@@ -2913,22 +2911,21 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     | {
         scope: ScopeSignal;
         token: number;
+        baseRead: typeof appliedRead;
         owner?: ScopeSignal;
         done: Promise<OlderOutcome>;
       }
     | undefined;
-  // The page read's own endings. `true` adopted a page; `false` failed or
-  // was retired; `overtaken` says only the read token moved, with the
-  // conversation scope, the walk's owner, disposal, the agreement and the
-  // conversation's availability all unchanged: a newer read of this visit
-  // cancelled the page, which is not a failure of the page itself.
   type OlderOutcome = true | false | "overtaken";
   const readOlder = (owner?: ScopeSignal): Promise<OlderOutcome> => {
     const scope = conversationScope.signal;
     const token = readGeneration;
+    // A read can replace the page's base without advancing its generation.
+    const baseRead = appliedRead;
     if (
       olderRead?.scope === scope &&
       olderRead.token === token &&
+      olderRead.baseRead === baseRead &&
       !olderRead.owner?.aborted
     )
       return olderRead.done;
@@ -2944,7 +2941,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       !isDisposed() &&
       bound === agreement &&
       !state.conversationUnavailable &&
-      token !== readGeneration;
+      (token !== readGeneration || baseRead !== appliedRead);
     const done = (async () => {
       update({ history: { ...history, loading: true, failed: false } });
       try {
@@ -3011,12 +3008,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           !scope.aborted &&
           !isDisposed() &&
           token === readGeneration &&
+          baseRead === appliedRead &&
           state.history?.loading
         )
           update({ history: { ...state.history, loading: false } });
       }
     });
-    olderRead = { scope, token, owner, done };
+    olderRead = { scope, token, baseRead, owner, done };
     return done;
   };
   const loadOlder = (owner?: ScopeSignal): Promise<boolean> =>

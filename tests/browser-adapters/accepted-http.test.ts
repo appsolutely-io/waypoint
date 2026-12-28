@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
@@ -712,5 +713,34 @@ it.each([401, 503])(
       else if (body !== null)
         await expect(transport.negotiate(["1.0"])).rejects.toBe(body);
     }
+  },
+);
+
+it.each([200, 202, 299])(
+  "documents ordinary event-stream acceptance with an HTML body at status %s",
+  async (status) => {
+    const response = new Response("<html>Not JSON</html>", {
+      status,
+      headers: { "Content-Type": "text/event-stream" },
+    });
+    const text = vi.spyOn(response, "text");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => response),
+    );
+    await expect(
+      createBrowserHttp("https://example.test").request("/ordinary"),
+    ).resolves.toEqual({ status, body: null });
+    expect(text).not.toHaveBeenCalled();
+    const document = readFileSync(
+      new URL("../../docs/browser-adapters.md", import.meta.url),
+      "utf8",
+    );
+    const ordinary = document
+      .split("\n")
+      .find((line) => line.startsWith("`createBrowserHttp(baseUrl)`"));
+    expect(ordinary).toMatch(
+      /ordinary-path 2xx[^.]*`text\/event-stream`[^.]*returns `null`/,
+    );
   },
 );

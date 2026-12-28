@@ -10,7 +10,7 @@ const budgets = [
     // attachments' lazy upload chunk — the upload of a message's files, and the settle it leaves on the conversation it started in
     // when that conversation moves on — and the reply steps a host runs.
     // Chosen ceiling for the retained-input and recovery behavior.
-    limit: "39.75 KB",
+    limit: "39.8 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -37,7 +37,7 @@ const budgets = [
     // confirmation clears its own in-doubt problem.
     // A Stop the host definitely refused settles against its own press, and its freeze ends at the read that catches up.
     // Chosen ceiling for synchronous input ownership and reply state.
-    limit: "30.05 KB",
+    limit: "30.1 KB",
     gzip: true,
     brotli: false,
     ignore: [

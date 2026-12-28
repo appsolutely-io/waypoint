@@ -1639,3 +1639,86 @@ it.each(["draft", "restored"] as const)(
     expect(storedCopies(before, text)).toBe(1);
   },
 );
+
+it.each(
+  (["hydrate", "write"] as const).flatMap((path) =>
+    (["restored", "typed"] as const).flatMap((kind) =>
+      (["changed", "discard-first", "unchanged"] as const).map(
+        (order) => [path, kind, order] as const,
+      ),
+    ),
+  ),
+)(
+  "%s reconciliation preserves carried %s text with %s draft ownership",
+  async (path, kind, order) => {
+    const h = await durableAcceptance();
+    const text = "Carried text must remain recoverable";
+    const other = "Discarded before the carried draft";
+    for (const content of order === "discard-first" ? [text, other] : [text]) {
+      h.host.mockRejectedValueOnce({ code: "refused", id: "send-refused" });
+      await h.client.setDraft(content);
+      expect(await h.client.send()).toBe(true);
+      await vi.waitFor(() =>
+        expect(
+          h.client.getSnapshot().pending.find((row) => row.content === content)
+            ?.failure?.code,
+        ).toBe("refused"),
+      );
+      const row = h.client
+        .getSnapshot()
+        .pending.find((item) => item.content === content)!;
+      await h.client.withdraw(row.id);
+    }
+    const original = h.client
+      .getSnapshot()
+      .restored.find((item) => item.content === text)!;
+    h.fail(true);
+    if (order === "discard-first")
+      await h.client.discardRestored(
+        h.client.getSnapshot().restored.find((item) => item.content === other)!
+          .id,
+      );
+    if (kind === "restored") await h.client.editRestored(original.id);
+    else await h.client.setDraft(text);
+    await h.client.discardRestored(original.id);
+    await h.client.switchConversation("conversation-b");
+    const tab = createWaypointClient(
+      config({ storage: h.memory, platform: h.cfg.platform }),
+    );
+    clients.push(tab);
+    await tab.ready;
+    const foreign = "Draft saved by the other tab";
+    if (order !== "unchanged") {
+      if (path === "hydrate") await tab.setDraft(foreign);
+      else {
+        const port = h.cfg.storage!;
+        const get = port.get;
+        const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+        let changed = false;
+        port.get = async (at) => {
+          const raw = await get(at);
+          if (at === key && !changed) {
+            changed = true;
+            await tab.setDraft(foreign);
+          }
+          return raw;
+        };
+      }
+    }
+    h.fail(false);
+    await h.client.switchConversation("conversation-a");
+    expect(h.client.getSnapshot().draft).toBe(
+      order === "unchanged" ? text : foreign,
+    );
+    expect(storedCopies(h.client.getSnapshot(), text)).toBe(1);
+    const stored = await h.stored();
+    expect(storedCopies(stored, text)).toBe(1);
+    expect(stored.restored.some((item) => item.id === original.id)).toBe(
+      order !== "unchanged",
+    );
+    if (order === "discard-first") expect(storedCopies(stored, other)).toBe(0);
+    expect(storedCopies(await h.reload(), text)).toBe(1);
+    await h.client.setDraft(h.client.getSnapshot().draft);
+    expect(storedCopies(await h.stored(), text)).toBe(1);
+  },
+);

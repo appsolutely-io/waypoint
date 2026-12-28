@@ -1856,13 +1856,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       read.draftWriter === writer
     )
       return operations;
-    return operations.filter(
-      (operation) =>
-        !carried.operations.has(operation) ||
-        (operation.kind === "draft"
-          ? operation.unchanged
-          : operation.kind !== "edit-restored"),
-    );
+    let droppedDraft = false;
+    return operations.filter((operation) => {
+      if (!carried.operations.has(operation)) return true;
+      if (
+        operation.kind === "edit-restored" ||
+        (operation.kind === "draft" && !operation.unchanged)
+      ) {
+        droppedDraft = true;
+        return false;
+      }
+      return !droppedDraft || operation.kind !== "discard";
+    });
   };
   const livePendingIds = new Set<string>();
   let pendingRestoration = { visit: 0, ids: [] as readonly string[] };

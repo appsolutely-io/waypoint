@@ -502,22 +502,17 @@ export function createOnDemand(context: OnDemandContext) {
         input.canSend,
       );
       if (scope.aborted || context.disposed() || !input.current()) return;
-      // An answer other than acceptance is recorded under this attempt's
-      // reply id; only a problem with that id is its refusal.
-      if (!accepted)
+      if (!accepted) {
         context.update({
           confirmationRefusal: { token, problemId: input.replyId },
         });
-      if (
-        input.refused(acceptance) ||
-        !accepted ||
-        !digest ||
-        scope.aborted ||
-        context.disposed() ||
-        context.stopped(planId) ||
-        !input.current()
-      )
         return;
+      }
+      if (input.refused(acceptance)) {
+        if (!input.stale()) report({ code: "in-doubt", id: input.replyId });
+        return;
+      }
+      if (!digest || context.stopped(planId)) return;
       context.confirmed(planId, digest);
       const problem = context.state().problem;
       if (problem?.code === "plan-changed" && problem.id === planId)

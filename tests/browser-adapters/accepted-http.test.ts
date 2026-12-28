@@ -425,52 +425,80 @@ it("a bodyless successful confirmation reads host facts without inventing accept
   }
 });
 
-it("an empty protected confirmation refreshes without authorizing execution", async () => {
-  const host = await protectedHost();
-  const writes = vi.fn(async () => {});
-  const heartbeat = vi.fn(async () => {});
-  const accepted: unknown[] = [];
-  const request: typeof host.request = async (path, init) => {
-    const response = await host.request(path, init);
-    if (path.endsWith("/replies") && init?.method === "POST") {
-      expect(response.status).toBe(200);
-      accepted.push(response.body);
-      return { status: 204, body: null };
+it.each([false, true])(
+  "an empty protected confirmation reports uncertainty unless stale: %s",
+  async (stale) => {
+    const host = await protectedHost();
+    const writes = vi.fn(async () => {});
+    const heartbeat = vi.fn(async () => {});
+    const accepted: unknown[] = [];
+    const replyIds: string[] = [];
+    let cut = true;
+    const request: typeof host.request = async (path, init) => {
+      const response = await host.request(path, init);
+      if (path.endsWith("/replies") && init?.method === "POST") {
+        expect(response.status).toBe(200);
+        accepted.push(response.body);
+        replyIds.push(
+          (JSON.parse(init.body!) as { clientReplyId: string }).clientReplyId,
+        );
+        if (cut) {
+          if (stale) {
+            const plan = await host.read();
+            client.setPlan({
+              ...plan,
+              recovery: { ...plan.recovery!, profile: "plan-recovery-v2" },
+            });
+          }
+          return { status: 204, body: null };
+        }
+      }
+      return response;
+    };
+    const transport = createHttpTransport(request, stream);
+    const read = vi.spyOn(transport, "read");
+    const client = createWaypointClient(
+      config({
+        conversationId: host.conversation,
+        transport,
+        plans: {
+          read: (id) => host.read(id),
+          request: writes,
+          heartbeat,
+          intent: async (input) =>
+            (await host.post(`/plans/${input.planId}/safety-control`, input))
+              .body as PlanIntentReply,
+        },
+      }),
+    );
+    try {
+      await client.ready;
+      const record = await host.read();
+      client.setPlan(record);
+      await expect(client.confirmPlan()).resolves.toBeUndefined();
+      expect(accepted).toHaveLength(1);
+      expect(accepted[0]).toMatchObject({ acceptance: { planId: record.id } });
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(client.getSnapshot().problem).toEqual(
+        stale ? null : { code: "in-doubt", id: replyIds[0] },
+      );
+      expect(writes).not.toHaveBeenCalled();
+      expect(heartbeat).not.toHaveBeenCalled();
+      if (!stale) {
+        cut = false;
+        await client.confirmPlan();
+        expect(replyIds).toEqual([replyIds[0], replyIds[0]]);
+        expect(client.getSnapshot().problem).toBeNull();
+        expect(read).toHaveBeenCalledTimes(3);
+        expect(writes).toHaveBeenCalled();
+        expect(heartbeat).toHaveBeenCalled();
+      }
+    } finally {
+      client.dispose();
+      await host.close();
     }
-    return response;
-  };
-  const transport = createHttpTransport(request, stream);
-  const read = vi.spyOn(transport, "read");
-  const client = createWaypointClient(
-    config({
-      conversationId: host.conversation,
-      transport,
-      plans: {
-        read: (id) => host.read(id),
-        request: writes,
-        heartbeat,
-        intent: async (input) =>
-          (await host.post(`/plans/${input.planId}/safety-control`, input))
-            .body as PlanIntentReply,
-      },
-    }),
-  );
-  try {
-    await client.ready;
-    const record = await host.read();
-    client.setPlan(record);
-    await expect(client.confirmPlan()).resolves.toBeUndefined();
-    expect(accepted).toHaveLength(1);
-    expect(accepted[0]).toMatchObject({ acceptance: { planId: record.id } });
-    expect(read).toHaveBeenCalledTimes(2);
-    expect(client.getSnapshot().problem).toBeNull();
-    expect(writes).not.toHaveBeenCalled();
-    expect(heartbeat).not.toHaveBeenCalled();
-  } finally {
-    client.dispose();
-    await host.close();
-  }
-});
+  },
+);
 
 it("a body read cancelled after headers preserves cancellation rather than returning null", async () => {
   const controller = new AbortController();

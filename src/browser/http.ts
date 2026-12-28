@@ -14,14 +14,12 @@ const RATE_LIMITED_STATUS = 429;
 const HTTP_DATE =
   /^(?:[a-z]{3}, \d{2} [a-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT|[a-z]+, \d{2}-[a-z]{3}-\d{2} \d{2}:\d{2}:\d{2} GMT|[a-z]{3} [a-z]{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4})$/i;
 
-function eventStream(response: Response): boolean {
-  return (
-    response.headers
-      .get("content-type")
-      ?.split(";")[0]
-      ?.trim()
-      .toLowerCase() === EVENT_STREAM
-  );
+function contentType(response: Response): string | undefined {
+  return response.headers
+    .get("content-type")
+    ?.split(";")[0]
+    ?.trim()
+    .toLowerCase();
 }
 
 function retryAfter(response: Response): number | undefined {
@@ -103,15 +101,31 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
         credentials: COOKIE_CREDENTIALS,
         redirect: "error",
       });
+      const html = response.ok && contentType(response) === "text/html";
+      if (html) {
+        let text = "";
+        try {
+          text = await response.text();
+        } catch {
+          // A cut HTML body has no readable content to identify a foreign answer.
+        }
+        signal?.throwIfAborted();
+        if (text) throw new Error("Unexpected HTML response");
+      }
       if (response.ok) {
         lastSuccess = Math.max(lastSuccess, started);
         for (const recover of successes) recover(started);
       }
       let body: unknown = null;
       try {
-        if (eventStream(response) || (response.ok && isStreamPath(path)))
-          await response.body?.cancel();
-        else body = (await response.json()) as unknown;
+        if (!html) {
+          if (
+            contentType(response) === EVENT_STREAM ||
+            (response.ok && isStreamPath(path))
+          )
+            await response.body?.cancel();
+          else body = (await response.json()) as unknown;
+        }
       } catch {
         // A received status still describes delivery when its body is unreadable.
       }
@@ -183,7 +197,10 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
               await response.body?.cancel();
               return;
             }
-            if (response.status !== 200 || !eventStream(response)) {
+            if (
+              response.status !== 200 ||
+              contentType(response) !== EVENT_STREAM
+            ) {
               void response.body?.cancel().catch(() => {});
               if (
                 response.status !== RATE_LIMITED_STATUS &&

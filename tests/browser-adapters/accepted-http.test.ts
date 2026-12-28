@@ -25,14 +25,139 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.each([204, "empty", "invalid"] as const)(
+it.each(["send", "stop", "confirm"] as const)(
+  "a nonempty HTML %s answer stays in doubt through a real server",
+  async (action) => {
+    let replyId: string | undefined;
+    const conversation: Conversation = {
+      protocol: "1.1",
+      id: "conversation-a",
+      title: "Chat",
+      messages: [
+        {
+          id: "answer",
+          role: "assistant",
+          content: "Still writing",
+          blocks: [],
+          createdAt: 0,
+          status: "writing",
+        },
+      ],
+    };
+    const server = createServer(async (request, response) => {
+      let text = "";
+      for await (const chunk of request) text += String(chunk);
+      response.setHeader("Content-Type", "application/json");
+      if (request.url === "/negotiate")
+        response.end(
+          JSON.stringify({
+            protocol: "1.1",
+            capabilities: ["plans", "reply-stop"],
+            agreementId: "binding",
+          }),
+        );
+      else if (request.method === "POST") {
+        const reply = JSON.parse(text) as { clientReplyId: string };
+        replyId = reply.clientReplyId;
+        response.setHeader("Content-Type", "Text/HTML; charset=utf-8");
+        response.end("<html>Sign in</html>");
+      } else response.end(JSON.stringify(conversation));
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing test server address");
+    const client = createWaypointClient(
+      config({
+        transport: createHttpTransport(
+          createBrowserHttp(`http://127.0.0.1:${address.port}`).request,
+          stream,
+        ),
+      }),
+    );
+    try {
+      await client.ready;
+      if (action === "send") {
+        await client.setDraft("Keep this message");
+        await client.send();
+        await vi.waitFor(() =>
+          expect(client.getSnapshot().pending[0]?.failure?.code).toBe(
+            "in-doubt",
+          ),
+        );
+        expect(client.getSnapshot().pending[0]?.content).toBe(
+          "Keep this message",
+        );
+      } else {
+        if (action === "stop") await client.stopReply();
+        else {
+          const plan = structuredClone(samples.PlanRecord) as PlanRecord;
+          plan.state = "awaiting-confirmation";
+          client.setPlan(plan);
+          await client.confirmPlan();
+        }
+        expect(client.getSnapshot().problem).toEqual({
+          code: "in-doubt",
+          id: replyId,
+        });
+      }
+      expect(replyId).toEqual(expect.any(String));
+      expect(client.getSnapshot().conversation?.messages[0]?.content).toBe(
+        "Still writing",
+      );
+    } finally {
+      client.dispose();
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+  },
+);
+
+it.each([200, 201, 202])(
+  "rejects nonempty declared HTML at status %s but preserves non-2xx HTML",
+  async (status) => {
+    const http = createBrowserHttp("https://example.test");
+    for (const body of ["<html>Sign in</html>", " ", "{}"])
+      for (const received of [status, 401, 503]) {
+        vi.stubGlobal(
+          "fetch",
+          vi.fn(
+            async () =>
+              new Response(body, {
+                status: received,
+                headers: { "Content-Type": "text/html; charset=utf-8" },
+              }),
+          ),
+        );
+        const request = http.request("/send");
+        if (received === status) await expect(request).rejects.toThrow();
+        else
+          await expect(request).resolves.toEqual({
+            status: received,
+            body: body === "{}" ? {} : null,
+          });
+      }
+  },
+);
+
+it.each([204, "empty", "invalid", "empty-html"] as const)(
   "a real client keeps accepted sends and Stops with a %s body",
   async (answer) => {
     let accepted = false;
     let reads = 0;
     let sends = 0;
     const server = createServer((req, res) => {
-      res.setHeader("Content-Type", "application/json");
+      res.setHeader(
+        "Content-Type",
+        req.method === "POST" &&
+          req.url !== "/negotiate" &&
+          answer === "empty-html"
+          ? "text/html"
+          : "application/json",
+      );
       if (req.url === "/negotiate") {
         res.end(
           JSON.stringify({

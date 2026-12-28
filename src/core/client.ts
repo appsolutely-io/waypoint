@@ -1861,7 +1861,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     return operations.filter((operation) => {
       if (operation.kind === "discard" && dropped.has(operation.id))
         return false;
-      if (!carried.operations.has(operation)) return true;
+      if (!carried.operations.has(operation)) {
+        if (operation.kind === "edit-restored") dropped.delete(operation.id);
+        return true;
+      }
       if (operation.kind === "edit-restored") {
         if (
           !operation.sent &&
@@ -1870,6 +1873,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           )
         )
           dropped.add(operation.id);
+        else dropped.delete(operation.id);
         return false;
       }
       if (operation.kind === "draft" && !operation.unchanged) return false;

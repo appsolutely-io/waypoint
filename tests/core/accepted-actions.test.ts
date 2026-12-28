@@ -2437,38 +2437,71 @@ async function refusedRestoredText(
   return { ...h, original, tab };
 }
 
-it("a discard during a held return cannot erase its dropped unsaved restored edit", async () => {
-  const h = await refusedRestoredText();
-  h.fail(true);
-  await h.client.editRestored(h.original.id);
-  await h.client.switchConversation("conversation-b");
-  await h.tab.setDraft("Other tab draft");
-  const release = deferred<void>();
-  const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
-  let held = false;
-  h.get.mockImplementation(async (at) => {
-    if (at === key && !held) {
-      held = true;
-      await release.promise;
+it.each(["once", "again", "committed"] as const)(
+  "a discard during a held return cannot erase its dropped unsaved restored edit with another restoration %s",
+  async (kind) => {
+    const again = kind !== "once";
+    const h = await refusedRestoredText();
+    h.fail(true);
+    await h.client.editRestored(h.original.id);
+    await h.client.switchConversation("conversation-b");
+    await h.tab.setDraft("Other tab draft");
+    const release = deferred<void>();
+    const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+    let held = false;
+    h.get.mockImplementation(async (at) => {
+      if (at === key && !held) {
+        held = true;
+        await release.promise;
+      }
+      return h.memory.get(at);
+    });
+    if (!again) h.fail(false);
+    const returning = h.client.switchConversation("conversation-a");
+    try {
+      await vi.waitFor(() => expect(held).toBe(true));
+      if (kind === "committed") {
+        const port = h.cfg.storage!;
+        const cas = port.compareAndSet!;
+        let lose = true;
+        port.compareAndSet = async (at, expected, value) => {
+          const committed = await cas(at, expected, value);
+          if (committed && lose) {
+            lose = false;
+            throw new Error("Acknowledgement lost after commit");
+          }
+          return committed;
+        };
+        h.fail(false);
+      }
+      if (again) await h.client.editRestored(h.original.id);
+      if (kind === "committed") h.fail(true);
+      await h.client.discardRestored(h.original.id);
+      if (kind === "committed") {
+        await h.client.switchConversation("conversation-b");
+        release.resolve();
+        await returning;
+        await h.tab.setDraft(
+          (await h.stored()).draft + " with another addition",
+        );
+      }
+      h.fail(false);
+      release.resolve();
+      await returning;
+      if (kind === "committed")
+        await h.client.switchConversation("conversation-a");
+      const fresh = await h.reload();
+      expect(restoredSourceCopies(fresh)).toBe(1);
+      expect(fresh.draft.includes(restoredSource)).toBe(again);
+      expect(fresh.restored.some((item) => item.id === h.original.id)).toBe(
+        !again,
+      );
+    } finally {
+      release.resolve();
+      await returning;
     }
-    return h.memory.get(at);
-  });
-  h.fail(false);
-  const returning = h.client.switchConversation("conversation-a");
-  try {
-    await vi.waitFor(() => expect(held).toBe(true));
-    await h.client.discardRestored(h.original.id);
-    release.resolve();
-    await returning;
-    const fresh = await h.reload();
-    expect(fresh.draft).toBe("Other tab draft");
-    expect(storedCopies(fresh, restoredSource)).toBe(1);
-    expect(fresh.restored.some((item) => item.id === h.original.id)).toBe(true);
-  } finally {
-    release.resolve();
-    await returning;
-  }
-});
+  },
+);
 
 it.each(["extends", "replaces"] as const)(
   "a committed restored edit with a lost acknowledgement stays committed when another tab %s the draft",

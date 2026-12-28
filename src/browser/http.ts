@@ -103,12 +103,7 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
       });
       const html = response.ok && contentType(response) === "text/html";
       if (html) {
-        let text = "";
-        try {
-          text = await response.text();
-        } catch {
-          // A cut HTML body has no readable content to identify a foreign answer.
-        }
+        const text = await response.text();
         signal?.throwIfAborted();
         if (text) throw new Error("Unexpected HTML response");
       }

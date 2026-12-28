@@ -25,7 +25,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.each(["send", "stop", "confirm"] as const)(
+it.each(["send", "cut-send", "stop", "confirm"] as const)(
   "a nonempty HTML %s answer stays in doubt through a real server",
   async (action) => {
     let replyId: string | undefined;
@@ -60,7 +60,12 @@ it.each(["send", "stop", "confirm"] as const)(
         const reply = JSON.parse(text) as { clientReplyId: string };
         replyId = reply.clientReplyId;
         response.setHeader("Content-Type", "Text/HTML; charset=utf-8");
-        response.end("<html>Sign in</html>");
+        if (action === "cut-send") {
+          response.setHeader("Content-Length", "128");
+          response.flushHeaders();
+          response.write("<html>Sign");
+          setTimeout(() => response.destroy(), 20);
+        } else response.end("<html>Sign in</html>");
       } else response.end(JSON.stringify(conversation));
     });
     server.listen(0, "127.0.0.1");
@@ -78,7 +83,7 @@ it.each(["send", "stop", "confirm"] as const)(
     );
     try {
       await client.ready;
-      if (action === "send") {
+      if (action === "send" || action === "cut-send") {
         await client.setDraft("Keep this message");
         await client.send();
         await vi.waitFor(() =>

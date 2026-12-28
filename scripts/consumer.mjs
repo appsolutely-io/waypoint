@@ -185,9 +185,11 @@ import {createHash} from 'node:crypto';import {SUPPORTED_PROTOCOLS} from '${name
       ]);
       console.log(`${manager}: browser ${module} declarations passed`);
     }
-    cpSync(resolve("examples/getting-started"), join(dir, "getting-started"), {
-      recursive: true,
-    });
+    cpSync(
+      join(installedRoot, "examples/getting-started"),
+      join(dir, "getting-started"),
+      { recursive: true },
+    );
     writeFileSync(
       join(dir, "getting-started-types.mts"),
       `import { createChatHandler, CONVERSATION_ID } from './getting-started/server.mjs';

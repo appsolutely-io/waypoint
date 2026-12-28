@@ -1954,6 +1954,35 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
       }
     },
   );
+  it.each([
+    [30, "first"],
+    [30, "last"],
+    [31, "first"],
+    [31, "last"],
+  ])(
+    "a saved edit with a lost acknowledgement is added once when its message is discarded with %i others, %s",
+    async (others, position) => {
+      const f = await fixture(false, { more: others });
+      try {
+        f.loseAcknowledgement(true);
+        await f.client.editRestored("restored");
+        f.loseAcknowledgement(false);
+        const ids = Array.from(
+          { length: others },
+          (_, index) => `more-${index}`,
+        );
+        for (const id of position === "first"
+          ? ["restored", ...ids]
+          : [...ids, "restored"])
+          await f.other.discardRestored(id);
+        await f.reopen(f.client);
+        expect((await f.saved()).draft).toBe("Typed\n\nRecovered");
+        expect(f.client.getSnapshot().draft).toBe("Typed\n\nRecovered");
+      } finally {
+        f.end();
+      }
+    },
+  );
   it("a send whose composer was emptied during the check keeps another tab's draft", async () => {
     const f = await fixture(false, { restored: "" });
     try {

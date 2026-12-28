@@ -1527,15 +1527,17 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   });
   // An item keeps all its entries. Of the discarded items only the latest
   // entries are kept, so a record does not grow for ever; an unwritten edit
-  // of such an item lands only while an entry remains.
+  // of such an item lands only while an entry remains. The entries of one item
+  // are cut together: a discard left alone would let a saved edit land again.
   const noteEdit = (record: Outbox, id: string, operation = ""): Outbox => {
     const edits = [...record.restoredEdits, { id, operation }];
-    const gone = edits
-      .filter((edit) => !record.restored.some((item) => item.id === edit.id))
+    const cut = edits
+      .map((edit) => edit.id)
+      .filter((id) => !record.restored.some((item) => item.id === id))
       .slice(0, -32);
     return {
       ...record,
-      restoredEdits: edits.filter((edit) => !gone.includes(edit)),
+      restoredEdits: edits.filter((edit) => !cut.includes(edit.id)),
     };
   };
   const applyOperation = (record: Outbox, operation: Operation): Outbox => {

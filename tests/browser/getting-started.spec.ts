@@ -162,9 +162,10 @@ test("the guide's packed page, server and replacement reply work together", asyn
           configFile,
           envFile: false,
           logLevel: "silent",
-          server: { middlewareMode: true },
+          server: { middlewareMode: true, hmr: false },
         });
         try {
+          expect(broken.config.server.hmr).toBe(false);
           await expect(broken.transformRequest("/main.tsx")).rejects.toThrow(
             "missing-guide.css",
           );

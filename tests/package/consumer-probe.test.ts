@@ -15,6 +15,30 @@ import { build } from "esbuild";
 
 import { withExampleServer } from "../../scripts/consumer-example-probe.mjs";
 
+it.each(["stdin", "eval"])("imports the example lifecycle from %s", (mode) => {
+  const root = mkdtempSync(resolve(tmpdir(), "example-import-"));
+  try {
+    const script = resolve("scripts/consumer-example-probe.mjs");
+    const code = `import { pathToFileURL } from "node:url";
+      const probe = await import(pathToFileURL(process.argv[2]).href);
+      console.log(typeof probe.withExampleServer);`;
+    const args =
+      mode === "stdin"
+        ? ["--input-type=module", "-", script]
+        : ["--input-type=module", "-e", code, "reader-argument", script];
+    const result = spawnSync(process.execPath, args, {
+      cwd: root,
+      input: mode === "stdin" ? code : undefined,
+      encoding: "utf8",
+      timeout: 8000,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim()).toBe("function");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it("reaps the exported launcher's child when its consumer fails", async () => {
   const root = mkdtempSync(resolve(tmpdir(), "example-lifecycle-"));
   const example = resolve(root, "getting-started");

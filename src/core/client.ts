@@ -2876,6 +2876,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       current = latestRead;
     }
   };
+  const automaticRead = (
+    done: Promise<unknown> | undefined,
+    scope: ScopeSignal,
+  ) => {
+    void done?.catch((error: unknown) =>
+      reportHostError("client.read", error, scope.aborted),
+    );
+  };
   const refreshAccepted = async (
     id: string,
     selectedMessageId?: string,
@@ -3406,7 +3414,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       }
     }
     if (frame.type === "stale" || frame.type === "message.end")
-      void refresh(scope);
+      automaticRead(refresh(scope), scope);
   };
   const connect = (continued?: StreamBinding) => {
     close();
@@ -3448,12 +3456,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
                 type: "transport.status",
                 conversationId: state.conversationId,
               });
-              void streamFailed(current);
+              automaticRead(streamFailed(current), current.scope.signal);
               return;
             }
             if (event.status === "open" || event.status === "reconnecting") {
               sequence = -1;
-              void refresh(connection.signal);
+              automaticRead(refresh(connection.signal), connection.signal);
             }
             if (bound !== undefined && event.status === "open" && !healthy) {
               healthy = true;
@@ -3634,7 +3642,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (binding.gaveUp) {
       binding.gaveUp = false;
       update({ streamUnavailable: false });
-      streamFailed(binding);
+      automaticRead(streamFailed(binding), binding.scope.signal);
     }
   };
   let trailing:
@@ -3662,11 +3670,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             request.backgroundFailure,
           )
         : refresh(undefined, request.selectedMessageIds);
-    void pending.catch(() =>
-      (request.backgroundFailure ?? report)({
-        code: "unavailable",
-        id: "conversation-read",
+    automaticRead(
+      pending.catch(() => {
+        if (request.scope.aborted) return;
+        (request.backgroundFailure ?? report)({
+          code: "unavailable",
+          id: "conversation-read",
+        });
       }),
+      request.scope,
     );
   };
   const invalidated = (

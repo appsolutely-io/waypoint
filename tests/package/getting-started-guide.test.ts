@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { expect, it } from "vitest";
@@ -8,6 +9,130 @@ import {
 } from "../support/getting-started-guide";
 
 const guide = (): string => readFileSync(guidePath, "utf8");
+
+function capture(source: string, pattern: RegExp, label: string): string {
+  const match = pattern.exec(source);
+  assert.ok(match, label);
+  return match[1]!;
+}
+
+function assertGuideConnections(source: string): void {
+  const blocks = extractGuide(source);
+  const config = blocks.get("vite.config.ts")!;
+  const launcher = blocks.get("getting-started/start.mjs")!;
+  const target = new URL(
+    capture(
+      config,
+      /target:\s*process\.env\.CHAT_SERVER_URL\s*\?\?\s*"([^"]+)"/,
+      "Proxy target",
+    ),
+  );
+  const serverPort = capture(
+    launcher,
+    /process\.env\.PORT\?\.trim\(\)\s*\|\|\s*(\d+)/,
+    "Replacement launcher default port",
+  );
+  assert.equal(target.port, serverPort, "Proxy and replacement port agree");
+  const prose = source.replace(/^```[^\n]*\n[\s\S]*?^```/gm, "");
+  const addresses = [...prose.matchAll(/<(http:\/\/[^>]+)>/g)].map(
+    (match) => new URL(match[1]!),
+  );
+  assert.equal(addresses.length, 2, "Server and page addresses are present");
+  assert.equal(
+    addresses[0]!.origin,
+    target.origin,
+    "Server address agrees with proxy",
+  );
+  assert.equal(
+    capture(prose, /prints `Chat server: ([^`]+)`/, "Printed server address"),
+    target.origin,
+    "Printed server address agrees with proxy",
+  );
+  const pageHost = capture(config, /host:\s*"([^"]+)"/, "Page host");
+  const pagePort = capture(config, /port:\s*(\d+)/, "Page port");
+  assert.equal(
+    addresses[1]!.hostname,
+    pageHost,
+    "Page host agrees with config",
+  );
+  assert.equal(addresses[1]!.port, pagePort, "Page address agrees with config");
+  const scope = capture(
+    blocks.get("main.tsx")!,
+    /scope:\s*JSON\.stringify\(\[([^\]]*)\]\)/,
+    "Storage scope",
+  )
+    .split(",")
+    .map((name) => name.trim());
+  for (const identity of ["serverId", "accountId"])
+    assert.ok(scope.includes(identity), `Storage scope includes ${identity}`);
+}
+
+function changePort(source: string, pattern: RegExp): string {
+  let count = 0;
+  const changed = source.replace(pattern, (whole: string, port: string) => {
+    count++;
+    return whole.replace(port, String(Number(port) + 1));
+  });
+  assert.equal(count, 1, "One port mutation was applied");
+  assert.notEqual(changed, source);
+  return changed;
+}
+
+const connectionMutations = [
+  {
+    name: "replacement port",
+    pattern: /process\.env\.PORT\?\.trim\(\)\s*\|\|\s*(\d+)/,
+    failure: "Proxy and replacement port agree",
+  },
+  {
+    name: "proxy target",
+    pattern:
+      /target:\s*process\.env\.CHAT_SERVER_URL\s*\?\?\s*"http:\/\/[^:]+:(\d+)"/,
+    failure: "Proxy and replacement port agree",
+  },
+  {
+    name: "server address",
+    pattern: /<http:\/\/[^:]+:(\d+)\/conversations\/[^>]+>/,
+    failure: "Server address agrees with proxy",
+  },
+  {
+    name: "printed server address",
+    pattern: /prints `Chat server: http:\/\/[^:]+:(\d+)`/,
+    failure: "Printed server address agrees with proxy",
+  },
+  {
+    name: "page address",
+    pattern: /Open <http:\/\/[^:]+:(\d+)>/,
+    failure: "Page address agrees with config",
+  },
+] as const;
+
+it("keeps the replacement, proxy, page addresses and storage identities consistent", () => {
+  assertGuideConnections(guide());
+});
+
+it.each(connectionMutations)(
+  "detects a changed $name on a guide copy",
+  ({ pattern, failure }) => {
+    expect(() => assertGuideConnections(changePort(guide(), pattern))).toThrow(
+      failure,
+    );
+  },
+);
+
+it.each(["serverId", "accountId"])(
+  "detects a missing %s in a copied storage scope",
+  (identity) => {
+    const source = guide();
+    const scope = "JSON.stringify([serverId, accountId])";
+    const remaining = identity === "serverId" ? "accountId" : "serverId";
+    assert.equal(source.split(scope).length - 1, 1);
+    const changed = source.replace(scope, `JSON.stringify([${remaining}])`);
+    expect(() => assertGuideConnections(changed)).toThrow(
+      `Storage scope includes ${identity}`,
+    );
+  },
+);
 
 it("provides the complete page, server commands and browser persistence", () => {
   const source = guide();

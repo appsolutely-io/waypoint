@@ -2795,13 +2795,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     return done;
   };
   let reading: { scope: ScopeSignal; done: Promise<unknown> } | undefined;
-  let latestRead:
-    | {
-        scope: ScopeSignal;
-        id: string;
-        result: Promise<ConversationReadResult>;
-      }
-    | undefined;
+  let latestRead: Promise<ConversationReadResult> | undefined;
   // Every conversation read is recorded here, whichever path started it, so
   // a walk that a newer read overtook can wait for the newest read to
   // settle.
@@ -2817,14 +2811,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const previousApplied = appliedRead;
     let resolve!: (result: ConversationReadResult) => void;
     let reject!: (error: unknown) => void;
-    const read = {
-      scope,
-      id,
-      result: new Promise<ConversationReadResult>((done, fail) => {
-        resolve = done;
-        reject = fail;
-      }),
-    };
+    const read = new Promise<ConversationReadResult>((done, fail) => {
+      resolve = done;
+      reject = fail;
+    });
     latestRead = read;
     const done = readConversation(owner, undefined, selectedMessageId);
     reading = { scope, done };
@@ -2833,21 +2823,17 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     });
     let current = read;
     for (;;) {
-      const result = await current.result;
-      if (isDisposed() || scope.aborted || id !== state.conversationId)
-        return { kind: "superseded", conversationId: id };
+      const result = await current;
+      if (scope.aborted) return { kind: "superseded", conversationId: id };
       if (latestRead === current) {
         if (
           result.kind === "unavailable" &&
           appliedRead !== previousApplied &&
-          appliedRead?.scope === scope &&
-          appliedRead.result.conversationId === id
+          appliedRead?.scope === scope
         )
           return appliedRead.result;
         return result;
       }
-      if (latestRead?.scope !== scope || latestRead.id !== id)
-        return { kind: "superseded", conversationId: id };
       current = latestRead;
     }
   };

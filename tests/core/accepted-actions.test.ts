@@ -1722,3 +1722,89 @@ it.each(
     expect(storedCopies(await h.stored(), text)).toBe(1);
   },
 );
+
+it.each(
+  (["withdraw", "dismiss"] as const).flatMap((kind) =>
+    (["overtaken", "ended", "ended-rejection"] as const).map(
+      (order) => [kind, order] as const,
+    ),
+  ),
+)("an ordinary %s owns its staged operation when %s", async (kind, order) => {
+  const h = await durableAcceptance();
+  const text = "Text owned by the ordinary caller";
+  h.host.mockRejectedValueOnce({ code: "refused", id: "send-refused" });
+  await h.client.setDraft(text);
+  expect(await h.client.send()).toBe(true);
+  await vi.waitFor(() =>
+    expect(h.client.getSnapshot().pending[0]?.failure?.code).toBe("refused"),
+  );
+  const row = h.client.getSnapshot().pending[0]!;
+  const act = () =>
+    kind === "withdraw" ? h.client.withdraw(row.id) : h.client.dismiss(row.id);
+  if (order !== "overtaken") {
+    if (order === "ended") {
+      h.fail(true);
+      await act();
+      expect(h.client.getSnapshot().problem?.id).toBe("storage-write");
+      h.fail(false);
+    } else {
+      const descriptor = Object.getOwnPropertyDescriptor(h.cfg, "storage")!;
+      Object.defineProperty(h.cfg, "storage", {
+        configurable: true,
+        get() {
+          throw new Error("Cannot read storage port");
+        },
+      });
+      try {
+        await expect(act()).rejects.toThrow("Cannot read storage port");
+      } finally {
+        Object.defineProperty(h.cfg, "storage", descriptor);
+      }
+    }
+    expect(
+      h.client.getSnapshot().pending.some((item) => item.id === row.id),
+    ).toBe(true);
+    await h.client.setDraft("An unrelated later write");
+    const stored = await h.stored();
+    expect(stored.pending.some((item) => item.id === row.id)).toBe(true);
+    expect(stored.restored).toEqual([]);
+    expect((await h.reload()).pending.some((item) => item.id === row.id)).toBe(
+      true,
+    );
+    return;
+  }
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  const port = h.cfg.storage!;
+  const get = port.get;
+  let reads = 0;
+  port.get = async (key) => {
+    reads++;
+    if (reads === 1) {
+      entered.resolve();
+      await release.promise;
+    } else if (reads === 2) throw new Error("Earlier ordinary write failed");
+    return get(key);
+  };
+  const first = h.client.setDraft("First ordinary writer");
+  let second: Promise<void> | undefined;
+  let writing: Promise<void> | undefined;
+  try {
+    await entered.promise;
+    second = h.client.setDraft("Second ordinary writer");
+    await flush();
+    writing = act();
+    release.resolve();
+    await Promise.all([first, second, writing]);
+    expect(reads).toBe(3);
+    expect(h.client.getSnapshot().pending).toEqual([]);
+    const stored = await h.stored();
+    expect(stored.pending).toEqual([]);
+    expect(stored.restored).toHaveLength(kind === "withdraw" ? 1 : 0);
+    expect(storedCopies(stored, text)).toBe(kind === "withdraw" ? 1 : 0);
+    expect((await h.reload()).pending).toEqual([]);
+  } finally {
+    release.resolve();
+    await Promise.allSettled([first, second, writing]);
+  }
+});

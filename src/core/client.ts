@@ -2044,10 +2044,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               )
             ? []
             : [...owner.queued];
-        if (includeDraft)
-          owner.committing = owner.committing.filter(
-            (operation) => !batch.includes(operation),
-          );
         let next = owner.stored;
         let committed: number | undefined;
         try {
@@ -2081,6 +2077,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           }
           return;
         }
+        if (includeDraft)
+          owner.committing = owner.committing.filter(
+            (operation) => !batch.includes(operation),
+          );
         owner.stored = { ...next, revision: committed ?? next.revision };
         for (const operation of batch) landed.add(operation);
         owner.queued = owner.queued.filter(
@@ -4770,9 +4770,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       dismissing.set(operation, owner);
       try {
         await persist(owner);
-        owner.committing = owner.committing.filter(
-          (queuedOp) => queuedOp !== operation,
-        );
         if (
           !scope.aborted &&
           !isDisposed() &&
@@ -4785,6 +4782,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           update({});
         }
       } finally {
+        owner.committing = owner.committing.filter(
+          (queuedOp) => queuedOp !== operation,
+        );
         dismissing.delete(operation);
       }
     },

@@ -1,7 +1,7 @@
 import { createServer, type RequestListener } from "node:http";
 import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createFixtureServer } from "../../fixtures/server/index";
 import { runConformance, type HttpResult } from "../../src/conformance/index";
 import {
@@ -315,3 +315,33 @@ it("retains completed run effects after an executed redirected canonical step", 
   expect(result.failures).toEqual([]);
   expect(result.passed).toBe(true);
 });
+
+for (const rejects of [false, true])
+  it(`cancels a refused redirect without replacing its error, cancel rejects ${rejects}`, async () => {
+    let cancellations = 0;
+    const response = new Response(
+      new ReadableStream({
+        cancel() {
+          cancellations++;
+          if (rejects) return Promise.reject(new Error("cancel rejected"));
+        },
+      }),
+      { status: 302, headers: { Location: "http://127.0.0.1:9/login" } },
+    );
+    const mocked = vi.spyOn(globalThis, "fetch").mockResolvedValue(response);
+    let fault: unknown;
+    try {
+      try {
+        await sameOriginRequest("http://127.0.0.1:8")("/start");
+      } catch (error) {
+        fault = error;
+      }
+      expect(cancellations).toBe(1);
+      expect(fault).toHaveProperty("refusedRedirect", true);
+      expect(fault).toHaveProperty("message", "Conformance redirect refused");
+      expect(fault).not.toHaveProperty("receivedStatus");
+      expect(mocked).toHaveBeenCalledTimes(1);
+    } finally {
+      mocked.mockRestore();
+    }
+  });

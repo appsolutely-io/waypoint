@@ -125,10 +125,12 @@ export function sameOriginRequest(baseUrl: string): HttpRequest {
         )
           throw new Error("Conformance redirect refused");
       } catch (error) {
-        await response.body?.cancel();
-        throw Object.assign(error as Error, {
+        const fault = Object.assign(error as Error, {
           refusedRedirect: true,
         });
+        // A cleanup failure must not replace the refused redirect.
+        await response.body?.cancel().catch(() => undefined);
+        throw fault;
       }
       if (
         ((response.status === 301 || response.status === 302) &&

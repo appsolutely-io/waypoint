@@ -8,7 +8,7 @@ import {
   extractGuide,
   guideLauncher,
   guidePath,
-  guideTexts,
+  readGuideTexts,
   prepareGuide,
 } from "../support/getting-started-guide";
 
@@ -60,6 +60,7 @@ async function send(page: Page, url: string, reply: string): Promise<void> {
 
 const markdown = readFileSync(guidePath, "utf8");
 const blocks = extractGuide(markdown);
+const guideTexts = readGuideTexts(markdown);
 let root: string;
 let started: number;
 test.beforeAll(() => {
@@ -164,8 +165,7 @@ test("the guide's packed page, server and replacement reply work together", asyn
       configFile,
       config.replace("target:", "changeOrigin: true, target:"),
     );
-    const unavailable = "The site is unavailable right now. Try again.";
-    expect(markdown).toContain(unavailable);
+    const unavailable = guideTexts.unavailable;
     await withExampleServer(
       root,
       async (target) => {

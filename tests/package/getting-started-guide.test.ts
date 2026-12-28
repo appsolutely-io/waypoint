@@ -6,30 +6,10 @@ import {
   extractGuide,
   guideBlocks,
   guidePath,
-  guideTexts,
+  guideProse,
 } from "../support/getting-started-guide";
 
 const guide = (): string => readFileSync(guidePath, "utf8");
-const visibleTexts = Object.values(guideTexts);
-
-function assertGuideTexts(source: string): void {
-  for (const text of visibleTexts)
-    assert.ok(source.includes(text), `Guide includes visible text: ${text}`);
-}
-
-it("keeps the browser's visible expectations in the page", () => {
-  assertGuideTexts(guide());
-});
-
-it.each(visibleTexts)("detects missing visible text %s on a copy", (text) => {
-  const source = guide();
-  assert.ok(source.includes(text));
-  const changed = source.replaceAll(text, "[removed text]");
-  expect(() => assertGuideTexts(changed)).toThrow(
-    `Guide includes visible text: ${text}`,
-  );
-});
-
 it("detects a changed health-check conversation id on a copy", () => {
   const source = guide();
   const changed = source.replace(
@@ -88,7 +68,7 @@ function assertGuideConnections(source: string): void {
     "Replacement launcher default port",
   );
   assert.equal(target.port, serverPort, "Proxy and replacement port agree");
-  const prose = source.replace(/^```[^\n]*\n[\s\S]*?^```/gm, "");
+  const prose = guideProse(source);
   const addresses = [...prose.matchAll(/<(http:\/\/[^>]+)>/g)].map(
     (match) => new URL(match[1]!),
   );

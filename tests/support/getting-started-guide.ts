@@ -35,12 +35,65 @@ export const guideBlocks = [
 type GuideBlock = (typeof guideBlocks)[number];
 export type GuideBlocks = ReadonlyMap<GuideBlock, string>;
 export const guideLauncher: string = "getting-started/start.mjs";
-export const guideTexts = {
-  empty: "Start a conversation",
-  message: "Hello",
-  echo: "Echo: Hello",
-  reply: "You wrote: Hello",
-} as const;
+export function guideProse(markdown: string): string {
+  const tree = unified().use(remarkParse).parse(markdown);
+  const render = (node: (typeof tree.children)[number]): string => {
+    if (node.type === "html" || node.type === "code") return "";
+    if (node.type === "text") return node.value;
+    if (node.type === "inlineCode") return `\`${node.value}\``;
+    if (node.type === "link" && /^https?:/.test(node.url))
+      return `<${node.url}>`;
+    return "children" in node ? node.children.map(render).join("") : "";
+  };
+  const paragraphs: string[] = [];
+  const visit = (nodes: typeof tree.children): void => {
+    for (const node of nodes) {
+      if (node.type === "paragraph") paragraphs.push(render(node));
+      else if ("children" in node && node.type !== "heading")
+        visit(node.children);
+    }
+  };
+  visit(tree.children);
+  return paragraphs.join("\n");
+}
+
+export interface GuideTexts {
+  empty: string;
+  message: string;
+  echo: string;
+  reply: string;
+  unavailable: string;
+}
+
+export function readGuideTexts(markdown: string): GuideTexts {
+  const prose = guideProse(markdown);
+  const match = (pattern: RegExp, name: string): RegExpExecArray => {
+    const result = pattern.exec(prose);
+    assert.ok(result, `Guide prose: ${name}`);
+    return result;
+  };
+  const empty = match(/You should see “([^”]+)”/, "empty state");
+  const unavailable = match(
+    /If the server is down, startup shows “([^”]+)”/,
+    "unavailable state",
+  );
+  const send = match(
+    /^Type `([^`]+)` in Message, then press Send\. Your message appears, followed by `([^`]+)` as the reply arrives\./m,
+    "send instruction",
+  );
+  const replacement = match(
+    /^Run `[^`]+` again, open the page and send `([^`]+)`; the reply is now `([^`]+)`\./m,
+    "replacement reply",
+  );
+  assert.equal(send[1], replacement[1], "Guide send instructions agree");
+  return {
+    empty: empty[1]!,
+    message: send[1]!,
+    echo: send[2]!,
+    reply: replacement[2]!,
+    unavailable: unavailable[1]!,
+  };
+}
 const copyCommand =
   "cp -R node_modules/@appsolutely-io/waypoint/examples/getting-started ./getting-started";
 const packageName = "@appsolutely-io/waypoint";

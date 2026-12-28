@@ -295,3 +295,25 @@ for (const kind of [
       await other.close();
     }
   });
+
+for (const executed of [false, true])
+  it(`retains the unknown refusal reason after a redirected canonical step, executed ${executed}`, async () => {
+    const row = inventory.find(
+      (value) =>
+        value.key.startsWith(
+          '["request","PATCH","/items/a",{"title":"After"}',
+        ) && value.occurrence === 1,
+    )!;
+    const { result } = await requestProbe(row, executed);
+    expect(result.failures).toEqual(["plan refuse: step refusal unknown"]);
+  });
+it("retains completed run effects after an executed redirected canonical step", async () => {
+  const row = inventory.find(
+    (value) =>
+      value.key.startsWith('["request","PATCH","/items/a",{"title":"After"}') &&
+      value.occurrence === 0,
+  )!;
+  const { result } = await requestProbe(row, true);
+  expect(result.failures).toEqual([]);
+  expect(result.passed).toBe(true);
+});

@@ -261,7 +261,6 @@ export async function runPlanSuite(
             headers: { ...headers, ...context.headers },
             body: canonical.body,
           }).catch((error: unknown) => {
-            unanswered(error);
             status = receivedStatus(error);
             return undefined;
           });

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { valueExportNames } from "./declaration-exports.mjs";
 import { codeExports } from "./packed-dist.mjs";
+import { createDeclarationChecker } from "./declaration-check.mjs";
 
 const root = resolve(process.argv[2]);
 const compiler = resolve(process.argv[3]);
@@ -42,54 +43,12 @@ for (const [extension, module, condition] of [
     jsx: ts.JsxEmit.ReactJSX,
     types: [],
   };
-  const compilerHost = ts.createCompilerHost(options, true);
-  const declarationSources = new Map();
-  const host = {
-    ...compilerHost,
-    getSourceFile(
-      fileName,
-      languageVersionOrOptions,
-      onError,
-      shouldCreateNewSourceFile,
-    ) {
-      const mode =
-        typeof languageVersionOrOptions === "object"
-          ? languageVersionOrOptions.impliedNodeFormat
-          : undefined;
-      const key = `${fileName}:${mode}`;
-      if (declarationSources.has(key)) return declarationSources.get(key);
-      const source = compilerHost.getSourceFile(
-        fileName,
-        languageVersionOrOptions,
-        onError,
-        shouldCreateNewSourceFile,
-      );
-      // Installed declarations stay immutable across consumer compiler modes.
-      if (source?.isDeclarationFile) declarationSources.set(key, source);
-      return source;
-    },
-  };
-  const check = (file, compilerOptions, oldProgram) => {
-    const program = ts.createProgram({
-      rootNames: [file],
-      options: compilerOptions,
-      host,
-      oldProgram,
-    });
-    const ownedSources = program.getSourceFiles().filter((source) => {
-      const filename = realpathSync(source.fileName);
-      return (
-        filename === realpathSync(file) || filename.startsWith(packedRoot + sep)
-      );
-    });
-    const own = [
-      ...program.getOptionsDiagnostics(),
-      ...program.getGlobalDiagnostics(),
-      ...ownedSources.flatMap((source) => [
-        ...program.getSyntacticDiagnostics(source),
-        ...program.getSemanticDiagnostics(source),
-      ]),
-    ];
+  const checkDeclarations = createDeclarationChecker(ts, options, packedRoot);
+  const check = (file, compilerOptions) => {
+    const { program, diagnostics: own } = checkDeclarations(
+      [file],
+      compilerOptions,
+    );
     if (own.length) {
       process.stderr.write(
         ts.formatDiagnosticsWithColorAndContext(own, {
@@ -102,7 +61,7 @@ for (const [extension, module, condition] of [
     }
     return program;
   };
-  let program = check(probe, options);
+  const program = check(probe, options);
   const checker = program.getTypeChecker();
   const examples = [];
   for (const [index, { specifier, conditions }] of entries.entries()) {
@@ -162,7 +121,7 @@ for (const [extension, module, condition] of [
   const typeProbe = join(root, `types-only-probe.${extension}`);
   writeFileSync(typeProbe, examples.join("\n"));
   for (const verbatimModuleSyntax of [false, true])
-    program = check(typeProbe, { ...options, verbatimModuleSyntax }, program);
+    check(typeProbe, { ...options, verbatimModuleSyntax });
 }
 console.log(
   "Third-party declaration diagnostics excluded; packed-package declarations are checked without skipLibCheck.",

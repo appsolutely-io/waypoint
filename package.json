@@ -24,7 +24,8 @@
     "README.md",
     "CHANGELOG.md",
     "etc",
-    "docs"
+    "docs",
+    "examples"
   ],
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",

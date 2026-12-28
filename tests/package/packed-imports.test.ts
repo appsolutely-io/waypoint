@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import * as packed from "../../scripts/packed-dist.mjs";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 
 const shim =
   'var load=(e=>typeof require<"u"?require:typeof Proxy<"u"?new Proxy(e,{get:(r,o)=>(typeof require<"u"?require:r)[o]}):e)(function(e){if(typeof require<"u")return require.apply(this,arguments);throw Error(\'Dynamic require of "\'+e+\'" is not supported\')});';
@@ -232,6 +233,39 @@ const cases: {
   },
   { file: "dist/index.js", code: 'import "node:fs";', allowed: false },
   {
+    file: "examples/getting-started/start.mjs",
+    code: 'import "node:http"; import "./server.mjs";',
+    extra: { "examples/getting-started/server.mjs": 'import "node:crypto";' },
+    allowed: true,
+  },
+  {
+    file: "examples/getting-started/server.d.mts",
+    code: 'import type {IncomingMessage} from "node:http";',
+    allowed: true,
+  },
+  {
+    file: "dist/index.js",
+    code: 'import "../examples/getting-started/server.mjs";',
+    extra: {
+      "examples/getting-started/start.mjs": 'import "./server.mjs";',
+      "examples/getting-started/server.mjs": 'import "node:crypto";',
+    },
+    allowed: false,
+    error: "Node builtin module outside Node entry node:crypto",
+  },
+  {
+    file: "examples/other.mjs",
+    code: 'import "node:fs";',
+    allowed: false,
+    error: "Node builtin module outside Node entry node:fs",
+  },
+  {
+    file: "examples/getting-started/start.mjs",
+    code: 'import "unlisted";',
+    allowed: false,
+    error: "undeclared module unlisted",
+  },
+  {
     file: "dist/cli.js",
     code: 'import "node:fs";',
     allowed: true,
@@ -369,8 +403,10 @@ it.each(cases)(
           },
         }),
       );
-      for (const [name, text] of Object.entries(files))
+      for (const [name, text] of Object.entries(files)) {
+        mkdirSync(dirname(`${root}/${name}`), { recursive: true });
         writeFileSync(`${root}/${name}`, text);
+      }
       const check = (): void =>
         packed.checkPackedImports(root, packedPaths ?? Object.keys(files));
       if (allowed) expect(check).not.toThrow();

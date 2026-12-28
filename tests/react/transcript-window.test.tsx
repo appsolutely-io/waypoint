@@ -578,9 +578,9 @@ it("a link to a message's anchor mounts it and shows it", async () => {
   const href = document
     .querySelector('[data-outline-link="m5"]')!
     .getAttribute("href")!;
-  act(() => {
+  await act(async () => {
     location.hash = href;
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await new Promise<void>((resolve) => setImmediate(resolve));
   });
   deliverScrollTask();
   readWindowFrame();

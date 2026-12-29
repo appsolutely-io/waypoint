@@ -760,3 +760,147 @@ it.each(["setDraft", "editRestored", "discardRestored"] as const)(
     }
   },
 );
+
+it.each([false, true])(
+  "does not add restored alerts or a conversation before hydration on acceptance with cached outbox %s",
+  async (cached) => {
+    const saved = createMemoryStorage(true);
+    let failWrites = false;
+    const storage: StoragePort = {
+      ...saved,
+      compareAndSet: async (key, expected, value) => {
+        if (failWrites) throw new Error("Storage temporarily unavailable");
+        return saved.compareAndSet!(key, expected, value);
+      },
+    };
+    const acceptance = deferred<void>();
+    let accepted = false;
+    const edit = vi.fn(() => acceptance.promise);
+    const base = config({
+      storage,
+      versions: { edit, select: async () => {}, regenerate: async () => {} },
+    });
+    const client = createWaypointClient({
+      ...base,
+      transport: {
+        ...base.transport,
+        read: async (id) => ({
+          protocol: "1.0",
+          id,
+          title: "Chat",
+          messages: [
+            {
+              id: "u",
+              role: "user",
+              content: accepted ? "Accepted question" : "Original question",
+              blocks: [],
+              createdAt: 0,
+            },
+            {
+              id: "a",
+              role: "assistant",
+              content: "Answer",
+              blocks: [],
+              createdAt: 1,
+              status: "completed",
+            },
+          ],
+        }),
+        send: async () => {
+          throw { code: "refused", id: "send-refused" };
+        },
+      },
+    });
+    await client.ready;
+    await client.setDraft("Previously failed message");
+    await client.send();
+    await vi.waitFor(() => expect(client.getSnapshot().sending).toBe(false));
+    const row = client.getSnapshot().pending[0]!;
+    expect(row.failure?.code).toBe("refused");
+    await client.setDraft("Saved instructions");
+    if (cached) {
+      failWrites = true;
+      await client.setDraft("Newer unsaved instructions");
+    }
+    const editing = client.editMessage("u", "Accepted question");
+    await vi.waitFor(() => expect(edit).toHaveBeenCalledOnce());
+    await client.switchConversation("conversation-b");
+    failWrites = false;
+    render(<WaypointChat client={client} />);
+    const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+    const gate = deferred<void>();
+    let reading = false;
+    storage.get = async (at) => {
+      if (at === key && !reading) {
+        reading = true;
+        await gate.promise;
+      }
+      return saved.get(at);
+    };
+    const announced: string[] = [];
+    const observer = new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.addedNodes) {
+          if (!(node instanceof Element)) continue;
+          for (const alert of [
+            node,
+            ...node.querySelectorAll('[role="alert"]'),
+          ]) {
+            if (
+              alert.matches('[role="alert"]') &&
+              alert.closest('article[data-role="pending"]')
+            )
+              announced.push(alert.textContent ?? "");
+          }
+        }
+    });
+    observer.observe(document.body, { subtree: true, childList: true });
+    let returning: ReturnType<typeof client.switchConversation> | undefined;
+    try {
+      await act(async () => {
+        returning = client.switchConversation("conversation-a");
+        await flush();
+      });
+      expect(reading).toBe(true);
+      expect(client.getSnapshot().conversation).toBeNull();
+      if (!cached) expect(announced).toHaveLength(0);
+      const initialAlerts = announced.length;
+      await act(async () => {
+        accepted = true;
+        acceptance.resolve();
+        await editing;
+        await flush(30);
+      });
+      expect(announced).toHaveLength(initialAlerts);
+      expect(client.getSnapshot().conversation).toBeNull();
+      await act(async () => {
+        gate.resolve();
+        await returning;
+        await flush();
+      });
+      expect(client.getSnapshot().pendingRestoration?.ids).toContain(row.id);
+      expect(
+        document.querySelectorAll('article[data-role="pending"]'),
+      ).toHaveLength(1);
+      expect(
+        document.querySelectorAll('article[data-role="pending"] [role="alert"]')
+          .length,
+      ).toBeLessThanOrEqual(initialAlerts);
+      expect(announced).toHaveLength(initialAlerts);
+      expect(
+        (
+          screen.getByRole("textbox", {
+            name: "Message",
+          }) as HTMLTextAreaElement
+        ).value,
+      ).toBe(cached ? "Newer unsaved instructions" : "Saved instructions");
+      expect(await screen.findByText("Accepted question")).toBeTruthy();
+    } finally {
+      gate.resolve();
+      acceptance.resolve();
+      await Promise.allSettled([editing, returning]);
+      observer.disconnect();
+      client.dispose();
+    }
+  },
+);

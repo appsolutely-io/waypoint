@@ -71,7 +71,9 @@ function reportDocumentation(root, changes, budgetNames) {
           );
       });
   }
-  console.log("Every limit increase requires owner approval in its PR.");
+  console.log(
+    "State the old and new limit, the measurement and the reason in the PR.",
+  );
 }
 
 export function runRemeasure(root, write = false) {

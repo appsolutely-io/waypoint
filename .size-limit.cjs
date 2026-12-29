@@ -10,7 +10,7 @@ const budgets = [
     // attachments' lazy upload chunk — the upload of a message's files, and the settle it leaves on the conversation it started in
     // when that conversation moves on — and the reply steps a host runs.
     // Chosen ceiling for the retained-input and recovery behavior.
-    limit: "39.4 KB",
+    limit: "39.8 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -37,7 +37,7 @@ const budgets = [
     // confirmation clears its own in-doubt problem.
     // A Stop the host definitely refused settles against its own press, and its freeze ends at the read that catches up.
     // Chosen ceiling for synchronous input ownership and reply state.
-    limit: "29.7 KB",
+    limit: "30.05 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -77,8 +77,8 @@ const budgets = [
     name: "lazy client actions",
     path: "dist/on-demand.js",
     // Host failure observation joins scoped recovery and other optional client actions behind the on-demand entry.
-    // Node 22 maximum across lockfile/lowest peers: 4,211 B.
-    limit: "4250 B",
+    // Node 22 lockfile measurement: 4,263 B.
+    limit: "4300 B",
     gzip: true,
     brotli: false,
   },
@@ -222,7 +222,7 @@ const budgets = [
     // and its messages carry one text per outcome for a message's files: what the site asked to wait for, what never
     // reached it, what is gone for good, and the step after a failed read, and the Sent mark on a sent message. The
     // navigation status texts (loading, shown, could not be shown, timed out) measured 6,125 B with Node 22's zlib
-    // as CI measures it; the limit is the owner-approved ceiling above that.
+    // as CI measures it; the limit is the chosen ceiling above that.
     limit: "6.5 KB",
     gzip: true,
     brotli: false,

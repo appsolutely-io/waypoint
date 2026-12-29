@@ -101,7 +101,11 @@ export interface OnDemandContext {
   // code does not carry the observation itself.
   awaited: typeof awaitedCallback;
   emit(event: WaypointEvent): void;
-  refresh(selectedMessageId?: string): Promise<unknown>;
+  refresh(
+    conversationId: string,
+    selectedMessageId?: string,
+    retired?: boolean,
+  ): Promise<unknown>;
   stopped(planId: string): boolean;
   // A new version of the message was asked for: a stop of the version
   // before it no longer describes the reply.
@@ -178,7 +182,7 @@ export function createOnDemand(context: OnDemandContext) {
     | undefined;
   let preparation = 0;
   const feedbackAttempts = new Map<string, Promise<boolean>>();
-  const replyReplay = new Map<string, string>();
+  const replyReplay = new Map<string, { id: string }>();
   const retireVersions = (messageKey: string) => {
     for (const [key, attempt] of versionAttempts)
       if (attempt.messageKey === messageKey && !attempt.active)
@@ -231,8 +235,11 @@ export function createOnDemand(context: OnDemandContext) {
         request.messageId,
         version,
       ]);
-      const clientReplyId = replyReplay.get(key) ?? context.readId();
-      replyReplay.set(key, clientReplyId);
+      const replay = { id: replyReplay.get(key)?.id ?? context.readId() };
+      const clientReplyId = replay.id;
+      const retireReplay = () => {
+        if (replyReplay.get(key) === replay) replyReplay.delete(key);
+      };
       const input: ReplyRecoveryInput = {
         conversationId: state.conversationId,
         messageId: request.messageId,
@@ -251,6 +258,8 @@ export function createOnDemand(context: OnDemandContext) {
       });
       hooks?.onDispatch?.();
       if (!current()) return "not-sent";
+      // Only a request that is really sent takes the id over.
+      replyReplay.set(key, replay);
       const replies =
         request.episode !== undefined ? config.replies : undefined;
       try {
@@ -262,9 +271,9 @@ export function createOnDemand(context: OnDemandContext) {
               : config.versions!.regenerate(input),
           () => scope.aborted,
         );
-        if (scope.aborted) return "not-sent";
         if (result && result.accepted === false) {
-          replyReplay.delete(key);
+          retireReplay();
+          if (scope.aborted) return "not-sent";
           report(asProblem(result.problem, clientReplyId));
           return "refused";
         }
@@ -272,16 +281,22 @@ export function createOnDemand(context: OnDemandContext) {
           retireVersions(
             JSON.stringify([input.conversationId, input.messageId]),
           );
-        hooks?.onAccepted?.();
-        asked?.();
-        await context.refresh();
+        if (request.episode === undefined) retireReplay();
+        const retired = scope.aborted;
+        if (!retired) {
+          hooks?.onAccepted?.();
+          asked?.();
+        }
+        await context.refresh(input.conversationId, undefined, scope.aborted);
+        // Without a readable conversation the end of the episode is unknown.
+        const shown = context.state().conversation;
         if (
           !scope.aborted &&
-          (request.episode === undefined ||
-            context.state().conversation?.replyFailure?.id !== request.episode)
+          shown &&
+          shown.replyFailure?.id !== request.episode
         )
-          replyReplay.delete(key);
-        return "accepted";
+          retireReplay();
+        return retired ? "not-sent" : "accepted";
       } catch (error) {
         if (scope.aborted) return "not-sent";
         report(asProblem(error, clientReplyId));
@@ -444,10 +459,11 @@ export function createOnDemand(context: OnDemandContext) {
             context.state().problem === attempt.problem
           )
             context.update({ problem: null });
-          if (!scope.aborted)
-            await context.refresh(
-              operation === "select" ? messageId : undefined,
-            );
+          await context.refresh(
+            input.conversationId,
+            editing ? undefined : messageId,
+            scope.aborted,
+          );
         } catch (error) {
           if (!accepted && !scope.aborted) {
             attempt.problem = asProblem(error, attempt.id);
@@ -492,28 +508,23 @@ export function createOnDemand(context: OnDemandContext) {
           ...(digest && { digest }),
         },
         (delivery) => {
-          if (delivery.acceptance?.planId === planId)
+          if (delivery?.acceptance?.planId === planId)
             acceptance = delivery.acceptance;
         },
         input.canSend,
       );
       if (scope.aborted || context.disposed() || !input.current()) return;
-      // An answer other than acceptance is recorded under this attempt's
-      // reply id; only a problem with that id is its refusal.
-      if (!accepted)
+      if (!accepted) {
         context.update({
           confirmationRefusal: { token, problemId: input.replyId },
         });
-      if (
-        input.refused(acceptance) ||
-        !accepted ||
-        !digest ||
-        scope.aborted ||
-        context.disposed() ||
-        context.stopped(planId) ||
-        !input.current()
-      )
         return;
+      }
+      if (input.refused(acceptance)) {
+        if (!input.stale()) report({ code: "in-doubt", id: input.replyId });
+        return;
+      }
+      if (!digest || context.stopped(planId)) return;
       context.confirmed(planId, digest);
       const problem = context.state().problem;
       if (problem?.code === "plan-changed" && problem.id === planId)

@@ -58,36 +58,28 @@ export function createHttpTransport(
 ): TransportPort {
   const binding = (context?: ReaderRequestContext): Record<string, string> =>
     context ? { "Waypoint-Agreement": context.agreementId } : {};
-  const post = async (
-    path: string,
-    body: unknown,
-    context?: ReaderRequestContext,
-  ) => {
-    const r = await request(path, {
+  const post = (path: string, body: unknown, context?: ReaderRequestContext) =>
+    request(path, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...binding(context) },
       body: JSON.stringify(body),
     });
-    if (r.status < 200 || r.status >= 300) throw r.body;
-    return r.body;
+  const responseBody = (result: Awaited<ReturnType<HttpRequest>>): unknown => {
+    if (result.status < 200 || result.status >= 300) throw result.body;
+    return result.body;
   };
   return {
     // Negotiation never carries an old agreement.
     negotiate: async (supported, offer) => {
-      const r = await request("/negotiate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          protocol: "1.0",
-          supported,
-          ...(offer
-            ? { offer: { capabilities: [...offer.capabilities] } }
-            : {}),
-        }),
+      const response = await post("/negotiate", {
+        protocol: "1.0",
+        supported,
+        ...(offer ? { offer: { capabilities: [...offer.capabilities] } } : {}),
       });
-      if (r.status === 401) throw { code: "sign-in", id: "negotiation" };
-      if (r.status < 200 || r.status >= 300) throw r.body;
-      return r.body as {
+      if (response.status === 401) throw { code: "sign-in", id: "negotiation" };
+      if (response.body === null) throw new Error("Negotiation unavailable");
+      const body = responseBody(response);
+      return body as {
         protocol: string;
         capabilities: string[];
         agreementId?: string;
@@ -98,16 +90,18 @@ export function createHttpTransport(
         `/conversations/${encodeURIComponent(id)}`,
         context ? { headers: binding(context) } : undefined,
       );
-      if (r.status !== 200)
+      if (r.status !== 200 || r.body === null)
         throw new ConversationReadError(id, r.status, r.body);
       return r.body as Conversation;
     },
     send: async (reply: Reply, id: string, context) =>
-      (await post(
-        `/conversations/${encodeURIComponent(id)}/${reply.kind === "message" ? "messages" : "replies"}`,
-        reply,
-        context,
-      )) as { id: string },
+      responseBody(
+        await post(
+          `/conversations/${encodeURIComponent(id)}/${reply.kind === "message" ? "messages" : "replies"}`,
+          reply,
+          context,
+        ),
+      ) as { id: string },
     subscribe(id, listener, context) {
       let buffer = "";
       let data: string[] = [];
@@ -196,6 +190,8 @@ export function createHttpConversationSource(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),
       });
+      if (result.body === null)
+        throw new Error("Conversation creation unavailable");
       if (result.status < 200 || result.status >= 300) throw result.body;
       return result.body as Conversation;
     },

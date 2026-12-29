@@ -682,29 +682,37 @@ for (const [prefix, scheme] of [
     });
     const popup = dialog.locator(`.${prefix}-picker-dropdown`);
     const ok = popup.getByRole("button", { name: "OK", exact: true });
-    if (prefix === "ant") {
-      expect(
-        await page.evaluate(() => matchMedia("(pointer: fine)").matches),
-      ).toBe(true);
-      await input.click();
-      await expect(popup).toBeVisible();
-      await page.evaluate(() => document.fonts.ready);
-      const geometry = await compareStyles(ok, [
-        "height",
-        "max-inline-size",
-        "white-space",
-      ]);
+    expect(
+      await page.evaluate(() => matchMedia("(pointer: fine)").matches),
+    ).toBe(true);
+    await input.click();
+    await expect(popup).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const geometry = await compareStyles(ok, [
+      "height",
+      "max-inline-size",
+      "white-space",
+    ]);
+    expect
+      .soft(geometry.actual, "fine-pointer popup confirmation geometry")
+      .toEqual(geometry.baseline);
+    if (prefix !== "ant") {
+      await expect(ok).toHaveJSProperty("disabled", true);
+      const tone = await compareStyles(ok, ["color"]);
       expect
-        .soft(geometry.actual, "fine-pointer popup confirmation geometry")
-        .toEqual(geometry.baseline);
+        .soft(tone.actual, "native-disabled popup confirmation tone")
+        .toEqual(tone.baseline);
     }
     const session = await page.context().newCDPSession(page);
     await session.send("Emulation.setTouchEmulationEnabled", { enabled: true });
     expect(
       await page.evaluate(() => matchMedia("(pointer: coarse)").matches),
     ).toBe(true);
-    if (prefix !== "ant") await input.click();
     await expect(popup).toBeVisible();
+    const coarse = await compareStyles(ok, ["height"]);
+    expect
+      .soft(coarse.actual, "coarse-pointer popup confirmation height")
+      .toEqual(coarse.baseline);
     const sheet = page.locator(
       'style[data-vite-dev-id$="/src/react/styles.css"]',
     );

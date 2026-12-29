@@ -327,7 +327,8 @@ button[data-wp-owned]:where(
         :disabled,
         [aria-disabled="true"]
       )
-  ) {
+  ),
+.wp-antd-date-popup:where(.waypoint *) button:not(.ant-btn):disabled {
   color: var(--wp-muted);
   cursor: not-allowed;
 }
@@ -777,10 +778,9 @@ input[data-wp-owned]:where(.waypoint input[type="checkbox"]) {
 /* The stock picker creates its own confirmation button without our marker. */
 .wp-antd-date-popup:where(.waypoint *)
   :where(li[class$="-picker-ok"])
-  > button {
+  > .ant-btn {
   max-inline-size: 100%;
   height: auto;
-  min-block-size: max(24px, var(--wp-btn, 0) * 1px);
   white-space: normal;
 }
 @media (pointer: coarse) {

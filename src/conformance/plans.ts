@@ -69,6 +69,8 @@ export async function runPlanSuite(
   for (const [mode, name] of Object.entries(PLAN_SCENARIOS)) {
     scenarios.push(name);
     let interrupted: string | undefined;
+    let digestChanged = false;
+    const expectedDigests = new Map<string, string>();
     try {
       await request("/__conformance/script", {
         method: "POST",
@@ -89,6 +91,17 @@ export async function runPlanSuite(
             receivedStatus: result.status,
           });
         const record = result.body as PlanRecord;
+        if (
+          !digestChanged &&
+          expectedDigests.has(id) &&
+          record?.plan?.kind === "immediate" &&
+          record.plan.stage === "final" &&
+          record.state !== "awaiting-confirmation" &&
+          record.plan.digest !== expectedDigests.get(id)
+        ) {
+          digestChanged = true;
+          failures.push(name, `${name}: plan-changed`);
+        }
         if (record?.plan) observed.add(id);
         if (
           id === "plan-a" &&
@@ -159,9 +172,8 @@ export async function runPlanSuite(
       });
       const final = await available("plan-a");
       if (!final) throw new Error("Unreadable final");
-      const plan = final.plan as ImmediatePlan;
-      if (plan.stage !== "final" || !plan.digest)
-        throw new Error("Missing final");
+      const { stage, digest } = final.plan as ImmediatePlan;
+      if (stage !== "final" || !digest) throw new Error("Missing final");
       // The host issues the confirmation the user approves; only its
       // single-use token confirms.
       const token = final.confirmation?.token;
@@ -171,7 +183,7 @@ export async function runPlanSuite(
           kind: "confirm",
           clientReplyId: context.id(`${clientReplyId}-${mode}`),
           planId: "plan-a",
-          digest: plan.digest,
+          digest,
           ...extra,
         });
       const itemUnchanged = async (): Promise<boolean> => {
@@ -211,6 +223,7 @@ export async function runPlanSuite(
         ).status !== 200
       )
         throw new Error("Confirmation refused");
+      expectedDigests.set("plan-a", digest);
       const reused = await requestRefusal(
         () => confirmWith("confirm-b", { confirmationToken: token }),
         context,
@@ -273,8 +286,9 @@ export async function runPlanSuite(
       });
       try {
         const ready = await beforeRun("plan-a");
+        if (digestChanged) continue;
         const ran = running(ready);
-        if (ran) await runner.run("plan-a", plan.digest);
+        if (ran) await runner.run("plan-a", digest);
         if (
           interrupted === "renewal-refused" ||
           interrupted === "attribution-missing"
@@ -283,7 +297,8 @@ export async function runPlanSuite(
         if (!ran && mode === "refuse")
           throw new Error(NOT_RUNNING_AFTER_CONFIRMATION);
         if (mode === "refuse" && unknownStep) {
-          failures.push("plan refuse: step refusal unknown");
+          if (!digestChanged)
+            failures.push("plan refuse: step refusal unknown");
           continue;
         }
         if (mode === "run") {
@@ -307,7 +322,7 @@ export async function runPlanSuite(
             !(await refusalUnchanged(async () => {
               if (observedEffect || refusedSteps.size === 0) return false;
               const current = await read("plan-a").catch(unanswered);
-              if (observedEffect) return false;
+              if (observedEffect || digestChanged) return false;
               return typeof current?.state === "string" &&
                 Array.isArray(current?.outcomes)
                 ? true
@@ -317,12 +332,15 @@ export async function runPlanSuite(
           )
             throw new Error("Refusal effect");
         }
-        if (mode === "run") {
+        if (mode === "run" && !digestChanged) {
           await once("/plans/plan-a/stop", {});
           interrupted = undefined;
           const undo = await beforeRun("undo-a");
-          if (running(undo))
-            await runner.run("undo-a", (undo!.plan as ImmediatePlan).digest);
+          if (running(undo)) {
+            const digest = (undo!.plan as ImmediatePlan).digest;
+            expectedDigests.set("undo-a", digest);
+            await runner.run("undo-a", digest);
+          }
           if (interrupted === "renewal-refused") throw new Error(interrupted);
           const restored = originalCleanItem
             ? await readAvailable(
@@ -344,8 +362,9 @@ export async function runPlanSuite(
         runner.dispose();
       }
     } catch (error) {
-      failures.push(name);
+      if (!digestChanged) failures.push(name);
       if (
+        !digestChanged &&
         interrupted &&
         (mode === "run" ||
           interrupted === "renewal-refused" ||
@@ -353,6 +372,7 @@ export async function runPlanSuite(
       )
         failures.push(`${name}: ${interrupted}`);
       else if (
+        !digestChanged &&
         error instanceof Error &&
         [NOT_RUNNING_AFTER_CONFIRMATION, UNREADABLE_PLAN].includes(
           error.message,

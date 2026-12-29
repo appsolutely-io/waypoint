@@ -38,6 +38,7 @@ export interface StopHostOptions {
   streamed?: boolean;
   capabilities?: string[];
   storage?: ClientConfig["storage"];
+  flowSource?: ClientConfig["flowSource"];
   /** The host reads through paged reads (`readPage`). */
   pages?: boolean;
   /**
@@ -123,6 +124,7 @@ export async function stopHost(options: StopHostOptions = {}) {
         ...(options.online ? { online: options.online } : {}),
       },
       ...(options.storage ? { storage: options.storage } : {}),
+      ...(options.flowSource ? { flowSource: options.flowSource } : {}),
       ...(options.reads ? { reads: options.reads } : {}),
       ...(options.plans ? { plans: options.plans } : {}),
       ...(options.versioned

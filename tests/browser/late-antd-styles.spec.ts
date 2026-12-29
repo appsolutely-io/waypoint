@@ -73,3 +73,51 @@ for (const forced of [false, true])
       await button.evaluate((element) => getComputedStyle(element).whiteSpace),
     ).toBe("normal");
   });
+
+for (const state of [
+  "",
+  "controlSize=small",
+  "controlSize=large",
+  "inputError=1",
+  "disabledControls=1",
+  "dark=1",
+]) {
+  test(`antd fields preserve their layout in either stylesheet order (${state || "default"})`, async ({
+    page,
+  }) => {
+    await page.goto(
+      `/tests/browser/host-styles.html?skin=antd&controls=1&${state}`,
+    );
+    const gallery = page.locator("[data-library-controls]");
+    await expect(gallery).toBeVisible();
+    const readFields = () =>
+      gallery.evaluate((root) => ({
+        inputDisplay: getComputedStyle(
+          root.querySelector("input.wp-antd-input")!,
+        ).display,
+        checkboxAlignment: getComputedStyle(
+          root.querySelector("label.wp-antd-checkbox")!,
+        ).alignItems,
+        textareaMinimum: getComputedStyle(
+          root.querySelector("textarea.wp-antd-textarea")!,
+        ).minBlockSize,
+      }));
+    await page.addStyleTag({
+      content: ".waypoint * { transition: none !important; }",
+    });
+    const normal = await readFields();
+    expect(normal).toEqual({
+      inputDisplay: "block",
+      checkboxAlignment: "center",
+      textareaMinimum: "24px",
+    });
+
+    const vendor = await page.locator("style[data-css-hash]").allTextContents();
+    expect(vendor.some((css) => css.includes("ant-input"))).toBe(true);
+    expect(vendor.some((css) => css.includes("ant-checkbox-wrapper"))).toBe(
+      true,
+    );
+    for (const content of vendor) await page.addStyleTag({ content });
+    expect(await readFields()).toEqual(normal);
+  });
+}

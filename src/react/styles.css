@@ -210,7 +210,7 @@ textarea[data-wp-owned]:where(
   ) {
   min-block-size: 3rem;
 }
-textarea[data-wp-owned]:where(.waypoint .wp-antd-textarea) {
+[data-wp-owned].wp-antd-textarea:where(.waypoint textarea) {
   min-block-size: 24px;
 }
 .wp-date-label input[data-wp-owned]:where(.waypoint *),
@@ -427,9 +427,9 @@ a[data-wp-owned]:where(.waypoint a),
   color: var(--wp-danger);
 }
 /* A text field's label sits above it, at every width. */
-[data-wp-owned]:where(
-  .waypoint label > input:not([type="checkbox"], [type="radio"])
-) {
+input[data-wp-owned]:where(
+    .waypoint label > input:not([type="checkbox"], [type="radio"])
+  ) {
   display: block;
 }
 [data-wp-owned]:where(.waypoint .wp-attachments),
@@ -764,7 +764,7 @@ a[data-wp-owned]:where(.waypoint nav a),
 a[data-wp-owned]:where(.waypoint li > a),
 .wp-antd-date-popup:where(.waypoint *) li > a,
 [data-wp-owned]:where(.waypoint .wp-check),
-.wp-antd-checkbox:where(.waypoint label:has(> span > input[data-wp-owned])) {
+.wp-antd-checkbox:has(> span > input[data-wp-owned]):where(.waypoint label) {
   display: inline-flex;
   align-items: center;
 }

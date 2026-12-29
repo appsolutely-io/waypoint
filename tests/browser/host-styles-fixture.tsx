@@ -305,7 +305,12 @@ function ControlGallery(): ReactNode {
           </Form.Item>
         </Form>
       ) : (
-        <I label="Gallery input" value="Value" onChange={() => {}} />
+        <I
+          label="Gallery input"
+          value="Value"
+          invalid={query.has("inputError") || undefined}
+          onChange={() => {}}
+        />
       )}
       <C label="Gallery checkbox" checked={false} onChange={() => {}} />
       {query.has("feedback") ? (
@@ -339,8 +344,17 @@ const realCanaries = Object.fromEntries(
     ),
   ]),
 );
+const controlSize = query.get("controlSize");
 createRoot(document.getElementById("root")!).render(
-  <ConfigProvider prefixCls={query.get("prefix") ?? undefined}>
+  <ConfigProvider
+    prefixCls={query.get("prefix") ?? undefined}
+    componentSize={
+      controlSize === "small" || controlSize === "large"
+        ? controlSize
+        : undefined
+    }
+    componentDisabled={query.has("disabledControls") || undefined}
+  >
     <div id="host" style={{ inlineSize: width }}>
       <WaypointChat
         client={client}

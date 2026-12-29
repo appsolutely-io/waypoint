@@ -845,6 +845,40 @@ it.each([false, true])(
   },
 );
 
+it("an automatic Stop still targets the interrupted plan when another plan is displayed", async () => {
+  const h = interruptionClient();
+  const diagnostics = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await h.ready;
+    const run = h.client.confirmPlan();
+    const headers = await h.entered.promise;
+    expect(headers["Waypoint-Execution"]).toBe(h.acceptance.executionId);
+    const other = h.replacement("execution-of-plan-b");
+    h.client.setPlan({
+      ...other,
+      id: "plan-b",
+      plan: { ...other.plan, id: "plan-b" },
+    });
+    expect(h.client.getSnapshot().plan).toMatchObject({
+      id: "plan-b",
+      recovery: { executionId: other.recovery.executionId },
+    });
+    h.step.reject(new Error("step failed"));
+    await run;
+    expect(h.intents).toEqual([
+      expect.objectContaining({
+        kind: "stop",
+        cause: "step-failed",
+        planId: h.running.id,
+        target: { type: "execution", id: h.acceptance.executionId },
+      }),
+    ]);
+  } finally {
+    h.client.dispose();
+    diagnostics.mockRestore();
+  }
+});
+
 it("a replacement agreement reads the new execution without stopping it for a retired run", async () => {
   let refuse = false;
   let record: PlanRecord | undefined;

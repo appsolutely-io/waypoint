@@ -335,6 +335,50 @@ for (const skin of ["neutral", "antd"]) {
     }
   });
 }
+test("flow tab rows and parameter form retain their historical layout", async ({
+  page,
+}) => {
+  await page.goto("/tests/browser/flows.html?skin=antd");
+  const row = page.locator('[role="tabpanel"] > ul > li').first();
+  const open = row.getByRole("button", { name: "Rename item", exact: true });
+  await expect(open).toBeVisible();
+  const rowStyles = await compareStyles(row, [
+    "display",
+    "flex-wrap",
+    "align-items",
+    "gap",
+    "margin-block-end",
+  ]);
+  expect.soft(rowStyles.actual, "flow tab row").toEqual(rowStyles.baseline);
+  await open.click();
+  const form = page
+    .getByRole("dialog", { name: "Rename item" })
+    .locator(".wp-flow-form");
+  await expect(form).toBeVisible();
+  const formStyles = await compareStyles(form, [
+    "display",
+    "flex-direction",
+    "align-items",
+    "gap",
+  ]);
+  expect(formStyles.actual, "flow parameter form").toEqual(formStyles.baseline);
+});
+
+test("plan step facts retain their historical layout", async ({ page }) => {
+  await page.goto("/tests/browser/host-styles.html?skin=antd&plan=1");
+  const facts = page.locator("[data-plan] .wp-step-facts").first();
+  await expect(facts).toBeVisible();
+  const styles = await compareStyles(facts, [
+    "display",
+    "flex-wrap",
+    "gap",
+    "margin",
+    "padding",
+    "list-style-type",
+  ]);
+  expect(styles.actual).toEqual(styles.baseline);
+});
+
 test("form suggestion and its actions retain their historical layout", async ({
   page,
 }) => {
@@ -348,6 +392,12 @@ test("form suggestion and its actions retain their historical layout", async ({
     "border-inline-start-width",
   ]);
   expect.soft(aside.actual).toEqual(aside.baseline);
+  const title = await compareStyles(suggestion.locator("> p:first-child"), [
+    "color",
+    "font-size",
+    "font-weight",
+  ]);
+  expect.soft(title.actual, "suggestion title").toEqual(title.baseline);
   const actions = await compareStyles(suggestion.locator(".wp-actions"), [
     "display",
     "flex-wrap",

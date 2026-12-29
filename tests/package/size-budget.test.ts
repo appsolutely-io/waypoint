@@ -95,6 +95,11 @@ it.each([
   expect(
     loadSizeConfig("22.24.0").find((budget) => budget.name === name)?.limit,
   ).toBe(limit);
+  const row = readFileSync("docs/plan-protocol.md", "utf8")
+    .split("\n")
+    .map((line) => line.split("|").map((cell) => cell.trim()))
+    .find(([start, entry]) => start === "" && entry === name);
+  expect(row?.[2]).toBe(limit);
 });
 
 it.each(["core with lazy recovery", "lazy intent client"])(

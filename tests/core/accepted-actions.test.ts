@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  ConversationReadError,
   createWaypointClient,
   createMemoryStorage,
   type ClientConfig,
@@ -2162,3 +2163,85 @@ it.each([false, true])(
     }
   },
 );
+
+it.each([404, 410] as const)(
+  "an accepted recovery keeps its replay id while its conversation cannot be read (%s)",
+  async (status) => {
+    const h = harness("recover");
+    let gone = false;
+    h.read.mockImplementation(async (id) => {
+      if (gone) throw new ConversationReadError(id, status, null);
+      return h.conversation(id);
+    });
+    const recover = vi.fn(async (_input: { clientReplyId: string }) => {});
+    h.cfg.replies = { recover };
+    await h.client.ready;
+    recover.mockImplementationOnce(async () => {
+      gone = true;
+    });
+    await h.client.regenerate("a");
+    expect(recover).toHaveBeenCalledOnce();
+    expect(h.client.getSnapshot().conversationUnavailable).toBe(true);
+    gone = false;
+    await h.client.refresh();
+    expect(h.client.getSnapshot().conversation?.replyFailure?.id).toBe(
+      "failure",
+    );
+    await h.client.regenerate("a");
+    expect(recover).toHaveBeenCalledTimes(2);
+    expect(recover.mock.calls[1]![0].clientReplyId).toBe(
+      recover.mock.calls[0]![0].clientReplyId,
+    );
+  },
+);
+
+it("a press that was never sent leaves the replay id with the sent request", async () => {
+  const h = harness("recover");
+  h.read.mockImplementation(async (id) => {
+    const value = h.conversation(id);
+    return {
+      ...value,
+      replyStatus: undefined,
+      replyFailure: undefined,
+      messages: value.messages.map((message) => ({
+        ...message,
+        status: "completed" as const,
+      })),
+    };
+  });
+  const held = deferred<void>();
+  const regenerate = vi.fn((_input: { clientReplyId: string }) => held.promise);
+  h.cfg.versions = { ...h.cfg.versions!, regenerate };
+  await h.client.ready;
+  const first = h.client.regenerate("a");
+  let left: Promise<unknown> | undefined;
+  let stop = () => {};
+  let last: Promise<void> | undefined;
+  try {
+    await vi.waitFor(() => expect(regenerate).toHaveBeenCalledOnce());
+    await h.client.switchConversation("conversation-b");
+    await h.client.switchConversation("conversation-a");
+    stop = h.client.on((event) => {
+      if (event.type === "reply")
+        left ??= h.client.switchConversation("conversation-b");
+    });
+    await h.client.regenerate("a");
+    stop();
+    expect(left).toBeDefined();
+    await left;
+    expect(regenerate).toHaveBeenCalledOnce();
+    await h.client.switchConversation("conversation-a");
+    held.resolve(undefined);
+    await flush();
+    last = h.client.regenerate("a");
+    await vi.waitFor(() => expect(regenerate).toHaveBeenCalledTimes(2));
+    expect(regenerate.mock.calls[1]![0].clientReplyId).not.toBe(
+      regenerate.mock.calls[0]![0].clientReplyId,
+    );
+  } finally {
+    stop();
+    h.client.dispose();
+    held.resolve(undefined);
+    await Promise.all([first, left, last]);
+  }
+});

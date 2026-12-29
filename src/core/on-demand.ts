@@ -237,7 +237,6 @@ export function createOnDemand(context: OnDemandContext) {
       ]);
       const replay = { id: replyReplay.get(key)?.id ?? context.readId() };
       const clientReplyId = replay.id;
-      replyReplay.set(key, replay);
       const retireReplay = () => {
         if (replyReplay.get(key) === replay) replyReplay.delete(key);
       };
@@ -259,6 +258,8 @@ export function createOnDemand(context: OnDemandContext) {
       });
       hooks?.onDispatch?.();
       if (!current()) return "not-sent";
+      // Only a request that is really sent takes the id over.
+      replyReplay.set(key, replay);
       const replies =
         request.episode !== undefined ? config.replies : undefined;
       try {
@@ -287,9 +288,12 @@ export function createOnDemand(context: OnDemandContext) {
           asked?.();
         }
         await context.refresh(input.conversationId, undefined, scope.aborted);
+        // Without a readable conversation the end of the episode is unknown.
+        const shown = context.state().conversation;
         if (
           !scope.aborted &&
-          context.state().conversation?.replyFailure?.id !== request.episode
+          shown &&
+          shown.replyFailure?.id !== request.episode
         )
           retireReplay();
         return retired ? "not-sent" : "accepted";

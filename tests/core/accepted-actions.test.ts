@@ -1175,6 +1175,41 @@ it.each(["edit", "select"] as const)(
 );
 
 it.each(["edit", "select"] as const)(
+  "logs one %s refusal for live participants and none after they leave",
+  async (action) => {
+    for (const participation of ["origin", "joined", "left"] as const) {
+      const h = harness(action);
+      const diagnostic = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => {});
+      try {
+        await h.client.ready;
+        const original = h.run();
+        await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+        if (participation !== "origin") {
+          await h.client.switchConversation("other");
+          await h.client.switchConversation("conversation-a");
+        }
+        const calls = [original];
+        if (participation === "joined") calls.push(h.run(), h.run());
+        await flush();
+        expect(h.host).toHaveBeenCalledOnce();
+        const refusal = { code: "refused" };
+        h.refuse(refusal);
+        await Promise.all(calls);
+        expect(diagnostic.mock.calls).toEqual(
+          participation === "left"
+            ? []
+            : [[`Waypoint versions.${action} failed`, refusal]],
+        );
+      } finally {
+        diagnostic.mockRestore();
+      }
+    }
+  },
+);
+
+it.each(["edit", "select"] as const)(
   "does not call the %s port if a reply observer disposes the client",
   async (action) => {
     const h = harness(action);

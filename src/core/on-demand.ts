@@ -452,7 +452,7 @@ export function createOnDemand(context: OnDemandContext) {
               editing
                 ? config.versions!.edit({ ...input, content: content ?? "" })
                 : config.versions!.select({ ...input, index: index! }),
-            () => scope.aborted,
+            () => participant.aborted,
           );
           accepted = true;
           delete attempt.active;

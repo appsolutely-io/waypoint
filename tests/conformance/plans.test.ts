@@ -1,7 +1,9 @@
 import { FAST, useFastConformance } from "../support/conformance";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
+import { createManualClock, deferred } from "../support/client";
+import type { PlanRecord } from "../../src/protocol/generated";
 import { createFixtureServer } from "../../fixtures/server/index";
 import { runPlanConformance, runPlanSuite } from "../../src/conformance/plans";
 import { createConformanceRun } from "../../src/conformance/run-context";
@@ -12,6 +14,69 @@ import {
   sameOriginRequest,
   sameOriginStream,
 } from "../../src/conformance/http";
+function useProofClock() {
+  const time = createManualClock();
+  const set = globalThis.setTimeout;
+  const clear = globalThis.clearTimeout;
+  const handles = new Set<unknown>();
+  // HTTP and independent observation intervals still use the real clock.
+  const schedule = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+    callback: () => void,
+    delay?: number,
+    ...args: unknown[]
+  ) => {
+    if (delay !== 500 && delay !== 5000) return set(callback, delay, ...args);
+    const handle = time.clock.setTimeout(callback, delay);
+    handles.add(handle);
+    return handle;
+  }) as typeof setTimeout);
+  const cancel = vi
+    .spyOn(globalThis, "clearTimeout")
+    .mockImplementation((handle) => {
+      if (handles.delete(handle)) time.clock.clearTimeout(handle);
+      else clear(handle);
+    });
+  return {
+    ...time,
+    restore: () => {
+      schedule.mockRestore();
+      cancel.mockRestore();
+    },
+  };
+}
+
+async function runWithMissingProof(request: HttpRequest) {
+  const time = useProofClock();
+  const firstRead = deferred<void>();
+  let stepAnswered = false;
+  try {
+    const suite = runPlanConformance(async (path, init, options) => {
+      const answer = await request(path, init, options);
+      if (
+        init?.headers?.["waypoint-step"] === "plan-a.0" &&
+        answer.status < 300
+      )
+        stepAnswered = true;
+      if (stepAnswered && path === "/plans/plan-a") {
+        stepAnswered = false;
+        if ((answer.body as PlanRecord | null)?.state === "running")
+          firstRead.resolve();
+      }
+      return answer;
+    });
+    expect(
+      await Promise.race([
+        firstRead.promise.then(() => true),
+        suite.then(() => false),
+      ]),
+    ).toBe(true);
+    await time.advance(5000);
+    return await suite;
+  } finally {
+    time.restore();
+  }
+}
+
 it("runs planning values, digest confirmation, refusal and undo over HTTP", async () => {
   const host = await createFixtureServer({ testMode: true });
   try {
@@ -36,7 +101,9 @@ for (const fault of [
     let refusing = false;
     let refused = false;
     try {
-      const result = await runPlanConformance(async (path, init) => {
+      const run =
+        fault === "no-refusal" ? runWithMissingProof : runPlanConformance;
+      const result = await run(async (path, init) => {
         const sent = init?.body ? JSON.parse(init.body) : undefined;
         if (path === "/__conformance/script") {
           refusing = sent?.planScenario === "refuse";
@@ -1252,7 +1319,10 @@ for (const [answer, failures] of [
       return answer;
     });
     try {
-      const result = await runPlanConformance(sameOriginRequest(proxy.url));
+      const run = answer.startsWith("empty")
+        ? runWithMissingProof
+        : runPlanConformance;
+      const result = await run(sameOriginRequest(proxy.url));
       expect(result.failures).toEqual(failures);
       expect(steps).toBe(1);
     } finally {
@@ -1273,7 +1343,9 @@ for (const [answer, applied, failures] of [
       return mode === "run" && incoming.method === "PATCH" ? answer : undefined;
     });
     try {
-      const result = await runPlanConformance(sameOriginRequest(proxy.url));
+      const run =
+        answer === "empty 204" ? runWithMissingProof : runPlanConformance;
+      const result = await run(sameOriginRequest(proxy.url));
       expect(result.failures).toEqual(failures);
     } finally {
       await proxy.close();
@@ -1500,3 +1572,193 @@ it("fails a plan reset by a reused confirmation before any heartbeat can repair 
 });
 
 useFastConformance();
+
+it.each([
+  "429",
+  "503",
+  "missing",
+  "retired",
+  "terminal forward",
+  "terminal undo",
+  "missing undo",
+  "host completed",
+] as const)(
+  "judges successful plan writes with %s proof visibility",
+  async (visibility) => {
+    const host = await createFixtureServer({ testMode: true });
+    const real = sameOriginRequest(host.url);
+    const controller = new AbortController();
+    const time = useProofClock();
+    const firstRead = deferred<void>();
+    const held = deferred<void>();
+    const late = deferred<PlanRecord>();
+    const undo = visibility.endsWith("undo");
+    const planPath = undo ? "/plans/undo-a" : "/plans/plan-a";
+    let mode: unknown;
+    let written = false;
+    let forwardWrites = 0;
+    let hostWrites = 0;
+    let reads = 0;
+    let renewals = 0;
+    let record: PlanRecord | undefined;
+    const missing = (value: PlanRecord): PlanRecord => ({
+      ...value,
+      state: "running",
+      outcomes: [],
+    });
+    const timed =
+      visibility === "429" ||
+      visibility === "503" ||
+      visibility === "missing" ||
+      visibility === "retired" ||
+      visibility === "missing undo";
+    try {
+      const suite = runPlanSuite(
+        async (path, init, options) => {
+          const sent = init?.body ? JSON.parse(init.body) : undefined;
+          mode = sent?.planScenario ?? mode;
+          const forward = mode === "run";
+          if (forward && path.endsWith("/heartbeat")) renewals++;
+          const patch = path === "/items/a" && init?.method === "PATCH";
+          const canonical = init?.headers?.["waypoint-step"];
+          if (forward && patch && canonical === "plan-a.0") forwardWrites++;
+          if (forward && path === planPath && written) {
+            reads++;
+            if (!record) {
+              const answer = await real(path, init, options);
+              record = answer.body as PlanRecord;
+              if (visibility.startsWith("terminal")) {
+                if (undo) record = { ...record, state: "undone" };
+                return { status: 200, body: { ...record, outcomes: [] } };
+              }
+              firstRead.resolve();
+              return { status: 200, body: missing(record) };
+            }
+            if (
+              (visibility === "missing" ||
+                visibility === "retired" ||
+                visibility === "missing undo") &&
+              reads === 2
+            ) {
+              held.resolve();
+              return { status: 200, body: await late.promise };
+            }
+            if (visibility === "429" && reads < 7)
+              return reads === 3
+                ? { status: 429, body: null }
+                : { status: 200, body: missing(record) };
+            if (visibility === "503" && reads <= 4) {
+              await new Promise<void>((resolve) =>
+                time.clock.setTimeout(resolve, 500),
+              );
+              if (reads === 2) return { status: 503, body: null };
+              if (reads === 3) return { status: 200, body: missing(record) };
+            }
+            return { status: 200, body: record };
+          }
+          const answer = await real(path, init, options);
+          if (
+            forward &&
+            patch &&
+            canonical === (undo ? "undo-a.0" : "plan-a.0")
+          )
+            written = true;
+          if (
+            forward &&
+            visibility === "host completed" &&
+            path === planPath &&
+            !hostWrites
+          ) {
+            const value = answer.body as PlanRecord;
+            if (value.state === "running" && value.plan.kind === "immediate") {
+              const step = value.plan.steps[0]!.request!;
+              const applied = await real(
+                step.path,
+                {
+                  method: step.method,
+                  body: step.body,
+                  headers: {
+                    ...init?.headers,
+                    ...step.headers,
+                    "Waypoint-Step": "plan-a.0",
+                  },
+                },
+                options,
+              );
+              expect(applied.status).toBe(200);
+              hostWrites++;
+              const completed = await real(path, init, options);
+              return {
+                ...completed,
+                body: { ...(completed.body as PlanRecord), outcomes: [] },
+              };
+            }
+          }
+          return answer;
+        },
+        undefined,
+        { protocol: "1.0" },
+        createConformanceRun({
+          deadlineMs: 100,
+          pollMs: 5,
+          signal: controller.signal,
+        }),
+      );
+      if (timed) {
+        expect(
+          await Promise.race([
+            firstRead.promise.then(() => true),
+            suite.then(() => false),
+          ]),
+        ).toBe(true);
+        if (visibility === "429" || visibility === "503") {
+          await time.advance(2999);
+          expect(reads).toBe(visibility === "429" ? 6 : 4);
+          await time.advance(1);
+          expect(reads).toBe(visibility === "429" ? 8 : 5);
+        } else {
+          await time.advance(500);
+          await held.promise;
+          if (visibility === "retired") {
+            controller.abort();
+            await time.advance(0);
+          } else {
+            await time.advance(4499);
+            expect(reads).toBe(2);
+            await time.advance(1);
+          }
+        }
+        expect(time.pending()).toBe(0);
+      }
+      const result = await suite;
+      if (visibility === "missing") {
+        expect(result.failures).toEqual([
+          "plan run",
+          "plan run: attribution-missing",
+        ]);
+        expect(reads).toBe(3);
+      } else if (visibility === "retired") {
+        expect(result.passed).toBe(false);
+        expect(reads).toBe(2);
+      } else {
+        expect(result.failures).toEqual([]);
+      }
+      if (visibility === "terminal forward") expect(reads).toBe(3);
+      if (visibility === "terminal undo") expect(reads).toBe(2);
+      if (visibility === "host completed") expect(hostWrites).toBe(1);
+      expect(forwardWrites).toBe(visibility === "host completed" ? 0 : 1);
+      expect(renewals).toBe(
+        visibility === "host completed"
+          ? 1
+          : visibility === "missing" || visibility === "retired"
+            ? 1
+            : 2,
+      );
+      if (record) late.resolve(record);
+    } finally {
+      controller.abort();
+      time.restore();
+      await host.close();
+    }
+  },
+);

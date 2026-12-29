@@ -1,8 +1,8 @@
 import { it, expect, vi } from "vitest";
 import { createWaypointClient } from "../../src/core/client";
-import { config } from "../support/client";
+import { config, createManualClock, deferred, flush } from "../support/client";
 import samples from "../protocol/samples.json";
-import type { PlanRecord } from "../../src/protocol/generated";
+import type { PlanIntentReply, PlanRecord } from "../../src/protocol/generated";
 it("the public plan API confirms then runs through server-recorded outcomes", async () => {
   const record = structuredClone(samples.PlanRecord) as PlanRecord;
   record.state = "awaiting-confirmation";
@@ -35,6 +35,280 @@ it("the public plan API confirms then runs through server-recorded outcomes", as
   expect(client.getSnapshot().plan?.state).toBe("completed");
   client.dispose();
 });
+it("waits one read for a public confirmation's step proof", async () => {
+  const time = createManualClock();
+  const record = structuredClone(samples.PlanRecord) as PlanRecord;
+  record.state = "awaiting-confirmation";
+  let wrote = false;
+  let afterWrite = 0;
+  const firstRead = deferred<void>();
+  const base = config();
+  const client = createWaypointClient({
+    ...base,
+    platform: { ...base.platform, clock: time.clock },
+    transport: {
+      ...base.transport,
+      send: async () => {
+        record.state = "running";
+        return { id: "confirm-a" };
+      },
+    },
+    plans: {
+      read: async () => {
+        if (wrote) {
+          afterWrite++;
+          if (afterWrite === 1) firstRead.resolve();
+          if (afterWrite === 2) {
+            record.outcomes = [
+              { stepId: "step-a", status: 200, attributed: true },
+            ];
+            record.state = "completed";
+          }
+        }
+        return record;
+      },
+      heartbeat: async () => {},
+      request: async () => {
+        wrote = true;
+      },
+    },
+  });
+  try {
+    await client.ready;
+    client.setPlan(record);
+    const confirming = client.confirmPlan();
+    await firstRead.promise;
+    await time.advance(499);
+    expect(afterWrite).toBe(1);
+    expect(client.getSnapshot().plan?.state).toBe("running");
+    await time.advance(1);
+    await confirming;
+    expect(afterWrite).toBe(2);
+    expect(client.getSnapshot().plan?.state).toBe("completed");
+  } finally {
+    client.dispose();
+  }
+});
+it.each([
+  "open",
+  "return",
+  "higher revision",
+  "supersede proof",
+  "confirm another",
+  "stop",
+  "leave conversation",
+  "replace agreement",
+  "dispose",
+] as const)(
+  "keeps public plan reads and runner proof reads independent (%s)",
+  async (action) => {
+    const time = createManualClock();
+    const first = structuredClone(samples.PlanRecord) as PlanRecord;
+    first.state = "awaiting-confirmation";
+    if (action === "higher revision")
+      first.recovery = {
+        ...samples.RecoveryView,
+        revision: first.confirmation!.revision,
+        phase: "initial-review",
+      };
+    const second: PlanRecord = {
+      ...structuredClone(first),
+      plan: { ...structuredClone(first.plan), id: "plan-b" },
+      id: "plan-b",
+      recovery: undefined,
+    };
+    second.confirmation = { ...second.confirmation!, planId: second.id };
+    const firstRead = deferred<void>();
+    const pendingRead = deferred<PlanRecord>();
+    const completed: PlanRecord = {
+      ...first,
+      state: "completed",
+      outcomes: [{ stepId: "step-a", status: 200, attributed: true }],
+    };
+    const published = vi.fn<(record: PlanRecord) => void>();
+    const intent = vi.fn(
+      async (): Promise<PlanIntentReply> =>
+        samples.PlanIntentReply as PlanIntentReply,
+    );
+    const writes: string[] = [];
+    const accepted: string[] = [];
+    const retires =
+      action === "dispose" ||
+      action === "leave conversation" ||
+      action === "replace agreement";
+    let afterWrite = 0;
+    let agreements = 0;
+    const base = config();
+    const client = createWaypointClient({
+      ...base,
+      platform: { ...base.platform, clock: time.clock },
+      transport: {
+        ...base.transport,
+        negotiate: async () => ({
+          protocol: "1.0",
+          capabilities: ["plans", "plan-recovery"],
+          agreementId: `agreement-${++agreements}`,
+        }),
+        send: async (reply) => {
+          if (reply.kind !== "confirm") return { id: reply.clientReplyId };
+          const id = reply.planId;
+          accepted.push(id);
+          const plan = id === first.id ? first : second;
+          plan.state = "running";
+          if (plan.recovery) {
+            plan.recovery.phase = "forward-active";
+            plan.recovery.revision++;
+            return {
+              id: reply.clientReplyId,
+              acceptance: samples.ExecutionAcceptance,
+            };
+          }
+          return { id: reply.clientReplyId };
+        },
+      },
+      plans: {
+        read: async (id, context) => {
+          if (id === second.id) {
+            if (
+              action === "replace agreement" &&
+              context?.agreementId === "agreement-1"
+            )
+              throw { code: "agreement-expired", id: "agreement" };
+            return second;
+          }
+          if (
+            action === "replace agreement" &&
+            context?.agreementId === "agreement-2"
+          )
+            return first;
+          if (writes.length === 0) return first;
+          afterWrite++;
+          if (afterWrite === 1) firstRead.resolve();
+          if (afterWrite === 2 && (retires || action === "supersede proof"))
+            return pendingRead.promise;
+          if (afterWrite === 2 && first.recovery)
+            return {
+              ...first,
+              recovery: {
+                ...first.recovery,
+                revision: first.recovery.revision + 1,
+              },
+            };
+          if (afterWrite === 3 && first.recovery)
+            return {
+              ...first,
+              reason: "visible",
+              recovery: {
+                ...first.recovery,
+                revision: first.recovery.revision + 1,
+              },
+            };
+          if (
+            afterWrite >=
+            (action === "return" ? 5 : action === "higher revision" ? 4 : 3)
+          )
+            return first.recovery
+              ? {
+                  ...completed,
+                  recovery: {
+                    ...first.recovery,
+                    revision: first.recovery.revision + 2,
+                    phase: "completed",
+                  },
+                }
+              : completed;
+          return first;
+        },
+        heartbeat: async () => {},
+        request: async (_request, context) => {
+          writes.push(context.planId);
+        },
+        intent,
+        onRecord: published,
+      },
+    });
+    try {
+      await client.ready;
+      client.setPlan(first);
+      const confirming = client.confirmPlan();
+      await firstRead.promise;
+      await time.advance(0);
+      published.mockClear();
+      if (action === "stop") {
+        client.stopPlan(first.id);
+        await time.advance(500);
+        await confirming;
+        expect(afterWrite).toBe(2);
+        expect(writes).toEqual([first.id]);
+        expect(published.mock.calls.map(([record]) => record.state)).toEqual([
+          "running",
+        ]);
+        expect(intent).not.toHaveBeenCalled();
+        return;
+      }
+      if (retires || action === "supersede proof") {
+        await time.advance(500);
+        expect(afterWrite).toBe(2);
+        if (action === "dispose") client.dispose();
+        else if (action === "leave conversation")
+          await client.switchConversation("conversation-b");
+        else await client.readPlan(second.id);
+        if (retires) {
+          await confirming;
+          if (action === "replace agreement") expect(agreements).toBe(2);
+          if (action === "dispose") expect(time.pending()).toBe(0);
+        }
+        pendingRead.resolve(completed);
+        await confirming;
+        await flush();
+        expect(afterWrite).toBe(2);
+        expect(published).not.toHaveBeenCalled();
+        expect(intent).not.toHaveBeenCalled();
+        if (action === "supersede proof")
+          expect(client.getSnapshot().plan?.id).toBe(second.id);
+        return;
+      }
+      await client.readPlan(second.id);
+      if (action === "confirm another") {
+        await client.confirmPlan();
+        expect(accepted).toEqual([first.id, second.id]);
+        expect(client.getSnapshot().problem).toMatchObject({ id: second.id });
+      }
+      await time.advance(500);
+      expect(client.getSnapshot().plan?.id).toBe(second.id);
+      expect(published).not.toHaveBeenCalled();
+      if (action === "higher revision") {
+        await client.readPlan(first.id);
+        // A competing record at the silent read's revision must still be adoptable.
+        expect(client.getSnapshot().plan).toMatchObject({
+          id: first.id,
+          reason: "visible",
+        });
+      }
+      if (action === "return") {
+        await client.readPlan(first.id);
+        const displayed = client.getSnapshot().plan;
+        expect(displayed).toMatchObject({ id: first.id, state: "running" });
+        await time.advance(500);
+        expect(client.getSnapshot().plan).toBe(displayed);
+        expect(published).not.toHaveBeenCalled();
+      }
+      await time.advance(500);
+      await confirming;
+      expect(writes).toEqual([first.id]);
+      expect(client.getSnapshot().plan).toMatchObject({
+        id: first.id,
+        state: "completed",
+      });
+      expect(published.mock.calls.map(([record]) => record.state)).toEqual([
+        "completed",
+      ]);
+      expect(intent).not.toHaveBeenCalled();
+    } finally {
+      client.dispose();
+    }
+  },
+);
 it("confirmation echoes the digest stored in the displayed snapshot", async () => {
   const record = structuredClone(samples.PlanRecord) as PlanRecord;
   record.state = "awaiting-confirmation";

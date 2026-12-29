@@ -237,6 +237,7 @@ export async function runPlanSuite(
         value.plan.stage === "final" &&
         value.state === "running";
       const runner = createPlanRunner({
+        signal: context.signal,
         interrupted: async (_id, cause) => {
           interrupted = cause;
         },
@@ -274,7 +275,11 @@ export async function runPlanSuite(
         const ready = await beforeRun("plan-a");
         const ran = running(ready);
         if (ran) await runner.run("plan-a", plan.digest);
-        if (interrupted === "renewal-refused") throw new Error(interrupted);
+        if (
+          interrupted === "renewal-refused" ||
+          interrupted === "attribution-missing"
+        )
+          throw new Error(interrupted);
         if (!ran && mode === "refuse")
           throw new Error(NOT_RUNNING_AFTER_CONFIRMATION);
         if (mode === "refuse" && unknownStep) {

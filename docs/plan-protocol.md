@@ -93,10 +93,10 @@ The two core budgets use gzip reference limits chosen for retained input and rec
 
 | Entry                    | Limit (gzip) | Reason                                                                                                                                  |
 | ------------------------ | -----------: | --------------------------------------------------------------------------------------------------------------------------------------- |
-| core with lazy recovery  |      39.8 KB | Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard.                                   |
-| core                     |     30.05 KB | Synchronous reply state, recovery eligibility, frame reconciliation and cancellation ownership belong to every core consumer.           |
+| core with lazy recovery  |     39.95 KB | Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard.                                   |
+| core                     |     30.15 KB | Synchronous reply state, recovery eligibility, frame reconciliation and cancellation ownership belong to every core consumer.           |
 | lazy intent client       |       5.0 KB | Complete reply envelope and nested-fact validation remains behind the on-demand intent entry.                                           |
-| lazy client actions      |       4300 B | Host failure observation joins scoped recovery and other optional client actions behind the on-demand entry.                            |
+| lazy client actions      |       4450 B | Host failure observation joins scoped recovery and other optional client actions behind the on-demand entry.                            |
 | lazy conformance runners |      12200 B | Authenticated sessions, safe adapter failures, negotiated scenario selection and the bounded client id check stay in the opt-in runner. |
 | react                    |      65.7 KB | Reply recovery, host activity, named senders, notice rows, paged navigation and failed-part notices retain synchronous UI behavior.     |
 | hooks                    |       7.5 KB | Renderer-neutral reply presentations share recovery eligibility and host-activity decisions with the web UI.                            |
@@ -105,7 +105,7 @@ The two core budgets use gzip reference limits chosen for retained input and rec
 | messages zh-Hans         |       7.3 KB | Simplified Chinese reply recovery, host activity and named-sender/notice text matches the English catalogue.                            |
 | lazy reply controls      |       2.0 KB | Independent recovery and host-activity controls retain their focus handoffs in the optional reply chunk.                                |
 | lazy message actions     |       2200 B | Host-selected regeneration shares message actions and their scoped recovery guard.                                                      |
-| testing                  |     102.8 KB | The scripted host and React test fixtures include reply recovery, reconciliation and the expanded presentation contracts.               |
+| testing                  |    102.85 KB | The scripted host and React test fixtures include reply recovery, reconciliation and the expanded presentation contracts.               |
 | lazy conversation pages  |       2.4 KB | Optional body/index reconciliation loads only for hosts with `readPage`.                                                                |
 
 `npm run test:consumer` installs the packed prebuilt artifact with npm and pnpm without lifecycle scripts and compares installed distribution hashes. Its default root is a fresh system-temporary folder, removed after success and retained with its path printed after a consumer-check failure. An explicit `<output-directory>` argument keeps the output for inspection and must be outside package-resolution ancestors: before creation, the nearest existing parent is resolved to its real path and checked with its ancestors for `node_modules`. Refusal names the containing folder, creates no output folder and does not claim files were retained. Before installing optional UI peers, it exercises ESM/CJS lazy public operations and imports every top-level core entry from the shared build entry configuration, without a DOM. Each expected runtime file and its format-specific declaration must exist; a missing declaration fails instead of reducing the selected set. A runtime dependency of core on browser globals or unavailable UI peers fails the peer-free core check.

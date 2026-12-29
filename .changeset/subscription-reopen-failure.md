@@ -2,4 +2,4 @@
 "@appsolutely-io/waypoint": patch
 ---
 
-Keep bounded stream recovery running when a subscription throws synchronously during reopen. Exhausted attempts show the ordinary unavailable state and Retry instead of staying reconnecting without another attempt.
+Keep one bounded stream recovery running when a probe rejects or a subscription throws, including after a synchronous status notification. Exhausted attempts show Retry, and a failed Retry leaves the stream available for another attempt.

@@ -2786,7 +2786,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         // The binding owner renegotiates and reads again; an older agreement's
         // refusal is one ordinary failed read.
         const owned = bound !== undefined && bound === agreement;
-        void bindingRefused(bound);
+        bindingRefused(bound);
         if (!owned) reportFailure(readProblem(error, "conversation-read"));
         return { kind: "unavailable", conversationId: id };
       }
@@ -2877,13 +2877,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       current = latestRead;
     }
   };
+  const diagnoseRead = (error: unknown, scope: ScopeSignal): void =>
+    reportHostError("client.read", error, scope.aborted);
   const automaticRead = (
     done: Promise<unknown> | undefined,
     scope: ScopeSignal,
-  ) => {
-    void done?.catch((error: unknown) =>
-      reportHostError("client.read", error, scope.aborted),
-    );
+  ): void => {
+    void done?.catch((error: unknown) => diagnoseRead(error, scope));
   };
   const refreshAccepted = async (
     id: string,
@@ -2990,7 +2990,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             update({
               history: { ...state.history, loading: false, failed: true },
             });
-          if (isAgreementRefusal(error)) void bindingRefused(bound);
+          if (isAgreementRefusal(error)) bindingRefused(bound);
           // A page that fails after the conversation read as gone keeps the
           // unavailable problem; a retryable one must not speak over it.
           else if (!state.conversationUnavailable)
@@ -3428,6 +3428,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // A reopen by recovery continues its stream binding; any other connect
     // starts a new one, retiring the previous binding's episode and state.
     const current = continued ?? newStream();
+    const reopening = continued?.episode;
     if (continued) gap(continued);
     // The connection's scope is a child of the stream binding: closing,
     // rebinding, navigating or disposing aborts it and unsubscribes.
@@ -3439,91 +3440,113 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // others keep their adapter's own reconnect.
     const bound = agreement;
     let healthy = false;
-    unsubscribe = hostCallback("transport.subscribe", () =>
-      config.transport.subscribe(
-        state.conversationId,
-        (event) => {
-          if (connection.signal.aborted) return;
-          if (event.type === "invalidate") return invalidated();
-          if (event.type === "status") {
-            const failed =
-              event.status === "reconnecting" || event.status === "unavailable";
-            if (failed) gap(current);
-            if (bound !== undefined && failed) {
-              // Closed now, before the adapter can retry the old URL.
-              connection.abort();
-              update({ status: "reconnecting" });
+    let reportedStatus = false;
+    try {
+      unsubscribe = hostCallback("transport.subscribe", () =>
+        config.transport.subscribe(
+          state.conversationId,
+          (event) => {
+            if (connection.signal.aborted) return;
+            if (event.type === "invalidate") return invalidated();
+            if (event.type === "status") {
+              reportedStatus = true;
+              const failed =
+                event.status === "reconnecting" ||
+                event.status === "unavailable";
+              if (failed) gap(current);
+              if (bound !== undefined && failed) {
+                // Closed now, before the adapter can retry the old URL.
+                connection.abort();
+                update({ status: "reconnecting" });
+                emit({
+                  type: "transport.status",
+                  conversationId: state.conversationId,
+                });
+                if (current.episode === reopening) current.episode = undefined;
+                automaticRead(streamFailed(current), current.scope.signal);
+                return;
+              }
+              if (event.status === "open" || event.status === "reconnecting") {
+                sequence = -1;
+                automaticRead(refresh(connection.signal), connection.signal);
+              }
+              if (bound !== undefined && event.status === "open" && !healthy) {
+                healthy = true;
+                // An established stream ends the report of an earlier failure.
+                if (state.problem?.id === "stream") update({ problem: null });
+                // Only a continuously healthy open ends the failure episode.
+                const timer = timerClock.setTimeout(() => {
+                  if (!connection.signal.aborted) current.failures = 0;
+                }, STREAM_HEALTHY_MS);
+                onAbort(connection.signal, () =>
+                  timerClock.clearTimeout(timer),
+                );
+              }
+              update({ status: event.status });
               emit({
                 type: "transport.status",
                 conversationId: state.conversationId,
               });
-              automaticRead(streamFailed(current), current.scope.signal);
               return;
             }
-            if (event.status === "open" || event.status === "reconnecting") {
-              sequence = -1;
-              automaticRead(refresh(connection.signal), connection.signal);
+            const frame = event.frame;
+            if (
+              frame.type === "step" &&
+              (!stepEnvelope(frame) ||
+                frame.protocol !== state.protocol ||
+                !supportsReplySteps(state.protocol))
+            )
+              return;
+            if (frame.sequence <= sequence) return;
+            sequence = frame.sequence;
+            if (frame.protocol !== state.protocol) {
+              report({ code: "update-required", id: "stream-version" });
+              return;
             }
-            if (bound !== undefined && event.status === "open" && !healthy) {
-              healthy = true;
-              // An established stream ends the report of an earlier failure.
-              if (state.problem?.id === "stream") update({ problem: null });
-              // Only a continuously healthy open ends the failure episode.
-              const timer = timerClock.setTimeout(() => {
-                if (!connection.signal.aborted) current.failures = 0;
-              }, STREAM_HEALTHY_MS);
-              onAbort(connection.signal, () => timerClock.clearTimeout(timer));
-            }
-            update({ status: event.status });
-            emit({
-              type: "transport.status",
-              conversationId: state.conversationId,
-            });
-            return;
-          }
-          const frame = event.frame;
-          if (
-            frame.type === "step" &&
-            (!stepEnvelope(frame) ||
-              frame.protocol !== state.protocol ||
-              !supportsReplySteps(state.protocol))
-          )
-            return;
-          if (frame.sequence <= sequence) return;
-          sequence = frame.sequence;
-          if (frame.protocol !== state.protocol) {
-            report({ code: "update-required", id: "stream-version" });
-            return;
-          }
-          if (sensitiveFrame(frame)) {
-            if (knownMode === undefined) {
-              if (!heldSequences.has(frame.sequence)) {
-                heldSequences.add(frame.sequence);
-                heldFrames.push({ frame, origin: connection.signal });
-                if (heldFrames.length >= MAX_HELD_FRAMES) {
-                  streamStopped = true;
-                  // The send gate belongs to the conversation that stopped,
-                  // as on a switch away from it.
-                  update({ conversationUnavailable: true, sending: false });
-                  releaseStartup();
-                  navigate();
-                  close();
-                  heldFrames = [];
-                  heldSequences.clear();
-                  report({
-                    code: "unavailable",
-                    id: "conversation-unavailable",
-                  });
+            if (sensitiveFrame(frame)) {
+              if (knownMode === undefined) {
+                if (!heldSequences.has(frame.sequence)) {
+                  heldSequences.add(frame.sequence);
+                  heldFrames.push({ frame, origin: connection.signal });
+                  if (heldFrames.length >= MAX_HELD_FRAMES) {
+                    streamStopped = true;
+                    // The send gate belongs to the conversation that stopped,
+                    // as on a switch away from it.
+                    update({ conversationUnavailable: true, sending: false });
+                    releaseStartup();
+                    navigate();
+                    close();
+                    heldFrames = [];
+                    heldSequences.clear();
+                    report({
+                      code: "unavailable",
+                      id: "conversation-unavailable",
+                    });
+                  }
                 }
-              }
-            } else if (formMode()) processFrame(frame, connection.signal);
-            else startFrame(frame, connection.signal);
-          } else processFrame(frame, connection.signal);
-        },
-        requestContext(),
-      ),
-    );
+              } else if (formMode()) processFrame(frame, connection.signal);
+              else startFrame(frame, connection.signal);
+            } else processFrame(frame, connection.signal);
+          },
+          requestContext(),
+        ),
+      );
+    } catch (error) {
+      connection.abort();
+      if (current !== stream || current.scope.signal.aborted) return;
+      if (current.episode === reopening) {
+        try {
+          if (continued) update({ status: "reconnecting" });
+          else stopStream(current, "unavailable", true);
+        } catch (reportError) {
+          diagnoseRead(reportError, current.scope.signal);
+        }
+      }
+      throw error;
+    }
     if (connection.signal.aborted) unsubscribe();
+    else if (!reportedStatus && (continued || state.status !== "unsubscribed"))
+      update({ status: "connecting" });
   };
   // Each stream binding owns its failure count, give-up state and at most
   // one recovery episode; transitions are listed in the phase notes' table.
@@ -3569,6 +3592,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         resolve();
       });
     });
+  const stopStream = (
+    binding: StreamBinding,
+    code: StartupFailure,
+    gaveUp: boolean,
+  ) => {
+    binding.gaveUp = gaveUp;
+    if (gaveUp) dropMarks(binding);
+    update({ status: "unavailable", streamUnavailable: gaveUp });
+    report({ code, id: "stream" });
+  };
   const streamFailed = (binding: StreamBinding) => {
     if (binding !== stream || binding.scope.signal.aborted || binding.gaveUp)
       return;
@@ -3576,16 +3609,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const episode = createScope("recovery", binding.scope.signal);
     binding.episode = episode;
     const signal = episode.signal;
-    const stop = (code: StartupFailure | "unavailable", gaveUp: boolean) => {
-      binding.gaveUp = gaveUp;
-      if (gaveUp) dropMarks(binding);
-      update({ status: "unavailable", streamUnavailable: gaveUp });
-      report({ code, id: "stream" });
-    };
     return (async () => {
       for (;;) {
         if (binding.failures >= STREAM_REOPEN_DELAYS_MS.length)
-          return stop("unavailable", true);
+          return stopStream(binding, "unavailable", true);
         await wait(STREAM_REOPEN_DELAYS_MS[binding.failures]!, signal);
         // While offline an attempt waits for connectivity without being
         // spent; regaining it resets the count.
@@ -3604,6 +3631,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         let cause: StartupFailure = "unavailable";
         const result = await readConversation(signal, (failure) => {
           cause = failure;
+        }).catch((error: unknown) => {
+          diagnoseRead(error, signal);
+          cause = "unavailable";
         });
         // An outcome waits for this binding's own first read to settle.
         await binding.settling;
@@ -3617,18 +3647,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           bindingStalled
         )
           return;
-        if (result.kind === "loaded") {
-          // Ownership passes to the reopened connection before it can fail.
-          binding.episode = undefined;
+        if (result?.kind === "loaded") {
           try {
             return connect(binding);
           } catch {
-            close();
-            binding.episode = episode;
+            if (signal.aborted || binding.episode !== episode) return;
           }
         }
-        if (result.kind === "missing") return;
-        if (cause !== "unavailable") return stop(cause, false);
+        if (result?.kind === "missing") return;
+        if (cause !== "unavailable") return stopStream(binding, cause, false);
       }
     })().finally(() => {
       if (binding.episode === episode) binding.episode = undefined;
@@ -3876,7 +3903,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         dropEntry(id);
         report(problem);
         await finish(problem);
-        if (problem.code === "agreement-expired") void bindingRefused(bound);
+        if (problem.code === "agreement-expired") bindingRefused(bound);
       }
     } finally {
       if (entries.find((entry) => entry.id === id)?.inFlight) dropEntry(id);
@@ -4809,9 +4836,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     },
     reply: (reply) => sendReply(undefined, reply),
     replyOutcome: (reply) => sendReplyOutcome(undefined, reply),
-    refresh: () => {
+    refresh: async () => {
       // An explicit refresh is the Retry of a stream that gave up.
-      if (stream?.gaveUp && negotiated && !isDisposed()) connect();
+      if (stream?.gaveUp && negotiated && !isDisposed()) {
+        const scope = conversationScope.signal;
+        const conversationId = state.conversationId;
+        try {
+          connect();
+        } catch {
+          return { kind: "unavailable", conversationId };
+        }
+        if (scope.aborted) return { kind: "superseded", conversationId };
+      }
       return negotiated && bindingStalled && !isDisposed()
         ? retryBinding()
         : !negotiated && !isDisposed()
@@ -5774,6 +5810,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       return { kind: "superseded", conversationId: id };
     if (negotiated) {
       connect();
+      if (scope.aborted) return { kind: "superseded", conversationId: id };
       return refresh();
     }
     return { kind: "unavailable", conversationId: id };
@@ -5828,8 +5865,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (!scope.aborted) boundResponse(bound);
       return record;
     } catch (error) {
-      if (!scope.aborted && isAgreementRefusal(error))
-        void bindingRefused(bound);
+      if (!scope.aborted && isAgreementRefusal(error)) bindingRefused(bound);
       throw error;
     }
   };
@@ -5920,7 +5956,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const settling = refresh();
     // The replacement binding owns its recovery from now on; outcomes that
     // arrive before this read settles wait for it.
-    if (stream) stream.settling = settling;
+    if (stream) stream.settling = settling.catch(() => undefined);
     const result = await settling;
     const interruptedPlan = state.plan?.id;
     if (
@@ -5961,6 +5997,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       scheduleRetry();
     });
     rebinding = attempt;
+    automaticRead(attempt, clientScope.signal);
     // Tells the view that Stop is not offered while this lasts.
     if (offered) update({});
     return attempt;
@@ -6111,7 +6148,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       });
       await hydration;
       if (isDisposed()) return undefined;
-      connect();
+      try {
+        connect();
+      } catch (error) {
+        // Stream recovery or an explicit Retry owns the failed subscription.
+        firstReadSettled = true;
+        throw error;
+      }
       // A synchronous stream notification may have disposed the client.
       if (isDisposed()) return undefined;
     }

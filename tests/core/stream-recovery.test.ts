@@ -1,7 +1,8 @@
-import { it, expect, describe } from "vitest";
+import { it, expect, describe, vi } from "vitest";
 import {
   createWaypointClient,
   ConversationReadError,
+  type ConversationReadResult,
   type TransportEvent,
   type TransportPort,
 } from "../../src/core/client";
@@ -21,6 +22,11 @@ function harness(
     // Subscriptions (by 0-based index) that fail inside subscribe.
     failInside?: (index: number) => boolean;
     throwInside?: (index: number) => boolean;
+    duringSubscribe?: (
+      id: string,
+      subscription: Subscription,
+      index: number,
+    ) => void;
   } = {},
 ) {
   const bound = options.bound ?? true;
@@ -90,6 +96,7 @@ function harness(
         closed: false,
       };
       subscriptions.push(subscription);
+      options.duringSubscribe?.(_id, subscription, subscriptions.length - 1);
       if (options.throwInside?.(subscriptions.length - 1))
         throw new Error("subscription unavailable");
       if (options.syncStatus) listener(options.syncStatus);
@@ -175,6 +182,334 @@ it.each([false, true])(
     }
   },
 );
+
+const subscribeFailure = new Error("subscription unavailable");
+const exhaust = async (h: ReturnType<typeof harness>): Promise<void> => {
+  h.status("reconnecting");
+  for (const delay of DELAYS) await h.manual.advance(delay);
+  await flush();
+};
+
+it.each(["reconnecting", "unavailable"] as const)(
+  "keeps one bounded recovery when subscribe reports %s and throws",
+  async (status) => {
+    const h = harness({
+      duringSubscribe: (_id, subscription, index) => {
+        if (index === 0) return;
+        subscription.listener({ type: "status", status });
+        throw subscribeFailure;
+      },
+    });
+    const problems: string[] = [];
+    h.client.on((event) => {
+      if (event.type === "problem") problems.push(event.problemId);
+    });
+    try {
+      await h.start();
+      await exhaust(h);
+      await h.manual.advance(10_000);
+      expect(h.subscriptions).toHaveLength(6);
+      expect(problems).toEqual(["stream"]);
+      expect(h.manual.pending()).toBe(0);
+      expect(h.client.getSnapshot()).toMatchObject({
+        status: "unavailable",
+        streamUnavailable: true,
+      });
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it("ignores late callbacks after a provisional open throws", async () => {
+  const h = harness({
+    duringSubscribe: (_id, subscription, index) => {
+      if (index !== 1) return;
+      subscription.listener({ type: "status", status: "open" });
+      throw subscribeFailure;
+    },
+  });
+  try {
+    await h.start();
+    h.status("reconnecting");
+    await h.manual.advance(250);
+    expect(h.client.getSnapshot()).toMatchObject({
+      status: "reconnecting",
+      streamUnavailable: false,
+    });
+    expect(h.manual.pending()).toBe(1);
+    h.status("open");
+    expect(h.client.getSnapshot().status).toBe("reconnecting");
+    await h.manual.advance(500);
+    expect(h.subscriptions).toHaveLength(3);
+    expect(h.client.getSnapshot().status).toBe("connecting");
+    h.status("open");
+    expect(h.client.getSnapshot().status).toBe("open");
+  } finally {
+    h.client.dispose();
+  }
+});
+
+it("returns unavailable on a throwing Retry and reopens on the next Retry", async () => {
+  let down = true;
+  const h = harness({ throwInside: (index) => index > 0 && down });
+  try {
+    await h.start();
+    await exhaust(h);
+    await expect(h.client.refresh()).resolves.toMatchObject({
+      kind: "unavailable",
+    });
+    expect(h.client.getSnapshot()).toMatchObject({
+      status: "unavailable",
+      streamUnavailable: true,
+      problem: { id: "stream" },
+    });
+    down = false;
+    await expect(h.client.refresh()).resolves.toMatchObject({ kind: "loaded" });
+    expect(h.subscriptions).toHaveLength(8);
+    expect(h.client.getSnapshot().status).toBe("connecting");
+    h.status("open");
+    expect(h.client.getSnapshot()).toMatchObject({
+      status: "open",
+      streamUnavailable: false,
+      problem: null,
+    });
+  } finally {
+    h.client.dispose();
+  }
+});
+
+it("uses one attempt when a recovery probe rejects during failure reporting", async () => {
+  const h = harness();
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("clock unavailable");
+  try {
+    await h.start();
+    h.status("reconnecting");
+    h.control.read = "network";
+    vi.spyOn(h.manual.clock, "now").mockImplementationOnce(() => {
+      throw original;
+    });
+    await h.manual.advance(250);
+    await flush();
+    expect(diagnostic).toHaveBeenCalledWith(
+      "Waypoint client.read failed",
+      original,
+    );
+    expect(h.client.getSnapshot().status).toBe("reconnecting");
+    expect(h.manual.pending()).toBe(1);
+    h.control.read = "ok";
+    await h.manual.advance(499);
+    expect(h.subscriptions).toHaveLength(1);
+    await h.manual.advance(1);
+    expect(h.subscriptions).toHaveLength(2);
+  } finally {
+    h.client.dispose();
+    vi.restoreAllMocks();
+  }
+});
+
+it("owns a rejecting automatic agreement renewal", async () => {
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("renewal clock unavailable");
+  const h = harness({
+    duringSubscribe: (_id, _subscription, index) => {
+      if (index !== 1) return;
+      h.control.read = "network";
+      vi.spyOn(h.manual.clock, "now").mockImplementationOnce(() => {
+        throw original;
+      });
+    },
+  });
+  try {
+    await h.start();
+    h.control.read = "expired";
+    h.last().listener({ type: "invalidate" });
+    await flush();
+    expect(h.subscriptions).toHaveLength(2);
+    expect(diagnostic).toHaveBeenCalledWith(
+      "Waypoint client.read failed",
+      original,
+    );
+    h.control.read = "ok";
+    await expect(h.client.refresh()).resolves.toMatchObject({ kind: "loaded" });
+  } finally {
+    h.client.dispose();
+    vi.restoreAllMocks();
+  }
+});
+
+it("leaves the original agreement renewal rejection with a direct Retry", async () => {
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("renewal clock unavailable");
+  const h = harness({
+    duringSubscribe: (_id, _subscription, index) => {
+      if (index !== 2) return;
+      h.control.read = "network";
+      vi.spyOn(h.manual.clock, "now").mockImplementationOnce(() => {
+        throw original;
+      });
+    },
+  });
+  try {
+    await h.start();
+    h.control.read = "expired";
+    h.last().listener({ type: "invalidate" });
+    await flush();
+    expect(h.client.getSnapshot().problem?.id).toBe("agreement");
+    await expect(h.client.refresh()).rejects.toBe(original);
+    expect(h.subscriptions).toHaveLength(3);
+  } finally {
+    h.client.dispose();
+    diagnostic.mockRestore();
+    vi.restoreAllMocks();
+  }
+});
+
+it("observes a failing report when an online notification restarts recovery", async () => {
+  const h = harness();
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("online recovery clock unavailable");
+  try {
+    await h.start();
+    h.control.read = "network";
+    await exhaust(h);
+    expect(h.client.getSnapshot().streamUnavailable).toBe(true);
+    h.setOnline(false);
+    h.setOnline(true);
+    for (const delay of DELAYS.slice(0, -1)) await h.manual.advance(delay);
+    const now = h.manual.clock.now;
+    vi.spyOn(h.manual.clock, "now").mockImplementation(() => {
+      if (h.client.getSnapshot().streamUnavailable) throw original;
+      return now();
+    });
+    await h.manual.advance(4000);
+    await flush();
+    expect(diagnostic).toHaveBeenCalledWith(
+      "Waypoint client.read failed",
+      original,
+    );
+    expect(h.client.getSnapshot().streamUnavailable).toBe(true);
+    expect(h.manual.pending()).toBe(0);
+  } finally {
+    h.client.dispose();
+    diagnostic.mockRestore();
+    vi.restoreAllMocks();
+  }
+});
+
+const openers = ["startup", "switch", "renewal", "recovery", "retry"] as const;
+const subscribeOutcomes = [
+  "return",
+  "throw",
+  "reconnecting then throw",
+  "unavailable then throw",
+  "open then throw",
+  "dispose then return",
+  "dispose then throw",
+  "leave then return",
+  "leave then throw",
+] as const;
+for (const opener of openers) {
+  it.each(subscribeOutcomes)(
+    `${opener} ownership when subscribe ends with %s`,
+    async (outcome) => {
+      const diagnostic = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => {});
+      let exercise = opener === "startup";
+      let attempted: Subscription | undefined;
+      let departure: Promise<ConversationReadResult> | undefined;
+      const h = harness({
+        duringSubscribe: (_id, subscription) => {
+          if (!exercise || attempted) return;
+          attempted = subscription;
+          if (opener === "renewal") h.control.read = "ok";
+          if (outcome.startsWith("dispose")) h.client.dispose();
+          else if (outcome.startsWith("leave"))
+            departure = h.client.switchConversation("conversation-c");
+          else if (outcome === "return" || outcome === "open then throw")
+            subscription.listener({ type: "status", status: "open" });
+          else if (outcome === "reconnecting then throw")
+            subscription.listener({ type: "status", status: "reconnecting" });
+          else if (outcome === "unavailable then throw")
+            subscription.listener({ type: "status", status: "unavailable" });
+          if (outcome.endsWith("throw")) throw subscribeFailure;
+        },
+      });
+      try {
+        await h.start();
+        if (opener === "retry") {
+          h.control.read = "network";
+          await exhaust(h);
+          h.control.read = "ok";
+        }
+        exercise = true;
+        if (opener === "switch") {
+          const switched = h.client.switchConversation("conversation-b");
+          if (outcome.endsWith("throw") && !outcome.startsWith("dispose"))
+            await expect(switched).rejects.toBe(subscribeFailure);
+          else await switched;
+        } else if (opener === "renewal") {
+          h.control.read = "expired";
+          h.last().listener({ type: "invalidate" });
+        } else if (opener === "recovery") {
+          h.status("reconnecting");
+          await h.manual.advance(250);
+        } else if (opener === "retry") await h.client.refresh();
+        await flush();
+        expect(attempted).toBeDefined();
+        const callbacksAt = h.subscriptions.length;
+        if (outcome.startsWith("dispose")) {
+          expect(h.client.signal?.aborted).toBe(true);
+          expect(h.manual.pending()).toBe(0);
+          if (!outcome.endsWith("throw")) expect(attempted?.closed).toBe(true);
+        } else if (outcome.startsWith("leave")) {
+          await departure;
+          expect(h.client.getSnapshot().conversationId).toBe("conversation-c");
+          expect(h.client.getSnapshot().streamUnavailable).toBe(false);
+          expect(h.manual.pending()).toBe(0);
+          if (!outcome.endsWith("throw")) expect(attempted?.closed).toBe(true);
+        } else if (outcome === "return") {
+          expect(h.client.getSnapshot()).toMatchObject({
+            status: "open",
+            streamUnavailable: false,
+          });
+          expect(h.manual.pending()).toBe(1);
+          await expect(h.client.refresh()).resolves.toMatchObject({
+            kind: "loaded",
+          });
+          expect(h.subscriptions).toHaveLength(callbacksAt);
+        } else if (
+          opener === "recovery" ||
+          outcome === "reconnecting then throw" ||
+          outcome === "unavailable then throw"
+        ) {
+          expect(h.client.getSnapshot()).toMatchObject({
+            status: "reconnecting",
+            streamUnavailable: false,
+          });
+          expect(h.manual.pending()).toBe(1);
+          await h.manual.advance(opener === "recovery" ? 500 : 250);
+          expect(h.subscriptions).toHaveLength(callbacksAt + 1);
+        } else {
+          expect(h.client.getSnapshot()).toMatchObject({
+            status: "unavailable",
+            streamUnavailable: true,
+            problem: { id: "stream" },
+          });
+          await expect(h.client.refresh()).resolves.toMatchObject({
+            kind: "loaded",
+          });
+          expect(h.subscriptions).toHaveLength(callbacksAt + 1);
+        }
+      } finally {
+        h.client.dispose();
+        diagnostic.mockRestore();
+      }
+    },
+  );
+}
 
 describe("bound stream recovery", () => {
   it("closes a failed subscription at once, probes after the first delay and reopens under the agreement", async () => {

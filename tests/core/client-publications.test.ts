@@ -1574,6 +1574,27 @@ it("owns a coalesced invalidation when even its fallback report throws", async (
   expect((await h.client.refresh()).kind).toBe("loaded");
 });
 
+it("keeps a rejected invalidation fallback from replacing a retired stream problem", async () => {
+  const h = harness(true);
+  h.state.failRead = true;
+  await h.client.ready;
+  expect(h.client.getSnapshot().conversation).toBeNull();
+  const pending = deferred<Conversation>();
+  h.queueRead(pending.promise);
+  h.event({ type: "invalidate" });
+  const original = new Error("retiring read clock unavailable");
+  vi.spyOn(h.clock.clock, "now").mockImplementationOnce(() => {
+    for (let index = 0; index < 128; index++) h.frame({ type: "tool.call" });
+    throw original;
+  });
+  pending.reject(new Error("read unavailable"));
+  await flush();
+  expect(h.client.getSnapshot()).toMatchObject({
+    conversationUnavailable: true,
+    problem: { id: "conversation-unavailable" },
+  });
+});
+
 for (const agreed of [false, true])
   it(`keeps an owning direct read's platform exception, agreement=${agreed}`, async () => {
     const h = harness(agreed);

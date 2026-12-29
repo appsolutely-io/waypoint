@@ -25,7 +25,7 @@ import {
   type WaypointClient,
 } from "../../src/core/client";
 import type { Conversation, Flow } from "../../src/protocol/generated";
-import { config, flush } from "../support/client";
+import { config, createManualClock, flush } from "../support/client";
 
 afterEach(cleanup);
 // The saved requests' panel loads as a separate chunk, which a busy machine
@@ -48,6 +48,65 @@ function clientWith(
     transport: { ...base.transport, read, ...extra },
   });
 }
+it("offers Retry again after a stream subscription throws", async () => {
+  const base = config();
+  const manual = createManualClock(1000);
+  let down = false;
+  let receive!: Parameters<ClientConfig["transport"]["subscribe"]>[1];
+  const subscribe = vi.fn<ClientConfig["transport"]["subscribe"]>(
+    (_id, next) => {
+      if (down) throw new Error("subscription unavailable");
+      receive = next;
+      return () => {};
+    },
+  );
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const client = createWaypointClient({
+    ...base,
+    platform: { ...base.platform, clock: manual.clock },
+    transport: {
+      ...base.transport,
+      negotiate: async () => ({
+        protocol: "1.0",
+        capabilities: [],
+        agreementId: "agreement-a",
+      }),
+      read: async (id) => empty(id),
+      subscribe,
+    },
+  });
+  try {
+    await client.ready;
+    render(<WaypointChat client={client} />);
+    down = true;
+    await act(async () => {
+      receive({ type: "status", status: "reconnecting" });
+      for (const delay of [250, 500, 1000, 2000, 4000])
+        await manual.advance(delay);
+    });
+    const retry = () => screen.getByRole("button", { name: "Retry" });
+    await act(async () => {
+      fireEvent.click(retry());
+      await flush();
+    });
+    expect(retry().getAttribute("aria-disabled")).toBeNull();
+    expect(client.getSnapshot().streamUnavailable).toBe(true);
+    down = false;
+    await act(async () => {
+      fireEvent.click(retry());
+      await flush();
+      receive({ type: "status", status: "open" });
+    });
+    expect(subscribe).toHaveBeenCalledTimes(8);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(client.getSnapshot().status).toBe("open");
+  } finally {
+    cleanup();
+    client.dispose();
+    error.mockRestore();
+  }
+});
+
 const emptyText = () => screen.queryByText(english["chat.empty"]);
 const missing =
   (status: number) =>

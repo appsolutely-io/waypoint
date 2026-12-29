@@ -1340,3 +1340,49 @@ for (const target of ["attachment-only", "general-message"] as const)
     ]);
     expect(copies).toBe(2);
   });
+
+for (const shape of [
+  "no returned client id",
+  "one late read",
+  "a second copy without an id",
+] as const)
+  it(`counts the stored general message with ${shape}`, async () => {
+    let sent: Envelope | undefined;
+    let conversation = "";
+    let shaped = 0;
+    const result = await probe(async (path, body, method, go) => {
+      if (!sent && isTurn(body, "general-message-")) {
+        sent = structuredClone(body);
+        conversation = path.replace(/\/messages$/, "");
+        if (shape === "a second copy without an id") {
+          body!.clientMessageId = "forgotten-" + sent!.clientMessageId;
+          await go();
+          body!.clientMessageId = sent!.clientMessageId;
+          return { status: 503, body: null };
+        }
+        return go();
+      }
+      const response = await go();
+      if (!sent || method !== "GET" || path !== conversation) return response;
+      const messages = view(response).messages;
+      if (shape === "one late read") {
+        if (shaped++ === 0) view(response).messages = [];
+        return response;
+      }
+      for (const message of messages)
+        if (
+          shape === "no returned client id" ||
+          message.clientMessageId?.startsWith("forgotten-")
+        ) {
+          shaped++;
+          delete message.clientMessageId;
+        }
+      return response;
+    });
+    expect(shaped).toBeGreaterThan(0);
+    expect(result.failures).toEqual(
+      shape === "a second copy without an id"
+        ? ["form refuses general replies"]
+        : [],
+    );
+  });

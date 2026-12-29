@@ -58,11 +58,17 @@ export async function runFormFillSuite(
     !(value as { clientCreationId?: string }).clientCreationId
       ? once(path, value)
       : sendAvailable(() => once(path, value), context);
-  const read = async (id: string) => {
+  const read = async (
+    id: string,
+    holds: (messages: Conversation["messages"]) => boolean = () => true,
+  ) => {
     const result = await readResponse(
       () => request(conversationPath(id), { headers }),
       context,
-      (body) => Array.isArray((body as Conversation | null)?.messages),
+      (body) => {
+        const messages = (body as Conversation | null)?.messages;
+        return Array.isArray(messages) && holds(messages);
+      },
     );
     return result ?? { status: 0, body: null };
   };
@@ -301,8 +307,14 @@ export async function runFormFillSuite(
       conversationPath((ordinary.body as Conversation).id, "messages"),
       reply,
     );
-    const stored = (await read((ordinary.body as Conversation).id))
-      .body as Conversation;
+    const copies = (messages: Conversation["messages"]) =>
+      messages.filter((message) => isStoredMessage(message, reply)).length;
+    const stored = (
+      await read(
+        (ordinary.body as Conversation).id,
+        (messages) => copies(messages) > 0,
+      )
+    ).body as Conversation;
     const forbidden = messageReply(protocol, {
       clientMessageId: context.id("form-general-message"),
       content: context.content("Forbidden general message"),
@@ -314,9 +326,7 @@ export async function runFormFillSuite(
     return (
       accepted.status >= 200 &&
       accepted.status < 300 &&
-      stored.messages.filter(
-        (message) => message.clientMessageId === reply.clientMessageId,
-      ).length === 1 &&
+      copies(stored.messages) === 1 &&
       !!refused &&
       (await absent((message) => isStoredMessage(message, forbidden)))
     );

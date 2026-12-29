@@ -93,7 +93,7 @@ export interface OnDemandContext {
   restricted(): boolean;
   formMode(): boolean;
   // Reports the problem and returns that same object.
-  report(problem: Problem): Problem;
+  report(problem: Problem, keepShown?: boolean): Problem;
   // An id from the host's platform, reported once if the host throws.
   readId(): string;
   // Calls a host callback this module awaits and reports its failure, unless
@@ -472,7 +472,7 @@ export function createOnDemand(context: OnDemandContext) {
           const recipient = participant;
           if (!accepted && !recipient.aborted) {
             const problem = (attempt.problem = asProblem(error, attempt.id));
-            report(problem);
+            report(problem, editing && recipient !== scope);
             return { recipient, problem };
           }
         }

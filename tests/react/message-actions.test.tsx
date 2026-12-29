@@ -700,7 +700,7 @@ it("leaves a failed rating beside the composer when an edit that joined an earli
     });
     await waitFor(() =>
       expect(within(actionsOf("u1")).getByRole("status").textContent).toBe(
-        problemEnglish["chat.problem.inDoubt"],
+        problemEnglish["chat.problem.refused"],
       ),
     );
     expect(edit).toHaveBeenCalledTimes(1);

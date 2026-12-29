@@ -1,6 +1,7 @@
 import {
   Context,
   context,
+  useDrawerCloseLabel,
   useProvider,
   replyInFlight,
 } from "./provider-context";
@@ -881,7 +882,7 @@ function Drawer({
   focusInto,
   restoreFocus,
 }: DrawerProps) {
-  const t = useContext(Context)?.format ?? createFormatter();
+  const closeName = useDrawerCloseLabel(closeLabel);
   const ref = useRef<HTMLDivElement>(null);
   const into = useRef(focusInto);
   const back = useRef(restoreFocus);
@@ -921,7 +922,7 @@ function Drawer({
         <button
           type="button"
           onClick={onClose}
-          aria-label={closeLabel ?? t("chat.close")}
+          aria-label={closeName}
           data-wp-owned=""
         >
           <span aria-hidden="true" data-wp-owned="">

@@ -1,4 +1,5 @@
 import { IntlMessageFormat } from "intl-messageformat";
+import { englishCloseLabel } from "./drawer-label";
 import { intlLocale } from "./intl-locale";
 import { deprecatedMessage, missingMessage } from "./missing-message";
 import type { RecoveryCatalogue } from "./recovery-messages";
@@ -123,7 +124,7 @@ export const english = {
     "{count, plural, =0 {No messages match} one {# message matches} other {# messages match}}",
   "chat.outlineSearching": "Searching…",
   "chat.rail": "Conversations",
-  "chat.close": "Close",
+  "chat.close": englishCloseLabel,
   "chat.quota": "Usage",
   "chat.actions": "Actions",
   "chat.panels": "Extra panels",

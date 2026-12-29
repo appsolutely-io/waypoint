@@ -442,12 +442,20 @@ test("forced colors retain neutral rail and user bubble border widths", async ({
   expect(bubbleBorder.actual).toEqual(bubbleBorder.baseline);
 });
 
-for (const { coarse, prefix, legacy } of [
-  { coarse: false, prefix: "ant", legacy: false },
-  { coarse: true, prefix: "host-antd", legacy: false },
-  { coarse: true, prefix: "host-antd", legacy: true },
+async function addLegacyFocusReset(target: Locator, selectors: string) {
+  await target.evaluate((sheet, selectors) => {
+    const reset = document.createElement("style");
+    reset.textContent = `${selectors} { outline: 0; }`;
+    sheet.before(reset);
+  }, selectors);
+}
+
+for (const { coarse, prefix, closeLabel } of [
+  { coarse: false, prefix: "ant" },
+  { coarse: true, prefix: "ant" },
+  { coarse: true, prefix: "host-antd", closeLabel: "Dismiss drawer" },
 ]) {
-  test(`stock drawer close keeps its historical styles, coarse=${coarse}, legacy=${legacy}`, async ({
+  test(`direct drawer close is named, focusable and sized for ${coarse ? "coarse" : "fine"} pointer (${closeLabel ?? "default label"})`, async ({
     page,
   }) => {
     if (coarse) {
@@ -456,65 +464,71 @@ for (const { coarse, prefix, legacy } of [
         enabled: true,
       });
     }
+    const customLabel = closeLabel
+      ? `&closeLabel=${encodeURIComponent(closeLabel)}`
+      : "";
     await page.goto(
-      `/tests/browser/host-styles.html?skin=antd&drawer=1&stockClose=1&prefix=${prefix}`,
+      `/tests/browser/host-styles.html?skin=antd&drawer=1&directDrawer=1&prefix=${prefix}${customLabel}`,
     );
     await page
       .getByRole("button", { name: "Open drawer", exact: true })
       .click();
-    const close = page
-      .locator(
-        `.wp-antd-dialog .${prefix}-drawer-header .${prefix}-drawer-close`,
-      )
-      .first();
+    const dialog = page.getByRole("dialog", { name: "Direct drawer" });
+    const header = dialog.locator(`.${prefix}-drawer-header`).first();
+    await expect(header.getByRole("button")).toHaveCount(1);
+    const close = header.getByRole("button", {
+      name: closeLabel ?? "Close",
+      exact: true,
+    });
     await expect(close).toBeVisible();
-    if (legacy) {
-      await page.locator(".wp-antd-dialog").evaluate((dialog, vendorPrefix) => {
-        const wrapper = document.createElement("div");
-        wrapper.className = `${vendorPrefix}-drawer-wrapper-body`;
-        wrapper.append(...dialog.children);
-        dialog.append(wrapper);
-      }, prefix);
-    }
-    const properties = [
-      "width",
-      "height",
-      "min-inline-size",
-      "min-block-size",
-      "padding",
-      "border-top-width",
-      "border-radius",
-      "background-color",
-      "color",
-    ];
-    const styles = await compareStyles(close, properties);
-    expect.soft(styles.baseline.height).toBe(coarse ? "44px" : "24px");
-    expect.soft(styles.actual).toEqual(styles.baseline);
-
-    const hostButtons = page.locator(
-      `.wp-antd-dialog .${prefix}-drawer-body button`,
+    const sheet = page.locator(
+      'style[data-vite-dev-id$="/src/react/styles.css"]',
     );
+    await addLegacyFocusReset(
+      sheet,
+      `.${prefix}-drawer .${prefix}-drawer-close:focus-visible, .${prefix}-btn:focus-visible`,
+    );
+    await page.keyboard.press("Tab");
+    await close.focus();
+    await expect(close).toBeFocused();
+    await expect(close).toHaveCSS("outline-style", "solid");
+    await expect(close).toHaveCSS("outline-width", "2px");
+    await expect(close).toHaveCSS("outline-offset", "2px");
+    if (coarse) {
+      await expect(close).toHaveCSS("min-block-size", "44px");
+      await expect(close).toHaveCSS("min-inline-size", "44px");
+      const box = await close.boundingBox();
+      expect(box!.height).toBeGreaterThanOrEqual(44);
+      expect(box!.width).toBeGreaterThanOrEqual(44);
+    }
+
+    const hostButtons = dialog.locator(`.${prefix}-drawer-body button`);
     await expect(hostButtons).toHaveCount(2);
     const hostStyles = () =>
-      hostButtons.evaluateAll(
-        (buttons, names) =>
-          buttons.map((button) =>
-            Object.fromEntries(
-              names.map((name) => [
-                name,
-                getComputedStyle(button).getPropertyValue(name),
-              ]),
-            ),
-          ),
-        properties,
+      hostButtons.evaluateAll((buttons) =>
+        buttons.map((button) => {
+          const style = getComputedStyle(button);
+          return [
+            style.minBlockSize,
+            style.minInlineSize,
+            style.padding,
+            style.borderTopWidth,
+            style.backgroundColor,
+            style.color,
+          ];
+        }),
       );
     const actual = await hostStyles();
-    await page
-      .locator('style[data-vite-dev-id$="/src/react/styles.css"]')
-      .evaluate((node: HTMLStyleElement) => {
-        node.sheet!.disabled = true;
-      });
+    await sheet.evaluate((node: HTMLStyleElement) => {
+      node.sheet!.disabled = true;
+    });
     expect(await hostStyles()).toEqual(actual);
+    await sheet.evaluate((node: HTMLStyleElement) => {
+      node.sheet!.disabled = false;
+    });
+
+    await close.press("Enter");
+    await expect(dialog).toHaveCount(0);
   });
 }
 
@@ -632,6 +646,39 @@ for (const prefix of ["ant", "custom"])
       .click();
     const popup = dialog.locator(`.${prefix}-picker-dropdown`);
     await expect(popup).toBeVisible();
+    const sheet = page.locator(
+      'style[data-vite-dev-id$="/src/react/styles.css"]',
+    );
+    await addLegacyFocusReset(
+      sheet,
+      ":where(.wp-antd-date-popup button):focus-visible",
+    );
+    const next = popup.locator(`.${prefix}-picker-header-next-btn`);
+    const transition = () =>
+      next.evaluate((node) => getComputedStyle(node).transitionDuration);
+    const actualTransition = await transition();
+    await sheet.evaluate((node: HTMLStyleElement) => {
+      node.sheet!.disabled = true;
+    });
+    const vendorTransition = await transition();
+    await sheet.evaluate((node: HTMLStyleElement) => {
+      node.sheet!.disabled = false;
+    });
+    expect.soft(actualTransition).toBe(vendorTransition);
+
+    await page.keyboard.press("Tab");
+    await next.focus();
+    await expect(next).toBeFocused();
+    const ring = await compareStyles(next, [
+      "outline-style",
+      "outline-width",
+      "outline-color",
+      "outline-offset",
+    ]);
+    expect
+      .soft(ring.baseline)
+      .toMatchObject({ "outline-style": "solid", "outline-width": "2px" });
+    expect.soft(ring.actual).toEqual(ring.baseline);
     await page.evaluate(() => document.fonts.ready);
     for (const direction of ["prev", "next"]) {
       const header = popup.locator(`.${prefix}-picker-header-${direction}-btn`);

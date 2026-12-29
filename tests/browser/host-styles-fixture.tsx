@@ -95,8 +95,13 @@ function DrawerLauncher() {
       <button data-host-canary="" onClick={() => setOpen(true)}>
         Open drawer
       </button>
-      {open && query.has("stockClose") ? (
-        <Drawer open label="Stock drawer" onClose={() => setOpen(false)}>
+      {open && query.has("directDrawer") ? (
+        <Drawer
+          open
+          label="Direct drawer"
+          closeLabel={query.get("closeLabel") ?? undefined}
+          onClose={() => setOpen(false)}
+        >
           <button>Host drawer action</button>
           <HostDrawer
             open

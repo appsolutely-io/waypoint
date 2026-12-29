@@ -31,6 +31,11 @@ import type {
 } from "../react/ui";
 import type { ResolvedTheme, Theme } from "../tokens/index";
 import { production } from "../react/production";
+import { useDrawerCloseLabel } from "../react/provider-context";
+
+const buttonClass = "wp-antd-button";
+const drawerClass = "wp-antd-drawer";
+
 function pixels(value: string, fallback: number): number {
   const parsed = parseFloat(value);
   return Number.isFinite(parsed)
@@ -418,7 +423,7 @@ function SkinButton({
   const { token } = antdTheme.useToken();
   return (
     <Button
-      className="wp-antd-button"
+      className={buttonClass}
       disabled={disabled}
       onClick={onPress}
       aria-label={label}
@@ -547,10 +552,11 @@ function AntdDrawer({
   focusInto,
   restoreFocus,
 }: DrawerProps) {
+  const closeName = useDrawerCloseLabel(closeLabel);
   return (
     <Drawer
       data-wp-owned=""
-      rootClassName="wp-antd-drawer"
+      rootClassName={drawerClass}
       className="wp-antd-dialog"
       open
       title={label}
@@ -576,24 +582,20 @@ function AntdDrawer({
       getContainer={false}
       // antd's default 378px would push a narrow chat sideways.
       width="min(378px, 100%)"
-      // antd 5.0.0 names its own close button "Close" whatever the chat's
-      // locale, and only later versions take a name for it; so the adapter
-      // draws its own named close button in the header's extra slot.
-      closable={!closeLabel}
+      // Older antd drawers cannot name their close button in the chat's locale.
+      closable={false}
       extra={
-        closeLabel ? (
-          <Button
-            className="wp-antd-button"
-            data-wp-owned=""
-            type="text"
-            aria-label={closeLabel}
-            onClick={onClose}
-          >
-            <span data-wp-owned="" aria-hidden="true">
-              ×
-            </span>
-          </Button>
-        ) : undefined
+        <Button
+          className={buttonClass}
+          data-wp-owned=""
+          type="text"
+          aria-label={closeName}
+          onClick={onClose}
+        >
+          <span data-wp-owned="" aria-hidden="true">
+            ×
+          </span>
+        </Button>
       }
     >
       <ConfigProvider
@@ -632,7 +634,7 @@ function ReportElement({
     if (!dialog.hasAttribute("tabindex")) dialog.tabIndex = -1;
     // The drawer's own root holds the mask: it stays reachable to clicks.
     // Its focus sentinels stay out of the Tab order, as the page does.
-    const root = dialog.closest(".wp-antd-drawer");
+    const root = dialog.closest(`.${drawerClass}`);
     root?.setAttribute("data-wp-modal-root", "");
     root
       ?.querySelectorAll(":scope > [data-sentinel]")
@@ -657,7 +659,7 @@ export const antdSkin = {
       "aria-disabled": guarded,
     }: PartProps) => (
       <Button
-        className="wp-antd-button"
+        className={buttonClass}
         data-wp-owned=""
         aria-label={label}
         onClick={guarded ? undefined : onPress}

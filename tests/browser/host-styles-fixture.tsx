@@ -252,6 +252,11 @@ createRoot(document.getElementById("root")!).render(
         layout={layout}
         colorScheme={query.has("dark") ? "dark" : "light"}
         dir={query.has("rtl") ? "rtl" : "ltr"}
+        conversations={
+          query.has("rail")
+            ? [{ id: "other", title: "Another conversation" }]
+            : []
+        }
         slots={{
           ...(query.has("canaries") ? realCanaries : {}),
           ...(query.has("drawer")

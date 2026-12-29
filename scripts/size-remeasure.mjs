@@ -1,9 +1,8 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseLimit, proposeBudgets, rewriteLimits } from "./size-limits.mjs";
+import { measureBudgets, parseLimit } from "./size-limits.mjs";
 
 const { sizeNodeMajor, checkSizeRuntime } = createRequire(import.meta.url)(
   "./size-runtime.cjs",
@@ -71,52 +70,16 @@ function reportDocumentation(root, changes, budgetNames) {
           );
       });
   }
-  console.log("Every limit increase requires owner approval in its PR.");
+  console.log(
+    "For each raised limit, record the old limit, new limit, measurement and reason in its PR.",
+  );
 }
 
 export function runRemeasure(root, write = false) {
-  const config = join(root, ".size-limit.cjs");
-  if (
-    !existsSync(join(root, "dist/metafile-esm.json")) ||
-    !existsSync(join(root, "dist/index.js"))
-  )
-    throw new Error(
-      "Build outputs are missing. Run npm run build before npm run size:remeasure.",
-    );
-  const source = readFileSync(config, "utf8");
-  const run = spawnSync(
-    process.execPath,
-    [
-      join(root, "node_modules/size-limit/bin.js"),
-      "--config",
-      config,
-      "--json",
-    ],
-    {
-      cwd: root,
-      encoding: "utf8",
-      maxBuffer: 16 * 1024 * 1024,
-    },
+  const { config, source, proposals, overLimit, rewritten } = measureBudgets(
+    root,
+    "npm run size:remeasure",
   );
-  if (run.error || run.signal || ![0, 1].includes(run.status))
-    throw new Error(
-      `size-limit did not complete: ${run.error?.message ?? run.signal ?? run.status}`,
-    );
-  let measurements;
-  try {
-    measurements = JSON.parse(run.stdout);
-  } catch {
-    throw new Error(
-      `size-limit did not return measurement JSON. ${run.stderr.trim()}`,
-    );
-  }
-  if (typeof measurements?.error === "string")
-    throw new Error(`size-limit failed: ${measurements.error}`);
-  const proposals = proposeBudgets(measurements);
-  const rewritten = rewriteLimits(source, proposals);
-  const overLimit = proposals.some((row) => row.overLimit);
-  if (run.status !== (overLimit ? 1 : 0))
-    throw new Error("size-limit exit status disagrees with its measurements");
   console.log(
     "Name | Current limit (B) | Measured (B) | Proposed limit (B) | Over current limit",
   );

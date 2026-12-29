@@ -1,9 +1,64 @@
 import ts from "typescript";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { join } from "node:path";
 
 const { parse: parseBytes } = createRequire(
   createRequire(import.meta.url).resolve("size-limit/package.json"),
 )("bytes-iec");
+
+export function measureBudgets(root, command) {
+  const config = join(root, ".size-limit.cjs");
+  const index = "dist/index.js";
+  const metafile = "dist/metafile-esm.json";
+  const hasIndex = existsSync(join(root, index));
+  if (!hasIndex || !existsSync(join(root, metafile))) {
+    const detail = hasIndex
+      ? `${metafile} is missing: run the build again`
+      : `Size Limit can’t find files at ${index}`;
+    throw new Error(
+      `Build outputs are missing. Run npm run build before ${command}.\n${detail}`,
+    );
+  }
+  const source = readFileSync(config, "utf8");
+  const run = spawnSync(
+    process.execPath,
+    [
+      join(root, "node_modules/size-limit/bin.js"),
+      "--config",
+      config,
+      "--json",
+    ],
+    { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
+  );
+  if (run.error || run.signal)
+    throw new Error(
+      `size-limit did not complete: ${run.error?.message ?? run.signal}`,
+    );
+  const stderr = run.stderr.trim();
+  let measurements;
+  try {
+    measurements = JSON.parse(run.stdout);
+  } catch {
+    throw new Error(
+      `size-limit did not return measurement JSON (exit ${run.status}).${stderr ? ` ${stderr}` : ""}`,
+    );
+  }
+  if (typeof measurements?.error === "string")
+    throw new Error(`size-limit failed: ${measurements.error}`);
+  if (run.status !== 0 && run.status !== 1)
+    throw new Error(
+      `size-limit did not complete: exit ${run.status}.${stderr ? ` ${stderr}` : ""}`,
+    );
+  const proposals = proposeBudgets(measurements);
+  const overLimit = proposals.some((row) => row.overLimit);
+  if (run.status !== (overLimit ? 1 : 0))
+    throw new Error("size-limit exit status disagrees with its measurements");
+  const rewritten = rewriteLimits(source, proposals);
+  return { config, source, proposals, overLimit, rewritten };
+}
+
 const roundingBytes = 100;
 const headroomPercent = 5;
 const maximumMeasuredBytes = Math.floor(

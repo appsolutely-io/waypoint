@@ -17,6 +17,16 @@ export interface LimitChange {
   end: number;
 }
 
+export declare function measureBudgets(
+  root: string,
+  command: string,
+): {
+  config: string;
+  source: string;
+  proposals: BudgetProposal[];
+  overLimit: boolean;
+  rewritten: ReturnType<typeof rewriteLimits>;
+};
 export declare function roundLimit(size: number): number;
 export declare function proposeBudgets(measurements: unknown): BudgetProposal[];
 export declare function parseLimit(value: string): {

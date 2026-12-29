@@ -1467,7 +1467,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // replayed after a lost acknowledgement is not applied twice.
     restoredEdits: readonly { id: string; operation: string }[];
   }
+  type KeepOperation = { kind: "keep"; item: RestoredMessage };
   type Operation =
+    | KeepOperation
     | {
         kind: "draft";
         /** Absent: the text stays, and only sent files leave the draft. */
@@ -1511,6 +1513,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // client's edit that happens to reach the same revision.
   const writer = Math.random().toString(36).slice(2);
   let restoredEdit = 0;
+  let keptDraft = 0;
+  const draftSeparator = "\n\n";
   const draftVersion = (record: Outbox) =>
     `${record.draftRevision}:${record.draftWriter}`;
   const definite = (failure: Problem | null) =>
@@ -1586,7 +1590,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         noteEdit(record, operation.id, operation.operation),
         [record.draft, !operation.sent && operation.content]
           .filter(Boolean)
-          .join("\n\n"),
+          .join(draftSeparator),
         item?.attachmentsUnavailable || item?.files?.length
           ? [...new Set([...record.draftAttachmentSources, item.id])]
           : record.draftAttachmentSources,
@@ -1600,6 +1604,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             draftRevision: record.draftRevision,
             draftWriter: record.draftWriter,
           };
+    }
+    if (operation.kind === "keep") {
+      const { item } = operation;
+      return record.restored.some(({ id }) => id === item.id) ||
+        record.restoredEdits.some(
+          ({ id, operation }) => id === item.id && !operation,
+        )
+        ? record
+        : { ...record, restored: [...record.restored, item] };
     }
     if (operation.kind === "add")
       return record.pending.some((row) => row.id === operation.row.id)
@@ -1811,23 +1824,26 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     };
   }
   const outboxes = new Map<string, OutboxState>();
+  const parkedKeeps = new Map<string, KeepOperation[]>();
   const makeOutbox = (at: string): OutboxState => {
     const owner: OutboxState = {
       key: at,
       stored: empty,
-      queued: [],
+      queued: parkedKeeps.get(at) ?? [],
       committing: [],
       draftEdits: 0,
       writes: 0,
       requests: 0,
       hasRead: false,
     };
+    parkedKeeps.delete(at);
     outboxes.set(at, owner);
     return owner;
   };
   let outbox = makeOutbox(key(config.conversationId));
   const dismissing = new Map<Operation, OutboxState>();
   const landed = new WeakSet<Operation>();
+  const consumedDraft = new WeakSet<Operation>();
   const inFlight = new Set<string>();
   let view = empty;
   const releaseOutbox = (owner: OutboxState) => {
@@ -1835,8 +1851,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       owner === outbox ||
       owner.writes ||
       owner.requests ||
-      owner.queued.length ||
-      owner.committing.length
+      owner.queued.some((operation) => operation.kind !== "keep") ||
+      owner.committing.length ||
+      outboxes.get(owner.key) !== owner
     )
       return;
     const record = owner.stored;
@@ -1845,7 +1862,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       (record.draft || record.pending.length || record.restored.length)
     )
       return;
-    if (outboxes.get(owner.key) === owner) outboxes.delete(owner.key);
+    const keeps = owner.queued.filter((operation) => operation.kind === "keep");
+    if (keeps.length) {
+      parkedKeeps.set(owner.key, keeps);
+      owner.queued = [];
+    }
+    outboxes.delete(owner.key);
   };
   const unstage = (owner: OutboxState, operation: Operation) => {
     owner.committing = owner.committing.filter((entry) => entry !== operation);
@@ -1873,6 +1895,100 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           ? operation.unchanged
           : operation.kind !== "edit-restored"),
     );
+  };
+  const exclusions = (operations: Operation[], reconciled: Operation[]) =>
+    operations === reconciled
+      ? []
+      : operations.filter((operation) => !reconciled.includes(operation));
+  const keepDisplaced = (
+    owner: OutboxState,
+    stored: Outbox,
+    queued: Operation[],
+    excluded: readonly Operation[],
+  ): KeepOperation | undefined => {
+    if (!excluded.length || isDisposed()) return;
+    let parts: string[] = [];
+    const old = owner.queued.reduce((record, operation) => {
+      const next = applyOperation(record, operation);
+      const keep =
+        excluded.includes(operation) && !consumedDraft.has(operation);
+      // A replacement ends earlier contributions even if it repeats the text.
+      if (
+        operation.kind === "draft" &&
+        next.draftRevision !== record.draftRevision
+      )
+        parts = keep && operation.value ? [operation.value] : [];
+      if (
+        operation.kind === "edit-restored" &&
+        next !== record &&
+        !operation.sent &&
+        operation.content &&
+        keep
+      )
+        parts.push(operation.content);
+      return next;
+    }, owner.stored);
+    const content = parts.join(draftSeparator);
+    if (!content.trim()) return;
+    const next = queued.reduce(applyOperation, stored);
+    const sources = old.draftAttachmentSources.filter(
+      (source) =>
+        !next.restoredEdits.some(
+          ({ id, operation }) => id === source && !operation,
+        ),
+    );
+    if (
+      content === next.draft &&
+      sources.every((id) => next.draftAttachmentSources.includes(id))
+    )
+      return;
+
+    const files: string[] = [];
+    let attachmentsUnavailable = false;
+    for (const id of sources) {
+      const item = old.restored.find((item) => item.id === id);
+      if (!item || item.attachmentsUnavailable) attachmentsUnavailable = true;
+      files.push(...(item?.files ?? []));
+    }
+    const used = (id: string) =>
+      [owner.stored, old, stored, next].some(
+        (record) =>
+          record.pending.some((row) => row.id === id) ||
+          record.restored.some((item) => item.id === id) ||
+          record.restoredEdits.some((edit) => edit.id === id),
+      ) ||
+      [...owner.queued, ...owner.committing].some(
+        (operation) =>
+          ("id" in operation && operation.id === id) ||
+          ("restoredId" in operation && operation.restoredId === id) ||
+          (operation.kind === "add" && operation.row.id === id) ||
+          (operation.kind === "keep" && operation.item.id === id),
+      );
+    let id: string;
+    do id = `keep-${writer}-${++keptDraft}`;
+    while (used(id));
+    return {
+      kind: "keep",
+      item: {
+        id,
+        content,
+        files: files.length ? files.slice(0, MAX_ATTACHMENTS) : undefined,
+        ...((attachmentsUnavailable || files.length > MAX_ATTACHMENTS) && {
+          attachmentsUnavailable: true,
+        }),
+      },
+    };
+  };
+  const adoptOutbox = (
+    owner: OutboxState,
+    stored: Outbox,
+    queued: Operation[],
+    excluded: Operation[],
+  ) => {
+    const keep = keepDisplaced(owner, stored, queued, excluded);
+    owner.stored = stored;
+    owner.queued = queued;
+    if (keep) queued.push(keep);
   };
   const livePendingIds = new Set<string>();
   let pendingRestoration = { visit: 0, ids: [] as readonly string[] };
@@ -2050,6 +2166,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             ? []
             : [...owner.queued];
         let next = owner.stored;
+        let retired = batch;
+        let excluded: Operation[] = [];
         let committed: number | undefined;
         try {
           if (port)
@@ -2060,13 +2178,34 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               let read = readOutbox(current);
               // An older store record cannot replace a write already observed.
               if (read.revision < owner.stored.revision) read = owner.stored;
-              next = reconcileDraft(read, batch, owner).reduce(
-                applyOperation,
-                read,
+              const reconciled = reconcileDraft(read, batch, owner);
+              excluded = exclusions(batch, reconciled);
+              retired = batch;
+              const ordinary = reconciled.filter(
+                (operation) => operation.kind !== "keep",
               );
-              return next === read && read !== owner.stored
-                ? null
-                : { ...next };
+              next = ordinary.reduce(applyOperation, read);
+              const dropsWrite = () => next === read && read !== owner.stored;
+              if (ordinary.length !== reconciled.length) {
+                // An action on a pending item needs the item even when the
+                // action alone would have no effect on the stored record.
+                const usesKeep = ordinary.some(
+                  (operation) =>
+                    (operation.kind === "edit-restored" ||
+                      operation.kind === "discard") &&
+                    reconciled.some(
+                      (entry) =>
+                        entry.kind === "keep" && entry.item.id === operation.id,
+                    ),
+                );
+                if (!dropsWrite() || usesKeep)
+                  next = reconciled.reduce(applyOperation, read);
+                else
+                  retired = batch.filter(
+                    (operation) => operation.kind !== "keep",
+                  );
+              }
+              return dropsWrite() ? null : { ...next };
             });
           else {
             next = batch.reduce(applyOperation, owner.stored);
@@ -2086,10 +2225,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           owner.committing = owner.committing.filter(
             (operation) => !batch.includes(operation),
           );
-        owner.stored = { ...next, revision: committed ?? next.revision };
-        for (const operation of batch) landed.add(operation);
-        owner.queued = owner.queued.filter(
-          (operation) => !batch.includes(operation),
+        for (const operation of retired) landed.add(operation);
+        adoptOutbox(
+          owner,
+          { ...next, revision: committed ?? next.revision },
+          owner.queued.filter((operation) => !retired.includes(operation)),
+          excluded,
         );
         if (includeDraft) owner.carriedDraft = undefined;
         owner.hasRead = true;
@@ -2135,8 +2276,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           .map((row) => row.id)
           .filter((id) => !livePendingIds.has(id)),
       };
-      owner.queued = reconcileDraft(loaded, owner.queued, owner);
-      owner.stored = loaded;
+      const queued = reconcileDraft(loaded, owner.queued, owner);
+      adoptOutbox(owner, loaded, queued, exclusions(owner.queued, queued));
       owner.hasRead = true;
       derive({}, owner);
     } catch {
@@ -4455,8 +4596,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           owner.queued.reduce(applyOperation, owner.stored).draft === draft
             ? ""
             : undefined;
-        for (const operation of captured)
+        for (const operation of captured) {
           if (operation.kind === "edit-restored") operation.sent = true;
+          if (operation.kind === "draft" || operation.kind === "edit-restored")
+            consumedDraft.add(operation);
+        }
         record(
           {
             kind: "draft",
@@ -5372,6 +5516,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       actionCode?.dispose();
       for (const owner of outboxes.values()) owner.carriedDraft = undefined;
       outboxes.clear();
+      parkedKeeps.clear();
       held?.clear();
       close();
       listeners.clear();
@@ -5762,7 +5907,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           hasRead: retained.hasRead,
           revision: retained.stored.draftRevision,
           writer: retained.stored.draftWriter,
-          operations: new Set(retained.queued),
+          operations: new Set(
+            retained.queued.filter((operation) => operation.kind !== "keep"),
+          ),
         };
       releaseOutbox(previous);
     }
@@ -5780,7 +5927,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     });
     derive();
     const scope = conversationScope.signal;
-    if (sameConversation && outbox.queued.length) await persist();
+    if (
+      sameConversation &&
+      outbox.queued.some((operation) => operation.kind !== "keep")
+    )
+      await persist();
     if (!sameConversation) {
       await hydrate(outbox, scope);
       if (!scope.aborted && !isDisposed() && outbox.carriedDraft)

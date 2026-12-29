@@ -1456,8 +1456,11 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
     seed: {
       draft?: string;
       restored?: string;
+      files?: string[];
+      extraRestored?: { id: string; content: string; files?: string[] }[];
       more?: number;
       form?: boolean;
+      setOnly?: boolean;
     } = {},
   ) {
     const memory = createMemoryStorage();
@@ -1470,7 +1473,12 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
         draftWriter: "seed",
         pending: [],
         restored: [
-          { id: "restored", content: seed.restored ?? "Recovered" },
+          {
+            id: "restored",
+            content: seed.restored ?? "Recovered",
+            files: seed.files,
+          },
+          ...(seed.extraRestored ?? []),
           ...Array.from({ length: seed.more ?? 0 }, (_, index) => ({
             id: `more-${index}`,
             content: `More ${index}`,
@@ -1487,24 +1495,46 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
     let check: Promise<false | void> | undefined;
     let pause: Promise<void> | undefined;
     let paused: (() => void) | undefined;
+    let holdWrite: (() => Promise<void>) | undefined;
+    let holdAcknowledgement: (() => Promise<void>) | undefined;
+    let nextReadFails = false;
+    let hostFails = false;
     const wait = async () => {
-      if (!pause) return;
+      const held = pause;
+      if (!held) return;
       paused?.();
-      await pause;
+      await held;
     };
+    const write = vi.fn(
+      async (at: string, expected: string | null, value: string) => {
+        if (at === key) await holdWrite?.();
+        if (broken) throw new Error("Synthetic write failure");
+        const saved = seed.setOnly
+          ? (await memory.set(at, value), true)
+          : await memory.compareAndSet!(at, expected, value);
+        if (at === key) await holdAcknowledgement?.();
+        if (lost) throw new Error("Synthetic lost acknowledgement");
+        return saved;
+      },
+    );
     const base = config({
+      platform: { ...config().platform, clock: createManualClock().clock },
       storage: {
-        ...memory,
+        remove: memory.remove,
         get: async (at) => {
-          if (at === key) await wait();
+          if (at === key) {
+            await wait();
+            if (nextReadFails) {
+              nextReadFails = false;
+              throw new Error("Synthetic storage read failure");
+            }
+          }
           return memory.get(at);
         },
-        compareAndSet: async (at, expected, value) => {
-          if (broken) throw new Error("Synthetic write failure");
-          const saved = await memory.compareAndSet!(at, expected, value);
-          if (lost) throw new Error("Synthetic lost acknowledgement");
-          return saved;
+        set: async (at, value) => {
+          await write(at, null, value);
         },
+        ...(seed.setOnly ? {} : { compareAndSet: write }),
       },
       ...(seed.form && {
         formSession: createFormSession({
@@ -1523,14 +1553,19 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
             protocol: "1.1" as const,
             capabilities: ["form-fill" as const],
           }),
-          read: async (id: string) => ({
-            protocol: "1.1" as const,
-            id,
-            title: "Chat",
-            messages: [],
-            mode: "form-fill" as const,
-          }),
         }),
+        read: async (id) => {
+          if (hostFails) throw new Error("Synthetic conversation read failure");
+          return seed.form
+            ? {
+                protocol: "1.1",
+                id,
+                title: "Chat",
+                messages: [],
+                mode: "form-fill",
+              }
+            : base.transport.read!(id);
+        },
         send: async (reply) => {
           if (reply.kind === "form-fill") {
             sent.push(reply.request.text);
@@ -1543,13 +1578,55 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
         },
       },
     });
-    const other = createWaypointClient(config({ storage: memory }));
+    const peer = config({ storage: memory });
+    const peerSend = vi.fn(peer.transport.send);
+    const other = createWaypointClient({
+      ...peer,
+      transport: { ...peer.transport, send: peerSend },
+    });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await Promise.all([client.ready, other.ready]);
     return {
       client,
       other,
       sent,
+      peerSend,
+      write,
+      sourceIds: new Set(client.getSnapshot().restored.map((item) => item.id)),
+      failNextRead: () => {
+        nextReadFails = true;
+      },
+      failHost: () => {
+        hostFails = true;
+      },
+      erase: () => memory.remove(key),
+      holdWrite: (afterCommit = false) => {
+        const gate = deferred<void>();
+        const entered = deferred<void>();
+        const wait = () => {
+          entered.resolve();
+          return gate.promise;
+        };
+        if (afterCommit) holdAcknowledgement = wait;
+        else holdWrite = wait;
+        return {
+          entered: entered.promise,
+          release: () => {
+            if (afterCommit) holdAcknowledgement = undefined;
+            else holdWrite = undefined;
+            gate.resolve();
+          },
+        };
+      },
+      reload: async () => {
+        const fresh = createWaypointClient(config({ storage: memory }));
+        try {
+          await fresh.ready;
+          return fresh.getSnapshot();
+        } finally {
+          fresh.dispose();
+        }
+      },
       accept: async () => {
         first.resolve({ id: "accepted" });
         await flush(20);
@@ -1576,16 +1653,18 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
           gate.resolve(refused ? false : undefined);
         };
       },
-      // Holds every read of the record until the returned function is called.
-      hold: () => {
+      hold: (nextOnly = false) => {
         const gate = deferred<void>();
         const entered = deferred<void>();
         pause = gate.promise;
-        paused = entered.resolve;
+        paused = () => {
+          if (nextOnly) pause = undefined;
+          entered.resolve();
+        };
         return {
           entered: entered.promise,
           release: () => {
-            pause = undefined;
+            if (pause === gate.promise) pause = undefined;
             gate.resolve();
           },
         };
@@ -1605,6 +1684,768 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
       },
     };
   }
+  function kept(f: Awaited<ReturnType<typeof fixture>>) {
+    return f.client
+      .getSnapshot()
+      .restored.filter((item) => !f.sourceIds.has(item.id));
+  }
+  async function displace(
+    f: Awaited<ReturnType<typeof fixture>>,
+    text: string,
+  ) {
+    f.fail(true);
+    await f.client.setDraft(text);
+    await f.client.switchConversation("other");
+    await f.other.setDraft("Foreign");
+    f.fail(false);
+  }
+  describe("keeping displaced input", () => {
+    for (const port of ["CAS", "set"]) {
+      const setOnly = port === "set";
+      it(`publishes the winner and exact unsaved input together, then saves on an ordinary write (${port})`, async () => {
+        const f = await fixture(false, { setOnly });
+        const text = "  Mine\nexact  ";
+        try {
+          await displace(f, text);
+          const views: [string, string[]][] = [];
+          const unsubscribe = f.client.subscribe(() => {
+            views.push([
+              f.client.getSnapshot().draft,
+              kept(f).map((item) => item.content),
+            ]);
+          });
+          f.write.mockClear();
+          await f.client.switchConversation("conversation-a");
+          unsubscribe();
+          expect(f.client.getSnapshot().draft).toBe("Foreign");
+          const published = views.filter(([draft]) => draft === "Foreign");
+          expect(published.length).toBeGreaterThan(0);
+          for (const [, items] of published)
+            expect(items, "input kept at publication").toEqual([text]);
+          expect(kept(f).map((item) => item.content)).toEqual([text]);
+          expect(f.write).not.toHaveBeenCalled();
+          expect((await f.reload()).restored.map((item) => item.id)).toEqual([
+            "restored",
+          ]);
+          const item = kept(f)[0]!;
+          await f.reopen(f.client);
+          expect(kept(f)).toEqual([item]);
+          expect(f.write).not.toHaveBeenCalled();
+          await f.client.setDraft("Next");
+          expect((await f.reload()).restored).toContainEqual(item);
+          expect(f.sent).toEqual([]);
+        } finally {
+          f.end();
+        }
+      });
+      it.each([
+        { action: "revisit", draft: "", wantsItem: true },
+        { action: "edit", draft: "Mine", wantsItem: true },
+        { action: "discard", draft: "", wantsItem: false },
+      ])(
+        `keeps only the pending copy after storage is erased, then handles $action (${port})`,
+        async ({ action, draft, wantsItem }) => {
+          const f = await fixture(false, { setOnly });
+          try {
+            await displace(f, "Mine");
+            await f.client.switchConversation("conversation-a");
+            await f.client.switchConversation("other");
+            await f.erase();
+            f.write.mockClear();
+            await f.client.switchConversation("conversation-a");
+            expect(f.client.getSnapshot().draft).toBe("");
+            expect(
+              f.client.getSnapshot().restored.map((item) => item.content),
+            ).toEqual(["Mine"]);
+            expect(f.write).not.toHaveBeenCalled();
+            const id = kept(f)[0]!.id;
+            if (action === "edit") await f.client.editRestored(id);
+            if (action === "discard") await f.client.discardRestored(id);
+            expect(f.client.getSnapshot().draft).toBe(draft);
+            expect(kept(f).map((item) => item.id)).toEqual(
+              wantsItem ? [id] : [],
+            );
+            const reload = await f.reload();
+            expect(reload.draft).toBe(draft);
+            expect(reload.restored.map((item) => item.id)).toEqual(
+              action === "edit" ? [id] : [],
+            );
+          } finally {
+            f.end();
+          }
+        },
+      );
+      it.each(["both landed", "neither landed", "only the copy landed"])(
+        `leaves after replaying an Edit of a pending copy when %s (${port})`,
+        async (outcome) => {
+          const f = await fixture(false, { setOnly });
+          try {
+            await displace(f, "Mine");
+            await f.client.switchConversation("conversation-a");
+            expect(kept(f).map((item) => item.content)).toEqual(["Mine"]);
+            const id = kept(f)[0]!.id;
+            if (outcome === "only the copy landed") {
+              f.loseAcknowledgement(true);
+              await f.client.setDraft("Foreign");
+            }
+            f.loseAcknowledgement(outcome === "both landed");
+            f.fail(outcome !== "both landed");
+            await f.client.editRestored(id);
+            f.fail(false);
+            f.loseAcknowledgement(false);
+            const before = await f.saved();
+            expect(
+              before.restored.some((item: { id: string }) => item.id === id),
+            ).toBe(outcome !== "neither landed");
+            if (outcome === "only the copy landed")
+              expect(before.draft).toBe("Foreign");
+            f.write.mockClear();
+            const held = f.holdWrite();
+            let left = false;
+            const leaving = f.client.switchConversation("other").then(() => {
+              left = true;
+            });
+            try {
+              await Promise.race([leaving, held.entered]);
+              expect(left).toBe(outcome === "both landed");
+              expect(f.write).toHaveBeenCalledTimes(
+                outcome === "both landed" ? 0 : 1,
+              );
+              expect(await f.saved()).toEqual(before);
+            } finally {
+              held.release();
+              await leaving;
+            }
+            expect((await f.saved()).revision).toBe(
+              before.revision + (outcome === "both landed" ? 0 : 1),
+            );
+            const reload = await f.reload();
+            expect(reload.draft).toBe("Foreign\n\nMine");
+            expect(
+              reload.restored.filter((item) => item.id === id),
+            ).toHaveLength(1);
+            await f.erase();
+            await f.client.switchConversation("conversation-a");
+            expect(kept(f)).toEqual([]);
+          } finally {
+            f.end();
+          }
+        },
+      );
+      for (const adoption of ["read", "write"]) {
+        it.each([
+          {
+            typed: "Recovered!",
+            foreign: "Foreign",
+            winner: "Foreign\n\nRecovered",
+            contents: ["Recovered!"],
+          },
+          {
+            typed: "Recovered",
+            foreign: "",
+            winner: "Recovered",
+            contents: [],
+          },
+        ])(
+          `keeps only displaced text and includes a shared file after a ${adoption} (${port}, $typed)`,
+          async ({ typed, foreign, winner, contents }) => {
+            const f = await fixture(false, {
+              draft: "",
+              files: ["f.pdf"],
+              setOnly,
+            });
+            try {
+              f.fail(true);
+              await f.client.editRestored("restored");
+              await f.client.setDraft(typed);
+              await f.client.switchConversation("other");
+              await f.other.setDraft(foreign);
+              const held = f.hold();
+              const returning = f.client.switchConversation("conversation-a");
+              await held.entered;
+              if (adoption === "write") {
+                f.failNextRead();
+                f.fail(false);
+              }
+              const edit = f.client.editRestored("restored");
+              held.release();
+              await Promise.all([returning, edit]);
+              expect(f.client.getSnapshot().draft).toBe(winner);
+              expect(f.client.getSnapshot().draftAttachmentsUnavailable).toBe(
+                true,
+              );
+              expect(kept(f).map((item) => [item.content, item.files])).toEqual(
+                contents.map((content) => [content, ["f.pdf"]]),
+              );
+            } finally {
+              f.end();
+            }
+          },
+        );
+      }
+    }
+    it.each([
+      {
+        label: "changed to other text",
+        typed: "Mine",
+        foreign: "Foreign",
+        contents: ["Mine"],
+      },
+      {
+        label: "complete equality",
+        typed: "Mine",
+        foreign: "Mine",
+        contents: [],
+      },
+      {
+        label: "substring",
+        typed: "Mine",
+        foreign: "That is Mine",
+        contents: ["Mine"],
+      },
+      { label: "whitespace", typed: "  ", foreign: "Foreign", contents: [] },
+      { label: "explicit clear", typed: "", foreign: "Foreign", contents: [] },
+      {
+        label: "identical retyping",
+        typed: "Typed",
+        foreign: "Foreign",
+        contents: ["Typed"],
+      },
+    ])(
+      "selects visible contributions after $label even when the host read fails",
+      async ({ typed, foreign, contents }) => {
+        const f = await fixture(false);
+        try {
+          f.fail(true);
+          await f.client.setDraft("Previous unsaved input");
+          await f.client.setDraft(typed);
+          await f.client.switchConversation("other");
+          await f.other.setDraft(foreign);
+          f.failHost();
+          f.fail(false);
+          expect(
+            (await f.client.switchConversation("conversation-a")).kind,
+          ).toBe("unavailable");
+          expect(f.client.getSnapshot().draft).toBe(foreign);
+          expect(kept(f).map((item) => item.content)).toEqual(contents);
+        } finally {
+          f.end();
+        }
+      },
+    );
+    it.each(["source stays", "source discarded", "both sources discarded"])(
+      "keeps only lost Edit contributions when %s",
+      async (source) => {
+        const f = await fixture(false, {
+          files: ["first.pdf"],
+          extraRestored: [
+            { id: "second", content: "Second", files: ["second.pdf"] },
+          ],
+        });
+        try {
+          f.fail(true);
+          await f.client.editRestored("restored");
+          if (source === "both sources discarded")
+            await f.client.editRestored("second");
+          if (source !== "source stays")
+            await f.client.discardRestored("restored");
+          if (source === "both sources discarded")
+            await f.client.discardRestored("second");
+          await f.client.switchConversation("other");
+          await f.other.setDraft("Foreign");
+          f.fail(false);
+          await f.client.switchConversation("conversation-a");
+          expect(f.client.getSnapshot().draft).toBe("Foreign");
+          expect(
+            kept(f).map((item) => [item.content, item.files ?? []]),
+          ).toEqual([
+            [
+              source === "both sources discarded"
+                ? "Recovered\n\nSecond"
+                : "Recovered",
+              source === "source stays" ? ["first.pdf"] : [],
+            ],
+          ]);
+        } finally {
+          f.end();
+        }
+      },
+    );
+    it.each([5, 40])(
+      "replays a landed copy once after its Discard and %i more discards",
+      async (later) => {
+        const f = await fixture(false, { more: later });
+        try {
+          await displace(f, "Mine");
+          await f.client.switchConversation("conversation-a");
+          expect(kept(f).map((item) => item.content)).toEqual(["Mine"]);
+          const id = kept(f)[0]!.id;
+          f.loseAcknowledgement(true);
+          await f.client.setDraft("Live");
+          f.loseAcknowledgement(false);
+          await f.reopen(f.other);
+          await f.other.discardRestored(id);
+          for (let index = 0; index < later; index++)
+            await f.other.discardRestored(`more-${index}`);
+          await f.client.setDraft("Next");
+          expect(kept(f).map((item) => item.id)).toEqual(
+            later === 5 ? [] : [id],
+          );
+          expect(
+            (await f.reload()).restored.filter((item) => item.id === id),
+          ).toHaveLength(later === 5 ? 0 : 1);
+        } finally {
+          f.end();
+        }
+      },
+    );
+    it.each(["veto", "approve", "already queued"])(
+      "keeps input across a send check: %s",
+      async (order) => {
+        const f = await fixture(false);
+        try {
+          await displace(f, "Mine");
+          const held = f.hold();
+          const returning = f.client.switchConversation("conversation-a");
+          await held.entered;
+          const checked = f.checking();
+          const sending = f.client.send();
+          await flush();
+          if (order === "already queued") {
+            checked();
+            expect(await sending).toBe(true);
+          }
+          held.release();
+          await returning;
+          expect(f.client.getSnapshot().draft).toBe("Foreign");
+          const items = order === "already queued" ? [] : ["Mine"];
+          expect(kept(f).map((item) => item.content)).toEqual(items);
+          if (order !== "already queued") checked(order === "veto");
+          expect(await sending).toBe(order !== "veto");
+          await flush();
+          expect(f.sent).toEqual(order === "veto" ? [] : ["Mine"]);
+          expect(kept(f).map((item) => item.content)).toEqual(items);
+        } finally {
+          f.end();
+        }
+      },
+    );
+    it.each([
+      "failed typing",
+      "lost typing",
+      "lost typing with refresh",
+      "lost Edit",
+      "confirmed typing",
+      "successful leave",
+    ])("uses the peer's blank draft after a send: %s", async (order) => {
+      const f = await fixture(false, { draft: "" });
+      try {
+        const confirmed = order === "confirmed typing";
+        const lost = order.startsWith("lost");
+        const editing = order === "lost Edit";
+        const text = editing ? "Recovered" : "Mine";
+        f.fail(!confirmed && !lost);
+        f.loseAcknowledgement(lost);
+        if (editing) await f.client.editRestored("restored");
+        else await f.client.setDraft(text);
+        if (order === "lost typing with refresh") await f.client.refresh();
+        f.loseAcknowledgement(false);
+        f.fail(!confirmed && order !== "successful leave");
+        if (editing) f.failNextRead();
+        await f.client.switchConversation("other");
+        if (lost || confirmed || order === "successful leave")
+          await f.reopen(f.other);
+        else await f.other.setDraft("Peer message");
+        expect(await f.other.send()).toBe(true);
+        await flush();
+        expect(f.peerSend).toHaveBeenCalledTimes(1);
+        expect(f.peerSend.mock.calls[0]?.[0]).toMatchObject({
+          kind: "message",
+          content: order === "failed typing" ? "Peer message" : text,
+        });
+        f.fail(false);
+        await f.client.switchConversation("conversation-a");
+        expect(f.client.getSnapshot().draft).toBe("");
+        expect(kept(f).map((item) => item.content)).toEqual(
+          confirmed || order === "successful leave" ? [] : [text],
+        );
+        expect(f.sent).toEqual([]);
+      } finally {
+        f.end();
+      }
+    });
+    it.each([
+      "accept before adoption",
+      "accept after adoption",
+      "refuse after adoption",
+      "accept early with no tail",
+    ])("keeps only the right form text when it will %s", async (order) => {
+      const f = await fixture(false, { form: true });
+      const early =
+        order === "accept before adoption" ||
+        order === "accept early with no tail";
+      const tail = order !== "accept early with no tail";
+      try {
+        f.fail(true);
+        await f.client.setDraft("Mine");
+        const sending = f.client.send();
+        await flush();
+        expect(f.sent).toEqual(["Mine"]);
+        if (tail) await f.client.editRestored("restored");
+        await f.client.switchConversation("other");
+        await f.other.setDraft("Foreign");
+        const held = f.hold();
+        const returning = f.client.switchConversation("conversation-a");
+        await held.entered;
+        if (early) await f.answerForm();
+        held.release();
+        await returning;
+        expect(f.client.getSnapshot().draft).toBe("Foreign");
+        const expected = early
+          ? tail
+            ? ["Recovered"]
+            : []
+          : ["Mine\n\nRecovered"];
+        expect(kept(f).map((item) => item.content)).toEqual(expected);
+        if (!early) await f.answerForm(order === "refuse after adoption");
+        await sending;
+        expect(f.client.getSnapshot().draft).toBe("Foreign");
+        expect(kept(f).map((item) => item.content)).toEqual(expected);
+        expect(f.sent).toEqual(["Mine"]);
+      } finally {
+        f.end();
+      }
+    });
+    it.each([
+      {
+        files: ["repeat.pdf", "repeat.pdf"],
+        more: ["repeat.pdf"],
+        total: 3,
+        damaged: false,
+      },
+      {
+        files: Array.from({ length: 12 }, (_, i) => `a-${i}.pdf`),
+        more: Array.from({ length: 12 }, (_, i) => `b-${i}.pdf`),
+        total: 20,
+        damaged: true,
+      },
+      { files: [""], more: [], total: 0, damaged: true },
+    ])(
+      "preserves file order and unavailable metadata at $total names",
+      async ({ files, more, total, damaged }) => {
+        const f = await fixture(false, {
+          draft: "",
+          files,
+          extraRestored: [{ id: "second", content: "", files: more }],
+        });
+        try {
+          f.fail(true);
+          await f.client.editRestored("restored");
+          await f.client.editRestored("second");
+          await f.client.switchConversation("other");
+          await f.other.setDraft("Foreign");
+          f.fail(false);
+          await f.client.switchConversation("conversation-a");
+          const expectedFiles = [...files, ...more]
+            .filter(Boolean)
+            .slice(0, total);
+          expect(
+            kept(f).map((item) => ({
+              content: item.content,
+              files: item.files ?? [],
+              damaged: !!item.attachmentsUnavailable,
+            })),
+          ).toEqual([{ content: "Recovered", files: expectedFiles, damaged }]);
+          const id = kept(f)[0]!.id;
+          await f.client.editRestored(id);
+          expect(f.client.getSnapshot().draftAttachmentsUnavailable).toBe(true);
+          const reload = await f.reload();
+          expect(
+            reload.restored.find((item) => item.id === id)?.files ?? [],
+          ).toEqual(expectedFiles);
+          expect(reload.draftAttachmentsUnavailable).toBe(true);
+          await f.client.discardRestored(id);
+          expect(f.client.getSnapshot().draftAttachmentsUnavailable).toBe(
+            false,
+          );
+          expect(f.client.getSnapshot().draft).toBe("Foreign\n\nRecovered");
+        } finally {
+          f.end();
+        }
+      },
+    );
+    it.each(["result before read", "result after read"])(
+      "settles the original message with the competing draft when %s",
+      async (order) => {
+        const f = await fixture(true);
+        try {
+          expect(await f.client.send()).toBe(true);
+          await flush();
+          expect(f.sent).toEqual(["Typed"]);
+          await displace(f, "Mine");
+          const held = f.hold();
+          const returning = f.client.switchConversation("conversation-a");
+          await held.entered;
+          if (order === "result before read") {
+            f.failNextRead();
+            f.acceptUnseen();
+            await flush();
+            expect(f.client.getSnapshot().draft).toBe("Mine");
+          }
+          held.release();
+          await returning;
+          if (order === "result after read") await f.accept();
+          await flush();
+          expect(f.client.getSnapshot().draft).toBe("Foreign");
+          expect(f.client.getSnapshot().pending).toEqual([]);
+          expect(kept(f).map((item) => item.content)).toEqual(["Mine"]);
+          expect(f.sent).toEqual(["Typed"]);
+        } finally {
+          f.end();
+        }
+      },
+    );
+    it.each(["unchanged", "retyped"])(
+      "distinguishes an %s winning revision with the same saved spelling",
+      async (base) => {
+        const f = await fixture(false);
+        try {
+          f.fail(true);
+          await f.client.setDraft("Mine on the shown draft");
+          await f.client.switchConversation("other");
+          if (base === "retyped") {
+            await f.other.setDraft("");
+            await f.other.setDraft("Typed");
+          }
+          f.fail(false);
+          await f.client.switchConversation("conversation-a");
+          expect(f.client.getSnapshot().draft).toBe(
+            base === "retyped" ? "Typed" : "Mine on the shown draft",
+          );
+          expect(kept(f).map((item) => item.content)).toEqual(
+            base === "retyped" ? ["Mine on the shown draft"] : [],
+          );
+        } finally {
+          f.end();
+        }
+      },
+    );
+    it("keeps only the next input when an already queued send fails to claim", async () => {
+      const f = await fixture(false);
+      try {
+        f.fail(true);
+        await f.client.setDraft("Queued");
+        expect(await f.client.send()).toBe(true);
+        await flush();
+        await f.client.setDraft("Next");
+        await f.client.switchConversation("other");
+        await f.other.setDraft("Foreign");
+        f.fail(false);
+        await f.client.switchConversation("conversation-a");
+        expect(f.client.getSnapshot().draft).toBe("Foreign");
+        expect(
+          f.client.getSnapshot().pending.map((item) => item.content),
+        ).toEqual(["Queued"]);
+        expect(kept(f).map((item) => item.content)).toEqual(["Next"]);
+        expect(f.sent).toEqual([]);
+      } finally {
+        f.end();
+      }
+    });
+    it.each(["CAS", "CAS with Send", "set"])(
+      "keeps one stable copy when a late storage success arrives (%s)",
+      async (port) => {
+        const setOnly = port === "set";
+        const f = await fixture(false, { more: 1, setOnly });
+        let releaseFollow: (() => void) | undefined;
+        try {
+          f.fail(true);
+          await f.client.setDraft("Mine");
+          await f.client.switchConversation("other");
+          f.fail(false);
+          const hydration = f.hold(true);
+          const committing = f.holdWrite(!setOnly);
+          try {
+            const returning = f.client.switchConversation("conversation-a");
+            await hydration.entered;
+            const discarding = f.client.discardRestored("more-0");
+            await committing.entered;
+            await f.other.setDraft("Foreign");
+            hydration.release();
+            await flush();
+            expect(f.client.getSnapshot().draft).toBe("Foreign");
+            expect(kept(f).map((item) => item.content)).toEqual(["Mine"]);
+            const id = kept(f)[0]!.id;
+            const follow = setOnly ? undefined : f.hold(true);
+            releaseFollow = follow?.release;
+            committing.release();
+            if (follow) await follow.entered;
+            else await returning;
+            expect(f.client.getSnapshot().draft).toBe("Mine");
+            expect(kept(f).map((item) => item.id)).toEqual([id]);
+            if (port === "CAS with Send")
+              expect(await f.client.send()).toBe(true);
+            follow?.release();
+            await Promise.all([returning, discarding]);
+            await flush();
+            expect(f.client.getSnapshot().draft).toBe(
+              setOnly ? "Mine" : "Foreign",
+            );
+            expect(kept(f).map((item) => item.id)).toEqual([id]);
+            expect(f.sent).toEqual(port === "CAS with Send" ? ["Mine"] : []);
+            await f.reopen(f.client);
+            expect(kept(f).map((item) => item.id)).toEqual([id]);
+          } finally {
+            hydration.release();
+            committing.release();
+          }
+        } finally {
+          releaseFollow?.();
+          f.end();
+        }
+      },
+    );
+    it("preserves the first copy when a later loss displaces a fresh Edit", async () => {
+      const f = await fixture(false);
+      try {
+        await displace(f, "Mine");
+        const held = f.hold();
+        const returning = f.client.switchConversation("conversation-a");
+        await held.entered;
+        f.fail(true);
+        const editing = f.client.editRestored("restored");
+        held.release();
+        await Promise.all([returning, editing]);
+        expect(f.client.getSnapshot().draft).toBe("Foreign\n\nRecovered");
+        expect(kept(f).map((item) => item.content)).toEqual(["Mine"]);
+        const id = kept(f)[0]!.id;
+        await f.client.switchConversation("other");
+        await f.other.setDraft("Third draft");
+        f.fail(false);
+        await f.client.switchConversation("conversation-a");
+        expect(f.client.getSnapshot().draft).toBe("Third draft");
+        expect(kept(f).map((item) => item.content)).toEqual([
+          "Mine",
+          "Recovered",
+        ]);
+        expect(kept(f)[0]?.id).toBe(id);
+        expect(kept(f)[1]?.id).not.toBe(id);
+      } finally {
+        f.end();
+      }
+    });
+    it.each([
+      {
+        action: "discard source",
+        draft: "Third draft",
+        contents: ["Recovered"],
+        sent: [],
+      },
+      { action: "clear", draft: "", contents: [], sent: [] },
+      { action: "type", draft: "Recovered plus more", contents: [], sent: [] },
+      {
+        action: "approve before adoption",
+        draft: "Third draft",
+        contents: [],
+        sent: ["Recovered"],
+      },
+      {
+        action: "approve after adoption",
+        draft: "Third draft",
+        contents: ["Recovered"],
+        sent: ["Recovered"],
+      },
+    ])(
+      "rebuilds a conflicting write without a premature copy: $action",
+      async ({ action, draft, contents, sent }) => {
+        const f = await fixture(false, { draft: "", more: 1 });
+        let releaseRead: (() => void) | undefined;
+        let releaseWrite: (() => void) | undefined;
+        try {
+          f.fail(true);
+          await f.client.editRestored("restored");
+          await f.client.switchConversation("other");
+          await f.other.setDraft("Foreign");
+          const hydrate = f.hold(true);
+          releaseRead = hydrate.release;
+          const returning = f.client.switchConversation("conversation-a");
+          await hydrate.entered;
+          f.failNextRead();
+          f.fail(false);
+          const first = f.holdWrite();
+          releaseWrite = first.release;
+          const discard = f.client.discardRestored("more-0");
+          hydrate.release();
+          await first.entered;
+          expect(f.client.getSnapshot().draft).toBe("Recovered");
+          expect(kept(f)).toEqual([]);
+          await f.other.setDraft("Third draft");
+          const retry = f.hold(true);
+          releaseRead = retry.release;
+          first.release();
+          await retry.entered;
+          expect(f.client.getSnapshot().draft).toBe("Recovered");
+          expect(kept(f)).toEqual([]);
+
+          const check = action.startsWith("approve") ? f.checking() : undefined;
+          const sending = check ? f.client.send() : undefined;
+          if (sending) await flush();
+          if (action === "approve before adoption") {
+            check?.();
+            expect(await sending).toBe(true);
+          }
+          const later =
+            action === "clear"
+              ? f.client.setDraft("")
+              : action === "type"
+                ? f.client.setDraft("Recovered plus more")
+                : undefined;
+          retry.release();
+          await Promise.all([returning, discard, later]);
+          if (action === "discard source")
+            await f.client.discardRestored("restored");
+          if (action === "approve after adoption") {
+            check?.();
+            expect(await sending).toBe(true);
+          }
+          await flush();
+          expect(f.client.getSnapshot().draft).toBe(draft);
+          expect(f.sent).toEqual(sent);
+          expect(kept(f).map((item) => item.content)).toEqual(contents);
+        } finally {
+          releaseRead?.();
+          releaseWrite?.();
+          f.end();
+        }
+      },
+    );
+    it("keeps an earlier copy and the whole rewritten input after a lost save response", async () => {
+      const f = await fixture(false);
+      try {
+        await displace(f, "Mine");
+        await f.client.switchConversation("conversation-a");
+        expect(kept(f).map((item) => item.content)).toEqual(["Mine"]);
+        const id = kept(f)[0]!.id;
+        f.loseAcknowledgement(true);
+        await f.client.discardRestored("restored");
+        f.loseAcknowledgement(false);
+        f.fail(true);
+        await f.client.setDraft("Foreign plus a rewrite");
+        await f.client.switchConversation("other");
+        await f.other.setDraft("Third draft");
+        f.fail(false);
+        await f.client.switchConversation("conversation-a");
+        expect(f.client.getSnapshot().draft).toBe("Third draft");
+        expect(kept(f).map((item) => item.content)).toEqual([
+          "Mine",
+          "Foreign plus a rewrite",
+        ]);
+        expect(kept(f)[0]?.id).toBe(id);
+      } finally {
+        f.end();
+      }
+    });
+  });
   // The write of an accepted earlier send brings in the other tab's draft.
   async function refreshedByWrite() {
     const f = await fixture(true);

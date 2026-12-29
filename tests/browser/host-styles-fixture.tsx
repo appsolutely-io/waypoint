@@ -93,7 +93,7 @@ function DrawerLauncher() {
           <Picker label="Drawer date" value="" onChange={() => {}} />
           <DatePicker
             aria-label="Host drawer date"
-            popupClassName="host-date-popup"
+            classNames={{ popup: { root: "host-date-popup" } }}
             showTime
           />
         </Drawer>

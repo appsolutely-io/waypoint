@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it } from "vitest";
-import { cleanup, render } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { renderToString } from "react-dom/server";
 import { Button, Checkbox, ConfigProvider, Form } from "antd";
 import type { ReactNode } from "react";
@@ -11,6 +17,28 @@ const OwnedButton = antdPrimitives.button;
 const OwnedCheckbox = antdPrimitives.checkbox!;
 const OwnedInput = antdPrimitives.input;
 const OwnedDate = antdPrimitives.datePicker;
+
+it("opens the owned date popup without logging an antd warning", async () => {
+  const errors = vi.spyOn(console, "error");
+  try {
+    render(
+      <ConfigProvider
+        datePicker={{ classNames: { popup: { root: "configured-popup" } } }}
+      >
+        <OwnedDate label="Date" value="" onChange={() => {}} />
+      </ConfigProvider>,
+    );
+    fireEvent.click(screen.getByRole("textbox", { name: "Date" }));
+    await waitFor(() =>
+      expect(
+        document.querySelector(".wp-antd-date-popup.configured-popup"),
+      ).not.toBeNull(),
+    );
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    errors.mockRestore();
+  }
+});
 
 for (const [name, children] of [
   ["string", "Send"],

@@ -7,6 +7,7 @@ import {
   DatePicker,
   Drawer,
   theme as antdTheme,
+  version as antdVersion,
 } from "antd";
 import dayjs from "dayjs";
 import {
@@ -429,6 +430,13 @@ function SkinButton({
     </Button>
   );
 }
+const datePopupClass = "wp-antd-date-popup";
+// antd 5.25 introduced the semantic popup slot and deprecated popupClassName.
+const datePopupProps =
+  Number(antdVersion.split(".")[1]) >= 25
+    ? { classNames: { popup: { root: datePopupClass } } }
+    : { popupClassName: datePopupClass };
+
 function SkinDatePicker({
   value,
   onChange,
@@ -443,7 +451,7 @@ function SkinDatePicker({
       {label}
       <DatePicker
         className="wp-antd-picker"
-        popupClassName="wp-antd-date-popup"
+        {...datePopupProps}
         showTime
         disabled={disabled}
         value={value ? dayjs(value) : null}

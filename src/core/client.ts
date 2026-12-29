@@ -2106,7 +2106,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     storageWrites = work.catch(() => {});
     return work;
   };
+  let hydrating: ScopeSignal | undefined;
   const hydrate = async (owner: OutboxState, token: ScopeSignal) => {
+    hydrating = token;
     try {
       const raw = await awaitedCallback(
         STORAGE_GET_CALLBACK,
@@ -2134,6 +2136,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     } catch {
       if (!token.aborted && owner === outbox && !isDisposed())
         report({ code: "unavailable", id: "storage-read" });
+    } finally {
+      if (hydrating === token) hydrating = undefined;
     }
   };
   let knownMode: "ordinary" | "form-fill" | undefined;
@@ -2885,6 +2889,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           ? undefined
           : new Set([selectedMessageId]),
       );
+    if (hydrating === conversationScope.signal) return;
     const scope = conversationScope.signal;
     invalidated(selectedMessageId, (problem) => {
       if (!scope.aborted && !isDisposed() && !state.problem) report(problem);

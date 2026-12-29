@@ -310,6 +310,7 @@ for (const skin of ["neutral", "antd"]) {
       '[data-part="topBar"] h2',
       ".wp-markdown td",
       ".wp-markdown th",
+      ".wp-markdown .task-list-item",
     ]) {
       const target = page.locator(`#host ${selector}`).first();
       await expect(target).toBeVisible();

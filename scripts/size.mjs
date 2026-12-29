@@ -1,8 +1,7 @@
-import { measureBudgets } from "./size-limits.mjs";
-
 const tolerancePercent = 5;
 
 try {
+  const { measureBudgets } = await import("./size-limits.mjs");
   const { proposals } = measureBudgets(process.cwd(), "npm run size");
   let failed = false;
   console.log(
@@ -14,11 +13,15 @@ try {
       BigInt(size) * 100n >
       BigInt(currentLimit) * BigInt(100 + tolerancePercent);
     failed ||= exceedsTolerance;
-    const percent =
+    const roundedPercent =
       over === 0 ? "0.00" : ((over / currentLimit) * 100).toFixed(2);
+    const percent =
+      exceedsTolerance && Number(roundedPercent) === tolerancePercent
+        ? `>${tolerancePercent}%`
+        : `${roundedPercent}%`;
     const status = exceedsTolerance ? "FAILED" : over > 0 ? "OVER" : "OK";
     console.log(
-      `${name} | ${size} | ${currentLimit} | ${over} | ${percent}% | ${status}`,
+      `${name} | ${size} | ${currentLimit} | ${over} | ${percent} | ${status}`,
     );
   }
   process.exitCode = failed ? 1 : 0;

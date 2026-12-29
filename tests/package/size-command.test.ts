@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -29,6 +30,8 @@ function runSize({
   childStatus = 0,
   childAction = "",
   names = ["core", "lazy"],
+  limit = 2000,
+  missingMeasurementModule = false,
   wrongNode = false,
   throughNpm = false,
   build = "present",
@@ -37,6 +40,8 @@ function runSize({
   childStatus?: number;
   childAction?: string;
   names?: string[];
+  limit?: number;
+  missingMeasurementModule?: boolean;
   wrongNode?: boolean;
   throughNpm?: boolean;
   build?: "present" | "missing" | "missing metafile" | "uncovered";
@@ -52,12 +57,17 @@ function runSize({
     "size-budgets.cjs",
   ]) {
     const source = resolve("scripts", file);
-    if (existsSync(source)) symlinkSync(source, join(root, "scripts", file));
+    if (!existsSync(source)) continue;
+    const target = join(root, "scripts", file);
+    if (missingMeasurementModule && file === "size-limits.mjs") continue;
+    if (missingMeasurementModule && file === "size.mjs")
+      copyFileSync(source, target);
+    else symlinkSync(source, target);
   }
   const budgets = names
     .map(
       (name) =>
-        `{ name: ${JSON.stringify(name)}, limit: "2000 B", path: "dist/index.js" }`,
+        `{ name: ${JSON.stringify(name)}, limit: "${limit} B", path: "dist/index.js" }`,
     )
     .join(", ");
   writeFileSync(
@@ -154,6 +164,26 @@ it.each([
     );
   },
 );
+
+it("identifies a threshold breach that rounds to 5.00%", () => {
+  const result = runSize({
+    names: ["react"],
+    limit: 65700,
+    output: [measurement("react", 68986, 65700)],
+    childStatus: 1,
+  });
+  expect(result.status, result.stderr).toBe(1);
+  expect(result.stdout).toContain(
+    "react | 68986 | 65700 | 3286 | >5% | FAILED",
+  );
+});
+
+it("reports a measurement module load failure before spawning the child", () => {
+  const result = runSize({ missingMeasurementModule: true });
+  expect(result.status, result.stderr).toBe(3);
+  expect(result.stderr).toContain("size-limits.mjs");
+  expect(result.measured).toBe(false);
+});
 
 it("prints both types of overrun and exits 1", () => {
   const result = runSize({

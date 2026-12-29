@@ -27,11 +27,11 @@ export function Value({
     );
   if (typeof value === "object")
     return (
-      <dl>
+      <dl data-wp-owned="">
         {Object.entries(value).map(([key, part]) => (
-          <div key={key}>
-            <dt>{key}</dt>
-            <dd>
+          <div key={key} data-wp-owned="">
+            <dt data-wp-owned="">{key}</dt>
+            <dd data-wp-owned="">
               <Value value={part} t={t} />
             </dd>
           </div>

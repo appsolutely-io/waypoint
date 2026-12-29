@@ -347,7 +347,7 @@ function ChunkBlock(props: WidgetProps) {
   const { format: t } = context();
   const blocks = useBlocks();
   const inChat = useLost(blocksChunk, blocks);
-  const fallback = <p>{props.block.fallback}</p>;
+  const fallback = <p data-wp-owned="">{props.block.fallback}</p>;
   const shown =
     blocks.status === "ready" ? (
       <RenderBoundary resetKey={props.block.id} fallback={fallback}>
@@ -356,7 +356,7 @@ function ChunkBlock(props: WidgetProps) {
     ) : notLoaded(blocks) ? (
       fallback
     ) : (
-      <p>{t("chat.messageLoading")}</p>
+      <p data-wp-owned="">{t("chat.messageLoading")}</p>
     );
   // Outside a chat there is no notice: the card says it itself.
   return inChat ? (
@@ -742,7 +742,7 @@ function LoadingParagraph() {
   const { format: t } = context();
   const status = useContext(LoadingStatusContext);
   useLayoutEffect(() => status?.register(), [status]);
-  return <p>{t("chat.loading")}</p>;
+  return <p data-wp-owned="">{t("chat.loading")}</p>;
 }
 function LoadingStatus() {
   const { format: t } = context();
@@ -761,6 +761,7 @@ function LoadingStatus() {
       role="status"
       aria-relevant="additions text"
       data-loading-status=""
+      data-wp-owned=""
     >
       {shown ? t("chat.loading") : ""}
     </div>
@@ -780,6 +781,7 @@ function Button({
       disabled={disabled}
       aria-label={label}
       {...attributes}
+      data-wp-owned=""
     >
       {children}
     </button>
@@ -803,6 +805,7 @@ function Textarea({
       aria-label={label}
       aria-describedby={describedBy}
       onKeyDown={onKeyDown}
+      data-wp-owned=""
     />
   );
 }
@@ -817,7 +820,7 @@ function Input({
   required,
 }: InputProps) {
   return (
-    <label>
+    <label data-wp-owned="">
       {label}
       <input
         type={type}
@@ -841,6 +844,7 @@ function Input({
               badInput: event.target.validity.badInput,
             });
         }}
+        data-wp-owned=""
       />
     </label>
   );
@@ -854,7 +858,7 @@ function Checkbox({
   describedBy,
 }: CheckboxProps) {
   return (
-    <label className="wp-check">
+    <label className="wp-check" data-wp-owned="">
       <input
         type="checkbox"
         checked={checked}
@@ -862,6 +866,7 @@ function Checkbox({
         aria-invalid={invalid}
         aria-describedby={describedBy}
         onChange={(e) => onChange(e.target.checked)}
+        data-wp-owned=""
       />
       {label}
     </label>
@@ -907,18 +912,26 @@ function Drawer({
         )
           onClose();
       }}
+      data-wp-owned=""
     >
-      <div className="wp-drawer-header">
-        <h2 id={heading}>{label}</h2>
+      <div className="wp-drawer-header" data-wp-owned="">
+        <h2 id={heading} data-wp-owned="">
+          {label}
+        </h2>
         <button
           type="button"
           onClick={onClose}
           aria-label={closeLabel ?? t("chat.close")}
+          data-wp-owned=""
         >
-          <span aria-hidden="true">×</span>
+          <span aria-hidden="true" data-wp-owned="">
+            ×
+          </span>
         </button>
       </div>
-      <div className="wp-drawer-body">{children}</div>
+      <div className="wp-drawer-body" data-wp-owned="">
+        {children}
+      </div>
     </div>
   ) : null;
 }
@@ -1233,10 +1246,10 @@ function ProblemDetails({ problem }: { problem: Problem }) {
   const { format: t } = context();
   if (!t("chat.problem.details")) return null;
   return (
-    <details data-problem-details="">
-      <summary>{t("chat.problem.details")}</summary>
-      <p>{t("chat.problem.code", { code: problem.code })}</p>
-      <p>{t("chat.problem.reference", { id: problem.id })}</p>
+    <details data-problem-details="" data-wp-owned="">
+      <summary data-wp-owned="">{t("chat.problem.details")}</summary>
+      <p data-wp-owned="">{t("chat.problem.code", { code: problem.code })}</p>
+      <p data-wp-owned="">{t("chat.problem.reference", { id: problem.id })}</p>
     </details>
   );
 }
@@ -1267,7 +1280,7 @@ function PartInPlace({
     () => true,
   );
   return (
-    <div ref={box} style={{ display: "contents" }}>
+    <div ref={box} style={{ display: "contents" }} data-wp-owned="">
       {children}
       {notLoaded(load) && !quiet ? (
         <ChunkFailure chunk={chunk} message={message} onFocus={handoff} />
@@ -1291,7 +1304,7 @@ export function RecoveryPanel(props: {
   const handoff = useHandoff(() => [box.current?.querySelector("h3")]);
   const Panel = load.status === "ready" && load.module.default;
   return (
-    <div ref={box} tabIndex={-1} data-recovery="">
+    <div ref={box} tabIndex={-1} data-recovery="" data-wp-owned="">
       {Panel ? (
         <Panel key={ownerKey(client, "")} {...props} />
       ) : notLoaded(load) ? (
@@ -1388,6 +1401,7 @@ function PendingProblemText({
       id={id}
       className={className}
       key={`problem-${current.revision}`}
+      data-wp-owned=""
     >
       {text}
       {children}
@@ -1433,8 +1447,8 @@ function StockMarkdown({
   // keeps its stored text readable, unformatted, unless it is only
   // whitespace; elsewhere the failure is said here.
   const plain = text.trim() ? (
-    <div className="wp-markdown" data-markdown-fallback="">
-      <p>{text}</p>
+    <div className="wp-markdown" data-markdown-fallback="" data-wp-owned="">
+      <p data-wp-owned="">{text}</p>
     </div>
   ) : null;
   // One shape while failed and while a Retry loads, so the text is not
@@ -1446,7 +1460,7 @@ function StockMarkdown({
         {plain}
       </>
     ) : (
-      <p>{t("chat.messageUnavailable")}</p>
+      <p data-wp-owned="">{t("chat.messageUnavailable")}</p>
     );
   const beingWritten = useContext(InWrittenReply) || writing;
   useEffect(() => {
@@ -1457,13 +1471,14 @@ function StockMarkdown({
   }, [text, beingWritten]);
   // Nothing to render yet (a reply that has not written anything): the
   // wrapper alone, so the bubble does not change shape when text arrives.
-  if (text === "") return <div className="wp-markdown" />;
+  if (text === "") return <div className="wp-markdown" data-wp-owned="" />;
   if (load.status === "failed") return unavailable(true);
   // After a failure the text stays readable while the chunk is asked for
   // again; a body with nothing to show says it is loading.
   if (load.status === "loading" && load.retrying && plain && failures)
     return unavailable(false);
-  if (load.status !== "ready") return <p>{t("chat.messageLoading")}</p>;
+  if (load.status !== "ready")
+    return <p data-wp-owned="">{t("chat.messageLoading")}</p>;
   const Rendered = load.module.default;
   return (
     <RenderBoundary
@@ -1535,11 +1550,11 @@ function WidgetBody({ block, onReply, disabled }: WidgetProps) {
     case "markdown":
       return <Markdown text={String(body.text ?? "")} />;
     case "notice":
-      return <p>{String(body.text ?? "")}</p>;
+      return <p data-wp-owned="">{String(body.text ?? "")}</p>;
     case "card":
       return (
-        <section>
-          <h3>{String(body.title ?? "")}</h3>
+        <section data-wp-owned="">
+          <h3 data-wp-owned="">{String(body.title ?? "")}</h3>
           {((body.blocks as Block[]) ?? []).map((child) => (
             <Widget
               key={child.id}
@@ -1552,8 +1567,8 @@ function WidgetBody({ block, onReply, disabled }: WidgetProps) {
       );
     case "details":
       return (
-        <details>
-          <summary>{String(body.summary ?? "")}</summary>
+        <details data-wp-owned="">
+          <summary data-wp-owned="">{String(body.summary ?? "")}</summary>
           {((body.blocks as Block[]) ?? []).map((child) => (
             <Widget
               key={child.id}
@@ -1566,23 +1581,27 @@ function WidgetBody({ block, onReply, disabled }: WidgetProps) {
       );
     case "list":
       return (
-        <ul>
+        <ul data-wp-owned="">
           {((body.items as string[]) ?? []).map((item, index) => (
-            <li key={index}>{item}</li>
+            <li key={index} data-wp-owned="">
+              {item}
+            </li>
           ))}
         </ul>
       );
     case "route-link": {
       const route = String(body.route ?? "");
       return isSafeUrl(route, extraUrlSchemes) ? (
-        <a href={route}>{String(body.label ?? t("chat.view"))}</a>
+        <a href={route} data-wp-owned="">
+          {String(body.label ?? t("chat.view"))}
+        </a>
       ) : (
-        <span>{block.fallback}</span>
+        <span data-wp-owned="">{block.fallback}</span>
       );
     }
     case "buttons":
       return (
-        <div>
+        <div data-wp-owned="">
           {((body.actions as { id: string; label: string }[]) ?? []).map(
             (action) => (
               <B
@@ -1603,7 +1622,7 @@ function WidgetBody({ block, onReply, disabled }: WidgetProps) {
         </div>
       );
     default:
-      return <p>{block.fallback}</p>;
+      return <p data-wp-owned="">{block.fallback}</p>;
   }
 }
 export const standardWidgets: readonly WidgetRegistration[] = [
@@ -1628,8 +1647,8 @@ export function Widget(props: WidgetProps) {
     standardWidgets.find((widget) => widget.type === props.block.type);
   if (!registration)
     return (
-      <div data-fallback="true">
-        <p>
+      <div data-fallback="true" data-wp-owned="">
+        <p data-wp-owned="">
           {props.block.fallback?.trim()
             ? props.block.fallback
             : t("unsupportedContent")}
@@ -1668,7 +1687,7 @@ function PlanChunk<Module>({
     />
   );
   return (
-    <div ref={box} tabIndex={-1}>
+    <div ref={box} tabIndex={-1} data-wp-owned="">
       {load.status === "ready" ? (
         <RenderBoundary
           key={ownerKey(client, "")}
@@ -1694,7 +1713,7 @@ export function PlanDiagram(props: PlanDiagramProps) {
       resetKey={props.record.id}
     >
       {({ PlanSteps }) => (
-        <div data-plan-values="">
+        <div data-plan-values="" data-wp-owned="">
           <PlanSteps {...props} />
         </div>
       )}
@@ -1837,6 +1856,7 @@ export function TranscriptOutline(
       aria-label={t("chat.outline")}
       data-outline=""
       className="wp-outline"
+      data-wp-owned=""
     >
       <primitives.button
         aria-expanded={props.open}
@@ -1848,7 +1868,7 @@ export function TranscriptOutline(
       <RenderBoundary
         resetKey={`${props.owner}:${retry}`}
         fallback={
-          <div id={listId} hidden={!props.open}>
+          <div id={listId} hidden={!props.open} data-wp-owned="">
             {failure}
           </div>
         }
@@ -1856,11 +1876,11 @@ export function TranscriptOutline(
         {load.status === "ready" ? (
           <load.module.default {...props} listId={listId} />
         ) : (
-          <div id={listId} hidden={!props.open}>
+          <div id={listId} hidden={!props.open} data-wp-owned="">
             {notLoaded(load) ? (
               failure
             ) : (
-              <p role="status">
+              <p role="status" data-wp-owned="">
                 {props.open && announcing ? t("chat.loading") : ""}
               </p>
             )}
@@ -1973,8 +1993,9 @@ function ReplyFailureText({
       role={
         announce && assistantAnnouncements !== "host" ? "status" : undefined
       }
+      data-wp-owned=""
     >
-      <p>
+      <p data-wp-owned="">
         {failure.view.text}
         {failure.view.action}
       </p>
@@ -2076,6 +2097,7 @@ const MessageRow = memo(function MessageRow({
       aria-describedby={message ? undefined : describedBy}
       // Nothing to show: the bubble is not drawn empty.
       data-body-unavailable={bodyUnavailable ? "" : undefined}
+      data-wp-owned=""
     >
       <Part
         name="bubble"
@@ -2114,7 +2136,7 @@ const MessageRow = memo(function MessageRow({
         }
       >
         {/* Seen first in the bubble; said once, as the article's name. */}
-        <span data-sender="" aria-hidden="true">
+        <span data-sender="" aria-hidden="true" data-wp-owned="">
           <SenderAvatar
             src={message?.sender?.avatarUrl}
             images={markdownImages}
@@ -2132,15 +2154,21 @@ const MessageRow = memo(function MessageRow({
           </ParseOf.Provider>
         </BodyOf.Provider>
         {attachmentsOf(message?.attachments, true).length ? (
-          <ul className="wp-attachments">
+          <ul className="wp-attachments" data-wp-owned="">
             {attachmentsOf(message?.attachments, true).map((file, index) => (
-              <li key={`${file.id ?? file.name}-${index}`}>
+              <li key={`${file.id ?? file.name}-${index}`} data-wp-owned="">
                 {isSafeUrl(file.url, extraUrlSchemes) ? (
-                  <a className="wp-attachment-name" href={file.url}>
+                  <a
+                    className="wp-attachment-name"
+                    href={file.url}
+                    data-wp-owned=""
+                  >
                     {file.name}
                   </a>
                 ) : (
-                  <span className="wp-attachment-name">{file.name}</span>
+                  <span className="wp-attachment-name" data-wp-owned="">
+                    {file.name}
+                  </span>
                 )}
               </li>
             ))}
@@ -2163,7 +2191,7 @@ const MessageRow = memo(function MessageRow({
                 : { phase: "writing", overdue }
             }
           >
-            <span data-writing="" aria-hidden="true">
+            <span data-writing="" aria-hidden="true" data-wp-owned="">
               {awaiting
                 ? (awaiting.label ??
                   t(
@@ -2175,12 +2203,14 @@ const MessageRow = memo(function MessageRow({
             </span>
           </Part>
         ) : message?.status === "stopped" ? (
-          <span data-stopped="">{t("reply.stopped")}</span>
+          <span data-stopped="" data-wp-owned="">
+            {t("reply.stopped")}
+          </span>
         ) : message?.status === "failed" ||
           message?.status === "unavailable" ? (
           // Seen in the reply it is about; said once, by the message region,
           // not the reply row.
-          <span data-reply-ended={message.status}>
+          <span data-reply-ended={message.status} data-wp-owned="">
             {t(`reply.${message.status}`)}
           </span>
         ) : null}
@@ -2198,6 +2228,7 @@ const MessageRow = memo(function MessageRow({
                   data-open-card={
                     block.type === "card" && !isAnswered ? "true" : undefined
                   }
+                  data-wp-owned=""
                 >
                   <Widget
                     block={block}
@@ -3681,6 +3712,7 @@ function ChatBody({
   const planPanel =
     enabled("plans") && plan ? (
       <PlanRegion
+        data-wp-owned=""
         key={chatFocus.value.owner() + plan.id}
         aria-label={t("chat.plan")}
         data-plan=""
@@ -3911,6 +3943,7 @@ function ChatBody({
           if (composerKey) field.current?.focus();
           else toLatest();
         }}
+        data-wp-owned=""
       >
         <div
           className="wp-sr-only"
@@ -3918,9 +3951,12 @@ function ChatBody({
           aria-live="polite"
           aria-atomic="true"
           data-navigation-status=""
+          data-wp-owned=""
         >
           {navigation.status.text && (
-            <span key={navigation.status.id}>{navigation.status.text}</span>
+            <span key={navigation.status.id} data-wp-owned="">
+              {navigation.status.text}
+            </span>
           )}
         </div>
         <div
@@ -3929,6 +3965,7 @@ function ChatBody({
             (enabled("plans") && plan) || extraPanels ? "" : undefined
           }
           data-has-rail={hasRail ? "" : undefined}
+          data-wp-owned=""
         >
           {narrow ? null : (
             <Part name="rail" slots={slots} data={{ placement: "aside" }}>
@@ -3938,10 +3975,10 @@ function ChatBody({
               />
             </Part>
           )}
-          <main>
+          <main data-wp-owned="">
             <Part name="topBar" slots={slots}>
               {narrow && hasRail ? (
-                <span data-rail-toggle="">
+                <span data-rail-toggle="" data-wp-owned="">
                   <B
                     aria-expanded={railOpen}
                     aria-controls={railId}
@@ -3951,7 +3988,9 @@ function ChatBody({
                   </B>
                 </span>
               ) : null}
-              <h2>{state.conversation?.title || t("chat.title")}</h2>
+              <h2 data-wp-owned="">
+                {state.conversation?.title || t("chat.title")}
+              </h2>
             </Part>
             {narrow && railOpen && !railRetired ? (
               <RailDrawer
@@ -3968,7 +4007,7 @@ function ChatBody({
                   };
                 }}
               >
-                <div id={railId}>
+                <div id={railId} data-wp-owned="">
                   <Part
                     name="rail"
                     slots={slots}
@@ -3985,7 +4024,7 @@ function ChatBody({
               </RailDrawer>
             ) : null}
             <Part name="transcript" slots={slots}>
-              <div onFocusCapture={recordTranscriptFocus}>
+              <div onFocusCapture={recordTranscriptFocus} data-wp-owned="">
                 {outlineMessages.length ? (
                   <TranscriptOutline
                     messages={outlineMessages}
@@ -4029,14 +4068,17 @@ function ChatBody({
                   role="region"
                   aria-label={t("chat.transcript")}
                   tabIndex={-1}
+                  data-wp-owned=""
                 >
                   {state.history &&
                   (state.history.hasOlder ||
                     state.history.loading ||
                     state.history.failed) ? (
-                    <div data-history="">
+                    <div data-history="" data-wp-owned="">
                       {state.history.failed ? (
-                        <p role="status">{t("chat.historyFailed")}</p>
+                        <p role="status" data-wp-owned="">
+                          {t("chat.historyFailed")}
+                        </p>
                       ) : null}
                       <B
                         disabled={state.history.loading}
@@ -4071,14 +4113,15 @@ function ChatBody({
                       onKeyDown={
                         feedCount ? (event) => feedKey(event) : undefined
                       }
+                      data-wp-owned=""
                     >
                       {!state.conversation &&
                       !state.conversationUnavailable &&
                       !state.problem ? (
-                        <p>{t("chat.startupLoading")}</p>
+                        <p data-wp-owned="">{t("chat.startupLoading")}</p>
                       ) : state.conversation && !feedCount && !tail.length ? (
                         <Part name="emptyState" slots={slots}>
-                          <p>{t("chat.empty")}</p>
+                          <p data-wp-owned="">{t("chat.empty")}</p>
                         </Part>
                       ) : null}
                       {/* One flat list: a row keeps its identity, and so its
@@ -4092,6 +4135,7 @@ function ChatBody({
                               data-transcript-gap=""
                               aria-hidden="true"
                               style={{ blockSize: segment.height }}
+                              data-wp-owned=""
                             />
                           ) : (
                             shownMessages
@@ -4231,6 +4275,7 @@ function ChatBody({
                               aria-posinset={posInSet}
                               aria-setsize={feedSize}
                               aria-label={t("chat.roleUser")}
+                              data-wp-owned=""
                             >
                               <Part
                                 name="bubble"
@@ -4239,17 +4284,28 @@ function ChatBody({
                                   pending: pendingSummary(pending, status),
                                 }}
                               >
-                                <span data-sender="" aria-hidden="true">
+                                <span
+                                  data-sender=""
+                                  aria-hidden="true"
+                                  data-wp-owned=""
+                                >
                                   {t("chat.roleUser")}
                                 </span>
-                                <p>{pending.content}</p>
+                                <p data-wp-owned="">{pending.content}</p>
                                 {pending.attachments?.length ? (
-                                  <ul className="wp-attachments">
+                                  <ul
+                                    className="wp-attachments"
+                                    data-wp-owned=""
+                                  >
                                     {pending.attachments.map((file, index) => (
                                       <li
                                         key={`${file.id ?? file.name}-${index}`}
+                                        data-wp-owned=""
                                       >
-                                        <span className="wp-attachment-name">
+                                        <span
+                                          className="wp-attachment-name"
+                                          data-wp-owned=""
+                                        >
                                           {file.name}
                                         </span>
                                       </li>
@@ -4260,6 +4316,7 @@ function ChatBody({
                               <p
                                 id={`${pendingId}-${pending.id}`}
                                 data-pending-status={status}
+                                data-wp-owned=""
                               >
                                 {statusText?.trim()
                                   ? statusText
@@ -4277,6 +4334,7 @@ function ChatBody({
                                 <p
                                   id={`${pendingId}-${pending.id}-files`}
                                   className="wp-attachment-line"
+                                  data-wp-owned=""
                                 >
                                   {filesLine}
                                 </p>
@@ -4376,7 +4434,7 @@ function ChatBody({
                   </RenderFailures.Provider>
                 </div>
                 {failedBodies.size || lost.length ? (
-                  <div data-render-failure="">
+                  <div data-render-failure="" data-wp-owned="">
                     <LoadFailure
                       message={
                         failedBodies.size ||
@@ -4395,7 +4453,7 @@ function ChatBody({
                   </div>
                 ) : null}
                 {position.pinned ? null : (
-                  <div data-back-to-latest="">
+                  <div data-back-to-latest="" data-wp-owned="">
                     <B
                       onPress={toLatest}
                       aria-keyshortcuts={
@@ -4413,6 +4471,7 @@ function ChatBody({
                         data-shortcut-hint=""
                         aria-hidden="true"
                         hidden={keysHeld}
+                        data-wp-owned=""
                       >
                         {t("chat.latestShortcut", {
                           keys: shortcutHint(latestKeys, platform),
@@ -4433,6 +4492,7 @@ function ChatBody({
                     : "status"
                 }
                 data-reply-state={row}
+                data-wp-owned=""
               >
                 {rowWords ? (
                   <p
@@ -4445,6 +4505,7 @@ function ChatBody({
                         ? "wp-sr-only"
                         : undefined
                     }
+                    data-wp-owned=""
                   >
                     {/* A shorter sentence could move the buttons under a
                     pointer, so here only assistive technology hears it. */}
@@ -4452,7 +4513,9 @@ function ChatBody({
                     rowView.key === "reply.stopping" ? (
                       <>
                         {t("reply.writingOverdue")}{" "}
-                        <span className="wp-sr-only">{t(rowView.key)}</span>
+                        <span className="wp-sr-only" data-wp-owned="">
+                          {t(rowView.key)}
+                        </span>
                       </>
                     ) : rowView.key ? (
                       t(rowView.key)
@@ -4489,7 +4552,7 @@ function ChatBody({
             ) : null}
             {enabled("flows") ? (
               <Part name="flowTabs" slots={slots}>
-                <nav aria-label={t("chat.flows")}>
+                <nav aria-label={t("chat.flows")} data-wp-owned="">
                   <div
                     role="tablist"
                     onKeyDown={(event) => {
@@ -4539,6 +4602,7 @@ function ChatBody({
                         .querySelectorAll<HTMLElement>('[role="tab"]')
                         [next]?.focus();
                     }}
+                    data-wp-owned=""
                   >
                     {state.flowTabs.map((tab) => (
                       <B
@@ -4605,6 +4669,7 @@ function ChatBody({
                       aria-labelledby={`${flowTabsId}-${state.flowTab}`}
                       tabIndex={-1}
                       onFocus={flowHandoff}
+                      data-wp-owned=""
                     >
                       {notLoaded(flowsPanel) ? (
                         <ChunkFailure chunk={flowsChunk} />
@@ -4617,12 +4682,12 @@ function ChatBody({
               </Part>
             ) : null}
             {state.restored.length ? (
-              <section aria-label={t("chat.restored")}>
+              <section aria-label={t("chat.restored")} data-wp-owned="">
                 {state.restored.map((item) => (
-                  <article key={item.id}>
-                    <p>{item.content}</p>
+                  <article key={item.id} data-wp-owned="">
+                    <p data-wp-owned="">{item.content}</p>
                     {item.files?.length ? (
-                      <p className="wp-attachment-line">
+                      <p className="wp-attachment-line" data-wp-owned="">
                         {t("chat.restoredFiles", {
                           names: new Intl.ListFormat(provider.lang).format(
                             item.files,
@@ -4630,7 +4695,7 @@ function ChatBody({
                         })}
                       </p>
                     ) : item.attachmentsUnavailable ? (
-                      <p className="wp-attachment-line">
+                      <p className="wp-attachment-line" data-wp-owned="">
                         {t("chat.restoredFilesUnavailable")}
                       </p>
                     ) : null}
@@ -4684,7 +4749,7 @@ function ChatBody({
                   />
                 </>
               ) : null}
-              <p role="status" className="wp-composer-status">
+              <p role="status" className="wp-composer-status" data-wp-owned="">
                 {formDropped ? t("chat.formFilesRemoved") : ""}
               </p>
               {filesRequired ? (
@@ -4692,6 +4757,7 @@ function ChatBody({
                   id={requiredFilesId}
                   role="status"
                   className="wp-attachment-line"
+                  data-wp-owned=""
                 >
                   {t("chat.restoredFilesRequired")}
                 </p>
@@ -4768,14 +4834,18 @@ function ChatBody({
                 {t(state.sending ? "chat.sending" : "chat.send")}
               </B>
               {state.hints.map((hint, index) => (
-                <p key={index} id={`${hintId}-${index}`}>
+                <p key={index} id={`${hintId}-${index}`} data-wp-owned="">
                   {hint}
                 </p>
               ))}
             </Part>
             <Part name="actionBar" slots={slots}>
               {suggestionUnavailable && suggestions.length ? (
-                <span id={suggestionReasonId} className="wp-sr">
+                <span
+                  id={suggestionReasonId}
+                  className="wp-sr"
+                  data-wp-owned=""
+                >
                   {t(
                     state.conversationUnavailable
                       ? "chat.conversationUnavailable"
@@ -4819,6 +4889,7 @@ function ChatBody({
                     )
                       focusSuggestion(now.draft)();
                   }}
+                  data-wp-owned=""
                 >
                   <B
                     aria-disabled={suggestionUnavailable || undefined}
@@ -4865,6 +4936,7 @@ function ChatBody({
               role="status"
               aria-relevant="additions text"
               data-announcements=""
+              data-wp-owned=""
             >
               {announcement}
             </div>
@@ -4874,9 +4946,10 @@ function ChatBody({
               role="alert"
               tabIndex={-1}
               data-announcement={state.announcement}
+              data-wp-owned=""
             >
               {state.conversationUnavailable && (
-                <span>
+                <span data-wp-owned="">
                   {t("chat.conversationUnavailable")}
                   <B
                     onPress={reload.press}
@@ -4898,6 +4971,7 @@ function ChatBody({
                       owner: chatFocus.value.owner(),
                     };
                   }}
+                  data-wp-owned=""
                 >
                   {problem.text}
                   {problem.action ??
@@ -4911,7 +4985,9 @@ function ChatBody({
               ) : null}
             </div>
             {state.storageConcurrencyUnsupported ? (
-              <p role="status">{t("chat.problem.storageConcurrency")}</p>
+              <p role="status" data-wp-owned="">
+                {t("chat.problem.storageConcurrency")}
+              </p>
             ) : null}
             {conversationProblem ? (
               <ProblemDetails
@@ -4964,7 +5040,7 @@ export function ConfirmSheet({
       closeLabel={t("chat.close")}
       {...drawerFocus}
     >
-      <p>{body}</p>
+      <p data-wp-owned="">{body}</p>
       <B disabled={busy} onPress={onProceed}>
         {t("chat.confirm")}
       </B>

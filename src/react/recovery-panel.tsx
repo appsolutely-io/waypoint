@@ -295,9 +295,11 @@ export default function RecoveryPanel({
           : null;
     alertBody = (
       <>
-        {alert.message ? <span>{text(t, alert.message)}</span> : null}
+        {alert.message ? (
+          <span data-wp-owned="">{text(t, alert.message)}</span>
+        ) : null}
         {guidance ? (
-          <span tabIndex={-1} data-guidance="">
+          <span tabIndex={-1} data-guidance="" data-wp-owned="">
             {guidance}
           </span>
         ) : null}
@@ -312,7 +314,7 @@ export default function RecoveryPanel({
               {t("chat.retry")}
             </B>
             {alert.retryReasonKey ? (
-              <span id={retryReason}>
+              <span id={retryReason} data-wp-owned="">
                 {t(alert.retryReasonKey, alert.retryValues)}
               </span>
             ) : null}
@@ -333,28 +335,39 @@ export default function RecoveryPanel({
         data-result={status.result}
         data-intent-kind={view.intent?.kind}
         data-intent-status={view.intent?.status}
+        data-wp-owned=""
       >
-        <h3 id={`${view.planId}-recovery`} ref={heading} tabIndex={-1}>
+        <h3
+          id={`${view.planId}-recovery`}
+          ref={heading}
+          tabIndex={-1}
+          data-wp-owned=""
+        >
           {text(t, status.label)}
         </h3>
-        <p role="status" aria-live="polite">
+        <p role="status" aria-live="polite" data-wp-owned="">
           {announcement ? (
             <span
               key={announcement.serial}
               data-announcement={announcement.serial}
+              data-wp-owned=""
             >
               {announcement.text}
             </span>
           ) : null}
         </p>
-        {intentLine ? <p data-intent-line="">{t(intentLine)}</p> : null}
+        {intentLine ? (
+          <p data-intent-line="" data-wp-owned="">
+            {t(intentLine)}
+          </p>
+        ) : null}
         {view.lines.map((line) => (
-          <p key={line.key} data-line={line.key}>
+          <p key={line.key} data-line={line.key} data-wp-owned="">
             {text(t, line)}
           </p>
         ))}
         {view.steps.length ? (
-          <ol>
+          <ol data-wp-owned="">
             {view.steps.map((step) => (
               <Part
                 key={step.stepId}
@@ -362,7 +375,11 @@ export default function RecoveryPanel({
                 slots={slots}
                 data={{ step }}
               >
-                <li data-status={step.truth} data-late={step.lateReport}>
+                <li
+                  data-status={step.truth}
+                  data-late={step.lateReport}
+                  data-wp-owned=""
+                >
                   {stepName(t, planLabels, step)}: {t(step.textKey)}
                   {step.lateReport ? (
                     <> ({t("chat.recovery.reportedDifferently")})</>
@@ -373,13 +390,17 @@ export default function RecoveryPanel({
           </ol>
         ) : null}
         {view.notice.length ? (
-          <div data-notice="">
+          <div data-notice="" data-wp-owned="">
             {view.notice.map((line) => (
-              <p key={line.key}>{text(t, line)}</p>
+              <p key={line.key} data-wp-owned="">
+                {text(t, line)}
+              </p>
             ))}
           </div>
         ) : null}
-        <div role="alert">{alertBody}</div>
+        <div role="alert" data-wp-owned="">
+          {alertBody}
+        </div>
         <Part name="recoveryActions" slots={slots} data={{ actions }}>
           {actions.map((action) => (
             <ActionButton key={action.id} action={action} onPress={press} />
@@ -395,7 +416,9 @@ export default function RecoveryPanel({
             {...sheetFocus}
           >
             {sheet.messages.map((line) => (
-              <p key={line.key}>{text(t, line)}</p>
+              <p key={line.key} data-wp-owned="">
+                {text(t, line)}
+              </p>
             ))}
             <ActionButton
               action={{

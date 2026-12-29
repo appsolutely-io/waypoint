@@ -21,6 +21,8 @@ import {
 } from "react";
 import type {
   ButtonProps,
+  InputProps,
+  CheckboxProps,
   DrawerProps,
   PrimitiveComponents,
   PartProps,
@@ -381,6 +383,7 @@ function Textarea({
   );
   return (
     <Input.TextArea
+      data-wp-owned=""
       disabled={disabled}
       value={value}
       onChange={(e) => onChange?.(e.target.value)}
@@ -410,9 +413,89 @@ function SkinButton({
       aria-label={label}
       style={{ "--wp-btn": token.controlHeight } as CSSProperties}
       {...attributes}
+      data-wp-owned=""
     >
-      {children}
+      <span data-wp-owned="">{children}</span>
     </Button>
+  );
+}
+function ownControl(root: Element | null | undefined): void {
+  if (!root) return;
+  root.setAttribute("data-wp-owned", "");
+  // Form feedback wrappers can contain opaque host renderers, including custom icons.
+  if ([...root.classList].some((name) => name.endsWith("-item-feedback-icon")))
+    return;
+  for (const child of root.children) ownControl(child);
+}
+function pickerPanel(panel: ReactNode): ReactNode {
+  return (
+    <div
+      data-wp-owned=""
+      ref={(element) => ownControl(element?.closest(".ant-picker-dropdown"))}
+    >
+      {panel}
+    </div>
+  );
+}
+function SkinCheckbox({
+  checked,
+  onChange,
+  label,
+  disabled,
+  invalid,
+  describedBy,
+}: CheckboxProps): ReactNode {
+  const root = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    ownControl(root.current);
+  });
+  return (
+    <span data-wp-owned="" ref={root}>
+      <Checkbox
+        data-wp-owned=""
+        checked={checked}
+        disabled={disabled}
+        aria-invalid={invalid}
+        aria-describedby={describedBy}
+        onChange={(event) => onChange(event.target.checked)}
+      >
+        {label}
+      </Checkbox>
+    </span>
+  );
+}
+function SkinDatePicker({
+  value,
+  onChange,
+  label,
+  disabled,
+  invalid,
+  describedBy,
+  required,
+}: InputProps): ReactNode {
+  const root = useRef<HTMLLabelElement>(null);
+  useLayoutEffect(() => {
+    ownControl(root.current);
+  });
+  return (
+    <label data-wp-owned="" ref={root}>
+      {label}
+      <DatePicker
+        panelRender={pickerPanel}
+        showTime
+        disabled={disabled}
+        value={value ? dayjs(value) : null}
+        onChange={(date) => onChange(date?.toISOString() ?? "")}
+        aria-label={label}
+        aria-describedby={describedBy}
+        aria-required={required || undefined}
+        status={invalid ? "error" : undefined}
+        // The picker marks typed text that does not parse as invalid itself
+        // and lets a passed aria-invalid replace that, so pass only true.
+        {...(invalid ? { "aria-invalid": true } : {})}
+        data-wp-owned=""
+      />
+    </label>
   );
 }
 export const antdPrimitives: PrimitiveComponents = {
@@ -428,9 +511,10 @@ export const antdPrimitives: PrimitiveComponents = {
     describedBy,
     required,
   }) => (
-    <label>
+    <label data-wp-owned="">
       {label}
       <Input
+        data-wp-owned=""
         type={type}
         disabled={disabled}
         value={value}
@@ -456,44 +540,9 @@ export const antdPrimitives: PrimitiveComponents = {
       />
     </label>
   ),
-  datePicker: ({
-    value,
-    onChange,
-    label,
-    disabled,
-    invalid,
-    describedBy,
-    required,
-  }) => (
-    <label>
-      {label}
-      <DatePicker
-        showTime
-        disabled={disabled}
-        value={value ? dayjs(value) : null}
-        onChange={(date) => onChange(date?.toISOString() ?? "")}
-        aria-label={label}
-        aria-describedby={describedBy}
-        aria-required={required || undefined}
-        status={invalid ? "error" : undefined}
-        // The picker marks typed text that does not parse as invalid itself
-        // and lets a passed aria-invalid replace that, so pass only true.
-        {...(invalid ? { "aria-invalid": true } : {})}
-      />
-    </label>
-  ),
+  datePicker: SkinDatePicker,
   drawer: (props) => (props.open ? <AntdDrawer {...props} /> : null),
-  checkbox: ({ checked, onChange, label, disabled, invalid, describedBy }) => (
-    <Checkbox
-      checked={checked}
-      disabled={disabled}
-      aria-invalid={invalid}
-      aria-describedby={describedBy}
-      onChange={(e) => onChange(e.target.checked)}
-    >
-      {label}
-    </Checkbox>
-  ),
+  checkbox: SkinCheckbox,
 };
 // The chat decides about focus, so antd's own is switched off at both ends:
 // no opening autofocus, and the drawer unmounts when it closes, because
@@ -510,6 +559,7 @@ function AntdDrawer({
 }: DrawerProps) {
   return (
     <Drawer
+      data-wp-owned=""
       open
       title={label}
       // The press that opened the drawer never closes it: a double-click's
@@ -540,8 +590,15 @@ function AntdDrawer({
       closable={!closeLabel}
       extra={
         closeLabel ? (
-          <Button type="text" aria-label={closeLabel} onClick={onClose}>
-            <span aria-hidden="true">×</span>
+          <Button
+            data-wp-owned=""
+            type="text"
+            aria-label={closeLabel}
+            onClick={onClose}
+          >
+            <span data-wp-owned="" aria-hidden="true">
+              ×
+            </span>
           </Button>
         ) : undefined
       }
@@ -584,14 +641,43 @@ function ReportElement({
     // Its focus sentinels stay out of the Tab order, as the page does.
     const root = dialog.closest(".ant-drawer");
     root?.setAttribute("data-wp-modal-root", "");
+    root?.setAttribute("data-wp-owned", "");
+    dialog.setAttribute("data-wp-owned", "");
     root
       ?.querySelectorAll(":scope > [data-sentinel]")
       .forEach((sentinel) => sentinel.setAttribute("inert", ""));
+    root
+      ?.querySelectorAll(":scope > .ant-drawer-mask, :scope > [data-sentinel]")
+      .forEach((element) => element.setAttribute("data-wp-owned", ""));
+    const frame =
+      dialog.querySelector(":scope > .ant-drawer-wrapper-body") ?? dialog;
+    frame.setAttribute("data-wp-owned", "");
+    // Only vendor framing is owned; content inside its body stays opaque.
+    for (const selector of [
+      ".ant-drawer-header",
+      ".ant-drawer-body",
+      ".ant-drawer-footer",
+    ]) {
+      frame
+        .querySelector(`:scope > ${selector}`)
+        ?.setAttribute("data-wp-owned", "");
+    }
+    const header = frame.querySelector(":scope > .ant-drawer-header");
+    header
+      ?.querySelectorAll(
+        ":scope > .ant-drawer-header-title, :scope > .ant-drawer-extra, :scope > .ant-drawer-header-title > .ant-drawer-title",
+      )
+      .forEach((element) => element.setAttribute("data-wp-owned", ""));
+    header
+      ?.querySelectorAll(
+        ":scope > .ant-drawer-header-title > .ant-drawer-close, :scope > .ant-drawer-header-title > .ant-drawer-close *",
+      )
+      .forEach((element) => element.setAttribute("data-wp-owned", ""));
     focusInto?.(dialog);
     return () => back.current?.(dialog);
     // Once per opening: the drawer unmounts when it closes.
   }, []);
-  return <span ref={ref} hidden />;
+  return <span data-wp-owned="" ref={ref} hidden />;
 }
 const useThemeTokens: ThemeTokensHook = useHostTokens;
 export const antdSkin = {
@@ -607,6 +693,7 @@ export const antdSkin = {
       "aria-disabled": guarded,
     }: PartProps) => (
       <Button
+        data-wp-owned=""
         aria-label={label}
         onClick={guarded ? undefined : onPress}
         disabled={disabled}

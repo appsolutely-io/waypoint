@@ -164,6 +164,7 @@ export function FormFillFields({
               className="wp-field-control"
               ref={(element) => void areas.current.set(name, element)}
               onFocus={record(name)}
+              data-wp-owned=""
             >
               {renderField ? (
                 renderField({
@@ -199,7 +200,7 @@ export function FormFillFields({
                   onChange={(next) => session.edit(name, next)}
                 />
               ) : (
-                <div>
+                <div data-wp-owned="">
                   {draft.label}:{" "}
                   {X ? <X.Value value={value} t={t} /> : JSON.stringify(value)}{" "}
                   {t("form.editInForm")}
@@ -209,15 +210,24 @@ export function FormFillFields({
             <div
               id={description}
               className={invalid ? "wp-invalid" : undefined}
+              data-wp-owned=""
             >
-              {invalid ? <strong>{t("form.invalid")}</strong> : null}
-              {draft.localInvalid ? <p>{t("form.number")}</p> : null}
+              {invalid ? (
+                <strong data-wp-owned="">{t("form.invalid")}</strong>
+              ) : null}
+              {draft.localInvalid ? (
+                <p data-wp-owned="">{t("form.number")}</p>
+              ) : null}
               {draft.validation?.messages.map((message, i) => (
-                <p key={i}>{message}</p>
+                <p key={i} data-wp-owned="">
+                  {message}
+                </p>
               ))}
-              {draft.validation?.guidance && <p>{draft.validation.guidance}</p>}
+              {draft.validation?.guidance && (
+                <p data-wp-owned="">{draft.validation.guidance}</p>
+              )}
             </div>
-            <div onFocus={record(name)}>
+            <div onFocus={record(name)} data-wp-owned="">
               {draft.replacement && X ? (
                 <X.Suggestion
                   name={name}
@@ -349,14 +359,15 @@ export function FormFillPopup({
           const dropped = Array.from(e.dataTransfer.files);
           if (!images(dropped)) upload.current?.(dropped);
         }}
+        data-wp-owned=""
       >
-        <p>{t("chat.message")}</p>
+        <p data-wp-owned="">{t("chat.message")}</p>
         <Textarea
           label={t("chat.message")}
           value={values.text}
           onChange={(value) => material.text(value, values.revision)}
         />
-        <p>{t("form.references")}</p>
+        <p data-wp-owned="">{t("form.references")}</p>
         <Textarea
           label={t("form.references")}
           value={values.references}
@@ -364,7 +375,11 @@ export function FormFillPopup({
         />
       </div>
       {/* One status: the extras' own once they have loaded. */}
-      {X ? null : <p role="status">{notice}</p>}
+      {X ? null : (
+        <p role="status" data-wp-owned="">
+          {notice}
+        </p>
+      )}
       {X ? (
         <X.PopupBody
           generation={generation}
@@ -385,12 +400,12 @@ export function FormFillPopup({
           {notLoaded(extras) ? (
             <ChunkFailure chunk={extrasChunk} onFocus={handoff} />
           ) : null}
-          <span onFocus={handoff}>
+          <span onFocus={handoff} data-wp-owned="">
             <Button aria-disabled aria-describedby={reason}>
               {t("form.generate")}
             </Button>
           </span>
-          <span id={reason}>
+          <span id={reason} data-wp-owned="">
             {t(
               extras.status === "failed"
                 ? "form.toolsFailed"

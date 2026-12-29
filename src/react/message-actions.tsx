@@ -167,6 +167,7 @@ export function MessageActions({
             }
           });
         }}
+        data-wp-owned=""
       >
         <ui.textarea
           label={t("chat.message.editLabel")}
@@ -177,7 +178,7 @@ export function MessageActions({
             if (draft) memory.set(editKey, { ...draft, text });
           }}
         />
-        <p id={`${id}-edit-reason`} role="status">
+        <p id={`${id}-edit-reason`} role="status" data-wp-owned="">
           {editFailure
             ? (problemText?.(editFailure)?.text ??
               t(problemView(editFailure).key))
@@ -186,6 +187,7 @@ export function MessageActions({
         <button
           type="submit"
           aria-disabled={busy || !!draft?.pending || !editing.trim()}
+          data-wp-owned=""
         >
           {t("chat.message.resend")}
         </button>
@@ -239,14 +241,14 @@ export function MessageActions({
     </B>
   );
   return (
-    <div role="group" aria-label={t("chat.message.actions")}>
+    <div role="group" aria-label={t("chat.message.actions")} data-wp-owned="">
       {walk ? (
-        <span data-version-walk="">
+        <span data-version-walk="" data-wp-owned="">
           {step(walk.previous, "previous")}
-          <span aria-hidden="true">
+          <span aria-hidden="true" data-wp-owned="">
             {walk.index}/{walk.count}
           </span>
-          <span className="wp-sr-only">
+          <span className="wp-sr-only" data-wp-owned="">
             {t("chat.message.version", {
               index: walk.index,
               count: walk.count,
@@ -297,7 +299,9 @@ export function MessageActions({
           {rate("negative", "bad")}
         </>
       ) : null}
-      <span role="status">{copied ? t(`chat.message.${copied}`) : ""}</span>
+      <span role="status" data-wp-owned="">
+        {copied ? t(`chat.message.${copied}`) : ""}
+      </span>
     </div>
   );
 }

@@ -30,7 +30,7 @@ export function Submit({
         {label ?? t("chat.submit")}
       </B>
       {shown ? (
-        <span id={id} data-reason="submit">
+        <span id={id} data-reason="submit" data-wp-owned="">
           {reason}
         </span>
       ) : null}

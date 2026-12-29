@@ -14,6 +14,16 @@ it("raw HTML remains text and script links are refused", () => {
   expect(view.container.querySelectorAll("a")).toHaveLength(1);
   expect(view.container.querySelector("a")?.href).toBe("https://example.test/");
 });
+it("marks parser-generated paragraphs, cells, quotes and task inputs as owned", () => {
+  const view = render(
+    <Markdown text={"> Quoted\n\n| A |\n| - |\n| B |\n\n- [ ] Task"} />,
+  );
+  const content = view.container.querySelectorAll("p, td, blockquote, input");
+  expect(content.length).toBeGreaterThanOrEqual(4);
+  expect(
+    [...content].filter((node) => !node.hasAttribute("data-wp-owned")),
+  ).toEqual([]);
+});
 it("renders CommonMark headings, emphasis and lists", () => {
   const view = render(
     <Markdown text={"# Heading\n\n**Strong**\n\n- First\n- Second"} />,

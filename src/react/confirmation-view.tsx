@@ -119,7 +119,7 @@ export default function ConfirmationRecordView({
     return () => observer.disconnect();
   }, [record]);
   const title = (
-    <h3 id={`${id}-heading`} ref={heading} tabIndex={-1}>
+    <h3 id={`${id}-heading`} ref={heading} tabIndex={-1} data-wp-owned="">
       {t("chat.confirmation.heading")}
     </h3>
   );
@@ -135,20 +135,23 @@ export default function ConfirmationRecordView({
           key: chatFocus?.owner() ?? "",
         };
       }}
+      data-wp-owned=""
     >
       {title}
       {children}
     </section>
   );
   const status = (children: ReactNode) => (
-    <p role="status">
-      <span key={shown.revision}>{children}</span>
+    <p role="status" data-wp-owned="">
+      <span key={shown.revision} data-wp-owned="">
+        {children}
+      </span>
     </p>
   );
   if (!record)
     return region(
       <>
-        <p>{t("chat.confirmation.unavailable")}</p>
+        <p data-wp-owned="">{t("chat.confirmation.unavailable")}</p>
         {status(swapped ? t("chat.confirmation.changed") : null)}
       </>,
     );
@@ -167,26 +170,28 @@ export default function ConfirmationRecordView({
   const expired = !notice && entry?.reasonKey === "chat.confirmation.expired";
   return region(
     <>
-      <p id={`${id}-summary`}>{record.heading}</p>
-      <ol id={`${id}-items`}>
+      <p id={`${id}-summary`} data-wp-owned="">
+        {record.heading}
+      </p>
+      <ol id={`${id}-items`} data-wp-owned="">
         {items.map((item, index) => (
-          <li key={index}>
-            <p>{item.label}</p>
-            <dl>
+          <li key={index} data-wp-owned="">
+            <p data-wp-owned="">{item.label}</p>
+            <dl data-wp-owned="">
               {item.before !== undefined ? (
                 <>
-                  <dt>{t("chat.confirmation.before")}</dt>
-                  <dd>{item.before}</dd>
+                  <dt data-wp-owned="">{t("chat.confirmation.before")}</dt>
+                  <dd data-wp-owned="">{item.before}</dd>
                 </>
               ) : null}
               {item.after !== undefined ? (
                 <>
-                  <dt>{t("chat.confirmation.after")}</dt>
-                  <dd>{item.after}</dd>
+                  <dt data-wp-owned="">{t("chat.confirmation.after")}</dt>
+                  <dd data-wp-owned="">{item.after}</dd>
                 </>
               ) : null}
             </dl>
-            {item.note ? <p>{item.note}</p> : null}
+            {item.note ? <p data-wp-owned="">{item.note}</p> : null}
           </li>
         ))}
       </ol>
@@ -196,30 +201,33 @@ export default function ConfirmationRecordView({
           aria-expanded={expanded}
           aria-controls={`${id}-items`}
           onClick={() => setExpanded((value) => !value)}
+          data-wp-owned=""
         >
           {t("chat.confirmation.showAll", { count: record.items.length })}
         </button>
       ) : null}
-      <p id={`${id}-dates`}>
+      <p id={`${id}-dates`} data-wp-owned="">
         {record.schedule
           ? `${record.schedule.startText} – ${record.schedule.endText}`
           : ""}
       </p>
       {record.irreversible ? (
-        <p>
-          <strong>{t("chat.confirmation.irreversible")}</strong>
+        <p data-wp-owned="">
+          <strong data-wp-owned="">
+            {t("chat.confirmation.irreversible")}
+          </strong>
         </p>
       ) : null}
-      <p>{record.undo}</p>
+      <p data-wp-owned="">{record.undo}</p>
       {record.verificationCount > 0 ? (
-        <p>
+        <p data-wp-owned="">
           {t("chat.confirmation.verifications", {
             count: record.verificationCount,
           })}
         </p>
       ) : null}
-      <p>
-        <time data-expires="" dateTime={record.expiresAt}>
+      <p data-wp-owned="">
+        <time data-expires="" dateTime={record.expiresAt} data-wp-owned="">
           {t("chat.confirmation.expires", {
             time: new Date(record.expiresAt).toLocaleString(
               intlLocale(
@@ -249,15 +257,19 @@ export default function ConfirmationRecordView({
           }}
         />
       ) : null}
-      <p role="status">
+      <p role="status" data-wp-owned="">
         {notice && refusal && !replaced && override ? (
           <>
-            <span key={shown.revision}>{override.text}</span>
+            <span key={shown.revision} data-wp-owned="">
+              {override.text}
+            </span>
             {override.action}
           </>
         ) : notice ? (
           <>
-            <span key={shown.revision}>{t(notice) || t("chat.failure")}</span>
+            <span key={shown.revision} data-wp-owned="">
+              {t(notice) || t("chat.failure")}
+            </span>
             {!problemText &&
             notice !== "chat.confirmation.expired" &&
             notice !== "chat.problem.refused" ? (
@@ -271,7 +283,9 @@ export default function ConfirmationRecordView({
             ) : null}
           </>
         ) : expired ? (
-          <span className="wp-sr">{t("chat.confirmation.expired")}</span>
+          <span className="wp-sr" data-wp-owned="">
+            {t("chat.confirmation.expired")}
+          </span>
         ) : null}
       </p>
     </>,

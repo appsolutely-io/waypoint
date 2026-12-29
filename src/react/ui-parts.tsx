@@ -42,7 +42,7 @@ export function ActionButton({
             : t(action.labelKey))}
       </B>
       {action.reasonKey ? (
-        <span id={reason} data-reason={action.id}>
+        <span id={reason} data-reason={action.id} data-wp-owned="">
           {t(action.reasonKey, action.reasonValues)}
         </span>
       ) : null}
@@ -97,7 +97,7 @@ export function LoadFailure(props: {
   // inside another may be read twice.
   return (
     <>
-      <p role="alert" onFocus={props.onFocus}>
+      <p role="alert" onFocus={props.onFocus} data-wp-owned="">
         {t(props.message ?? "chat.failure")}{" "}
         <primitives.button
           aria-disabled={blocked || undefined}
@@ -112,9 +112,11 @@ export function LoadFailure(props: {
         </primitives.button>
       </p>
       {props.unavailable ? (
-        <span id={reasonId}>{t("chat.conversationUnavailable")}</span>
+        <span id={reasonId} data-wp-owned="">
+          {t("chat.conversationUnavailable")}
+        </span>
       ) : null}
-      <span role="status">
+      <span role="status" data-wp-owned="">
         {busy || props.again
           ? t(busy ? "chat.loading" : "chat.reloadPage")
           : ""}
@@ -166,7 +168,11 @@ export function Part<N extends PartName>({
   ) : (
     children
   );
-  return <div data-part={name}>{content}</div>;
+  return (
+    <div data-part={name} data-wp-owned="">
+      {content}
+    </div>
+  );
 }
 
 /**

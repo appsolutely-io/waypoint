@@ -38,6 +38,7 @@ export function SenderAvatar({
       width={AVATAR_SIZE}
       height={AVATAR_SIZE}
       onError={() => setFailed(src)}
+      data-wp-owned=""
     />
   ) : null;
 }

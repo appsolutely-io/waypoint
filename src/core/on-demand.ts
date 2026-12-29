@@ -272,14 +272,14 @@ export function createOnDemand(context: OnDemandContext) {
           report(asProblem(result.problem, clientReplyId));
           return "refused";
         }
-        if (scope.aborted) {
-          await context.refresh(input.conversationId, undefined, true);
-          return "not-sent";
-        }
         if (request.kind === "regenerate")
           retireVersions(
             JSON.stringify([input.conversationId, input.messageId]),
           );
+        if (scope.aborted) {
+          await context.refresh(input.conversationId, undefined, true);
+          return "not-sent";
+        }
         hooks?.onAccepted?.();
         asked?.();
         await context.refresh(input.conversationId, undefined, scope.aborted);

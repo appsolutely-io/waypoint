@@ -1790,3 +1790,41 @@ it.each(["withdraw", "dismiss"] as const)(
     }
   },
 );
+
+it.each([false, true])(
+  "retires settled version ids after accepted regenerate with navigation %s",
+  async (navigate) => {
+    const h = harness("recover");
+    const select = vi.fn(
+      async (
+        _input: Parameters<NonNullable<ClientConfig["versions"]>["select"]>[0],
+      ) => {},
+    );
+    select.mockRejectedValueOnce({
+      code: "unavailable",
+      id: "selection-unknown",
+    });
+    h.cfg.versions!.select = select;
+    await h.client.ready;
+    await h.client.selectVersion("a", 2);
+    expect(select).toHaveBeenCalledOnce();
+    const firstId = select.mock.calls[0]![0].clientReplyId;
+    const recovering = h.run();
+    try {
+      await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+      if (navigate) {
+        await h.client.switchConversation("conversation-b");
+        await h.client.switchConversation("conversation-a");
+      }
+      h.accept();
+      await recovering;
+      await flush();
+      await h.client.selectVersion("a", 2);
+      expect(select).toHaveBeenCalledTimes(2);
+      expect(select.mock.calls[1]![0].clientReplyId).not.toBe(firstId);
+    } finally {
+      h.accept();
+      await recovering;
+    }
+  },
+);

@@ -18,6 +18,7 @@ const htmlProperties = new Set([
   "outerHTML",
 ]);
 const staticRenderers = new Set(["message", "notification", "Modal"]);
+const nonRendering = new Set(["ConfigProvider", "Form.Provider"]);
 const domFactories: Record<string, readonly string[]> = {
   "src/react/navigation-position.ts": ["padding"],
   "src/testing/scope.ts": ["render"],
@@ -42,30 +43,31 @@ function unmarkedElements(text: string, filename: string): string[] {
     filename.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
   const constants = new Map<string, ts.Expression | undefined>();
-  function register(name: string, value: ts.Expression): void {
+  function register(name: string, value: ts.Expression | undefined): void {
     constants.set(name, constants.has(name) ? undefined : value);
   }
   const imports = new Map<string, { module: string; name: string }>();
   function index(node: ts.Node): void {
     if (
-      ts.isVariableDeclaration(node) &&
-      ts.isIdentifier(node.name) &&
-      node.initializer
+      (ts.isVariableDeclaration(node) || ts.isParameter(node)) &&
+      ts.isIdentifier(node.name)
     )
       register(node.name.text, node.initializer);
     if (
-      ts.isVariableDeclaration(node) &&
-      ts.isObjectBindingPattern(node.name) &&
-      node.initializer
+      (ts.isVariableDeclaration(node) || ts.isParameter(node)) &&
+      ts.isObjectBindingPattern(node.name)
     )
       for (const binding of node.name.elements)
         if (ts.isIdentifier(binding.name) && !binding.dotDotDotToken)
           register(
             binding.name.text,
-            ts.factory.createPropertyAccessExpression(
-              node.initializer,
-              (binding.propertyName ?? binding.name).getText(source),
-            ),
+            binding.initializer ??
+              (node.initializer
+                ? ts.factory.createPropertyAccessExpression(
+                    node.initializer,
+                    (binding.propertyName ?? binding.name).getText(source),
+                  )
+                : undefined),
           );
     if (
       ts.isImportDeclaration(node) &&
@@ -105,6 +107,7 @@ function unmarkedElements(text: string, filename: string): string[] {
     node = unwrap(node);
     return (
       ts.isStringLiteral(node) ||
+      ts.isNoSubstitutionTemplateLiteral(node) ||
       ts.isNumericLiteral(node) ||
       node.kind === ts.SyntaxKind.TrueKeyword ||
       node.kind === ts.SyntaxKind.FalseKeyword
@@ -156,8 +159,19 @@ function unmarkedElements(text: string, filename: string): string[] {
   }
   function native(value: ts.Expression, seen = new Set<string>()): boolean {
     value = unwrap(value);
-    if (ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value))
+    if (
+      ts.isStringLiteral(value) ||
+      ts.isNoSubstitutionTemplateLiteral(value) ||
+      ts.isTemplateExpression(value)
+    )
       return true;
+    if (
+      ts.isPropertyAccessExpression(value) &&
+      ts.isIdentifier(value.expression)
+    ) {
+      const object = constants.get(value.expression.text);
+      if (object && ts.isObjectLiteralExpression(unwrap(object))) return true;
+    }
     if (ts.isConditionalExpression(value))
       return (
         native(value.whenTrue, new Set(seen)) ||
@@ -255,11 +269,10 @@ function unmarkedElements(text: string, filename: string): string[] {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const tag = node.tagName;
       const component = antdName(tag);
-      const adapted =
-        component !== undefined &&
-        !["ConfigProvider", "Form.Provider"].includes(component);
+      const adapted = component !== undefined && !nonRendering.has(component);
       const intrinsic =
-        ts.isIdentifier(tag) && (/^[a-z]/.test(tag.text) || native(tag));
+        (ts.isIdentifier(tag) && (/^[a-z]/.test(tag.text) || native(tag))) ||
+        (ts.isPropertyAccessExpression(tag) && native(tag));
       if ((adapted || intrinsic) && !jsxMarker(node))
         report(node, tag.getText(source));
     }
@@ -322,7 +335,8 @@ function unmarkedElements(text: string, filename: string): string[] {
         } else if (
           node.arguments[0] &&
           (native(node.arguments[0]) ||
-            antdName(node.arguments[0]) !== undefined) &&
+            (antdName(node.arguments[0]) !== undefined &&
+              !nonRendering.has(antdName(node.arguments[0])!))) &&
           !hostFactory(node) &&
           (!node.arguments[1] || !objectMarker(node.arguments[1]))
         )
@@ -353,6 +367,10 @@ it.each([
   'const Tag=narrow?"section":"aside"; const node=<Tag/>;',
   'const Tag=as??"div"; const node=<Tag/>;',
   "const Tag=as; const node=<Tag/>;",
+  'function View({as:Tag="div"}){return <Tag/>;}',
+  "const Tag=`h${n}`; const node=<Tag/>;",
+  'const tags={body:"p"}; const node=<tags.body/>;',
+  'function First(){const props={"data-wp-owned":""};return <i {...props}/>;} function Second(props){return <div {...props}/>;}',
   'import {Button} from "antd"; const Alias=Button; const node=<Alias/>;',
   'import {Input} from "antd"; const {TextArea}=Input; const node=<TextArea/>;',
   'import * as antd from "antd"; const {Button:B}=antd; const node=<B/>;',
@@ -388,6 +406,8 @@ it.each([
   'const owned={"data-wp-owned":""} as const; const node=<button {...owned}/>;',
   'const owned={"data-wp-owned":""}; createElement("p",owned);',
   'import {Form} from "antd"; const node=<Form.Provider/>;',
+  'import {ConfigProvider} from "antd"; createElement(ConfigProvider,{});',
+  "<button data-wp-owned={``}/>",
   '<button {...(ready ? {"data-wp-owned":""} : {"data-wp-owned":""})}/>;',
   'import {memo} from "react"; const View=memo(()=> <div data-wp-owned=""/>,compare); const node=<View/>;',
   'import {Profiler,createContext} from "react"; const Context=createContext(null); const node=<Profiler id="p" onRender={callback}><Context.Provider value={null}><p data-wp-owned=""/></Context.Provider></Profiler>;',

@@ -36,10 +36,15 @@ export interface RunnerPorts {
   stop?(id: string): Promise<PlanRecord>;
   /**
    * Called once when a run is interrupted by a failure, with its cause,
-   * before the runner reads every step again. A client submits its Stop
-   * intent here; legacy runs leave it unset.
+   * before the runner reads every step again. The third argument is the
+   * invocation's acceptance, or undefined for a run without one. Existing
+   * handlers that take only the id and cause continue to work.
    */
-  interrupted?(id: string, cause: IntentCause): Promise<void>;
+  interrupted?(
+    id: string,
+    cause: IntentCause,
+    acceptance?: ExecutionAcceptance,
+  ): Promise<void>;
   /**
    * Delivers a terminal intent (Stop or Cancel) for a protected plan through
    * the host's safety-control route. A client offers `plan-recovery` only
@@ -161,7 +166,8 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
       if (invocation.signal.aborted) return;
       if (invocation.acceptance) stoppedPlans.add(id);
       try {
-        if (cause && ports.interrupted) await ports.interrupted(id, cause);
+        if (cause && ports.interrupted)
+          await ports.interrupted(id, cause, invocation.acceptance);
       } finally {
         // A failing read-back never stops again.
         if (!invocation.signal.aborted)
@@ -180,6 +186,11 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
       }
     };
     const guardedRead = () => guardRead(() => read(id, invocation));
+    const differentExecution = (record: PlanRecord): boolean => {
+      const accepted = invocation.acceptance?.executionId;
+      const observed = record.recovery?.executionId;
+      return !!accepted && !!observed && observed !== accepted;
+    };
     const waitForProof = async (
       stepId: string,
     ): Promise<PlanRecord | undefined> => {
@@ -229,7 +240,7 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
           if (
             seen &&
             typeof seen.state === "string" &&
-            seen.state !== "running"
+            (seen.state !== "running" || differentExecution(seen))
           )
             return seen;
         }
@@ -412,22 +423,22 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
           if (invocation.context === context) invocation.context = undefined;
         }
         record = await guardedRead();
-        if (hasStepProof(record, step.id)) {
-          if (stoppedPlans.has(id)) return halt();
-          continue;
-        }
         if (invocation.signal.aborted) return;
         if (stoppedPlans.has(id)) return halt();
+        if (differentExecution(record)) return halt("plan-changed");
+        if (hasStepProof(record, step.id)) continue;
         if (record.state === "running") {
           const seen = await guardRead(() => waitForProof(step.id));
           if (invocation.signal.aborted) return;
-          const proved = hasStepProof(seen, step.id);
+          const replaced = seen !== undefined && differentExecution(seen);
+          const proved = !replaced && hasStepProof(seen, step.id);
           if (seen) {
             await guardRead(() => ports.onRecord?.(seen));
             record = seen;
           }
           if (invocation.signal.aborted) return;
           if (stoppedPlans.has(id)) return halt();
+          if (replaced) return halt("plan-changed");
           if (proved) continue;
         }
         return record.state === "completed" || record.state === "undone"

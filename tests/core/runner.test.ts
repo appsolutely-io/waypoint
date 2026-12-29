@@ -7,6 +7,7 @@ import {
 import type {
   PlanRecord,
   CanonicalRequest,
+  ExecutionAcceptance,
 } from "../../src/protocol/generated";
 import samples from "../protocol/samples.json";
 import { reorder } from "../support/reorder";
@@ -790,6 +791,7 @@ function proofRun(options: {
   renew?: (beat: number) => void;
   twoSteps?: boolean;
   holdSecond?: Promise<void>;
+  acceptance?: ExecutionAcceptance;
 }) {
   const time = createManualClock();
   const clock = {
@@ -807,6 +809,7 @@ function proofRun(options: {
       id: "step-b",
     });
   const events: string[] = [];
+  const interruptions: unknown[] = [];
   const beganRequest = deferred<void>();
   const request = deferred<void>();
   let reads = 0;
@@ -836,16 +839,29 @@ function proofRun(options: {
         await request.promise;
       } else if (options.holdSecond) await options.holdSecond;
     },
-    interrupted: async (_id, cause) => {
+    interrupted: async (id, cause, acceptance) => {
       events.push(`interrupt:${cause}`);
+      interruptions.push([id, cause, acceptance]);
     },
     stop: async () => {
       throw new Error("unexpected call to deprecated stop");
     },
   });
-  const running = runner.run(record.id, record.plan.digest!);
+  const running = runner.run(
+    record.id,
+    record.plan.digest!,
+    options.acceptance,
+  );
   void running.catch(() => {});
-  return { runner, running, time, events, beganRequest, request };
+  return {
+    runner,
+    running,
+    time,
+    events,
+    interruptions,
+    beganRequest,
+    request,
+  };
 }
 
 const hasProof = (record: PlanRecord, stepId = "step-a"): PlanRecord => ({
@@ -1094,6 +1110,52 @@ it.each([
   expect(run.events).toEqual(finished);
   expect(run.time.pending()).toBe(0);
 });
+
+it.each(["replacement", "budget", "user Stop"] as const)(
+  "reports an accepted proof wait ending by %s without a duplicate interruption",
+  async (ending) => {
+    const acceptance = structuredClone(samples.ExecutionAcceptance);
+    const replacement = {
+      ...samples.RecoveryView,
+      executionId: "execution-elsewhere",
+    } as NonNullable<PlanRecord["recovery"]>;
+    const run = proofRun({
+      acceptance,
+      twoSteps: true,
+      readAfterWrite: (read, record) =>
+        read > 1 && ending === "replacement"
+          ? { ...record, recovery: replacement }
+          : record,
+    });
+    try {
+      await run.beganRequest.promise;
+      run.request.resolve();
+      await run.time.advance(0);
+      if (ending === "user Stop") run.runner.stop();
+      await run.time.advance(ending === "budget" ? 5000 : 500);
+      expect(run.interruptions).toEqual(
+        ending === "user Stop"
+          ? []
+          : [
+              [
+                acceptance.planId,
+                ending === "replacement"
+                  ? "plan-changed"
+                  : "attribution-missing",
+                acceptance,
+              ],
+            ],
+      );
+      await run.running;
+      expect(run.events.filter((event) => event.startsWith("write:"))).toEqual([
+        "write:step-a",
+      ]);
+      expect(run.time.pending()).toBe(0);
+    } finally {
+      run.runner.dispose();
+    }
+  },
+);
 
 it.each(["first read", "interval", "silent read", "with proof"] as const)(
   "halts after a local Stop at the %s check",

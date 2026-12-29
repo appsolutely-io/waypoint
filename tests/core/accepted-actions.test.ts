@@ -9,6 +9,7 @@ import {
 } from "../../src/core/client";
 import type { Conversation } from "../../src/protocol/generated";
 import { createFormSession } from "../../src/core/form-session";
+import { editProblems } from "../../src/core/client-visit";
 import { config, deferred, flush } from "../support/client";
 import { memoryStorage } from "../support/storage";
 
@@ -1052,6 +1053,98 @@ it("acceptance ignores a direct replacement-agreement read after refresh ended",
   );
   expect(h.read).toHaveBeenCalledTimes(reads + 4);
 });
+
+it.each(["edit", "select"] as const)(
+  "gives a joined %s refusal only to the visit that heard it",
+  async (action) => {
+    const h = harness(action);
+    const press = () =>
+      action === "edit"
+        ? h.client.editMessage("u", "Edited")
+        : h.client.selectVersion("a", 2);
+    const problems: string[] = [];
+    const sent: string[] = [];
+    const retry = deferred<void>();
+    let reentered: ReturnType<typeof press> | undefined;
+    h.client.on((event) => {
+      if (event.type === "reply") sent.push(event.replyId);
+      if (event.type === "problem") {
+        problems.push(event.problemId);
+        reentered ??= press();
+      }
+    });
+    await h.client.ready;
+    const original = press();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+    await h.client.switchConversation("other");
+    await h.client.switchConversation("conversation-a");
+    const reads = h.read.mock.calls.length;
+    const one = press();
+    const two = press();
+    await flush();
+    expect(h.host).toHaveBeenCalledOnce();
+    h.host.mockImplementationOnce(() => retry.promise);
+    const result = action === "edit" ? false : undefined;
+    h.refuse();
+    expect(await Promise.all([original, one, two])).toEqual([
+      result,
+      result,
+      result,
+    ]);
+    const problem = h.client.getSnapshot().problem;
+    expect(problem).toMatchObject({ code: "refused" });
+    expect(problems).toEqual([problem?.id]);
+    expect(h.read).toHaveBeenCalledTimes(reads);
+    if (action === "edit") {
+      expect(editProblems.get(original)).toBeUndefined();
+      expect(editProblems.get(one)).toBe(problem);
+      expect(editProblems.get(two)).toBe(problem);
+    }
+    expect(reentered).toBeDefined();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledTimes(2));
+    expect(sent).toEqual([problem?.id, problem?.id]);
+    retry.resolve();
+    await reentered;
+  },
+);
+
+it.each(["edit", "select"] as const)(
+  "does not call the %s port if a reply observer disposes the client",
+  async (action) => {
+    const h = harness(action);
+    await h.client.ready;
+    h.client.on((event) => {
+      if (event.type === "reply") h.client.dispose();
+    });
+    const result = action === "edit" ? false : undefined;
+    const attempt = h.run();
+    await flush();
+    h.accept();
+    expect(h.host).not.toHaveBeenCalled();
+    await expect(attempt).resolves.toBe(result);
+  },
+);
+
+it.each(["edit", "select"] as const)(
+  "does not publish an old %s refusal after every participant leaves",
+  async (action) => {
+    const h = harness(action);
+    await h.client.ready;
+    const original = h.run();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+    await h.client.switchConversation("other");
+    await h.client.switchConversation("conversation-a");
+    const joined = h.run();
+    await flush();
+    await h.client.switchConversation("other");
+    await h.client.switchConversation("conversation-a");
+    h.refuse();
+    const result = action === "edit" ? false : undefined;
+    expect(await Promise.all([original, joined])).toEqual([result, result]);
+    expect(h.client.getSnapshot().problem).toBeNull();
+    expect(h.host).toHaveBeenCalledOnce();
+  },
+);
 
 it.each(["success", "failure"] as const)(
   "a newer user read supersedes a background %s",

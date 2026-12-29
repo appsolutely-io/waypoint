@@ -131,9 +131,9 @@ export function createVersionDisplay(
       conversation: Conversation,
       token: number,
       tokens?: ReadonlyMap<string, number>,
-      selectedMessageId?: string,
+      selectedMessageIds?: ReadonlySet<string>,
     ): Conversation {
-      if (!messages.size && !selectedMessageId) return conversation;
+      if (!messages.size && !selectedMessageIds?.size) return conversation;
       cache = undefined;
       for (const id of messages.keys())
         if (!conversation.messages.some((message) => message.id === id))
@@ -142,7 +142,7 @@ export function createVersionDisplay(
       const next = conversation.messages.map((message) => {
         const held = messages.get(message.id);
         const selected =
-          selectedMessageId === message.id &&
+          selectedMessageIds?.has(message.id) &&
           (!tokens || tokens.get(message.id) === token);
         const live = readState().conversation?.messages.find(
           (entry) => entry.id === message.id,

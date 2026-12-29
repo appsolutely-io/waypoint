@@ -14,14 +14,12 @@ const RATE_LIMITED_STATUS = 429;
 const HTTP_DATE =
   /^(?:[a-z]{3}, \d{2} [a-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT|[a-z]+, \d{2}-[a-z]{3}-\d{2} \d{2}:\d{2}:\d{2} GMT|[a-z]{3} [a-z]{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4})$/i;
 
-function eventStream(response: Response): boolean {
-  return (
-    response.headers
-      .get("content-type")
-      ?.split(";")[0]
-      ?.trim()
-      .toLowerCase() === EVENT_STREAM
-  );
+function contentType(response: Response): string | undefined {
+  return response.headers
+    .get("content-type")
+    ?.split(";")[0]
+    ?.trim()
+    .toLowerCase();
 }
 
 function retryAfter(response: Response): number | undefined {
@@ -96,33 +94,39 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
   return {
     async request(path, init, options) {
       const started = ++requestsStarted;
+      const signal = options?.signal as AbortSignal | undefined;
       const response = await fetch(resolve(path), {
         ...init,
-        signal: options?.signal as AbortSignal | undefined,
+        signal,
         credentials: COOKIE_CREDENTIALS,
         redirect: "error",
       });
+      const type = contentType(response);
+      const stream =
+        type === EVENT_STREAM || (response.ok && isStreamPath(path));
+      let body: unknown = null;
+      try {
+        if (stream) await response.body?.cancel();
+        else {
+          const text = await response.text();
+          if (text) body = JSON.parse(text) as unknown;
+        }
+      } catch (error) {
+        if (
+          response.ok &&
+          !stream &&
+          type !== "application/json" &&
+          !type?.endsWith("+json")
+        )
+          throw error;
+      } finally {
+        signal?.throwIfAborted();
+      }
       if (response.ok) {
         lastSuccess = Math.max(lastSuccess, started);
         for (const recover of successes) recover(started);
       }
-      if (eventStream(response) || (response.ok && isStreamPath(path))) {
-        await response.body?.cancel();
-        return { status: response.status, body: null };
-      }
-      if (response.ok)
-        return {
-          status: response.status,
-          body: (await response.json()) as unknown,
-        };
-      const text = await response.text();
-      let body: unknown = null;
-      try {
-        body = JSON.parse(text) as unknown;
-      } catch {
-        /* Empty refusals need no JSON payload. */
-      }
-      const seconds = retryAfter(response);
+      const seconds = response.ok ? undefined : retryAfter(response);
       if (
         seconds !== undefined &&
         body !== null &&
@@ -189,7 +193,10 @@ export function createBrowserHttp(baseUrl: string): BrowserHttp {
               await response.body?.cancel();
               return;
             }
-            if (response.status !== 200 || !eventStream(response)) {
+            if (
+              response.status !== 200 ||
+              contentType(response) !== EVENT_STREAM
+            ) {
               void response.body?.cancel().catch(() => {});
               if (
                 response.status !== RATE_LIMITED_STATUS &&

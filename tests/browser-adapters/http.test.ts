@@ -1815,3 +1815,25 @@ it("closes a throwing chunk attempt before reopening and leaves none after unsub
     await closed;
   }
 });
+
+it.each([200, 201, 202])(
+  "does not enrich a successful object body with Retry-After: %s",
+  async (status) => {
+    const body = { status: 429, id: "application-result" };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify(body), {
+            status,
+            headers: {
+              "Content-Type": "application/json",
+              "Retry-After": "60",
+            },
+          }),
+      ),
+    );
+    const { request } = createBrowserHttp("https://example.test");
+    await expect(request("/result")).resolves.toEqual({ status, body });
+  },
+);

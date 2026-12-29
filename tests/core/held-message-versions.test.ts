@@ -21,6 +21,70 @@ afterEach(() => {
   releaseStop = undefined;
 });
 
+it("coalesced acceptance reads retain every selected message's historical display", async () => {
+  const h = await harness({ ...writer, versionIndex: 3 });
+  const live = {
+    ...h.client.getSnapshot().conversation!,
+    messages: [
+      user,
+      { ...writer, versionIndex: 3 },
+      { ...writer, id: "other", versionIndex: 3 },
+    ],
+  };
+  h.setConversation(live);
+  await h.client.refresh();
+  const accepted = deferred<void>();
+  h.select.mockImplementation(() => accepted.promise);
+  const first = h.client.selectVersion("other", 1);
+  await vi.waitFor(() => expect(h.select).toHaveBeenCalledOnce());
+  await h.client.switchConversation("conversation-b");
+  await h.client.switchConversation("conversation-a");
+  const second = h.client.selectVersion("a", 1);
+  await vi.waitFor(() => expect(h.select).toHaveBeenCalledTimes(2));
+  await h.client.switchConversation("conversation-b");
+  await h.client.switchConversation("conversation-a");
+  const reads = h.reads();
+  const waiting = h.holdRead();
+  const refreshed = h.client.refresh();
+  await vi.waitFor(() => expect(h.reads()).toBe(reads + 1));
+  h.setConversation({
+    ...live,
+    messages: live.messages.map((message) =>
+      message.role === "assistant"
+        ? {
+            ...message,
+            content: `History ${message.id}`,
+            versionIndex: 1,
+            status: "completed" as const,
+          }
+        : message,
+    ),
+  });
+  accepted.resolve();
+  await Promise.all([first, second]);
+  h.releaseReads();
+  waiting.resolve(live);
+  await refreshed;
+  await vi.waitFor(() =>
+    expect(h.client.getSnapshot().conversation?.messages.at(-1)?.content).toBe(
+      "History other",
+    ),
+  );
+  expect(h.reads()).toBe(reads + 2);
+  h.frame({
+    type: "message.start",
+    messageId: "other",
+    role: "assistant",
+    versionIndex: 4,
+  });
+  h.frame({ type: "text.delta", messageId: "other", text: "New live text" });
+  expect(h.client.getSnapshot().conversation?.messages.at(-1)).toMatchObject({
+    content: "History other",
+    versionIndex: 1,
+    status: "completed",
+  });
+});
+
 it("selected history remains host-owned while the live attempt streams", async () => {
   const h = await harness();
   h.frame({ type: "message.start", role: "assistant", versionIndex: 2 });

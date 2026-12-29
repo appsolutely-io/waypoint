@@ -343,6 +343,7 @@ describe("acceptance handoff", () => {
       const client = await h.open({}, { stripAcceptance: true });
       await client.confirmPlan();
       expect((await h.read()).recovery?.phase).toBe("forward-active");
+      expect(client.getSnapshot().problem).toMatchObject({ code: "in-doubt" });
       expect(
         h.calls.some((call) => call.path.startsWith("/protected-items")),
       ).toBe(false);

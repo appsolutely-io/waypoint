@@ -6025,12 +6025,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   let retryDelay = STARTUP_RETRY_FIRST_MS;
   let platformSubscriptions: (() => void)[] = [];
   const startupScope = conversationScope.signal;
-  const hydration = within(hydrate(outbox, startupScope), HYDRATION_BUDGET_MS)
-    .catch(() => undefined)
-    .finally(() => {
-      // A late record may still be adopted after startup stops waiting.
-      if (hydrating === startupScope) hydrating = undefined;
-    });
+  const endStartupWait = () => {
+    // A late record may still be adopted after startup stops waiting.
+    if (hydrating === startupScope) hydrating = undefined;
+  };
+  // One reaction: a separate finally would delay the first read.
+  const hydration = within(
+    hydrate(outbox, startupScope),
+    HYDRATION_BUDGET_MS,
+  ).then(endStartupWait, endStartupWait);
   const awaitingStartup = () =>
     !isDisposed() &&
     !bindingStalled &&

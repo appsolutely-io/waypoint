@@ -125,7 +125,11 @@ for (const fault of [
         }
         return { status: response.status, body };
       });
-      expect(result.failures).toEqual(["plan refuse"]);
+      expect(result.failures).toEqual(
+        fault === "no-refusal"
+          ? ["plan refuse", "plan refuse: attribution-missing"]
+          : ["plan refuse"],
+      );
     } finally {
       await host.close();
     }
@@ -1304,8 +1308,8 @@ for (const confirmation of ["no-token", "confirm-b"])
 
 for (const [answer, failures] of [
   ["broken 409", []],
-  ["empty 200", ["plan refuse"]],
-  ["empty 204", ["plan refuse"]],
+  ["empty 200", ["plan refuse", "plan refuse: attribution-missing"]],
+  ["empty 204", ["plan refuse", "plan refuse: attribution-missing"]],
   ["dropped", ["plan refuse: step refusal unknown"]],
 ] as const)
   it(`judges a step to refuse answered ${answer}`, async () => {

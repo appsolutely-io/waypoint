@@ -345,7 +345,12 @@ export async function runPlanSuite(
       }
     } catch (error) {
       failures.push(name);
-      if (interrupted && (mode === "run" || interrupted === "renewal-refused"))
+      if (
+        interrupted &&
+        (mode === "run" ||
+          interrupted === "renewal-refused" ||
+          interrupted === "attribution-missing")
+      )
         failures.push(`${name}: ${interrupted}`);
       else if (
         error instanceof Error &&

@@ -385,15 +385,13 @@ function unmarkedElements(text: string, filename: string): string[] {
   visit(source);
   return missing;
 }
-it("marks JSX and native factories throughout production sources", () => {
-  expect(
-    productionFiles(join(root, "src")).flatMap((filename) =>
-      unmarkedElements(
-        readFileSync(filename, "utf8"),
-        relative(root, filename).split(sep).join("/"),
-      ),
-    ),
-  ).toEqual([]);
+it.each(
+  productionFiles(join(root, "src")).map((filename) =>
+    relative(root, filename).split(sep).join("/"),
+  ),
+)("checks ownership in %s", (filename) => {
+  const text = readFileSync(join(root, filename), "utf8");
+  expect(unmarkedElements(text, filename)).toEqual([]);
 });
 it.each([
   "<button />",

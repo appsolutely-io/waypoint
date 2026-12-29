@@ -42,9 +42,15 @@ function unmarkedElements(text: string, filename: string): string[] {
     true,
     filename.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
-  const constants = new Map<string, ts.Expression | undefined>();
-  function register(name: string, value: ts.Expression | undefined): void {
-    constants.set(name, constants.has(name) ? undefined : value);
+  const bindings = new Map<string, (ts.Expression | undefined)[]>();
+  function register(name: string, value?: ts.Expression): void {
+    const previous = bindings.get(name);
+    if (previous) previous.push(value);
+    else bindings.set(name, [value]);
+  }
+  function uniqueValue(name: string): ts.Expression | undefined {
+    const values = bindings.get(name);
+    return values?.length === 1 ? values[0] : undefined;
   }
   const imports = new Map<string, { module: string; name: string }>();
   function index(node: ts.Node): void {
@@ -74,18 +80,26 @@ function unmarkedElements(text: string, filename: string): string[] {
       ts.isStringLiteral(node.moduleSpecifier)
     ) {
       const module = node.moduleSpecifier.text;
+      const addImport = (local: string, name: string): void => {
+        register(local);
+        imports.set(local, { module, name });
+      };
       if (node.importClause?.name)
-        imports.set(node.importClause.name.text, { module, name: "default" });
-      const bindings = node.importClause?.namedBindings;
-      if (bindings && ts.isNamedImports(bindings))
-        for (const binding of bindings.elements)
-          imports.set(binding.name.text, {
-            module,
-            name: (binding.propertyName ?? binding.name).text,
-          });
-      if (bindings && ts.isNamespaceImport(bindings))
-        imports.set(bindings.name.text, { module, name: "*" });
+        addImport(node.importClause.name.text, "default");
+      const named = node.importClause?.namedBindings;
+      if (named && ts.isNamedImports(named))
+        for (const binding of named.elements)
+          addImport(
+            binding.name.text,
+            (binding.propertyName ?? binding.name).text,
+          );
+      if (named && ts.isNamespaceImport(named)) addImport(named.name.text, "*");
     }
+    if (
+      (ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) &&
+      node.name
+    )
+      register(node.name.text);
     ts.forEachChild(node, index);
   }
   index(source);
@@ -122,7 +136,7 @@ function unmarkedElements(text: string, filename: string): string[] {
     if (ts.isIdentifier(value)) {
       if (seen.has(value.text)) return false;
       seen.add(value.text);
-      const resolved = constants.get(value.text);
+      const resolved = uniqueValue(value.text);
       return resolved ? objectMarker(resolved, inherited, seen) : false;
     }
     if (ts.isConditionalExpression(value))
@@ -169,7 +183,7 @@ function unmarkedElements(text: string, filename: string): string[] {
       ts.isPropertyAccessExpression(value) &&
       ts.isIdentifier(value.expression)
     ) {
-      const object = constants.get(value.expression.text);
+      const object = uniqueValue(value.expression.text);
       if (object && ts.isObjectLiteralExpression(unwrap(object))) return true;
     }
     if (ts.isConditionalExpression(value))
@@ -192,10 +206,15 @@ function unmarkedElements(text: string, filename: string): string[] {
       );
     if (ts.isIdentifier(value) && !seen.has(value.text)) {
       seen.add(value.text);
-      const resolved = constants.get(value.text);
       return (
-        !!resolved &&
-        (native(resolved, seen) || ts.isIdentifier(unwrap(resolved)))
+        bindings
+          .get(value.text)
+          ?.some(
+            (resolved) =>
+              !!resolved &&
+              (native(resolved, new Set(seen)) ||
+                ts.isIdentifier(unwrap(resolved))),
+          ) ?? false
       );
     }
     return false;
@@ -246,7 +265,7 @@ function unmarkedElements(text: string, filename: string): string[] {
       seen.add(expression.text);
       const imported = imports.get(expression.text);
       if (imported?.module.startsWith("antd")) return imported.name;
-      const resolved = constants.get(expression.text);
+      const resolved = uniqueValue(expression.text);
       return resolved ? antdName(unwrap(resolved), seen) : undefined;
     }
     if (ts.isPropertyAccessExpression(expression)) {
@@ -265,16 +284,34 @@ function unmarkedElements(text: string, filename: string): string[] {
       `${filename}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1} <${kind}>`,
     );
   };
+  function ambiguousTag(tag: ts.Node): boolean {
+    while (ts.isPropertyAccessExpression(tag)) tag = tag.expression;
+    return ts.isIdentifier(tag) && (bindings.get(tag.text)?.length ?? 0) > 1;
+  }
+  function antdElement(tag: ts.Node): boolean {
+    const component = antdName(tag);
+    return component !== undefined && !nonRendering.has(component);
+  }
   function visit(node: ts.Node): void {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const tag = node.tagName;
-      const component = antdName(tag);
-      const adapted = component !== undefined && !nonRendering.has(component);
-      const intrinsic =
-        (ts.isIdentifier(tag) && (/^[a-z]/.test(tag.text) || native(tag))) ||
-        (ts.isPropertyAccessExpression(tag) && native(tag));
-      if ((adapted || intrinsic) && !jsxMarker(node))
-        report(node, tag.getText(source));
+      const marked = jsxMarker(node);
+      const literalTag = ts.isIdentifier(tag) && /^[a-z]/.test(tag.text);
+      const nativeTag =
+        literalTag ||
+        ((ts.isIdentifier(tag) || ts.isPropertyAccessExpression(tag)) &&
+          native(tag));
+      if (nativeTag || antdElement(tag)) {
+        if (!marked || (!literalTag && ambiguousTag(tag)))
+          report(node, tag.getText(source));
+      } else if (
+        marked ||
+        node.attributes.properties.some(
+          (attr) =>
+            ts.isJsxAttribute(attr) && attr.name.getText(source) === marker,
+        )
+      )
+        report(node, "ownership on a host component");
     }
     if (
       (ts.isJsxAttribute(node) &&
@@ -332,15 +369,15 @@ function unmarkedElements(text: string, filename: string): string[] {
         if (receiverName === "document") {
           if (!domFactories[filename]?.includes(owner(node) ?? ""))
             report(node, "unapproved Document factory");
-        } else if (
-          node.arguments[0] &&
-          (native(node.arguments[0]) ||
-            (antdName(node.arguments[0]) !== undefined &&
-              !nonRendering.has(antdName(node.arguments[0])!))) &&
-          !hostFactory(node) &&
-          (!node.arguments[1] || !objectMarker(node.arguments[1]))
-        )
-          report(node, "unmarked factory element");
+        } else if (node.arguments[0]) {
+          const tag = node.arguments[0];
+          const props = node.arguments[1];
+          const marked = props !== undefined && objectMarker(props);
+          if ((native(tag) || antdElement(tag)) && !hostFactory(node)) {
+            if (!marked || ambiguousTag(tag))
+              report(node, "unmarked factory element");
+          } else if (marked) report(node, "ownership on a host component");
+        }
       }
     }
     ts.forEachChild(node, visit);
@@ -363,6 +400,10 @@ it.each([
   "<button data-wp-owned={undefined} />",
   "<button data-wp-owned={null} />",
   '<button data-wp-owned="" {...props} />',
+  'function First(){const Tag="button";return <Tag data-wp-owned=""/>;} function Second(){const Tag="div";return <Tag/>;}',
+  'import {Button} from "antd"; function View(Button){return <Button data-wp-owned=""/>;}',
+  'const Button=primitives.button; const node=<Button data-wp-owned=""/>;',
+  'const Button=primitives.button; createElement(Button,{"data-wp-owned":""});',
   'const Tag="button"; const node=<Tag/>;',
   'const Tag=narrow?"section":"aside"; const node=<Tag/>;',
   'const Tag=as??"div"; const node=<Tag/>;',
@@ -403,6 +444,8 @@ it.each([
 });
 it.each([
   '<button {...props} data-wp-owned=""/>',
+  'const PlanRegion=narrow?"section":"aside"; const node=<PlanRegion data-wp-owned=""/>;',
+  'function A(label){return <label data-wp-owned=""/>;} function B(label){return <label data-wp-owned=""/>;}',
   'const owned={"data-wp-owned":""} as const; const node=<button {...owned}/>;',
   'const owned={"data-wp-owned":""}; createElement("p",owned);',
   'import {Form} from "antd"; const node=<Form.Provider/>;',

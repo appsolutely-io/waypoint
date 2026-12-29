@@ -7,7 +7,7 @@ export const Context = createContext<ContextValue | null>(null);
 
 export function useDrawerCloseLabel(closeLabel?: string): string {
   const format = useContext(Context)?.format;
-  return closeLabel ?? (format ? format("chat.close") : englishCloseLabel);
+  return closeLabel || (format ? format("chat.close") : englishCloseLabel);
 }
 
 /** The scheme the chat draws in, for controls rendered outside its root. */

@@ -559,7 +559,8 @@ function AntdDrawer({
       rootClassName={drawerClass}
       className="wp-antd-dialog"
       open
-      title={label}
+      // A falsey title would hide the header and its close control.
+      title={<>{label}</>}
       // The press that opened the drawer never closes it: a double-click's
       // second click lands on the mask, as a click continuing a sequence
       // (detail 2 or more). A click of its own on the mask still closes it.

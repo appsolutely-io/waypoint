@@ -8,13 +8,55 @@ import {
   fireEvent,
   waitFor,
 } from "@testing-library/react";
-import { WaypointChat } from "../../src/react/index";
+import { WaypointChat, WaypointProvider } from "../../src/react/index";
 import { antdSkin, antdPrimitives } from "../../src/skin-antd/index";
 import { config } from "../support/client";
 import { createWaypointClient } from "../../src/core/client";
 import { defaults } from "../../src/react/ui";
 import { DatePicker as AntdDatePicker } from "antd";
 afterEach(cleanup);
+
+it.each([
+  ["neutral", defaults.drawer],
+  ["antd", antdPrimitives.drawer],
+] as const)(
+  "%s drawer uses the chat locale for an omitted or empty close label",
+  async (_, Drawer) => {
+    const client = createWaypointClient(config());
+    try {
+      await client.ready;
+      const drawer = (closeLabel?: string) => (
+        <WaypointProvider client={client} locale="zh-Hans">
+          <Drawer open label="Title" closeLabel={closeLabel} onClose={() => {}}>
+            <p>Body</p>
+          </Drawer>
+        </WaypointProvider>
+      );
+      const view = render(drawer());
+      expect(screen.getByRole("button", { name: "关闭" })).toBeDefined();
+      view.rerender(drawer(""));
+      expect(screen.getByRole("button", { name: "关闭" })).toBeDefined();
+    } finally {
+      client.dispose();
+    }
+  },
+);
+
+it("installed antd keeps one close button with an empty drawer title", () => {
+  const Drawer = antdPrimitives.drawer;
+  render(
+    <Drawer open label="" onClose={() => {}}>
+      <p>Body</p>
+    </Drawer>,
+  );
+  const dialog = screen.getByRole("dialog");
+  expect(
+    Array.from(dialog.querySelectorAll("button"), (button) =>
+      button.getAttribute("aria-label"),
+    ),
+  ).toEqual(["Close"]);
+});
+
 it("antd replaces presentation while preserving controlled composer and dark switching", async () => {
   const client = createWaypointClient(config());
   await client.ready;
@@ -37,7 +79,6 @@ it("pixel token dimensions map without multiplying them as rem values", async ()
     const { token } = theme.useToken();
     return <output>{token.borderRadius}</output>;
   }
-  const { WaypointProvider } = await import("../../src/react/index");
   const client = createWaypointClient(config());
   await client.ready;
   render(

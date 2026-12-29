@@ -27,17 +27,19 @@ vi.mock("antd", async (importActual) => {
       throw new Error("antd 5.0.0 takes a boolean closable");
     return (
       <div role="dialog">
-        <div className="ant-drawer-header">
-          <div className="ant-drawer-header-title">
-            {closable && (
-              <button type="button" onClick={onClose} aria-label="Close">
-                x
-              </button>
-            )}
-            {title && <div className="ant-drawer-title">{title}</div>}
+        {(title || closable) && (
+          <div className="ant-drawer-header">
+            <div className="ant-drawer-header-title">
+              {closable && (
+                <button type="button" onClick={onClose} aria-label="Close">
+                  x
+                </button>
+              )}
+              {title && <div className="ant-drawer-title">{title}</div>}
+            </div>
+            {extra && <div className="ant-drawer-extra">{extra}</div>}
           </div>
-          {extra && <div className="ant-drawer-extra">{extra}</div>}
-        </div>
+        )}
         {children}
       </div>
     );
@@ -73,5 +75,21 @@ describe("the antd drawer on the lowest supported antd", () => {
     ]);
     fireEvent.click(closes[0]!);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps one close button with an empty title", async () => {
+    const { antdPrimitives } = await import("../../src/skin-antd/index");
+    const D = antdPrimitives.drawer;
+    render(
+      <D open label="" onClose={() => {}}>
+        <p>Body</p>
+      </D>,
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(
+      Array.from(dialog.querySelectorAll("button"), (button) =>
+        button.getAttribute("aria-label"),
+      ),
+    ).toEqual(["Close"]);
   });
 });

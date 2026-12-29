@@ -400,6 +400,21 @@ test("forced colors retain neutral rail and user bubble border widths", async ({
   expect(bubbleBorder.actual).toEqual(bubbleBorder.baseline);
 });
 
+test("coarse antd buttons keep the historical target with a large host scale", async ({
+  page,
+}) => {
+  const session = await page.context().newCDPSession(page);
+  await session.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  await page.goto("/tests/browser/host-styles.html?skin=antd&controls=1");
+  const button = page.locator("#gallery-button");
+  await button.evaluate((node: HTMLElement) =>
+    node.style.setProperty("--wp-btn", "48"),
+  );
+  const values = await compareStyles(button, ["min-block-size", "height"]);
+  expect(values.baseline["min-block-size"]).toBe("44px");
+  expect(values.actual).toEqual(values.baseline);
+});
+
 test("antd date field and textarea retain base inner border, height and minimum", async ({
   page,
 }) => {

@@ -763,6 +763,18 @@ input[data-wp-owned]:where(.waypoint input[type="checkbox"]) {
   --wp-target: 24px;
   max-inline-size: 100%;
 }
+[data-wp-owned]:is(.ant-btn, .wp-antd-button):where(.waypoint *) {
+  height: auto;
+  min-block-size: max(var(--wp-target), var(--wp-btn, 0) * 1px);
+  white-space: normal;
+}
+/* antd size variants keep their theme scale while allowing wrapped labels. */
+[data-wp-owned].ant-btn-sm:where(.waypoint :is(.ant-btn, .wp-antd-button)) {
+  min-block-size: max(var(--wp-target), var(--wp-btn, 0) * 0.75px);
+}
+[data-wp-owned].ant-btn-lg:where(.waypoint :is(.ant-btn, .wp-antd-button)) {
+  min-block-size: max(var(--wp-target), var(--wp-btn, 0) * 1.25px);
+}
 @media (pointer: coarse) {
   /* antd's textarea minimum must not shrink the coarse-pointer target. */
   [data-wp-owned]:is(.ant-input, .wp-antd-textarea):where(.waypoint textarea) {
@@ -778,6 +790,7 @@ input[data-wp-owned]:where(.waypoint input[type="checkbox"]) {
   .wp-antd-date-popup:where(.waypoint *) li > a,
   [data-wp-owned]:where(.waypoint .wp-check),
   .wp-antd-checkbox:where(.waypoint label:has(> span > input[data-wp-owned])),
+  [data-wp-owned]:is(.ant-btn, .wp-antd-button):where(.waypoint *),
   input[data-wp-owned]:where(
       .waypoint input:not([type="checkbox"], [type="radio"], [type="hidden"])
     ),
@@ -999,17 +1012,4 @@ input[data-wp-owned]:where(.waypoint input[type="checkbox"]) {
 /* antd positions inline drawers absolutely; this dialog covers the viewport. */
 .waypoint .wp-antd-drawer {
   position: fixed;
-}
-/* antd's fixed control height must remain a minimum when labels wrap. */
-[data-wp-owned]:is(.ant-btn, .wp-antd-button):where(.waypoint *) {
-  height: auto;
-  min-height: max(var(--wp-target, 24px), var(--wp-btn, 0) * 1px);
-  white-space: normal;
-}
-/* antd size variants keep their theme scale while allowing wrapped labels. */
-[data-wp-owned].ant-btn-sm:where(.waypoint :is(.ant-btn, .wp-antd-button)) {
-  min-block-size: max(var(--wp-target), var(--wp-btn, 0) * 0.75px);
-}
-[data-wp-owned].ant-btn-lg:where(.waypoint :is(.ant-btn, .wp-antd-button)) {
-  min-block-size: max(var(--wp-target), var(--wp-btn, 0) * 1.25px);
 }

@@ -347,7 +347,11 @@ it.each(["favourite", "list"] as const)(
     const client = await load({
       tabs: ["recent"],
       transport: { ...base.transport, read: async (id) => ordinary(id) },
-      flowSource: { list, setFavourite },
+      flowSource: {
+        list,
+        setFavourite,
+        run: async () => ({ conversationId: "conversation-a" }),
+      },
     });
     await client.ready;
     chunk.wait = new Promise<void>((resolve) => {

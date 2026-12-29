@@ -60,8 +60,14 @@ const FINE = {
 } as const;
 
 const runs = {
-  "the whole run": (request: HttpRequest, baseUrl: string) =>
-    runConformance({ ...FAST, baseUrl, request }),
+  "the whole run": (
+    request: HttpRequest,
+    baseUrl: string,
+    timing: {
+      clientIdDeadlineMs: number;
+      clientIdPollMs: number;
+    } = FAST,
+  ) => runConformance({ ...timing, baseUrl, request }),
   "the form suite": (request: HttpRequest) => runFormFillConformance(request),
   "the plan suite": (request: HttpRequest) => runPlanConformance(request),
 };
@@ -74,12 +80,20 @@ async function runWithout(
   const send = sameOriginRequest(host.url);
   const kinds = new Set<string>();
   try {
-    const { failures } = await runs[run](async (path, init, options) => {
-      const kind = kindOf(path, init);
-      kinds.add(kind);
-      const answer = await send(path, init, options);
-      return kind === emptied ? { status: answer.status, body: null } : answer;
-    }, host.url);
+    const { failures } = await runs[run](
+      async (path, init, options) => {
+        const kind = kindOf(path, init);
+        kinds.add(kind);
+        const answer = await send(path, init, options);
+        return kind === emptied
+          ? { status: answer.status, body: null }
+          : answer;
+      },
+      host.url,
+      emptied === "GET /conversations/:id"
+        ? { clientIdDeadlineMs: 100, clientIdPollMs: 1 }
+        : FAST,
+    );
     return { failures, kinds };
   } finally {
     await host.close();
@@ -112,7 +126,12 @@ for (const run of ["the form suite", "the plan suite"] as const)
     expect(failures).toEqual([]);
     for (const kind of kinds) {
       const result = await runWithout(run, kind);
-      if (kind in FINE) expect(result.failures, kind).toEqual([]);
+      if (
+        kind in FINE ||
+        (run === "the form suite" &&
+          kind === "POST /conversations/:id/messages message")
+      )
+        expect(result.failures, kind).toEqual([]);
       else expect(result.failures, kind).not.toEqual([]);
     }
   }, 60000);

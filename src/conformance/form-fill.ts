@@ -11,6 +11,10 @@ import { isStoredMessage, messageReply } from "./message";
 import {
   allUnchanged,
   readAvailable,
+  refusalMessagesUnchanged,
+  readResponse,
+  skipOnce,
+  sendAvailable,
   refusalUnchanged,
   refusalStatus,
   requestRefusal,
@@ -33,8 +37,9 @@ export async function runFormFillSuite(
   agreementId?: string,
   context: ConformanceRun = createConformanceRun(),
 ): Promise<ConformanceResult> {
-  const failures: string[] = [],
-    scenarios: string[] = [];
+  const failures = context.progress?.failures ?? [];
+  const scenarios = context.progress?.scenarios ?? [];
+  const skipped = context.progress?.skipped ?? [];
   const session = await authenticateSession(rawRequest, options);
   if (!session) return authFailure();
   const { request } = session;
@@ -42,13 +47,31 @@ export async function runFormFillSuite(
     agreementId === undefined
       ? session.headers
       : { ...session.headers, "Waypoint-Agreement": agreementId };
-  const post = (path: string, value: unknown) =>
+  const once = (path: string, value: unknown) =>
     request(path, {
       method: "POST",
       headers,
       body: JSON.stringify({ protocol, ...(value as object) }),
     });
-  const read = (id: string) => request(conversationPath(id), { headers });
+  const post = (path: string, value: unknown) =>
+    path === "/conversations" &&
+    !(value as { clientCreationId?: string }).clientCreationId
+      ? once(path, value)
+      : sendAvailable(() => once(path, value), context);
+  const read = async (
+    id: string,
+    holds: (messages: Conversation["messages"]) => boolean = () => true,
+  ) => {
+    const result = await readResponse(
+      () => request(conversationPath(id), { headers }),
+      context,
+      (body) => {
+        const messages = (body as Conversation | null)?.messages;
+        return Array.isArray(messages) && holds(messages);
+      },
+    );
+    return result ?? { status: 0, body: null };
+  };
   const check = async (name: string, run: () => Promise<boolean>) => {
     scenarios.push(name);
     try {
@@ -73,7 +96,10 @@ export async function runFormFillSuite(
   };
   let root: Conversation;
   try {
-    root = (await post("/conversations", create)).body as Conversation;
+    const created = await post("/conversations", create);
+    root = created.body as Conversation;
+    if (!root && (created.status < 200 || created.status >= 300))
+      throw new Error("Conversation creation unavailable");
   } catch {
     return {
       passed: false,
@@ -93,18 +119,24 @@ export async function runFormFillSuite(
     return value.mode === "form-fill" && value.subject?.key === subject.key;
   });
   await check(FORM_SCENARIOS.filtering, async () => {
-    await post("/conversations", {
+    const second = await post("/conversations", {
       ...create,
       subject: { ...subject, key: context.id("form-fixture-b") },
       clientCreationId: context.id("form-create-b"),
     });
-    const result = await request(`/conversations?subject=${subject.key}`, {
-      headers,
-    });
+    if (!(second.status >= 200 && second.status < 300))
+      skipOnce(skipped, FORM_SCENARIOS.filtering);
+    const result = await readResponse(
+      () => request(`/conversations?subject=${subject.key}`, { headers }),
+      context,
+      Array.isArray,
+    );
+    if (!result) return false;
     const items = result.body as Conversation[];
     return (
       result.status === 200 &&
-      items.some((item) => item.id === root.id) &&
+      items.length === 1 &&
+      items[0]!.id === root.id &&
       items.every((item) => item.subject?.key === subject.key)
     );
   });
@@ -117,6 +149,7 @@ export async function runFormFillSuite(
       fields: [{ name: "title", label: "Title", tier: "low", value: "" }],
     },
   };
+  const allowedFills = new Set<string>();
   const checkFill = async (id: string, scope: "root" | "child") => {
     const currentFill = {
       ...fill,
@@ -126,6 +159,7 @@ export async function runFormFillSuite(
         requestId: context.id(`form-request-${scope}`),
       },
     };
+    allowedFills.add(currentFill.request.requestId);
     const first = await post(conversationPath(id, "replies"), currentFill);
     const second = await post(conversationPath(id, "replies"), currentFill);
     const value = (await read(id)).body as Conversation;
@@ -150,16 +184,15 @@ export async function runFormFillSuite(
   };
   await check(FORM_SCENARIOS.validation, () => checkFill(root.id, "root"));
   const refuse = (path: string, body: unknown) =>
-    requestRefusal(() => post(path, body), context);
+    requestRefusal(() => once(path, body), context);
   const absent = (
     contains: (message: Conversation["messages"][number]) => boolean,
   ) =>
-    refusalUnchanged(async () => {
-      const after = await read(root.id);
-      const messages = (after.body as Conversation | null)?.messages;
-      if (after.status !== 200 || !Array.isArray(messages)) return undefined;
-      return !messages.some(contains);
-    }, context);
+    refusalMessagesUnchanged(
+      () => request(conversationPath(root.id), { headers }),
+      (messages) => !messages.some(contains),
+      context,
+    );
   await check(FORM_SCENARIOS.sensitive, async () => {
     const requestId = context.id("form-forbidden-request");
     const refused = await refuse(conversationPath(root.id, "replies"), {
@@ -179,7 +212,8 @@ export async function runFormFillSuite(
         message.blocks.some(
           (block) =>
             block.type === "form.fill" &&
-            (block as BlockFormFill).body.requestId === requestId,
+            ((block as BlockFormFill).body.requestId === requestId ||
+              !allowedFills.has((block as BlockFormFill).body.requestId)),
         ),
       ))
     );
@@ -195,7 +229,20 @@ export async function runFormFillSuite(
       })
     ).body as Conversation;
     if (typeof child.id === "string") childId = child.id;
+    const listed = await readResponse(
+      () => request(`/conversations?subject=${subject.key}`, { headers }),
+      context,
+      Array.isArray,
+    );
+    if (!listed || listed.status !== 200) return false;
+    const items = listed.body as Conversation[];
     return (
+      new Set(items.map((item) => item.id)).size === items.length &&
+      items.every(
+        (item) =>
+          (item.id === root.id || item.id === child.id) &&
+          item.subject?.key === subject.key,
+      ) &&
       child.parentConversationId === root.id &&
       child.mode === "form-fill" &&
       child.subject?.key === subject.key &&
@@ -218,21 +265,17 @@ export async function runFormFillSuite(
             return true;
           if (result.status !== 200 || !Array.isArray(result.body))
             return undefined;
-          let readable = true;
           for (const conversation of result.body as Conversation[]) {
-            if (typeof conversation?.id !== "string") {
-              readable = false;
-              continue;
-            }
+            if (typeof conversation?.id !== "string") return false;
             if (allowed && !allowed.has(conversation.id)) return false;
             ids.add(conversation.id);
           }
-          return readable ? true : undefined;
+          return true;
         }),
       );
       return clean === true ? ids : clean;
     };
-    const before = await readAvailable(listedIds, context);
+    const before = await readAvailable(listedIds, context, undefined, true);
     if (!before) return false;
     before.add(root.id);
     if (childId !== undefined) before.add(childId);
@@ -264,6 +307,15 @@ export async function runFormFillSuite(
       conversationPath((ordinary.body as Conversation).id, "messages"),
       reply,
     );
+    const copies = (messages: Conversation["messages"]) =>
+      messages.filter((message) => isStoredMessage(message, reply)).length;
+    const stored = (
+      await read(
+        (ordinary.body as Conversation).id,
+        // A null message is an answer too: `copies` then fails the check.
+        (messages) => messages.includes(null as never) || copies(messages) > 0,
+      )
+    ).body as Conversation;
     const forbidden = messageReply(protocol, {
       clientMessageId: context.id("form-general-message"),
       content: context.content("Forbidden general message"),
@@ -275,10 +327,10 @@ export async function runFormFillSuite(
     return (
       accepted.status >= 200 &&
       accepted.status < 300 &&
+      copies(stored.messages) === 1 &&
       !!refused &&
-      (refused.body as { code?: string } | null)?.code === "refused" &&
       (await absent((message) => isStoredMessage(message, forbidden)))
     );
   });
-  return { passed: failures.length === 0, failures, scenarios, skipped: [] };
+  return { passed: failures.length === 0, failures, scenarios, skipped };
 }

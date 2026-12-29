@@ -3417,7 +3417,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (frame.type === "stale" || frame.type === "message.end")
       automaticRead(refresh(scope), scope);
   };
-  const connect = (continued?: StreamBinding) => {
+  const connect = (continued?: StreamBinding, retry = false): boolean => {
     close();
     // Frames buffered by an earlier connection belong to it; they are dropped
     // so their sequence numbers cannot shadow the new connection's.
@@ -3533,7 +3533,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       );
     } catch (error) {
       connection.abort();
-      if (current !== stream || current.scope.signal.aborted) return;
+      if (current !== stream || current.scope.signal.aborted) return false;
       if (current.episode === reopening) {
         try {
           if (continued) update({ status: "reconnecting" });
@@ -3542,11 +3542,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           diagnoseRead(reportError, current.scope.signal);
         }
       }
+      if (retry) return false;
       throw error;
     }
     if (connection.signal.aborted) unsubscribe();
     else if (!reportedStatus && (continued || state.status !== "unsubscribed"))
       update({ status: "connecting" });
+    return true;
   };
   // Each stream binding owns its failure count, give-up state and at most
   // one recovery episode; transitions are listed in the phase notes' table.
@@ -3649,7 +3651,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           return;
         if (result?.kind === "loaded") {
           try {
-            return connect(binding);
+            connect(binding);
+            return;
           } catch {
             if (signal.aborted || binding.episode !== episode) return;
           }
@@ -4846,12 +4849,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (stream?.gaveUp && negotiated && !isDisposed()) {
         const scope = conversationScope.signal;
         const conversationId = state.conversationId;
-        try {
-          connect();
-        } catch {
-          return { kind: "unavailable", conversationId };
-        }
+        const connected = connect(undefined, true);
         if (scope.aborted) return { kind: "superseded", conversationId };
+        if (!connected) return { kind: "unavailable", conversationId };
       }
       return negotiated && bindingStalled && !isDisposed()
         ? retryBinding()

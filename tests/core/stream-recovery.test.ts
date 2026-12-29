@@ -279,6 +279,33 @@ it("returns unavailable on a throwing Retry and reopens on the next Retry", asyn
   }
 });
 
+it("keeps an original publication rejection after Retry successfully subscribes", async () => {
+  const original = new Error("connection publication clock unavailable");
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const h = harness({
+    duringSubscribe: (_id, _subscription, index) => {
+      if (index === 1)
+        vi.spyOn(h.manual.clock, "now").mockImplementationOnce(() => {
+          throw original;
+        });
+    },
+  });
+  try {
+    await h.start();
+    h.control.read = "network";
+    await exhaust(h);
+    h.control.read = "ok";
+    await expect(h.client.refresh()).rejects.toBe(original);
+    expect(h.subscriptions).toHaveLength(2);
+    h.status("open");
+    expect(h.client.getSnapshot().status).toBe("open");
+  } finally {
+    h.client.dispose();
+    diagnostic.mockRestore();
+    vi.restoreAllMocks();
+  }
+});
+
 it("uses one attempt when a recovery probe rejects during failure reporting", async () => {
   const h = harness();
   const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});

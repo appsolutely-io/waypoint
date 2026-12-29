@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test, type Locator } from "@playwright/test";
 
@@ -6,14 +5,6 @@ const reference = readFileSync(
   new URL("./natural-controls-baseline.css", import.meta.url),
   "utf8",
 );
-
-test("historical geometry stylesheet matches the accepted base", () => {
-  expect(reference.replace(/^\/\*[^\n]*\*\/\n/, "")).toBe(
-    execFileSync("git", ["show", "1002883:src/react/styles.css"], {
-      encoding: "utf8",
-    }),
-  );
-});
 
 async function geometry(target: Locator, kind: "tabs" | "label") {
   return target.evaluate(

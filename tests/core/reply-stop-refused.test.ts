@@ -13,6 +13,7 @@ import {
   untilSends,
   type StopHost,
 } from "../support/reply-stop";
+import { memoryStorage } from "../support/storage";
 
 // The host's reply moved on to version 2, as a read shows it.
 async function readNewer(h: StopHost) {
@@ -572,22 +573,134 @@ describe("settling a definite refusal against the press's record", () => {
         expect(reentered, reentry).toBe(true);
         expect(h.problems, reentry).toEqual([REFUSED]);
         expect(h.counts().sends, reentry).toBe(1);
-        expect(h.counts().reads, reentry).toBe(reads + (followUp ? 1 : 0));
+        expect(h.readIds.slice(reads), reentry).toEqual(
+          reentry === "switch"
+            ? ["conversation-a", "other"]
+            : followUp
+              ? ["conversation-a"]
+              : [],
+        );
         if (reentry === "start")
           expect(h.view()).toMatchObject({ status: "writing", version: 2 });
-        followUp?.resolve({
-          ...structuredClone(h.host),
-          id: h.client.getSnapshot().conversationId,
-        });
+        followUp?.resolve(structuredClone(h.host));
         await pressed.done;
         await switching;
         await flush();
-        expect(h.counts().reads, reentry).toBe(reads + (followUp ? 1 : 0));
+        expect(h.counts().reads, reentry).toBe(
+          reads + (reentry === "switch" ? 2 : followUp ? 1 : 0),
+        );
       } finally {
         h.dispose();
       }
     }
   });
+
+  it.each(["lands", "is overtaken"] as const)(
+    "a switch started by a Stop refusal %s without losing its visit boundary",
+    async (ending) => {
+      const write = deferred<void>();
+      const saved = deferred<void>();
+      const ran = deferred<void>();
+      let holding = false;
+      const h = await stopHost({
+        streamed: true,
+        capabilities: ["reply-stop", "client-message-ids"],
+        storage: memoryStorage(async () => {
+          if (holding) {
+            saved.resolve();
+            await write.promise;
+          }
+        }).storage,
+        flowSource: {
+          list: async () => [],
+          setFavourite: async () => {},
+          run: async (id) => {
+            if (id !== "leave") return;
+            ran.resolve();
+            return { conversationId: "other" };
+          },
+        },
+      });
+      const oldEntry = "old-visit-entry";
+      let sending: Promise<boolean> | undefined;
+      try {
+        const pressed = await h.press();
+        sending = h.client.reply({
+          kind: "message",
+          clientReplyId: oldEntry,
+          clientMessageId: oldEntry,
+          content: "Old visit only",
+        });
+        await untilSends(h, 2);
+        expect(
+          h.client.getSnapshot().awaitedReplies?.map(({ id }) => id),
+        ).toEqual([oldEntry]);
+        holding = true;
+        const drafted = h.client.setDraft("Wait for storage");
+        await saved.promise;
+        let switching: Promise<unknown> | undefined;
+        h.client.on((event) => {
+          if (event.type !== "problem" || event.problemId !== REFUSED) return;
+          switching =
+            ending === "lands"
+              ? h.client.switchConversation("other")
+              : h.client.runFlow("leave", {});
+        });
+        const read = h.holdRead();
+        const reads = h.readIds.length;
+        h.rejectCode(0, "refused");
+        await flush();
+        expect(h.problems).toEqual([REFUSED]);
+        expect(h.readIds.slice(reads)).toEqual(["conversation-a"]);
+        expect(h.client.getSnapshot().problem?.id).toBe(REFUSED);
+        const oldBody = structuredClone(h.host);
+        oldBody.messages[1]!.content = "Authoritative old text";
+        if (ending === "lands") {
+          const first = h.holdRead();
+          holding = false;
+          write.resolve();
+          first.resolve({
+            ...structuredClone(h.host),
+            id: "other",
+            messages: [],
+          });
+          await switching;
+          expect(h.readIds.slice(reads)).toEqual(["conversation-a", "other"]);
+          await expect(sending).resolves.toBe(false);
+        } else {
+          await ran.promise;
+          await flush();
+          await h.client.runFlow("stay", {});
+          write.resolve();
+          await switching;
+          expect(h.client.getSnapshot().conversationId).toBe("conversation-a");
+        }
+        read.resolve(oldBody);
+        await Promise.all([pressed.done, drafted]);
+        await flush();
+        if (ending === "lands") {
+          expect(h.client.getSnapshot()).toMatchObject({
+            conversation: { id: "other", messages: [] },
+            awaitedReplies: [],
+            problem: null,
+          });
+        } else {
+          expect(h.view()).toMatchObject({
+            status: "writing",
+            content: "Authoritative old text",
+            canStop: true,
+            problem: { id: REFUSED },
+          });
+          expect(h.readIds.slice(reads)).toEqual(["conversation-a"]);
+        }
+        expect(h.problems).toEqual([REFUSED]);
+      } finally {
+        write.resolve();
+        h.dispose();
+        await sending;
+      }
+    },
+  );
 
   it("stop refusal around newer and lower read follows the settlement test", async () => {
     // After both reads the stored version is back at the record's: it holds.

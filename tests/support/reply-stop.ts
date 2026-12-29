@@ -104,11 +104,13 @@ export async function stopHost(options: StopHostOptions = {}) {
   const olderPages: ConversationPageInput["signal"][] = [];
   const sends: { reply: Reply; gate: Deferred<ReplyDelivery> }[] = [];
   const problems: (string | undefined)[] = [];
+  const readIds: string[] = [];
   let sendAction: ((reply: Reply) => Promise<ReplyDelivery>) | undefined;
   let regenerateGate: Deferred<void> | undefined;
   let negotiationGate: Deferred<void> | undefined;
   const reply = (): Message => host.messages[1]!;
   const readOne = async (id: string): Promise<Conversation> => {
+    readIds.push(id);
     counts.reads++;
     const held = readGates.shift();
     if (held) return held.promise;
@@ -254,6 +256,7 @@ export async function stopHost(options: StopHostOptions = {}) {
     view,
     sends,
     problems,
+    readIds,
     counts: () => ({ ...counts, sends: sends.length }),
     /** The signal of each older page read, in order. */
     olderPages,

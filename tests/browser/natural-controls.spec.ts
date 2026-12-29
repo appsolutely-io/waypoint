@@ -205,8 +205,7 @@ test("button children and checkbox flex boxes retain master geometry", async ({
 
 async function compareStyles(target: Locator, properties: readonly string[]) {
   await target.page().addStyleTag({
-    content:
-      "*, *::before, *::after { transition: none !important; animation: none !important; }",
+    content: "*, *::before, *::after { transition: none !important; }",
   });
   return target.evaluate(
     (node, { reference, properties }) => {
@@ -392,3 +391,75 @@ test("old antd drawer without forwarded data attributes covers the viewport and 
   await expect(dialog).toHaveCSS("outline-width", "2px");
   await expect(dialog).toHaveCSS("outline-offset", "-2px");
 });
+
+for (const prefix of ["ant", "custom"])
+  test(`${prefix}: owned date popup retains coarse targets and leaves a host picker untouched`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(
+      `/tests/browser/host-styles.html?skin=antd&controls=1&popup=1&prefix=${prefix}`,
+    );
+    await expect(page.locator("#gallery-button")).toBeVisible();
+    await page
+      .getByRole("button", { name: "Open drawer", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Style drawer" });
+    await expect(dialog).toBeVisible();
+    const session = await page.context().newCDPSession(page);
+    await session.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    expect(
+      await page.evaluate(() => matchMedia("(pointer: coarse)").matches),
+    ).toBe(true);
+    await page
+      .getByRole("textbox", { name: "Drawer date", exact: true })
+      .click();
+    const popup = dialog.locator(`.${prefix}-picker-dropdown`);
+    await expect(popup).toBeVisible();
+    for (const target of [
+      popup.locator(`.${prefix}-picker-header-next-btn`).first(),
+      popup.getByRole("button", { name: "OK", exact: true }),
+    ]) {
+      const values = await compareStyles(target, [
+        "min-block-size",
+        "min-inline-size",
+        "font-size",
+        "padding",
+        "background-color",
+        "border-top-width",
+      ]);
+      expect(values.baseline["min-block-size"]).toBe("44px");
+      expect(values.actual).toEqual(values.baseline);
+      const box = await target.boundingBox();
+      expect(box!.height).toBeGreaterThanOrEqual(44);
+    }
+    await page.reload();
+    await page
+      .getByRole("button", { name: "Open drawer", exact: true })
+      .click();
+    await expect(dialog).toBeVisible();
+    await page
+      .getByRole("textbox", { name: "Host drawer date", exact: true })
+      .click();
+    const hostPopup = dialog.locator(".host-date-popup");
+    await expect(hostPopup).toBeVisible();
+    await expect(hostPopup).not.toHaveClass(/wp-antd-date-popup/);
+    const button = hostPopup
+      .locator(`.${prefix}-picker-header-next-btn`)
+      .first();
+    const style = await button.evaluate((node) => ({
+      min: getComputedStyle(node).minBlockSize,
+      background: getComputedStyle(node).backgroundColor,
+    }));
+    await page
+      .locator('style[data-vite-dev-id$="/src/react/styles.css"]')
+      .evaluate((node: HTMLStyleElement) => {
+        node.sheet!.disabled = true;
+      });
+    expect(
+      await button.evaluate((node) => ({
+        min: getComputedStyle(node).minBlockSize,
+        background: getComputedStyle(node).backgroundColor,
+      })),
+    ).toEqual(style);
+  });

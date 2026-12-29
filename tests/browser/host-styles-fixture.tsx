@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type CSSProperties,
 } from "react";
-import { Button, Checkbox, ConfigProvider, Form } from "antd";
+import { Button, Checkbox, ConfigProvider, DatePicker, Form } from "antd";
 import { FormItemInputContext } from "antd/es/form/context";
 import {
   createWaypointClient,
@@ -80,18 +80,31 @@ await client.setDraft("Keep this draft");
 if (query.has("error")) client.report({ code: "retryable", id: "style-error" });
 function DrawerLauncher() {
   const [open, setOpen] = useState(false);
+  const Drawer = antdPrimitives.drawer;
+  const Picker = antdPrimitives.datePicker!;
   return (
     <>
       <button data-host-canary="" onClick={() => setOpen(true)}>
         Open drawer
       </button>
-      {open && (
-        <ConfirmSheet
-          title="Style drawer"
-          body="Drawer body"
-          onProceed={() => setOpen(false)}
-          onCancel={() => setOpen(false)}
-        />
+      {open && query.has("popup") ? (
+        <Drawer open label="Style drawer" onClose={() => setOpen(false)}>
+          <Picker label="Drawer date" value="" onChange={() => {}} />
+          <DatePicker
+            aria-label="Host drawer date"
+            popupClassName="host-date-popup"
+            showTime
+          />
+        </Drawer>
+      ) : (
+        open && (
+          <ConfirmSheet
+            title="Style drawer"
+            body="Drawer body"
+            onProceed={() => setOpen(false)}
+            onCancel={() => setOpen(false)}
+          />
+        )
       )}
     </>
   );

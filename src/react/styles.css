@@ -203,7 +203,8 @@
 }
 button[data-wp-owned]:where(
     .waypoint button:not(:is(.ant-btn, .wp-antd-button))
-  ) {
+  ),
+.wp-antd-date-popup:where(.waypoint *) button:not(.ant-btn) {
   display: inline-block;
 }
 /* antd supplies its themed textarea minimum; only native fields need this fallback. */
@@ -264,17 +265,21 @@ button[data-wp-owned]:where(.waypoint [role="tab"][aria-selected="true"]) {
   box-shadow: inset 0 -3px 0 var(--wp-accent);
 }
 button[data-wp-owned]:where(.waypoint button),
-input[data-wp-owned]:where(.waypoint input) {
+input[data-wp-owned]:where(.waypoint input),
+.wp-antd-date-popup:where(.waypoint *) button {
   font: inherit;
 }
-button[data-wp-owned]:where(.waypoint button) {
+button[data-wp-owned]:where(.waypoint button),
+.wp-antd-date-popup:where(.waypoint *) button {
   cursor: pointer;
   margin-inline-end: var(--wp-space);
 }
 /* The space is between buttons: the last one in a group ends at the
    group's edge, so a group aligned to the end lines up with what is above. */
 button[data-wp-owned]:where(.waypoint button:last-child),
-button[data-wp-owned]:where(.waypoint button:not(:has(~ button))) {
+button[data-wp-owned]:where(.waypoint button:not(:has(~ button))),
+.wp-antd-date-popup:where(.waypoint *) button:last-child,
+.wp-antd-date-popup:where(.waypoint *) button:not(:has(~ button)) {
   margin-inline-end: 0;
 }
 /* An empty status after a group's buttons (it says Copied, or Loading)
@@ -287,7 +292,8 @@ button[data-wp-owned]:where(.waypoint button:not(:has(~ button))) {
    look different from an available one. */
 button[data-wp-owned]:where(
     .waypoint button:not(:is(.ant-btn, .wp-antd-button))
-  ) {
+  ),
+.wp-antd-date-popup:where(.waypoint *) button:not(.ant-btn) {
   color: var(--wp-foreground);
   background: var(--wp-surface);
   border: 1px solid var(--wp-control-border);
@@ -296,7 +302,8 @@ button[data-wp-owned]:where(
 }
 button[data-wp-owned]:where(
     .waypoint button:not(:is(.ant-btn, .wp-antd-button))
-  ) {
+  ),
+.wp-antd-date-popup:where(.waypoint *) button:not(.ant-btn) {
   transition: border-color var(--wp-motion-fast) var(--wp-easing);
 }
 button[data-wp-owned]:where(
@@ -707,6 +714,7 @@ input[data-wp-owned]:where(
 /* Every control is a target of at least 24 by 24 px (WCAG 2.5.8), and 44
    by 44 on a coarse pointer; inline links in message text are exempt. */
 button[data-wp-owned]:where(.waypoint button),
+.wp-antd-date-popup:where(.waypoint *) button,
 select[data-wp-owned]:where(.waypoint select),
 [data-wp-owned]:where(.waypoint summary),
 a[data-wp-owned]:where(.waypoint nav a),
@@ -765,6 +773,7 @@ input[data-wp-owned]:where(.waypoint input[type="checkbox"]) {
   }
 
   button[data-wp-owned]:where(.waypoint button),
+  .wp-antd-date-popup:where(.waypoint *) button,
   select[data-wp-owned]:where(.waypoint select),
   [data-wp-owned]:where(.waypoint summary),
   a[data-wp-owned]:where(.waypoint nav a),

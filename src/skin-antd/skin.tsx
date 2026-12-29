@@ -443,6 +443,7 @@ function SkinDatePicker({
       {label}
       <DatePicker
         className="wp-antd-picker"
+        popupClassName="wp-antd-date-popup"
         showTime
         disabled={disabled}
         value={value ? dayjs(value) : null}

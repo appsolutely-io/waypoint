@@ -20,6 +20,7 @@ import {
 } from "../../src/core/client";
 import type { Conversation, Message } from "../../src/protocol/generated";
 import { config } from "../support/client";
+import { restoreBrowserClockAfterPendingTimers } from "../support/browser-clock";
 
 afterEach(cleanup);
 // Each batch waits a second before it is said.
@@ -452,7 +453,7 @@ describe.each(skins)("announcements (%s)", (_, skin) => {
         await vi.runOnlyPendingTimersAsync();
       });
     } finally {
-      vi.useRealTimers();
+      await act(() => restoreBrowserClockAfterPendingTimers());
     }
     await waitFor(() => expect(h.emissions.length).toBe(count + 1));
     await quiet();

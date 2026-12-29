@@ -4,6 +4,7 @@ import {
   readAvailable,
   requestRefusal,
   refusalUnchanged,
+  sendAvailable,
   waitFor,
 } from "../../src/conformance/observe";
 import { createConformanceRun } from "../../src/conformance/run-context";
@@ -450,4 +451,22 @@ for (const requestLimit of [30, 1000])
       await pending.catch(() => undefined);
       vi.useRealTimers();
     }
+  });
+
+for (const answer of ["none", "503", "503-then-none"] as const)
+  it(`requires at least one send answer while preserving ${answer}`, async () => {
+    let attempts = 0;
+    const pending = sendAvailable(
+      async () => {
+        attempts++;
+        if (answer === "503" || (answer === "503-then-none" && attempts === 1))
+          return { status: 503, body: null };
+        throw new Error("Connection closed");
+      },
+      createConformanceRun({ pollMs: 1, deadlineMs: 15 }),
+    );
+    if (answer === "none")
+      await expect(pending).rejects.toThrow("No answer from conformance send");
+    else await expect(pending).resolves.toEqual({ status: 503, body: null });
+    expect(attempts).toBeGreaterThan(0);
   });

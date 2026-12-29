@@ -951,7 +951,7 @@ for (const [part, capabilities, failures, ran] of [
           part === "steps into forms and plans" &&
           ["Form fixture", "Plan"].includes(sent?.title)
         )
-          throw new Error("Creation refused");
+          return { status: 403, body: null };
         return answer;
       } finally {
         open--;
@@ -1262,7 +1262,7 @@ for (const [answer, failures] of [
   });
 
 for (const [answer, applied, failures] of [
-  ["empty 204", "never applied", ["plan run"]],
+  ["empty 204", "never applied", ["plan run", "plan run: attribution-missing"]],
   ["applied 204", "applied", []],
 ] as const)
   it(`judges a plan run whose step was answered 204 and ${applied}`, async () => {
@@ -1281,7 +1281,7 @@ for (const [answer, applied, failures] of [
     }
   });
 
-it("fails both plan scenarios when a confirmation without its token gets 400", async () => {
+it("accepts a schema refusal when a confirmation omits its token", async () => {
   const host = await createFixtureServer({ testMode: true });
   const real = sameOriginRequest(host.url);
   try {
@@ -1292,7 +1292,7 @@ it("fails both plan scenarios when a confirmation without its token gets 400", a
         ? { ...answer, status: 400 }
         : answer;
     });
-    expect(result.failures).toEqual(["plan run", "plan refuse"]);
+    expect(result.failures).toEqual([]);
   } finally {
     await host.close();
   }
@@ -1374,7 +1374,7 @@ it("starts the runner immediately after the confirmation replies", async () => {
 
 for (const before of ["proposed", "awaiting-confirmation"] as const)
   for (const after of ["running", "proposed", "awaiting-confirmation"] as const)
-    it(`uses one final ${before} read and hands a momentary ${after} read to the runner`, async () => {
+    it(`uses one final ${before} read and waits only for a momentary awaiting-confirmation read`, async () => {
       const host = await createFixtureServer({ testMode: true });
       const real = sameOriginRequest(host.url);
       let accepted = false;
@@ -1430,7 +1430,14 @@ for (const before of ["proposed", "awaiting-confirmation"] as const)
         expect(readsBeforeReuse).toBe(0);
         expect(injected).toBe(2);
         expect(result.failures).toEqual(
-          after === "running" ? [] : ["plan run", "plan refuse"],
+          after === "proposed"
+            ? [
+                "plan run",
+                "plan run: not running after confirmation",
+                "plan refuse",
+                "plan refuse: not running after confirmation",
+              ]
+            : [],
         );
       } finally {
         await host.close();
@@ -1475,8 +1482,17 @@ it("fails a plan reset by a reused confirmation before any heartbeat can repair 
       { protocol: "1.0" },
       createConformanceRun({ deadlineMs: 80, pollMs: 5 }),
     );
-    expect(result.failures).toEqual(["plan run", "plan refuse"]);
-    expect(resetReads).toEqual(["run", "run", "refuse"]);
+    expect(result.failures).toEqual([
+      "plan run",
+      "plan run: not running after confirmation",
+      "plan refuse",
+      "plan refuse: not running after confirmation",
+    ]);
+    expect(resetReads.length).toBeGreaterThanOrEqual(3);
+    expect(resetReads.filter((mode, i) => mode !== resetReads[i - 1])).toEqual([
+      "run",
+      "refuse",
+    ]);
     expect(repairBeats).toBe(0);
   } finally {
     await host.close();

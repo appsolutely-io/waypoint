@@ -554,3 +554,133 @@ for (const storage of ["changed", "empty", "without-id"] as const)
   });
 
 useFastConformance();
+
+for (const variant of [
+  "root-duplicate",
+  "child-duplicate",
+  "root-deduplicated",
+  "child-deduplicated",
+  "clean",
+  "hidden-children",
+] as const)
+  it(`checks stored creation identities with ${variant}`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    let injected = false;
+    const stored = new Set<string>();
+    try {
+      const result = await runFormFillSuite(
+        async (path, init) => {
+          const body = init?.body ? JSON.parse(init.body) : undefined;
+          const target = String(body?.clientCreationId).startsWith(
+            variant.startsWith("child-") ? "form-child-a-" : "form-create-a-",
+          );
+          if (
+            target &&
+            variant !== "clean" &&
+            variant !== "hidden-children" &&
+            !injected
+          ) {
+            injected = true;
+            const sent = variant.endsWith("duplicate")
+              ? {
+                  ...body,
+                  clientCreationId: `forgotten-${body.clientCreationId}`,
+                }
+              : body;
+            const response = await fetch(host.url + path, {
+              ...init,
+              body: JSON.stringify(sent),
+            });
+            stored.add((await response.json()).id);
+            return { status: 503, body: null };
+          }
+          const response = await fetch(host.url + path, init);
+          let value = await response.json();
+          if (target && typeof value?.id === "string") stored.add(value.id);
+          if (
+            variant === "hidden-children" &&
+            path.startsWith("/conversations?subject=") &&
+            Array.isArray(value)
+          )
+            value = value.filter(
+              (item: { parentConversationId?: string }) =>
+                !item.parentConversationId,
+            );
+          return { status: response.status, body: value };
+        },
+        undefined,
+        "1.1",
+        undefined,
+        createConformanceRun({ pollMs: 2, deadlineMs: 100 }),
+      );
+      const failures =
+        variant === "root-duplicate"
+          ? [FORM_SCENARIOS.filtering, FORM_SCENARIOS.child]
+          : variant === "child-duplicate"
+            ? [FORM_SCENARIOS.child]
+            : [];
+      expect(result.failures).toEqual(failures);
+      if (variant.includes("duplicate")) {
+        expect(injected).toBe(true);
+        expect(stored.size).toBe(variant.endsWith("duplicate") ? 2 : 1);
+      }
+    } finally {
+      await host.close();
+    }
+  });
+
+it("uses a fresh creation subject when the same store is checked again", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  const keys = new Set<string>();
+  try {
+    for (let run = 0; run < 2; run++) {
+      const result = await runFormFillSuite(
+        async (path, init) => {
+          const sent = init?.body ? JSON.parse(init.body) : undefined;
+          if (String(sent?.clientCreationId).startsWith("form-create-a-"))
+            keys.add(sent.subject.key);
+          const response = await fetch(host.url + path, init);
+          return { status: response.status, body: await response.json() };
+        },
+        undefined,
+        "1.1",
+        undefined,
+        createConformanceRun({ pollMs: 2, deadlineMs: 100 }),
+      );
+      expect(result.failures).toEqual([]);
+    }
+    expect(keys.size).toBe(2);
+  } finally {
+    await host.close();
+  }
+});
+it("rereads an unavailable child creation list within its observation bound", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  let child = false;
+  let unavailable = 0;
+  try {
+    const result = await runFormFillSuite(
+      async (path, init) => {
+        const sent = init?.body ? JSON.parse(init.body) : undefined;
+        if (String(sent?.clientCreationId).startsWith("form-child-a-"))
+          child = true;
+        if (
+          child &&
+          path.startsWith("/conversations?subject=") &&
+          unavailable++ === 0
+        )
+          return { status: 503, body: null };
+        const response = await fetch(host.url + path, init);
+        return { status: response.status, body: await response.json() };
+      },
+      undefined,
+      "1.1",
+      undefined,
+      createConformanceRun({ pollMs: 2, deadlineMs: 100 }),
+    );
+    expect(result.failures).toEqual([]);
+    expect(unavailable).toBeGreaterThan(1);
+  } finally {
+    await host.close();
+  }
+});

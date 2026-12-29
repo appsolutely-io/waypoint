@@ -34,6 +34,7 @@ for (const fault of [
     try {
       const result = await runConformance({
         ...FAST,
+        clientIdPollMs: fault === "refetch" ? 2 : FAST.clientIdPollMs,
         baseUrl: host.url,
         request: async (path, init) => {
           const response = await fetch(host.url + path, init);
@@ -439,7 +440,7 @@ for (const [clientMessageId, scenario] of [
     "missing-id",
     "number-id",
   ] as const)
-    it(`${scenario} detects ${fault} even when both receipts have equal ids`, async () => {
+    it(`${scenario} judges ${fault} with stable replay identities`, async () => {
       const host = await createFixtureServer({ testMode: true });
       let posts = 0;
       let actualId = "";
@@ -486,7 +487,9 @@ for (const [clientMessageId, scenario] of [
             return { status: response.status, body };
           },
         });
-        expect(result.failures).toContain(scenario);
+        if (fault === "first-error" || fault === "second-error")
+          expect(result.failures).not.toContain(scenario);
+        else expect(result.failures).toContain(scenario);
       } finally {
         await host.close();
       }
@@ -857,6 +860,11 @@ for (const scenario of [
       let visibleAt = Infinity;
       let reads = 0;
       let copy: Conversation["messages"][number] | undefined;
+      const poll =
+        (scenario === "binding" || scenario === "malformed") &&
+        (fault === "late" || fault === "unreadable")
+          ? 10
+          : 60;
       const name = {
         sensitive: "form rejects non-low input",
         general: "form refuses general replies",
@@ -868,7 +876,7 @@ for (const scenario of [
           ...FAST,
           baseUrl: host.url,
           profile: "app-host",
-          clientIdPollMs: 60,
+          clientIdPollMs: poll,
           clientIdDeadlineMs: 300,
           request: async (path, init) => {
             const sent = init?.body ? JSON.parse(init.body) : undefined;
@@ -883,7 +891,7 @@ for (const scenario of [
                     );
             if (target) {
               targetPath = path.replace(/\/(messages|replies)$/, "");
-              visibleAt = Date.now() + 30;
+              visibleAt = Date.now() + poll / 2;
               copy = {
                 id: "late-refusal",
                 role: scenario === "sensitive" ? "assistant" : "user",

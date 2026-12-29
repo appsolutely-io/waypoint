@@ -357,3 +357,48 @@ for (const contentType of ["Text/Event-Stream", undefined])
       await host.close();
     }
   });
+
+for (const [observation, status, answer, failure, skipped] of [
+  [2, 200, null, "agreement keeps its answer", false],
+  [3, 200, null, "agreement keeps its answer", false],
+  [4, 200, null, "reply stop", false],
+  [4, 200, undefined, "reply stop", false],
+  [4, 200, false, "reply stop", false],
+  [4, 200, "", "reply stop", false],
+  [4, 200, 0, "reply stop", false],
+  [4, 200, [], "reply stop", false],
+  [4, 200, {}, undefined, false],
+  [4, 403, null, undefined, true],
+] as const)
+  it(`judges negotiation observation ${observation} with ${status} and ${JSON.stringify(answer)}`, async () => {
+    const host = await createFixtureServer({ testMode: true });
+    const request = sameOriginRequest(host.url);
+    let observations = 0;
+    let hits = 0;
+    try {
+      const result = await runConformance({
+        ...FAST,
+        baseUrl: host.url,
+        profile: "app-host",
+        request: async (path, init, options) => {
+          const body = bodyOf(init);
+          const offer = body.offer as { capabilities?: string[] } | undefined;
+          if (
+            path === "/negotiate" &&
+            offer?.capabilities &&
+            !offer.capabilities.includes("reply-stop") &&
+            ++observations === observation
+          ) {
+            hits++;
+            return { status, body: answer };
+          }
+          return request(path, init, options);
+        },
+      });
+      expect(hits).toBe(1);
+      expect(result.failures).toEqual(failure ? [failure] : []);
+      expect((result.skipped ?? []).includes("reply stop")).toBe(skipped);
+    } finally {
+      await host.close();
+    }
+  });

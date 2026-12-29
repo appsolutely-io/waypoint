@@ -268,19 +268,22 @@ it("a host without client-message-ids skips the client id check and passes", asy
   // Only the drop check opens the stream.
   expect(h.streams).toHaveLength(1);
 });
-it.each<[FixtureFault, boolean]>([
+it.each<[FixtureFault, boolean, number?]>([
   ["store-late", true],
   ["no-client-id-read", false],
   ["no-client-id-start", false],
   ["no-store", false],
-  ["reads-fail-after-post", false],
-  ["reads-without-messages-after-post", false],
-])("the client id check with %s passes: %s", async (fault, passes) => {
-  const h = await run({ ...FAST, fault });
-  expect(h.result.scenarios).toContain(CLIENT_ID_SCENARIO);
-  expect(h.result.failures.includes(CLIENT_ID_SCENARIO)).toBe(!passes);
-  expect(h.result.passed).toBe(passes);
-});
+  ["reads-fail-after-post", false, 1],
+  ["reads-without-messages-after-post", false, 1],
+])(
+  "the client id check with %s passes: %s",
+  async (fault, passes, poll = FAST.clientIdPollMs) => {
+    const h = await run({ ...FAST, fault, clientIdPollMs: poll });
+    expect(h.result.scenarios).toContain(CLIENT_ID_SCENARIO);
+    expect(h.result.failures.includes(CLIENT_ID_SCENARIO)).toBe(!passes);
+    expect(h.result.passed).toBe(passes);
+  },
+);
 it("a stream that never answers counts as unopened, and the reads alone pass", async () => {
   const h = await run({ ...FAST, stream: () => new Promise(() => {}) });
   expect(h.result.passed, h.result.failures.join(", ")).toBe(true);
@@ -309,7 +312,7 @@ it("reads that always reject fail the client id check at its deadline", async ()
   const counter = readsAfterPost(async () => {
     throw new SyntaxError("Unexpected token < in JSON");
   });
-  const h = await run({ ...FAST, wrap: counter.wrap });
+  const h = await run({ ...FAST, clientIdPollMs: 1, wrap: counter.wrap });
   expect(h.result.passed).toBe(false);
   expect(h.result.failures).toContain(CLIENT_ID_SCENARIO);
   expect(counter.reads()).toBeGreaterThanOrEqual(2);

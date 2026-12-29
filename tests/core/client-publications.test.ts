@@ -1279,9 +1279,6 @@ for (const reporting of ["normal", "clock-error", "disposed"] as const)
       await h.clock.advance(250);
       await vi.waitFor(() => expect(subscribe).toHaveBeenCalledOnce());
       await flush();
-      if (reporting !== "disposed")
-        for (const delay of [500, 1000, 2000, 4000])
-          await h.clock.advance(delay);
       if (reporting === "disposed") {
         expect(h.client.signal?.aborted).toBe(true);
         expect(h.client.getSnapshot().problem?.id).not.toBe("stream");

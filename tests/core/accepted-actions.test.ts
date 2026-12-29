@@ -1830,10 +1830,9 @@ it.each([false, true])(
   },
 );
 
-type RecoveryResult = void | {
-  accepted: false;
-  problem: { code: "refused"; id: string };
-};
+type RecoveryResult = Awaited<
+  ReturnType<NonNullable<ClientConfig["replies"]>["recover"]>
+>;
 const recoveryOrders = (["accepted", "refused", "unknown"] as const).flatMap(
   (outcome) =>
     (["here", "away", "returned"] as const).flatMap((visit) =>
@@ -1968,6 +1967,137 @@ it.each(recoveryOrders)(
       h.client.dispose();
       for (const attempt of attempts) attempt.held.resolve(undefined);
       await Promise.all(calls);
+    }
+  },
+);
+
+const recoverySettlementOrders = (
+  ["accepted", "refused", "unknown"] as const
+).flatMap((firstOutcome) =>
+  (["accepted", "refused", "unknown"] as const).flatMap((secondOutcome) =>
+    (["first-before-second", "second-before-first"] as const).flatMap((order) =>
+      [false, true].flatMap((episode) =>
+        [false, true].map((numbered) => ({
+          firstOutcome,
+          secondOutcome,
+          order,
+          episode,
+          numbered,
+        })),
+      ),
+    ),
+  ),
+);
+it.each(recoverySettlementOrders)(
+  "recovery replay settlements: $firstOutcome/$secondOutcome/$order/episode=$episode/numbered=$numbered",
+  async ({ firstOutcome, secondOutcome, order, episode, numbered }) => {
+    const h = harness("recover");
+    h.read.mockImplementation(async (id) => {
+      const value = h.conversation(id);
+      return {
+        ...value,
+        replyStatus: episode ? "failed" : undefined,
+        replyFailure: episode ? value.replyFailure : undefined,
+        messages: value.messages.map((message) => ({
+          ...message,
+          status: "completed" as const,
+          versionIndex: numbered ? 1 : undefined,
+          versionCount: numbered ? 3 : undefined,
+        })),
+      };
+    });
+    const attempts: {
+      input: Parameters<MessageVersionPort["regenerate"]>[0];
+      held: ReturnType<typeof deferred<RecoveryResult>>;
+    }[] = [];
+    const host = vi.fn(
+      (
+        input: Parameters<MessageVersionPort["regenerate"]>[0],
+      ): Promise<RecoveryResult> => {
+        const held = deferred<RecoveryResult>();
+        attempts.push({ input, held });
+        return held.promise;
+      },
+    );
+    h.cfg.replies = { recover: host };
+    h.cfg.versions = {
+      ...h.cfg.versions!,
+      // The declared result is void; a host may still answer with a refusal.
+      regenerate: host as MessageVersionPort["regenerate"],
+    };
+    const calls: Promise<void>[] = [];
+    const press = async () => {
+      const count = attempts.length;
+      const done = h.client.regenerate("a");
+      calls.push(done);
+      await vi.waitFor(() => expect(attempts).toHaveLength(count + 1));
+      return { done, request: attempts[count]! };
+    };
+    const unknown = new Error("Recovery answer lost");
+    const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+    const settle = (
+      request: (typeof attempts)[number],
+      outcome: "accepted" | "refused" | "unknown",
+    ) => {
+      if (outcome === "unknown") request.held.reject(unknown);
+      else
+        request.held.resolve(
+          outcome === "refused"
+            ? {
+                accepted: false,
+                problem: { code: "refused", id: "recovery-refused" },
+              }
+            : undefined,
+        );
+    };
+    await h.client.ready;
+    try {
+      const first = await press();
+      const original = first.request.input.clientReplyId;
+      await h.client.switchConversation("conversation-b");
+      await h.client.switchConversation("conversation-a");
+      const second = await press();
+      expect(second.request.input.clientReplyId).toBe(original);
+      if (order === "first-before-second") {
+        settle(first.request, firstOutcome);
+        await flush();
+      }
+      settle(second.request, secondOutcome);
+      await second.done;
+      if (secondOutcome === "unknown") {
+        expect(h.client.getSnapshot().problem).toEqual({
+          code: "in-doubt",
+          id: original,
+        });
+        expect(diagnostic).toHaveBeenCalledWith(
+          `Waypoint ${episode ? "replies.recover" : "versions.regenerate"} failed`,
+          unknown,
+        );
+      }
+      expect(diagnostic).toHaveBeenCalledTimes(
+        secondOutcome === "unknown" ? 1 : 0,
+      );
+      if (order === "second-before-first") {
+        settle(first.request, firstOutcome);
+        await flush();
+      }
+      const third = await press();
+      const retained =
+        secondOutcome === "unknown" ||
+        (secondOutcome === "accepted" && episode);
+      if (retained) expect(third.request.input.clientReplyId).toBe(original);
+      else expect(third.request.input.clientReplyId).not.toBe(original);
+      settle(third.request, "refused");
+      await third.done;
+      const fourth = await press();
+      expect(fourth.request.input.clientReplyId).not.toBe(
+        third.request.input.clientReplyId,
+      );
+    } finally {
+      h.client.dispose();
+      for (const attempt of attempts) attempt.held.resolve(undefined);
+      await Promise.all(calls);
+      diagnostic.mockRestore();
     }
   },
 );

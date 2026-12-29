@@ -253,7 +253,7 @@ it("preserves a synchronous intent failure during authenticated renewal", () => 
     intents: 2,
     delivery: "sending",
     cause: "sign-in",
-    unhandled: [true],
+    unhandled: [],
     originalDiagnostics: 1,
   });
 });

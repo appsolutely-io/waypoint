@@ -285,6 +285,42 @@ const writeRow = (name: "storage.set" | "storage.compareAndSet"): Row => ({
 
 const ROWS: Row[] = [
   {
+    name: "client.read",
+    cancellable: true,
+    run: async (h) => {
+      const cfg = config();
+      let armed = false;
+      let broken = false;
+      const now = cfg.platform.clock.now;
+      cfg.platform.clock = {
+        ...cfg.platform.clock,
+        now: () => {
+          if (broken) throw h.original;
+          return now();
+        },
+      };
+      cfg.transport.read = async () => {
+        if (!armed) return structuredClone(versioned);
+        try {
+          return await h.pending();
+        } catch (error) {
+          broken = true;
+          throw error;
+        }
+      };
+      const frame = streamed(cfg);
+      const client = create(cfg);
+      await client.ready;
+      armed = true;
+      frame({ type: "stale", sequence: 1, reads: ["conversation"] });
+      try {
+        await h.settle(client);
+      } finally {
+        broken = false;
+      }
+    },
+  },
+  {
     name: STORAGE_GET_CALLBACK,
     cancellable: true,
     run: async (h) => {

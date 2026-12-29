@@ -38,16 +38,22 @@ function harness(
   const control = {
     read: "ok" as ReadMode,
     holdRead: undefined as Promise<void> | undefined,
+    holdNegotiation: undefined as Promise<void> | undefined,
     sendExpired: false,
   };
   const base = config();
   const transport: TransportPort = {
     ...base.transport,
-    negotiate: async () => ({
-      protocol: "1.0",
-      capabilities: ["plans", "flows", "widgets"],
-      ...(bound ? { agreementId: `agreement-${++issued}` } : {}),
-    }),
+    negotiate: async () => {
+      const held = control.holdNegotiation;
+      control.holdNegotiation = undefined;
+      if (held) await held;
+      return {
+        protocol: "1.0",
+        capabilities: ["plans", "flows", "widgets"],
+        ...(bound ? { agreementId: `agreement-${++issued}` } : {}),
+      };
+    },
     read: async (id, context) => {
       reads.push(context?.agreementId);
       readIds.push(id);
@@ -204,6 +210,52 @@ it("owns a rejecting automatic agreement renewal", async () => {
     await expect(h.client.refresh()).resolves.toMatchObject({ kind: "loaded" });
   } finally {
     h.client.dispose();
+    vi.restoreAllMocks();
+  }
+});
+
+it("diagnoses a renewal read failure after switching conversations", async () => {
+  const nextId = "conversation-b";
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("renewal clock unavailable");
+  const h = harness({
+    duringSubscribe: (id, subscription) => {
+      if (id !== nextId || subscription.agreement !== "agreement-2") return;
+      h.control.read = "network";
+      vi.spyOn(h.manual.clock, "now").mockImplementationOnce(() => {
+        throw original;
+      });
+    },
+  });
+  let release!: () => void;
+  try {
+    await h.start();
+    h.control.holdNegotiation = new Promise<void>(
+      (resolve) => (release = resolve),
+    );
+    h.control.read = "expired";
+    h.last().listener({ type: "invalidate" });
+    await vi.waitFor(() => expect(h.control.holdNegotiation).toBeUndefined());
+
+    h.control.read = "ok";
+    await expect(h.client.switchConversation(nextId)).resolves.toMatchObject({
+      kind: "loaded",
+      conversationId: nextId,
+    });
+    const readCount = h.readIds.length;
+    release();
+    await flush();
+
+    expect(h.readIds.slice(readCount)).toEqual([nextId]);
+    expect(h.reads.at(-1)).toBe("agreement-2");
+    const readDiagnostics = diagnostic.mock.calls.filter(
+      ([message]) => message === "Waypoint client.read failed",
+    );
+    expect(readDiagnostics).toHaveLength(1);
+    expect(readDiagnostics[0]?.[1]).toBe(original);
+  } finally {
+    h.client.dispose();
+    release?.();
     vi.restoreAllMocks();
   }
 });

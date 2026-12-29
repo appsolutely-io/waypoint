@@ -194,7 +194,12 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
     const waitForProof = async (
       stepId: string,
     ): Promise<PlanRecord | undefined> => {
-      const clock = ports.clock ?? { setTimeout, clearTimeout };
+      const clock: Pick<PlatformPorts["clock"], "setTimeout" | "clearTimeout"> =
+        ports.clock ?? {
+          setTimeout: (fn, ms) => setTimeout(fn, ms),
+          clearTimeout: (handle) =>
+            clearTimeout(handle as ReturnType<typeof setTimeout>),
+        };
       let budget: unknown;
       let interval: unknown;
       let release = () => {};

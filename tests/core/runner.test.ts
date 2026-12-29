@@ -870,6 +870,51 @@ const hasProof = (record: PlanRecord, stepId = "step-a"): PlanRecord => ({
   outcomes: [{ stepId, attributed: true, status: 299 }],
 });
 
+it("publishes delayed proof with receiver-sensitive global timers", async () => {
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  const allowedReceiver = (receiver: unknown): boolean =>
+    receiver === undefined || receiver === globalThis;
+  const record = plan();
+  const published: PlanRecord[] = [];
+  let readsAfterWrite = 0;
+  let wrote = false;
+  const runner = createPlanRunner({
+    heartbeat: async () => {},
+    read: async () =>
+      wrote && ++readsAfterWrite === 2 ? hasProof(record) : record,
+    request: async () => {
+      wrote = true;
+    },
+    onRecord: (value) => published.push(value),
+  });
+  try {
+    globalThis.setTimeout = Object.assign(function (
+      this: unknown,
+      ...args: Parameters<typeof setTimeout>
+    ) {
+      if (!allowedReceiver(this))
+        throw new TypeError("Illegal setTimeout receiver");
+      return originalSetTimeout(...args);
+    }, originalSetTimeout);
+    globalThis.clearTimeout = function (
+      this: unknown,
+      ...args: Parameters<typeof clearTimeout>
+    ) {
+      if (!allowedReceiver(this))
+        throw new TypeError("Illegal clearTimeout receiver");
+      originalClearTimeout(...args);
+    };
+    await runner.run(record.id, "plan-digest");
+    expect(readsAfterWrite).toBe(2);
+    expect(published.at(-1)).toEqual(hasProof(record));
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+    runner.dispose();
+  }
+});
+
 it.each(["immediate", "delayed"] as const)(
   "publishes %s proof before sending the next step",
   async (delivery) => {
@@ -1167,13 +1212,23 @@ it.each([
 );
 
 it.each([
-  ["before dispatch", "local Stop", false, true, false],
-  ["after step-up", "local Stop", true, true, false],
-  ["after step-up", "failed renewal", true, false, true],
-  ["after step-up", "local Stop and failed renewal", true, true, true],
+  ["before dispatch", "local Stop", "another execution", true, false],
+  ["after step-up", "local Stop", "another execution", true, false],
+  ["after step-up", "failed renewal", "another execution", false, true],
+  [
+    "after step-up",
+    "local Stop and failed renewal",
+    "another execution",
+    true,
+    true,
+  ],
+  ["after an answer", "local Stop", "another execution", true, false],
+  ["after an answer", "local Stop", "needs-attention", true, false],
 ] as const)(
-  "during a read %s, gives %s precedence over another execution",
-  async (_when, _cause, stepUp, stop, failRenewal) => {
+  "during a read %s, gives %s precedence over %s",
+  async (when, _cause, observed, stop, failRenewal) => {
+    const stepUp = when === "after step-up";
+    const afterAnswer = when === "after an answer";
     const acceptance = samples.ExecutionAcceptance;
     const record = plan();
     if (record.plan.kind !== "immediate" || record.plan.stage !== "final")
@@ -1182,10 +1237,16 @@ it.each([
     record.recovery = samples.RecoveryView as NonNullable<
       PlanRecord["recovery"]
     >;
-    const replacement = {
-      ...record,
-      recovery: { ...record.recovery, executionId: "execution-elsewhere" },
-    };
+    const response: PlanRecord =
+      observed === "needs-attention"
+        ? { ...record, state: observed }
+        : {
+            ...record,
+            recovery: {
+              ...record.recovery,
+              executionId: "execution-elsewhere",
+            },
+          };
     const time = createManualClock();
     const beganRead = deferred<void>();
     const pendingRead = deferred<PlanRecord>();
@@ -1197,7 +1258,7 @@ it.each([
       clock: time.clock,
       heartbeatMs: 250,
       read: async () => {
-        if (++reads !== (stepUp ? 3 : 2)) return record;
+        if (++reads !== (stepUp || afterAnswer ? 3 : 2)) return record;
         beganRead.resolve();
         return pendingRead.promise;
       },
@@ -1216,12 +1277,12 @@ it.each([
     await beganRead.promise;
     if (stop) runner.stop();
     if (failRenewal) await time.advance(250);
-    pendingRead.resolve(replacement);
+    pendingRead.resolve(response);
     await running;
     expect(interruptions).toEqual(
       failRenewal ? [[record.id, "renewal-refused", acceptance]] : [],
     );
-    expect(writes).toEqual([]);
+    expect(writes).toEqual(afterAnswer ? ["step-a"] : []);
   },
 );
 

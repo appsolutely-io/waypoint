@@ -133,11 +133,9 @@
   flex-direction: column;
   align-items: flex-end;
 }
-[data-wp-owned]:where(
-  .waypoint
-    article:is([data-role="user"], [data-role="pending"])
-    > [data-part="bubble"]
-) {
+:where(.waypoint)
+  article:where([data-role="user"], [data-role="pending"])
+  > [data-wp-owned]:where([data-part="bubble"]) {
   max-inline-size: 85%;
   background: color-mix(
     in srgb,
@@ -653,7 +651,9 @@ input[data-wp-owned]:where(
   button[data-wp-owned]:where(
       .waypoint [data-rail-toggle] [aria-expanded="true"]
     ),
-  button[data-wp-owned]:where(.waypoint [aria-current="page"]) {
+  button[data-wp-owned]:where(
+      .waypoint [aria-current="page"]:is(.ant-btn, .wp-antd-button)
+    ) {
     border-block-end: 2px solid Highlight;
   }
   /* The selected tab's inset edge is dropped with shadows: an outline,

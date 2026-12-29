@@ -377,6 +377,29 @@ test("forced colors retain the rail toggle and current conversation edges", asyn
   }
 });
 
+test("forced colors retain neutral rail and user bubble border widths", async ({
+  page,
+}) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.goto("/tests/browser/layout.html");
+  const current = page.locator('.wp-rail [aria-current="page"]');
+  const bubble = page
+    .locator('article[data-role="user"] [data-part="bubble"]')
+    .first();
+  await expect(current).toBeVisible();
+  await expect(bubble).toBeVisible();
+  const buttonBorder = await compareStyles(current, [
+    "border-block-end-width",
+    "border-block-end-color",
+  ]);
+  const bubbleBorder = await compareStyles(bubble, [
+    "border-inline-start-width",
+    "border-inline-end-width",
+  ]);
+  expect.soft(buttonBorder.actual).toEqual(buttonBorder.baseline);
+  expect(bubbleBorder.actual).toEqual(bubbleBorder.baseline);
+});
+
 test("antd date field and textarea retain base inner border, height and minimum", async ({
   page,
 }) => {

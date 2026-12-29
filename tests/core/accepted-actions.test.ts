@@ -3,6 +3,7 @@ import {
   createWaypointClient,
   createMemoryStorage,
   type ClientConfig,
+  type MessageVersionPort,
   type WaypointClient,
 } from "../../src/core/client";
 import type { Conversation } from "../../src/protocol/generated";
@@ -1879,7 +1880,11 @@ it.each(recoveryOrders)(
       return held.promise;
     });
     h.cfg.replies = { recover: host };
-    h.cfg.versions = { ...h.cfg.versions!, regenerate: host };
+    h.cfg.versions = {
+      ...h.cfg.versions!,
+      // The declared result is void; a host may still answer with a refusal.
+      regenerate: host as MessageVersionPort["regenerate"],
+    };
     const calls: Promise<void>[] = [];
     const press = async () => {
       const count = attempts.length;
@@ -1986,9 +1991,9 @@ it.each([false, true])(
         })),
       };
     });
-    const pending: ReturnType<typeof deferred<RecoveryResult>>[] = [];
+    const pending: ReturnType<typeof deferred<void>>[] = [];
     const regenerate = vi.fn((_input: { clientReplyId: string }) => {
-      const held = deferred<RecoveryResult>();
+      const held = deferred<void>();
       pending.push(held);
       return held.promise;
     });

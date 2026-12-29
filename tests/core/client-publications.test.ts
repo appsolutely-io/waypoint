@@ -1468,15 +1468,16 @@ for (const agreed of [false, true])
 
 for (const agreed of [false, true])
   for (const olderFirst of [false, true])
-    it(`preserves overlapping reads' platform failure, agreement=${agreed}, older first=${olderFirst}`, () => {
-      const result = spawnSync(
-        process.execPath,
-        [
-          "--import",
-          "tsx",
-          "--input-type=module",
-          "-e",
-          `
+    for (const trigger of ["open", "end", "stale", "invalidate"] as const)
+      it(`preserves overlapping reads' platform failure, agreement=${agreed}, older first=${olderFirst}, trigger=${trigger}`, () => {
+        const result = spawnSync(
+          process.execPath,
+          [
+            "--import",
+            "tsx",
+            "--input-type=module",
+            "-e",
+            `
         import { createWaypointClient } from "./src/core/client.ts";
         import { config, createManualClock, deferred, flush } from "./tests/support/client.ts";
         const base = config();
@@ -1501,7 +1502,9 @@ for (const agreed of [false, true])
         const older = deferred();
         const newer = deferred();
         pending.push(older.promise, newer.promise);
-        receive({ type: "status", status: "open" });
+        if ("${trigger}" === "open") receive({ type: "status", status: "open" });
+        else if ("${trigger}" === "invalidate") receive({ type: "invalidate" });
+        else receive({ type: "frame", frame: { protocol: "1.0", sequence: 1, type: "${trigger}" === "end" ? "message.end" : "stale", messageId: "absent", status: "completed", reads: ["conversation"] } });
         const direct = client.refresh().then(() => false, error => error === original);
         if (${olderFirst}) { older.resolve(structuredClone(conversation)); await flush(); }
         broken = true;
@@ -1512,27 +1515,82 @@ for (const agreed of [false, true])
         older.resolve(structuredClone(conversation));
         await flush();
         const recovered = await client.refresh();
-        receive({ type: "frame", frame: { protocol: "1.0", sequence: 1, type: "message.start", messageId: "after-clock", role: "assistant" } });
+        receive({ type: "frame", frame: { protocol: "1.0", sequence: 2, type: "message.start", messageId: "after-clock", role: "assistant" } });
         const laterFrame = client.getSnapshot().conversation.messages[0].id;
         client.dispose();
         console.log(JSON.stringify({ directOriginal, unhandled, recovered: recovered.kind, laterFrame }));
       `,
-        ],
-        {
-          encoding: "utf8",
-          timeout: 5000,
-          cwd: fileURLToPath(new URL("../..", import.meta.url)),
-        },
-      );
-      expect(result.error).toBeUndefined();
-      expect(result.status, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout)).toEqual({
-        directOriginal: true,
-        unhandled: [true],
-        recovered: "loaded",
-        laterFrame: "after-clock",
+          ],
+          {
+            encoding: "utf8",
+            timeout: 5000,
+            cwd: fileURLToPath(new URL("../..", import.meta.url)),
+          },
+        );
+        expect(result.error).toBeUndefined();
+        expect(result.status, result.stderr).toBe(0);
+        expect(JSON.parse(result.stdout)).toEqual({
+          directOriginal: true,
+          unhandled: [],
+          recovered: "loaded",
+          laterFrame: "after-clock",
+        });
       });
-    });
+
+it("owns a coalesced invalidation when even its fallback report throws", async () => {
+  const h = harness(true);
+  await h.client.ready;
+  const first = deferred<Conversation>();
+  const trailing = deferred<Conversation>();
+  const initialReads = h.state.reads;
+  h.queueRead(first.promise);
+  h.queueRead(trailing.promise);
+  const direct = h.client.refresh();
+  h.event({ type: "invalidate" });
+  h.event({ type: "invalidate" });
+  expect(h.state.reads).toBe(initialReads + 1);
+  first.resolve(structuredClone(h.conversation));
+  expect((await direct).kind).toBe("loaded");
+  await flush();
+  expect(h.state.reads).toBe(initialReads + 2);
+
+  const original = new Error("clock unavailable");
+  const clock = vi.spyOn(h.clock.clock, "now").mockImplementation(() => {
+    throw original;
+  });
+  try {
+    trailing.reject(new Error("read unavailable"));
+    await flush();
+    expect(console.error).toHaveBeenCalledWith(
+      "Waypoint client.read failed",
+      original,
+    );
+  } finally {
+    clock.mockRestore();
+  }
+  expect((await h.client.refresh()).kind).toBe("loaded");
+});
+
+it("keeps a rejected invalidation fallback from replacing a retired stream problem", async () => {
+  const h = harness(true);
+  h.state.failRead = true;
+  await h.client.ready;
+  expect(h.client.getSnapshot().conversation).toBeNull();
+  const pending = deferred<Conversation>();
+  h.queueRead(pending.promise);
+  h.event({ type: "invalidate" });
+  const original = new Error("retiring read clock unavailable");
+  vi.spyOn(h.clock.clock, "now").mockImplementationOnce(() => {
+    for (let index = 0; index < 128; index++) h.frame({ type: "tool.call" });
+    throw original;
+  });
+  pending.reject(new Error("read unavailable"));
+  await flush();
+  expect(h.client.getSnapshot()).toMatchObject({
+    conversationUnavailable: true,
+    problem: { id: "conversation-unavailable" },
+  });
+});
 
 for (const agreed of [false, true])
   it(`keeps an owning direct read's platform exception, agreement=${agreed}`, async () => {

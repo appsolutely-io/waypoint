@@ -3370,7 +3370,6 @@ export interface WaypointClient {
     // (undocumented)
     setPlan(plan: PlanRecord): void;
     readonly signal?: AbortSignal;
-    // (undocumented)
     stopPlan(id?: string): void;
     stopReply(): Promise<void>;
     // (undocumented)

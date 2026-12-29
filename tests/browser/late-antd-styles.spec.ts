@@ -50,10 +50,26 @@ for (const forced of [false, true])
         .locator(".ant-drawer-inline")
         .evaluate((element) => getComputedStyle(element).position),
     ).toBe("fixed");
-    await page
+    const close = page
       .getByRole("dialog", { name: "Style drawer" })
-      .getByRole("button", { name: "Close", exact: true })
-      .click();
+      .getByRole("button", { name: "Close", exact: true });
+    await page.keyboard.press("Tab");
+    await close.focus();
+    await expect(close).toBeFocused();
+    expect
+      .soft(
+        await close.evaluate((element) => {
+          const ring = getComputedStyle(element);
+          return {
+            width: ring.outlineWidth,
+            style: ring.outlineStyle,
+            offset: ring.outlineOffset,
+          };
+        }),
+        "owned close button focus ring with late antd styles",
+      )
+      .toEqual({ width: "2px", style: "solid", offset: "2px" });
+    await close.click();
     const unavailable = page.locator("#gallery-unavailable");
     await unavailable.hover();
     expect(
@@ -73,6 +89,28 @@ for (const forced of [false, true])
       await button.evaluate((element) => getComputedStyle(element).whiteSpace),
     ).toBe("normal");
   });
+
+test("a natively disabled action keeps the antd disabled surface", async ({
+  page,
+}) => {
+  await page.goto(
+    "/tests/browser/host-styles.html?skin=antd&controls=1&disabledControls=1",
+  );
+  const action = page.locator("#gallery-unavailable");
+  await expect(action).toHaveJSProperty("disabled", true);
+  await expect(action).toHaveAttribute("aria-disabled", "true");
+  await page.addStyleTag({
+    content: "button { transition: none !important; }",
+  });
+  const surfaces = await action.evaluate((element) => {
+    const withAria = getComputedStyle(element).backgroundColor;
+    element.removeAttribute("aria-disabled");
+    return { withAria, native: getComputedStyle(element).backgroundColor };
+  });
+  expect(surfaces.withAria, "native disabled surface with aria-disabled").toBe(
+    surfaces.native,
+  );
+});
 
 for (const state of [
   "",

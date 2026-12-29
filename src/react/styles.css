@@ -634,12 +634,12 @@ input[data-wp-owned]:where(
   [data-wp-owned]:is(.ant-btn, .wp-antd-button):where(
     .ant-btn-default,
     .ant-btn-color-default
-  )[aria-disabled="true"],
+  )[aria-disabled="true"]:where(:not(:disabled)),
 .waypoint
   [data-wp-owned]:is(.ant-btn, .wp-antd-button):where(
     .ant-btn-default,
     .ant-btn-color-default
-  )[aria-disabled="true"]:hover {
+  )[aria-disabled="true"]:where(:not(:disabled)):hover {
   background: var(--wp-background);
 }
 /* System-color overrides follow their token rules so equal-specificity declarations win. */
@@ -1010,7 +1010,7 @@ input[data-wp-owned]:where(.waypoint input[type="checkbox"]) {
 }
 
 /* antd's unlayered focus rules must not replace the chat's visible ring. */
-.wp-antd-button[data-wp-owned]:focus-visible:where(.waypoint *),
+button.wp-antd-button[data-wp-owned]:focus-visible:where(.waypoint *),
 .wp-antd-picker:focus-within:where(
     .waypoint [data-wp-owned].wp-date-label > *
   ) {

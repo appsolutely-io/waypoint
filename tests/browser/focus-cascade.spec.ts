@@ -1,4 +1,10 @@
+import { readFileSync } from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
+
+const reference = readFileSync(
+  new URL("./natural-controls-baseline.css", import.meta.url),
+  "utf8",
+);
 
 const focusResets = {
   universal: ":focus { outline: none }",
@@ -19,6 +25,10 @@ async function reset(page: Page, rule: string, first: boolean): Promise<void> {
     .evaluate((element) => element.classList.add("app"));
   for (const content of first ? [rule, css] : [css, rule])
     await page.addStyleTag({ content });
+  await page.addStyleTag({
+    content:
+      "*, *::before, *::after { transition: none !important; animation: none !important; }",
+  });
 }
 for (const skin of ["neutral", "antd"])
   for (const [name, rule] of Object.entries(focusResets))
@@ -49,8 +59,34 @@ for (const skin of ["neutral", "antd"])
             const style = getComputedStyle(element);
             return { style: style.outlineStyle, width: style.outlineWidth };
           });
-          expect(ring.style, selector).toBe("solid");
-          expect(parseFloat(ring.width), selector).toBeGreaterThanOrEqual(2);
+          const hostWins =
+            name === "application" &&
+            !(
+              skin === "antd" &&
+              ["#gallery-button", "#gallery-unavailable"].includes(selector)
+            );
+          expect(ring.style, selector).toBe(hostWins ? "none" : "solid");
+          if (hostWins) {
+            const previous = await target.evaluate((element, reference) => {
+              const sheets = Array.from(
+                document.querySelectorAll<HTMLStyleElement>("style"),
+              ).filter((sheet) =>
+                sheet.textContent?.includes("[data-wp-owned]:where(.waypoint)"),
+              );
+              const contents = sheets.map((sheet) => sheet.textContent);
+              try {
+                for (const sheet of sheets) sheet.textContent = reference;
+                const style = getComputedStyle(element);
+                return { style: style.outlineStyle, width: style.outlineWidth };
+              } finally {
+                sheets.forEach((sheet, index) => {
+                  sheet.textContent = contents[index]!;
+                });
+              }
+            }, reference);
+            expect(ring, selector).toEqual(previous);
+          } else
+            expect(parseFloat(ring.width), selector).toBeGreaterThanOrEqual(2);
         }
         await page
           .getByRole("button", { name: "Message outline", exact: true })
@@ -90,7 +126,7 @@ for (const skin of ["neutral", "antd"])
           await drawer.evaluate(
             (element) => getComputedStyle(element).outlineStyle,
           ),
-        ).toBe("solid");
+        ).toBe(name === "application" ? "none" : "solid");
         expect(
           await drawer.evaluate((element) =>
             parseFloat(getComputedStyle(element).outlineWidth),
@@ -121,7 +157,7 @@ for (const skin of ["neutral", "antd"])
           await summary.evaluate(
             (element) => getComputedStyle(element).outlineStyle,
           ),
-        ).toBe("solid");
+        ).toBe(name === "application" ? "none" : "solid");
         expect(
           await summary.evaluate((element) =>
             parseFloat(getComputedStyle(element).outlineWidth),

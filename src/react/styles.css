@@ -52,7 +52,7 @@
 }
 /* A visible focus ring, 3:1 against what is around it (WCAG 1.4.11). */
 :where(.waypoint) [data-wp-owned]:focus-visible,
-:where(.waypoint) [data-wp-owned] > .wp-antd-dialog:focus-visible {
+.wp-antd-dialog:focus-visible:where(.waypoint *) {
   outline: 2px solid var(--wp-focus-ring);
   outline-offset: 2px;
 }
@@ -539,7 +539,7 @@ button[data-wp-owned]:where(
 /* The sheet can be as wide as the viewport: its own ring is drawn inside,
    in either skin. */
 .wp-drawer[data-wp-owned]:focus-visible:where(.waypoint *),
-[data-wp-owned] > .wp-antd-dialog:focus-visible:where(.waypoint *),
+.waypoint .wp-antd-dialog:focus-visible,
 :is(.wp-drawer, .wp-antd-dialog)
   .wp-rail
   summary[data-wp-owned]:focus-visible:where(.waypoint *) {
@@ -990,7 +990,7 @@ input[data-wp-owned]:where(.waypoint input[type="checkbox"]) {
   outline-offset: 2px;
 }
 /* antd positions inline drawers absolutely; this dialog covers the viewport. */
-.wp-antd-drawer:where(.waypoint *):has(> [data-wp-owned]) {
+.waypoint .wp-antd-drawer {
   position: fixed;
 }
 /* antd's fixed control height must remain a minimum when labels wrap. */

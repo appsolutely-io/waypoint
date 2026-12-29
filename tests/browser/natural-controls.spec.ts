@@ -204,12 +204,10 @@ test("button children and checkbox flex boxes retain master geometry", async ({
 });
 
 async function compareStyles(target: Locator, properties: readonly string[]) {
-  await target
-    .page()
-    .addStyleTag({
-      content:
-        "*, *::before, *::after { transition: none !important; animation: none !important; }",
-    });
+  await target.page().addStyleTag({
+    content:
+      "*, *::before, *::after { transition: none !important; animation: none !important; }",
+  });
   return target.evaluate(
     (node, { reference, properties }) => {
       const read = () => {
@@ -357,4 +355,40 @@ test("antd date field and textarea retain base inner border, height and minimum"
     ]);
     expect(values.actual).toEqual(values.baseline);
   }
+});
+
+test("old antd drawer without forwarded data attributes covers the viewport and keeps inset focus", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.goto(
+    "/tests/browser/host-styles.html?skin=antd&controls=1&width=500",
+  );
+  await page.getByRole("button", { name: "Open drawer", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Style drawer" });
+  await expect(dialog).toBeVisible();
+  await dialog.evaluate((node) =>
+    node.parentElement!.removeAttribute("data-wp-owned"),
+  );
+  await expect(page.locator(".wp-antd-drawer > [data-wp-owned]")).toHaveCount(
+    0,
+  );
+  expect(
+    await page
+      .locator(".wp-antd-drawer")
+      .evaluate((node) => getComputedStyle(node).position),
+  ).toBe("fixed");
+  await expect(page.locator(".wp-antd-drawer .ant-drawer-mask")).toHaveCSS(
+    "position",
+    "absolute",
+  );
+  const mask = await page
+    .locator(".wp-antd-drawer .ant-drawer-mask")
+    .boundingBox();
+  expect(mask).toEqual({ x: 0, y: 0, width: 900, height: 700 });
+  await page.keyboard.press("Tab");
+  await dialog.focus();
+  await expect(dialog).toHaveCSS("outline-style", "solid");
+  await expect(dialog).toHaveCSS("outline-width", "2px");
+  await expect(dialog).toHaveCSS("outline-offset", "-2px");
 });

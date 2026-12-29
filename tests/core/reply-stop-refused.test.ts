@@ -601,6 +601,7 @@ describe("settling a definite refusal against the press's record", () => {
       const write = deferred<void>();
       const saved = deferred<void>();
       const ran = deferred<void>();
+      const refusedFlow = new Error("The newer flow cannot navigate");
       let holding = false;
       const h = await stopHost({
         streamed: true,
@@ -615,7 +616,7 @@ describe("settling a definite refusal against the press's record", () => {
           list: async () => [],
           setFavourite: async () => {},
           run: async (id) => {
-            if (id !== "leave") return;
+            if (id !== "leave") throw refusedFlow;
             ran.resolve();
             return { conversationId: "other" };
           },
@@ -670,7 +671,7 @@ describe("settling a definite refusal against the press's record", () => {
         } else {
           await ran.promise;
           await flush();
-          await h.client.runFlow("stay", {});
+          await expect(h.client.runFlow("stay", {})).rejects.toBe(refusedFlow);
           write.resolve();
           await switching;
           expect(h.client.getSnapshot().conversationId).toBe("conversation-a");

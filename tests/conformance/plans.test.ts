@@ -1734,6 +1734,14 @@ it.each([
           round: 0,
           revision: 1,
           conversationId,
+          slots: {
+            stop: 0,
+            "cancel-initial": 0,
+            "cancel-review": 0,
+            leave: 0,
+            keep: 0,
+          },
+          versions: { evidence: 0, winner: 0, decisionResolution: 0 },
         },
       };
     };

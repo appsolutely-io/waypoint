@@ -93,6 +93,7 @@ it.each([
   [],
   { error: "measurement failed" },
   [{ name: "entry", passed: false }],
+  [measurement("entry", 0, 2)],
   [measurement("entry", 1, 2), measurement("entry", 1, 2)],
   [{ ...measurement("entry", 1, 2), passed: false }],
   [{ ...measurement("entry", 1, 2), sizeLimit: -1 }],

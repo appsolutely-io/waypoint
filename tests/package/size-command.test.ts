@@ -10,11 +10,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import manifest from "../../package.json";
 
-const childTimeoutMs = 25000;
-vi.setConfig({ testTimeout: 30000 });
+const childTimeoutMs = 8000;
 
 const roots: string[] = [];
 afterEach(() => {

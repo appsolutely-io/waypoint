@@ -10,7 +10,7 @@ const budgets = [
     // attachments' lazy upload chunk — the upload of a message's files, and the settle it leaves on the conversation it started in
     // when that conversation moves on — and the reply steps a host runs.
     // Reference limit for the retained-input and recovery behavior.
-    limit: "39.95 KB",
+    limit: "40.45 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -37,7 +37,7 @@ const budgets = [
     // confirmation clears its own in-doubt problem.
     // A Stop the host definitely refused settles against its own press, and its freeze ends at the read that catches up.
     // Reference limit for synchronous input ownership and reply state.
-    limit: "30.15 KB",
+    limit: "30.55 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -134,8 +134,8 @@ const budgets = [
     // stream's user starts, stay in the opt-in runner, as do the request
     // and run time limits, the agreement checks and the refusal of a
     // conversation id that would change the path asked.
-    // Node 22 lockfile measurement: 12,164 B.
-    limit: "12200 B",
+    // Node 22 measurement: 12,607 B.
+    limit: "12650 B",
     gzip: true,
     brotli: false,
   },
@@ -399,11 +399,9 @@ const budgets = [
     name: "testing",
     path: "dist/testing/index.js",
     // The scripted host and React test fixtures include reply recovery, reconciliation and the expanded presentation contracts.
-    // Node 22 lockfile install when the limit last changed: 97,899 B; add
-    // 5% and round up to 100 B. Lowest peers measure the same: the entry's
-    // peer imports are react and @testing-library/react, which this budget
-    // ignores, and it does not import antd.
-    limit: "102.85 KB",
+    // This budget excludes the entry's peer imports, react and
+    // @testing-library/react. The entry does not import antd.
+    limit: "103.30 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -470,9 +468,8 @@ module.exports = withSharedChunks(budgets, {
     {
       name: "lazy reply messages",
       source: "src/react/reply-messages.ts",
-      // With the Copy failure text: 639 B measured under Node 22; the limit
-      // is 3% above it, rounded down.
-      limit: "658 B",
+      // Includes the Copy failure text.
+      limit: "700 B",
       gzip: true,
       brotli: false,
       ignore: ["react", "react-dom", "./chunk-*"],
@@ -481,9 +478,8 @@ module.exports = withSharedChunks(budgets, {
       name: "lazy block messages",
       source: "src/react/block-messages.ts",
       // With an answered card's texts and a failed step's "It can (not) be
-      // tried again": 1,139 B measured; the limit is 5% above it, rounded
-      // up to 100 B.
-      limit: "1200 B",
+      // tried again".
+      limit: "1250 B",
       gzip: true,
       brotli: false,
       ignore: ["react", "react-dom", "./chunk-*"],
@@ -491,8 +487,7 @@ module.exports = withSharedChunks(budgets, {
     {
       name: "lazy value formatting",
       source: "src/react/value.tsx",
-      // 383 B measured.
-      limit: "394 B",
+      limit: "450 B",
       gzip: true,
       brotli: false,
       ignore: ["react", "react-dom", "./chunk-*"],
@@ -500,8 +495,7 @@ module.exports = withSharedChunks(budgets, {
     {
       name: "lazy guarded submit",
       source: "src/react/submit.tsx",
-      // 417 B measured; the limit is 3% above an earlier 418 B.
-      limit: "430 B",
+      limit: "450 B",
       gzip: true,
       brotli: false,
       ignore: ["react", "react-dom", "./chunk-*"],

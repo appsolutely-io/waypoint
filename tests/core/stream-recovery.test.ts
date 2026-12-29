@@ -1,4 +1,4 @@
-import { it, expect, describe } from "vitest";
+import { it, expect, describe, vi } from "vitest";
 import {
   createWaypointClient,
   ConversationReadError,
@@ -20,6 +20,11 @@ function harness(
     syncStatus?: TransportEvent;
     // Subscriptions (by 0-based index) that fail inside subscribe.
     failInside?: (index: number) => boolean;
+    duringSubscribe?: (
+      id: string,
+      subscription: Subscription,
+      index: number,
+    ) => void;
   } = {},
 ) {
   const bound = options.bound ?? true;
@@ -33,16 +38,22 @@ function harness(
   const control = {
     read: "ok" as ReadMode,
     holdRead: undefined as Promise<void> | undefined,
+    holdNegotiation: undefined as Promise<void> | undefined,
     sendExpired: false,
   };
   const base = config();
   const transport: TransportPort = {
     ...base.transport,
-    negotiate: async () => ({
-      protocol: "1.0",
-      capabilities: ["plans", "flows", "widgets"],
-      ...(bound ? { agreementId: `agreement-${++issued}` } : {}),
-    }),
+    negotiate: async () => {
+      const held = control.holdNegotiation;
+      control.holdNegotiation = undefined;
+      if (held) await held;
+      return {
+        protocol: "1.0",
+        capabilities: ["plans", "flows", "widgets"],
+        ...(bound ? { agreementId: `agreement-${++issued}` } : {}),
+      };
+    },
     read: async (id, context) => {
       reads.push(context?.agreementId);
       readIds.push(id);
@@ -89,6 +100,7 @@ function harness(
         closed: false,
       };
       subscriptions.push(subscription);
+      options.duringSubscribe?.(_id, subscription, subscriptions.length - 1);
       if (options.syncStatus) listener(options.syncStatus);
       if (options.failInside?.(subscriptions.length - 1))
         listener({ type: "status", status: "reconnecting" });
@@ -140,6 +152,237 @@ function harness(
   };
 }
 const DELAYS = [250, 500, 1000, 2000, 4000];
+
+const exhaust = async (h: ReturnType<typeof harness>): Promise<void> => {
+  h.status("reconnecting");
+  for (const delay of DELAYS) await h.manual.advance(delay);
+  await flush();
+};
+
+it("observes a recovery probe rejection during failure reporting", async () => {
+  const h = harness();
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("clock unavailable");
+  try {
+    await h.start();
+    h.status("reconnecting");
+    h.control.read = "network";
+    vi.spyOn(h.manual.clock, "now").mockImplementationOnce(() => {
+      throw original;
+    });
+    await h.manual.advance(250);
+    await flush();
+    expect(diagnostic).toHaveBeenCalledWith(
+      "Waypoint client.read failed",
+      original,
+    );
+    expect(h.manual.pending()).toBe(0);
+    expect(h.subscriptions).toHaveLength(1);
+  } finally {
+    h.client.dispose();
+    vi.restoreAllMocks();
+  }
+});
+
+it("owns a rejecting automatic agreement renewal", async () => {
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("renewal clock unavailable");
+  const h = harness({
+    duringSubscribe: (_id, _subscription, index) => {
+      if (index !== 1) return;
+      h.control.read = "network";
+      vi.spyOn(h.manual.clock, "now").mockImplementationOnce(() => {
+        throw original;
+      });
+    },
+  });
+  try {
+    await h.start();
+    h.control.read = "expired";
+    h.last().listener({ type: "invalidate" });
+    await flush();
+    expect(h.subscriptions).toHaveLength(2);
+    expect(diagnostic).toHaveBeenCalledWith(
+      "Waypoint client.read failed",
+      original,
+    );
+    h.control.read = "ok";
+    await expect(h.client.refresh()).resolves.toMatchObject({ kind: "loaded" });
+  } finally {
+    h.client.dispose();
+    vi.restoreAllMocks();
+  }
+});
+
+it("diagnoses a renewal read failure after switching conversations", async () => {
+  const nextId = "conversation-b";
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("renewal clock unavailable");
+  const h = harness({
+    duringSubscribe: (id, subscription) => {
+      if (id !== nextId || subscription.agreement !== "agreement-2") return;
+      h.control.read = "network";
+      vi.spyOn(h.manual.clock, "now").mockImplementationOnce(() => {
+        throw original;
+      });
+    },
+  });
+  let release!: () => void;
+  try {
+    await h.start();
+    h.control.holdNegotiation = new Promise<void>(
+      (resolve) => (release = resolve),
+    );
+    h.control.read = "expired";
+    h.last().listener({ type: "invalidate" });
+    await vi.waitFor(() => expect(h.control.holdNegotiation).toBeUndefined());
+
+    h.control.read = "ok";
+    await expect(h.client.switchConversation(nextId)).resolves.toMatchObject({
+      kind: "loaded",
+      conversationId: nextId,
+    });
+    const readCount = h.readIds.length;
+    release();
+    await flush();
+
+    expect(h.readIds.slice(readCount)).toEqual([nextId]);
+    expect(h.reads.at(-1)).toBe("agreement-2");
+    const readDiagnostics = diagnostic.mock.calls.filter(
+      ([message]) => message === "Waypoint client.read failed",
+    );
+    expect(readDiagnostics).toHaveLength(1);
+    expect(readDiagnostics[0]?.[1]).toBe(original);
+  } finally {
+    h.client.dispose();
+    release?.();
+    vi.restoreAllMocks();
+  }
+});
+
+it("reopens the replacement stream after its initial read rejects", async () => {
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("replacement read clock unavailable");
+  const h = harness({
+    duringSubscribe: (_id, _subscription, index) => {
+      if (index !== 1) return;
+      h.control.read = "network";
+      vi.spyOn(h.manual.clock, "now").mockImplementationOnce(() => {
+        throw original;
+      });
+    },
+  });
+  try {
+    await h.start();
+    h.control.read = "expired";
+    h.last().listener({ type: "invalidate" });
+    await flush();
+    expect(h.subscriptions).toHaveLength(2);
+    expect(diagnostic).toHaveBeenCalledWith(
+      "Waypoint client.read failed",
+      original,
+    );
+
+    h.control.read = "ok";
+    h.status("reconnecting");
+    await h.manual.advance(250);
+    expect(h.subscriptions.map(({ agreement }) => agreement)).toEqual([
+      "agreement-1",
+      "agreement-2",
+      "agreement-2",
+    ]);
+  } finally {
+    h.client.dispose();
+    vi.restoreAllMocks();
+  }
+});
+
+it("does not diagnose a recovery rejection after its stream retires", async () => {
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("reopen interrupted by disposal");
+  const reopen = vi.fn(() => {
+    h.client.dispose();
+    throw original;
+  });
+  const h = harness({
+    duringSubscribe: (_id, _subscription, index) => {
+      if (index === 1) reopen();
+    },
+  });
+  try {
+    await h.start();
+    h.status("reconnecting");
+    await h.manual.advance(250);
+    expect(reopen).toHaveBeenCalledOnce();
+    expect(h.client.signal?.aborted).toBe(true);
+    expect(diagnostic).not.toHaveBeenCalledWith(
+      "Waypoint client.read failed",
+      original,
+    );
+  } finally {
+    h.client.dispose();
+    vi.restoreAllMocks();
+  }
+});
+
+it("leaves the original agreement renewal rejection with a direct Retry", async () => {
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("renewal clock unavailable");
+  const h = harness({
+    duringSubscribe: (_id, _subscription, index) => {
+      if (index !== 2) return;
+      h.control.read = "network";
+      vi.spyOn(h.manual.clock, "now").mockImplementationOnce(() => {
+        throw original;
+      });
+    },
+  });
+  try {
+    await h.start();
+    h.control.read = "expired";
+    h.last().listener({ type: "invalidate" });
+    await flush();
+    expect(h.client.getSnapshot().problem?.id).toBe("agreement");
+    await expect(h.client.refresh()).rejects.toBe(original);
+    expect(h.subscriptions).toHaveLength(3);
+  } finally {
+    h.client.dispose();
+    diagnostic.mockRestore();
+    vi.restoreAllMocks();
+  }
+});
+
+it("observes a failing report when an online notification restarts recovery", async () => {
+  const h = harness();
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("online recovery clock unavailable");
+  try {
+    await h.start();
+    h.control.read = "network";
+    await exhaust(h);
+    expect(h.client.getSnapshot().streamUnavailable).toBe(true);
+    h.setOnline(false);
+    h.setOnline(true);
+    for (const delay of DELAYS.slice(0, -1)) await h.manual.advance(delay);
+    const now = h.manual.clock.now;
+    vi.spyOn(h.manual.clock, "now").mockImplementation(() => {
+      if (h.client.getSnapshot().streamUnavailable) throw original;
+      return now();
+    });
+    await h.manual.advance(4000);
+    await flush();
+    expect(diagnostic).toHaveBeenCalledWith(
+      "Waypoint client.read failed",
+      original,
+    );
+    expect(h.client.getSnapshot().streamUnavailable).toBe(true);
+    expect(h.manual.pending()).toBe(0);
+  } finally {
+    h.client.dispose();
+    diagnostic.mockRestore();
+    vi.restoreAllMocks();
+  }
+});
 
 describe("bound stream recovery", () => {
   it("closes a failed subscription at once, probes after the first delay and reopens under the agreement", async () => {

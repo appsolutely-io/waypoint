@@ -611,9 +611,10 @@ export interface WaypointClient {
    * resolves `false` and reports nothing. Once the client is disposed or its
    * conversation left, a call made after that resolves `false`; one already
    * in flight still resolves with whether the port took it, and reports
-   * nothing about the port. A failed load of the code behind this action is
-   * still reported, as `on-demand-load` in the conversation shown then, and
-   * the call resolves `false`. After a return, the same rating joins a
+   * nothing about the port. A failed load of the code behind this action
+   * reports `on-demand-load` only while its originating conversation visit
+   * is current; leaving, including returning, suppresses that report. The
+   * call resolves `false`. After a return, the same rating joins a
    * request still in flight from before and resolves with its result, also
    * without a report.
    */
@@ -669,6 +670,10 @@ export interface WaypointClient {
   setPlan(plan: PlanRecord): void;
   confirmPlan(): Promise<void>;
   runPlan(id: string, confirmedDigest: string): Promise<void>;
+  /**
+   * Stops a plan in the conversation shown when called. To stop a plan in
+   * that conversation, call this before switching away.
+   */
   stopPlan(id?: string): void;
   /**
    * Declines a protected plan's initial review: an initial Cancel through
@@ -807,9 +812,10 @@ export interface WaypointClient {
    * Loads and validates a flow's document, to ask for its parameters, and
    * keeps it for the next `runFlow` of that flow in this conversation (a
    * failed run keeps it for a retry); without an id, forgets it. Resolves
-   * with nothing when the source cannot load documents or without an id
-   * (also when the client actions' code cannot load, which reports the
-   * retryable `on-demand-load` problem). Rejects with what `load` or the
+   * with nothing when the source cannot load documents, without an id, or
+   * when the client actions' code cannot load. A code-load failure reports
+   * the retryable `on-demand-load` problem only while the originating
+   * conversation visit is still current. Rejects with what `load` or the
    * document's validation threw, with `{ code: "refused", id:
    * "flow-identity" }` when the document is another request's (and not an
    * alias the source declares), and with `{ code: "refused", id:
@@ -2856,7 +2862,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     void done.then(resolve, reject).finally(() => {
       if (reading?.done !== done) return;
       reading = undefined;
-      if (trailing?.scope === scope) drainInvalidated();
+      drainInvalidated();
     });
     let current = read;
     for (;;) {
@@ -2875,6 +2881,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       }
       current = latestRead;
     }
+  };
+  const automaticRead = (
+    done: Promise<unknown> | undefined,
+    scope: ScopeSignal,
+  ): void => {
+    void done?.catch((error: unknown) =>
+      reportHostError("client.read", error, scope.aborted),
+    );
   };
   const refreshAccepted = async (
     id: string,
@@ -2996,7 +3010,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           !scope.aborted &&
           !isDisposed() &&
           token === readGeneration &&
-          baseRead === appliedRead &&
           state.history?.loading
         )
           update({ history: { ...state.history, loading: false } });
@@ -3406,7 +3419,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       }
     }
     if (frame.type === "stale" || frame.type === "message.end")
-      void refresh(scope);
+      automaticRead(refresh(scope), scope);
   };
   const connect = (continued?: StreamBinding) => {
     close();
@@ -3448,12 +3461,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
                 type: "transport.status",
                 conversationId: state.conversationId,
               });
-              void streamFailed(current);
+              automaticRead(streamFailed(current), current.scope.signal);
               return;
             }
             if (event.status === "open" || event.status === "reconnecting") {
               sequence = -1;
-              void refresh(connection.signal);
+              automaticRead(refresh(connection.signal), connection.signal);
             }
             if (bound !== undefined && event.status === "open" && !healthy) {
               healthy = true;
@@ -3629,7 +3642,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (binding.gaveUp) {
       binding.gaveUp = false;
       update({ streamUnavailable: false });
-      streamFailed(binding);
+      automaticRead(streamFailed(binding), binding.scope.signal);
     }
   };
   let trailing:
@@ -3657,11 +3670,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             request.backgroundFailure,
           )
         : refresh(undefined, request.selectedMessageIds);
-    void pending.catch(() =>
-      (request.backgroundFailure ?? report)({
-        code: "unavailable",
-        id: "conversation-read",
+    automaticRead(
+      pending.catch(() => {
+        if (request.scope.aborted) return;
+        (request.backgroundFailure ?? report)({
+          code: "unavailable",
+          id: "conversation-read",
+        });
       }),
+      request.scope,
     );
   };
   const invalidated = (
@@ -4071,13 +4088,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     string,
     { id: string; planId: string; active?: Promise<void> }
   >();
-  const approvalKey = (planId: string) =>
-    JSON.stringify([state.conversationId, planId]);
   // Stops the plan locally at once (any pending handoff included); returns
   // whether this window had a run of it in progress.
   const inhibit = (planId: string) => {
     const running = clearPlanMemory(planId);
-    stoppedPlans.add(planId);
+    stoppedPlans.add(gateKey(planId));
     runner?.stop(planId);
     return running;
   };
@@ -4089,14 +4104,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         running ||= !!attempt.active;
         confirmations.delete(key);
       }
-    confirmedDigests.delete(approvalKey(planId));
+    confirmedDigests.delete(gateKey(planId));
     return running;
   };
   // Actions that wait for readiness first and are not needed for the
   // first render load with their own chunk on first use.
   let actionLoadProblem: Problem | undefined;
+  let reportedActionLoadProblem: Problem | undefined;
   const recoverActionLoad = <T>(load: Promise<T>): Promise<T> => {
-    const previous = actionLoadProblem;
+    const previous = reportedActionLoadProblem;
     return load.then((module) => {
       if (previous && state.problem === previous) update({ problem: null });
       return module;
@@ -4115,7 +4131,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   let onDemand: Promise<OnDemand> | undefined;
   let actionCode: OnDemand | undefined;
-  const later = <T = void>(use: (actions: OnDemand) => Promise<T>) =>
+  const later = <T = void>(
+    use: (actions: OnDemand) => Promise<T>,
+    scope = conversationScope.signal,
+  ) =>
     (onDemand ??= recoverActionLoad(
       loadActionModule().then(async (module) => {
         held ??= (await import("./version-display")).createVersionDisplay(
@@ -4148,7 +4167,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           },
           emit,
           refresh: refreshAccepted,
-          stopped: (id) => stoppedPlans.has(id),
+          stopped: (id) => stoppedPlans.has(gateKey(id)),
           versionAsking: (id) => {
             const message = state.conversation?.messages.find(
               (m) => m.id === id,
@@ -4169,15 +4188,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           },
           refusedPending,
           readOnly: (id) => readOnly(adoptedRecord(id)),
-          confirmedDigest: (id) => confirmedDigests.get(approvalKey(id)),
+          confirmedDigest: (id) => confirmedDigests.get(gateKey(id)),
           finishPlanRead,
           showPlan,
           switchTo,
           update,
           tabSelected: () => tabSelected,
-          sendReply,
+          sendReplyOutcome,
           confirmed: (planId, digest) =>
-            confirmedDigests.set(approvalKey(planId), digest),
+            confirmedDigests.set(gateKey(planId), digest),
           run: (scope, planId, digest, acceptance) =>
             acceptance
               ? runner?.run(planId, digest, acceptance).catch((error) => {
@@ -4194,7 +4213,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       throw error;
     })).then(use, () => {
       actionLoadProblem = { code: "retryable", id: "on-demand-load" };
-      report(actionLoadProblem);
+      if (!scope.aborted) {
+        reportedActionLoadProblem = actionLoadProblem;
+        report(reportedActionLoadProblem);
+      }
     });
   // Every plan record, from any source, is adopted only through the gate.
   const adoptPlan = (plan: PlanRecord): boolean => {
@@ -4362,7 +4384,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const scope = conversationScope.signal;
       return ready.then(async () => {
         if (!formMode())
-          await later((actions) => actions.version(scope, "regenerate", id));
+          await later(
+            (actions) => actions.version(scope, "regenerate", id),
+            scope,
+          );
       });
     },
     canRegenerate: (id) => negotiated && !isDisposed() && !!regeneration(id),
@@ -4888,7 +4913,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         report({ code: "refused", id: plan.id });
         return sendsNothing;
       }
-      if (stoppedPlans.has(plan.id)) {
+      if (stoppedPlans.has(gateKey(plan.id))) {
         report({ code: "stopped", id: plan.id });
         return sendsNothing;
       }
@@ -4946,7 +4971,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       await ready;
       if (restricted()) return;
       if (isDisposed()) return;
-      if (stoppedPlans.has(id)) {
+      if (stoppedPlans.has(gateKey(id))) {
         report({ code: "stopped", id });
         return;
       }
@@ -5068,7 +5093,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               ? "retrying"
               : "loading",
         });
-        await later((actions) => actions.loadFlows(load));
+        await later((actions) => actions.loadFlows(load), clientScope.signal);
       } finally {
         // The client actions' code could not load, so no load ended it.
         if (
@@ -5091,7 +5116,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       update({ flowTab });
     },
     setFavourite: (id, favourite) =>
-      later((actions) => actions.setFavourite(id, favourite)),
+      later(
+        (actions) => actions.setFavourite(id, favourite),
+        clientScope.signal,
+      ),
     canPrepareFlow: () => !!config.flowSource?.load,
     flowRunId: () => readId(),
     keepWaiting() {
@@ -5428,14 +5456,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const conversationId = state.conversationId;
     const scope = conversationScope.signal;
     const navigation = navigationEpoch;
-    const current = () =>
-      !scope.aborted && !owner?.aborted && navigation === navigationEpoch;
+    const current = () => !scope.aborted && !owner?.aborted;
+    const dispatchCurrent = () => current() && navigation === navigationEpoch;
     const operation = async (): Promise<ReplyOutcome> => {
       await ready;
       if (
         !negotiated ||
         state.conversationUnavailable ||
-        !current() ||
+        !dispatchCurrent() ||
         canSend?.() === false ||
         (reply.kind === "stop" && !stopOffered())
       )
@@ -5477,7 +5505,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             (entry) => entry.id === reply.clientMessageId,
           );
           undoMessage = () => {
-            if (!current()) return;
+            if (!dispatchCurrent()) return;
             const at = prepared ? entries.indexOf(prepared) : -1;
             if (at >= 0) {
               entries.splice(at, 1);
@@ -5515,7 +5543,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           if (!stopOffered()) return notSent;
         }
         if (
-          !current() ||
+          !dispatchCurrent() ||
           state.conversationUnavailable ||
           canSend?.() === false
         )
@@ -5908,7 +5936,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const settling = refresh();
     // The replacement binding owns its recovery from now on; outcomes that
     // arrive before this read settles wait for it.
-    if (stream) stream.settling = settling;
+    if (stream) stream.settling = settling.catch(() => undefined);
     const result = await settling;
     const interruptedPlan = state.plan?.id;
     if (
@@ -5949,6 +5977,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       scheduleRetry();
     });
     rebinding = attempt;
+    automaticRead(attempt, clientScope.signal);
     // Tells the view that Stop is not offered while this lasts.
     if (offered) update({});
     return attempt;

@@ -1505,10 +1505,9 @@ describe("the visit and the client around a refused Stop", () => {
     }
   });
 
-  it("stop navigation epoch guards outcomes while storage delays switch", async () => {
-    // The refusal arrives after the navigation began and while it waits on
-    // a storage write: it neither reports, publishes nor reads.
-    for (const code of ["refused", "agreement-expired"]) {
+  it.each(["refused", "agreement-expired"])(
+    "settles a Stop refused with %s before the switch lands",
+    async (code) => {
       const gate = deferred<void>();
       let holding = false;
       const h = await stopHost({
@@ -1517,40 +1516,103 @@ describe("the visit and the client around a refused Stop", () => {
           if (holding) await gate.promise;
         }).storage,
       });
+      const diagnostic = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => {});
       try {
         const pressed = await h.press();
-        const before = h.client.getSnapshot().conversationId;
         holding = true;
         const drafted = h.client.setDraft("pending");
         const switching = h.client.switchConversation("other");
         await flush();
-        expect(h.client.getSnapshot().conversationId, code).toBe(before);
-        let published = 0;
-        h.client.subscribe(() => published++);
-        const reads = h.counts().reads;
+        expect(h.client.getSnapshot().conversationId).toBe("conversation-a");
+        const before = h.counts();
+        h.reply().content = "Host text";
         h.rejectCode(0, code);
-        await pressed.done;
-        await flush();
-        expect(h.problems, code).toEqual([]);
-        expect(published, code).toBe(0);
-        expect(h.counts().reads, code).toBe(reads);
+        await vi.waitFor(() =>
+          expect(h.view()).toMatchObject({
+            status: "writing",
+            content: "Host text",
+            problem: { id: REFUSED, code },
+          }),
+        );
+        expect(h.problems).toEqual([REFUSED]);
+        expect(h.counts().reads).toBe(before.reads + 1);
+        expect(h.counts().negotiations).toBe(
+          before.negotiations + Number(code === "agreement-expired"),
+        );
         holding = false;
         gate.resolve();
-        await Promise.all([drafted, switching]);
-        expect(h.client.getSnapshot().conversationId, code).toBe("other");
+        await Promise.all([drafted, switching, pressed.done]);
+        expect(h.client.getSnapshot().conversationId).toBe("other");
+        expect(h.view().problem).toBeNull();
+        expect(h.problems).toEqual([REFUSED]);
+        expect(diagnostic.mock.calls).toEqual([
+          ["Waypoint transport.send failed", expect.objectContaining({ code })],
+        ]);
       } finally {
+        diagnostic.mockRestore();
+        gate.resolve();
         h.dispose();
       }
-    }
-  });
+    },
+  );
+
+  it.each(["saved", "storage refused"])(
+    "unfreezes Stop after an overtaken switch when the draft is %s",
+    async (write) => {
+      const gate = deferred<void>();
+      const save = vi.fn(async () => {
+        await gate.promise;
+        if (write === "storage refused")
+          throw new Error("Store refused the draft");
+      });
+      const run = vi.fn().mockResolvedValueOnce({ conversationId: "other" });
+      const h = await stopHost({
+        streamed: true,
+        flowSource: { list: async () => [], setFavourite: async () => {}, run },
+        storage: memoryStorage(save).storage,
+      });
+      try {
+        const pressed = await h.press();
+        const drafted = h.client.setDraft("pending");
+        await vi.waitFor(() => expect(save).toHaveBeenCalled());
+        const switching = h.client.runFlow("first", {});
+        await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+        await flush();
+        await h.client.runFlow("second", {});
+        expect(run).toHaveBeenCalledTimes(2);
+        h.reply().content = "Host text";
+        h.rejectCode(0, "refused");
+        await vi.waitFor(() =>
+          expect(h.view()).toMatchObject({
+            status: "writing",
+            content: "Host text",
+            problem: { id: REFUSED },
+          }),
+        );
+        gate.resolve();
+        await Promise.all([drafted, switching, pressed.done]);
+        expect(h.client.getSnapshot().conversationId).toBe("conversation-a");
+        expect(h.view()).toMatchObject({
+          status: "writing",
+          content: "Host text",
+        });
+        expect(h.problems.filter((id) => id === REFUSED)).toEqual([REFUSED]);
+        if (write === "storage refused")
+          expect(h.problems).toContain("storage-write");
+      } finally {
+        gate.resolve();
+        h.dispose();
+      }
+    },
+  );
 
   it("stop refusal ordered with navigation storage waiting", async () => {
     // The refusal is told and the reply still frozen when a switch starts
     // and waits on a storage write. While it waits nothing changes; the
     // visit change then ends the freeze and the Problem. A write that fails
     // replaces the Problem with its own and sends nothing.
-    // A refusal arriving after the switch began: "stop navigation epoch
-    // guards outcomes while storage delays switch".
     for (const write of ["succeeds", "fails"] as const) {
       const gate = deferred<void>();
       let holding = false;

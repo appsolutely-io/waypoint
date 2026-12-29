@@ -10,7 +10,7 @@ const budgets = [
     // attachments' lazy upload chunk — the upload of a message's files, and the settle it leaves on the conversation it started in
     // when that conversation moves on — and the reply steps a host runs.
     // Reference limit for the retained-input and recovery behavior.
-    limit: "39.8 KB",
+    limit: "39.95 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -37,7 +37,7 @@ const budgets = [
     // confirmation clears its own in-doubt problem.
     // A Stop the host definitely refused settles against its own press, and its freeze ends at the read that catches up.
     // Reference limit for synchronous input ownership and reply state.
-    limit: "30.05 KB",
+    limit: "30.15 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -78,7 +78,7 @@ const budgets = [
     path: "dist/on-demand.js",
     // Host failure observation joins scoped recovery and other optional client actions behind the on-demand entry.
     // Node 22 lockfile measurement: 4,263 B.
-    limit: "4300 B",
+    limit: "4450 B",
     gzip: true,
     brotli: false,
   },
@@ -399,6 +399,10 @@ const budgets = [
     name: "testing",
     path: "dist/testing/index.js",
     // The scripted host and React test fixtures include reply recovery, reconciliation and the expanded presentation contracts.
+    // The original Node 22 lockfile measurement was 97,899 B with 5%
+    // headroom rounded up to 100 B. Lowest peers measure the same: the
+    // entry's peer imports are react and @testing-library/react, which
+    // this budget ignores, and it does not import antd.
     // Node 22 lockfile build: 102,802 B. Leave at least 25 B and round
     // the budget up to a multiple of 50 B. React peers are excluded.
     limit: "102850 B",

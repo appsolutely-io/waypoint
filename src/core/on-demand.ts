@@ -9,6 +9,7 @@ import type {
   ConversationReadResult,
   ReplyDelivery,
   ReplyInput,
+  ReplyOutcome,
   ReplyRecoveryInput,
   WaypointClient,
   WaypointEvent,
@@ -126,12 +127,12 @@ export interface OnDemandContext {
   update(patch: Partial<ClientSnapshot>): void;
   // Whether the user chose a flow tab, which a load then keeps.
   tabSelected(): boolean;
-  sendReply(
+  sendReplyOutcome(
     owner: ScopeSignal | undefined,
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
     canSend?: () => boolean,
-  ): Promise<boolean>;
+  ): Promise<ReplyOutcome>;
   // Records the digest a confirmation was accepted for.
   confirmed(planId: string, digest: string): void;
   // Starts the run of a confirmed plan, under its acceptance if protected.
@@ -172,7 +173,7 @@ export function createOnDemand(context: OnDemandContext) {
       id: string;
       messageKey: string;
       problem?: Problem;
-      active?: Promise<boolean | Problem>;
+      active?: (scope: ScopeSignal) => Promise<boolean | Problem>;
     }
   >();
   // One prepared flow document, for the conversation it was prepared in;
@@ -372,7 +373,7 @@ export function createOnDemand(context: OnDemandContext) {
       clientReplyId: string,
       versionIndex: number | undefined,
     ) {
-      await context.sendReply(scope, {
+      await context.sendReplyOutcome(scope, {
         kind: "stop",
         clientReplyId,
         messageId,
@@ -403,7 +404,7 @@ export function createOnDemand(context: OnDemandContext) {
         index,
       ]);
       const previous = versionAttempts.get(key);
-      if (previous?.active) return previous.active;
+      if (previous?.active) return previous.active(scope);
       const message = state.conversation?.messages.find(
         (message) => message.id === messageId,
       );
@@ -433,12 +434,16 @@ export function createOnDemand(context: OnDemandContext) {
         clientReplyId: attempt.id,
         signal: scope,
       };
-      attempt.active = (async () => {
+      let participant = scope;
+      const done = (async (): Promise<
+        boolean | { recipient: ScopeSignal; problem: Problem }
+      > => {
         context.emit({
           type: "reply",
           conversationId: input.conversationId,
           replyId: attempt.id,
         });
+        if (scope.aborted || !context.live()) return false;
         const editing = operation === "edit";
         let accepted = false;
         try {
@@ -448,7 +453,7 @@ export function createOnDemand(context: OnDemandContext) {
               editing
                 ? config.versions!.edit({ ...input, content: content ?? "" })
                 : config.versions!.select({ ...input, index: index! }),
-            () => scope.aborted,
+            () => participant.aborted,
           );
           accepted = true;
           delete attempt.active;
@@ -465,16 +470,25 @@ export function createOnDemand(context: OnDemandContext) {
             scope.aborted,
           );
         } catch (error) {
-          if (!accepted && !scope.aborted) {
-            attempt.problem = asProblem(error, attempt.id);
-            return report(attempt.problem);
+          const recipient = participant;
+          if (!accepted && !recipient.aborted) {
+            const problem = (attempt.problem = asProblem(error, attempt.id));
+            report(problem);
+            return { recipient, problem };
           }
         }
         return accepted;
       })().finally(() => {
         delete attempt.active;
       });
-      return attempt.active;
+      attempt.active = async (joined) => {
+        participant = joined;
+        const result = await done;
+        return typeof result === "boolean"
+          ? result
+          : result.recipient === joined && result.problem;
+      };
+      return attempt.active(scope);
     },
     // Sends a confirmation pressed in the chat and, when it is accepted and
     // nothing stopped or superseded it on the way, starts the run.
@@ -498,7 +512,7 @@ export function createOnDemand(context: OnDemandContext) {
         return;
       }
       let acceptance: ExecutionAcceptance | undefined;
-      const accepted = await context.sendReply(
+      const outcome = await context.sendReplyOutcome(
         scope,
         {
           kind: "confirm",
@@ -513,13 +527,20 @@ export function createOnDemand(context: OnDemandContext) {
         },
         input.canSend,
       );
-      if (scope.aborted || context.disposed() || !input.current()) return;
-      if (!accepted) {
+      if (scope.aborted || context.disposed()) return;
+      if (!outcome.accepted) {
+        // A reply observer can report the same ID before the press is sent.
+        if (
+          !input.current() &&
+          (!outcome.problem || context.state().problem?.id !== input.replyId)
+        )
+          return;
         context.update({
           confirmationRefusal: { token, problemId: input.replyId },
         });
         return;
       }
+      if (!input.current()) return;
       if (input.refused(acceptance)) {
         if (!input.stale()) report({ code: "in-doubt", id: input.replyId });
         return;

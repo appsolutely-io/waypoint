@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test, type Locator } from "@playwright/test";
 
@@ -5,6 +6,14 @@ const reference = readFileSync(
   new URL("./natural-controls-baseline.css", import.meta.url),
   "utf8",
 );
+
+test("historical geometry stylesheet matches the accepted base", () => {
+  expect(reference.replace(/^\/\*[^\n]*\*\/\n/, "")).toBe(
+    execFileSync("git", ["show", "1002883:src/react/styles.css"], {
+      encoding: "utf8",
+    }),
+  );
+});
 
 async function geometry(target: Locator, kind: "tabs" | "label") {
   return target.evaluate(
@@ -192,4 +201,160 @@ test("button children and checkbox flex boxes retain master geometry", async ({
   expect(measured.actual).toHaveLength(5);
   expect(measured.actual).toEqual(measured.baseline);
   expect(measured.checkbox).toEqual(measured.baselineCheckbox);
+});
+
+async function compareStyles(target: Locator, properties: readonly string[]) {
+  await target
+    .page()
+    .addStyleTag({
+      content:
+        "*, *::before, *::after { transition: none !important; animation: none !important; }",
+    });
+  return target.evaluate(
+    (node, { reference, properties }) => {
+      const read = () => {
+        const style = getComputedStyle(node);
+        return Object.fromEntries(
+          properties.map((name) => [name, style.getPropertyValue(name)]),
+        );
+      };
+      const sheet = document.querySelector<HTMLStyleElement>(
+        'style[data-vite-dev-id$="/src/react/styles.css"]',
+      )!;
+      const current = sheet.textContent;
+      const actual = read();
+      try {
+        sheet.textContent = reference;
+        return { actual, baseline: read() };
+      } finally {
+        sheet.textContent = current;
+      }
+    },
+    { reference, properties },
+  );
+}
+
+for (const skin of ["neutral", "antd"]) {
+  test(`${skin}: coarse outline retains its historical compact targets`, async ({
+    page,
+  }) => {
+    await page.goto(`/tests/browser/host-styles.html?skin=${skin}&controls=1`);
+    await expect(page.locator("#gallery-button")).toBeVisible();
+    const session = await page.context().newCDPSession(page);
+    await session.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    expect(
+      await page.evaluate(() => matchMedia("(pointer: coarse)").matches),
+    ).toBe(true);
+    await page
+      .getByRole("button", { name: "Message outline", exact: true })
+      .click();
+    for (const selector of [".wp-outline a", ".wp-outline input"]) {
+      const target = page.locator(`#host ${selector}`).first();
+      await expect(target).toBeVisible();
+      const values = await compareStyles(target, [
+        "min-block-size",
+        "min-inline-size",
+        "display",
+        "padding",
+      ]);
+      expect(values.baseline["min-block-size"]).toBe("24px");
+      expect(values.actual).toEqual(values.baseline);
+    }
+  });
+  test(`${skin}: later host keyboard focus paint retains base precedence`, async ({
+    page,
+  }) => {
+    await page.goto(`/tests/browser/host-styles.html?skin=${skin}&controls=1`);
+    await expect(page.locator("#gallery-button")).toBeVisible();
+    await page.locator("body").evaluate((node) => node.classList.add("app"));
+    await page.addStyleTag({
+      content:
+        ".app button:focus-visible, .app input:focus-visible { outline: 4px solid rgb(93, 26, 135); outline-offset: 5px }",
+    });
+    for (const selector of [
+      "#gallery-primary",
+      '#host [data-library-controls] input:not([type="checkbox"])',
+    ]) {
+      const target = page.locator(selector).first();
+      await page.keyboard.press("Tab");
+      await target.focus();
+      const values = await compareStyles(target, [
+        "outline-width",
+        "outline-color",
+        "outline-offset",
+      ]);
+      expect(values.baseline["outline-width"]).toBe("4px");
+      expect(values.actual).toEqual(values.baseline);
+    }
+  });
+  for (const layout of ["panel", "page", "sheet", "floating"])
+    test(`${skin} ${layout}: root layout retains precedence over a host chat class`, async ({
+      page,
+    }) => {
+      await page.goto(
+        `/tests/browser/host-styles.html?skin=${skin}&layout=${layout}`,
+      );
+      const root = page.locator("#host > .waypoint");
+      await expect(root).toHaveAttribute("data-layout", layout);
+      await page.addStyleTag({
+        content:
+          ".waypoint { position: relative; display: block; inline-size: 500px; min-block-size: 7px; border: 5px solid red; border-radius: 30px }",
+      });
+      const values = await compareStyles(root, [
+        "position",
+        "display",
+        "inline-size",
+        "min-block-size",
+        "border-top-width",
+        "border-radius",
+      ]);
+      expect(values.actual).toEqual(values.baseline);
+    });
+  test(`${skin}: quotation, rail list, heading and table cells retain base styles`, async ({
+    page,
+  }) => {
+    await page.goto(`/tests/browser/host-styles.html?skin=${skin}&rail=1`);
+    await expect(page.locator("#host .wp-markdown blockquote")).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    for (const selector of [
+      ".wp-markdown blockquote",
+      ".wp-rail ul",
+      '[data-part="topBar"] h2',
+      ".wp-markdown td",
+      ".wp-markdown th",
+    ]) {
+      const target = page.locator(`#host ${selector}`).first();
+      await expect(target).toBeVisible();
+      const values = await compareStyles(target, [
+        "margin",
+        "padding",
+        "border-inline-start-width",
+        "font-size",
+        "list-style-type",
+        "white-space",
+        "overflow-wrap",
+      ]);
+      expect(values.actual).toEqual(values.baseline);
+    }
+  });
+}
+test("antd date field and textarea retain base inner border, height and minimum", async ({
+  page,
+}) => {
+  await page.goto("/tests/browser/host-styles.html?skin=antd&controls=1");
+  const date = page.getByRole("textbox", { name: "Gallery date", exact: true });
+  await expect(date).toBeVisible();
+  for (const target of [
+    date,
+    page.locator(".wp-antd-picker"),
+    page.getByRole("textbox", { name: "Gallery text", exact: true }),
+  ]) {
+    const values = await compareStyles(target, [
+      "border-top-width",
+      "height",
+      "min-block-size",
+      "min-height",
+    ]);
+    expect(values.actual).toEqual(values.baseline);
+  }
 });

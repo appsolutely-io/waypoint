@@ -119,9 +119,6 @@ function expectedValues(key: string): Record<Kind, Measurements> {
         offset: "2px",
       };
     }
-    // Fine-pointer textareas retain antd's control minimum; coarse targets have their own check.
-    expect(expected.textarea.minHeight).toBe("24px");
-    expected.textarea.minHeight = "32px";
   }
   if (key === "neutral/unset") {
     // Inline boxes ignore target dimensions; owned buttons now retain a dimensioned box.

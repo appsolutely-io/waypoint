@@ -51,7 +51,7 @@
   transition: color var(--wp-motion) var(--wp-easing);
 }
 /* A visible focus ring, 3:1 against what is around it (WCAG 1.4.11). */
-.waypoint [data-wp-owned]:focus-visible,
+:where(.waypoint) [data-wp-owned]:focus-visible,
 :where(.waypoint) [data-wp-owned] > .wp-antd-dialog:focus-visible {
   outline: 2px solid var(--wp-focus-ring);
   outline-offset: 2px;
@@ -163,7 +163,7 @@
 [data-wp-owned]:where(.waypoint .wp-outline [data-outline-filter]) {
   margin-block-start: var(--wp-space1);
 }
-input[data-wp-owned]:where(.waypoint .wp-outline [data-outline-filter] input) {
+.wp-outline [data-outline-filter] input[data-wp-owned]:where(.waypoint *) {
   box-sizing: border-box;
   inline-size: 100%;
   min-block-size: 24px;
@@ -211,6 +211,12 @@ textarea[data-wp-owned]:where(
     .waypoint textarea:not(.ant-input, .wp-antd-textarea)
   ) {
   min-block-size: 3rem;
+}
+textarea[data-wp-owned]:where(.waypoint .wp-antd-textarea) {
+  min-block-size: 24px;
+}
+.wp-date-label input[data-wp-owned]:where(.waypoint *) {
+  border: 1px solid var(--wp-control-border);
 }
 textarea[data-wp-owned]:where(.waypoint textarea) {
   inline-size: 100%;
@@ -720,7 +726,7 @@ a[data-wp-owned]:where(.waypoint li > a),
   display: inline-flex;
   align-items: center;
 }
-a[data-wp-owned]:where(.waypoint .wp-outline a) {
+.wp-outline a[data-wp-owned]:where(.waypoint *) {
   /* A target of at least 24 by 24 px with room between (WCAG 2.5.8). */
   display: block;
   min-block-size: 24px;
@@ -746,10 +752,10 @@ input[data-wp-owned]:where(.waypoint input[type="checkbox"]) {
   max-inline-size: 100%;
 }
 /* antd size variants keep their theme scale while allowing wrapped labels. */
-.waypoint [data-wp-owned]:is(.ant-btn, .wp-antd-button).ant-btn-sm {
+[data-wp-owned].ant-btn-sm:where(.waypoint :is(.ant-btn, .wp-antd-button)) {
   min-block-size: max(var(--wp-target), var(--wp-btn, 0) * 0.75px);
 }
-.waypoint [data-wp-owned]:is(.ant-btn, .wp-antd-button).ant-btn-lg {
+[data-wp-owned].ant-btn-lg:where(.waypoint :is(.ant-btn, .wp-antd-button)) {
   min-block-size: max(var(--wp-target), var(--wp-btn, 0) * 1.25px);
 }
 @media (pointer: coarse) {
@@ -794,7 +800,7 @@ input[data-wp-owned]:where(.waypoint input[type="checkbox"]) {
   }
 
   /* antd's size rules must not reduce the chat's touch target. */
-  .waypoint [data-wp-owned]:is(.ant-btn, .wp-antd-button) {
+  [data-wp-owned]:is(.ant-btn, .wp-antd-button):where(.waypoint *) {
     --wp-target: 44px;
   }
 }
@@ -817,14 +823,14 @@ input[data-wp-owned]:where(.waypoint input[type="checkbox"]) {
     order: 2;
   }
 }
-[data-wp-owned]:where(.waypoint[data-layout="panel"]) {
+.waypoint[data-layout="panel"]:where([data-wp-owned]) {
   position: relative;
   inline-size: 100%;
 }
 /* The page layout fills the page: the transcript takes the height left,
    and the composer sits at the bottom. Other layouts keep the transcript's
    cap, since their host decides their height. */
-[data-wp-owned]:where(.waypoint[data-layout="page"]) {
+.waypoint[data-layout="page"]:where([data-wp-owned]) {
   display: flex;
   flex-direction: column;
 }
@@ -864,13 +870,13 @@ input[data-wp-owned]:where(.waypoint input[type="checkbox"]) {
 [data-wp-owned]:where(.waypoint[data-layout="page"] .wp-transcript) {
   max-block-size: none;
 }
-[data-wp-owned]:where(.waypoint[data-layout="page"]) {
+.waypoint[data-layout="page"]:where([data-wp-owned]) {
   inline-size: 100%;
   min-block-size: 100dvh;
   border: 0;
   border-radius: 0;
 }
-[data-wp-owned]:where(.waypoint[data-layout="floating"]) {
+.waypoint[data-layout="floating"]:where([data-wp-owned]) {
   position: fixed;
   inset-inline-end: var(--wp-space);
   inset-block-end: var(--wp-space);
@@ -878,7 +884,7 @@ input[data-wp-owned]:where(.waypoint input[type="checkbox"]) {
   max-block-size: calc(100dvh - 2 * var(--wp-space));
   overflow: auto;
 }
-[data-wp-owned]:where(.waypoint[data-layout="sheet"]) {
+.waypoint[data-layout="sheet"]:where([data-wp-owned]) {
   position: fixed;
   inset-inline: 0;
   inset-block-end: 0;
@@ -976,13 +982,10 @@ input[data-wp-owned]:where(.waypoint input[type="checkbox"]) {
 }
 
 /* antd's unlayered focus rules must not replace the chat's visible ring. */
-.waypoint
-  [data-wp-owned]:is(
-    .wp-antd-button,
-    .wp-antd-input,
-    .wp-antd-textarea
-  ):focus-visible,
-.waypoint [data-wp-owned] > .wp-antd-picker:focus-within {
+.wp-antd-button[data-wp-owned]:focus-visible:where(.waypoint *),
+.wp-antd-picker:focus-within:where(
+    .waypoint [data-wp-owned].wp-date-label > *
+  ) {
   outline: 2px solid var(--wp-focus-ring);
   outline-offset: 2px;
 }
@@ -991,7 +994,7 @@ input[data-wp-owned]:where(.waypoint input[type="checkbox"]) {
   position: fixed;
 }
 /* antd's fixed control height must remain a minimum when labels wrap. */
-.waypoint [data-wp-owned]:is(.ant-btn, .wp-antd-button) {
+[data-wp-owned]:is(.ant-btn, .wp-antd-button):where(.waypoint *) {
   height: auto;
   min-height: max(var(--wp-target, 24px), var(--wp-btn, 0) * 1px);
   white-space: normal;

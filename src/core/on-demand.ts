@@ -9,6 +9,7 @@ import type {
   ConversationReadResult,
   ReplyDelivery,
   ReplyInput,
+  ReplyOutcome,
   ReplyRecoveryInput,
   WaypointClient,
   WaypointEvent,
@@ -126,12 +127,12 @@ export interface OnDemandContext {
   update(patch: Partial<ClientSnapshot>): void;
   // Whether the user chose a flow tab, which a load then keeps.
   tabSelected(): boolean;
-  sendReply(
+  sendReplyOutcome(
     owner: ScopeSignal | undefined,
     reply: ReplyInput,
     delivered?: (delivery: ReplyDelivery) => void,
     canSend?: () => boolean,
-  ): Promise<boolean>;
+  ): Promise<ReplyOutcome>;
   // Records the digest a confirmation was accepted for.
   confirmed(planId: string, digest: string): void;
   // Starts the run of a confirmed plan, under its acceptance if protected.
@@ -372,7 +373,7 @@ export function createOnDemand(context: OnDemandContext) {
       clientReplyId: string,
       versionIndex: number | undefined,
     ) {
-      await context.sendReply(scope, {
+      await context.sendReplyOutcome(scope, {
         kind: "stop",
         clientReplyId,
         messageId,
@@ -511,7 +512,7 @@ export function createOnDemand(context: OnDemandContext) {
         return;
       }
       let acceptance: ExecutionAcceptance | undefined;
-      const accepted = await context.sendReply(
+      const outcome = await context.sendReplyOutcome(
         scope,
         {
           kind: "confirm",
@@ -526,13 +527,16 @@ export function createOnDemand(context: OnDemandContext) {
         },
         input.canSend,
       );
-      if (scope.aborted || context.disposed() || !input.current()) return;
-      if (!accepted) {
+      if (scope.aborted || context.disposed()) return;
+      if (!outcome.accepted) {
+        // A superseded press may have been withdrawn before dispatch.
+        if (!outcome.problem && !input.current()) return;
         context.update({
           confirmationRefusal: { token, problemId: input.replyId },
         });
         return;
       }
+      if (!input.current()) return;
       if (input.refused(acceptance)) {
         if (!input.stale()) report({ code: "in-doubt", id: input.replyId });
         return;

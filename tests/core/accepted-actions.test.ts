@@ -8,7 +8,11 @@ import {
   type TransportEvent,
   type WaypointClient,
 } from "../../src/core/client";
-import type { Conversation, ManifestEntry } from "../../src/protocol/generated";
+import type {
+  Conversation,
+  ManifestEntry,
+  PlanRecord,
+} from "../../src/protocol/generated";
 import { createFormSession } from "../../src/core/form-session";
 import { editProblems } from "../../src/core/client-visit";
 import { config, deferred, flush } from "../support/client";
@@ -879,6 +883,76 @@ it("acceptance ignores an older read once the newest refresh has ended", async (
   );
   expect(h.read).toHaveBeenCalledTimes(reads + 3);
 });
+
+it.each(["lands", "is overtaken"] as const)(
+  "keeps a confirmation refusal within its visit when a switch %s",
+  async (ending) => {
+    const write = deferred<void>();
+    let holding = false;
+    const save = vi.fn(async () => {
+      if (holding) await write.promise;
+    });
+    const h = harness("confirm", undefined, false, memoryStorage(save).storage);
+    const flow = vi
+      .fn()
+      .mockResolvedValueOnce({ conversationId: "conversation-b" });
+    h.cfg.flowSource = {
+      list: async () => [],
+      setFavourite: async () => {},
+      run: flow,
+    };
+    await h.client.ready;
+    const plan = structuredClone(samples.PlanRecord) as PlanRecord;
+    plan.state = "awaiting-confirmation";
+    h.client.setPlan(plan);
+    const pressed = h.client.confirmPlan();
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+    save.mockClear();
+    holding = true;
+    const drafted = h.client.setDraft("Wait for storage");
+    const switching = h.client.runFlow("leave", {});
+    const refusal = { code: "refused", confirmation: { reason: "expired" } };
+    try {
+      await vi.waitFor(() => expect(save).toHaveBeenCalled());
+      await vi.waitFor(() => expect(flow).toHaveBeenCalledOnce());
+      await flush();
+      expect(h.client.getSnapshot().conversationId).toBe("conversation-a");
+      if (ending === "is overtaken") {
+        await h.client.runFlow("stay", {});
+        expect(flow).toHaveBeenCalledTimes(2);
+        h.refuse(refusal);
+        await vi.waitFor(() =>
+          expect(h.client.getSnapshot().problem).toMatchObject(refusal),
+        );
+        write.resolve();
+        await Promise.all([switching, pressed]);
+        const { problem, confirmationRefusal } = h.client.getSnapshot();
+        expect(confirmationRefusal).toEqual({
+          token: samples.PlanRecord.confirmation.token,
+          problemId: problem?.id,
+        });
+        expect(h.client.getSnapshot().conversationId).toBe("conversation-a");
+      } else {
+        write.resolve();
+        await switching;
+        expect(h.client.getSnapshot().conversationId).toBe("conversation-b");
+        h.refuse(refusal);
+        await pressed;
+        await flush();
+        expect(h.client.getSnapshot().problem).toBeNull();
+        expect(h.client.getSnapshot().confirmationRefusal).toBeUndefined();
+        await h.client.switchConversation("conversation-a");
+        expect(h.client.getSnapshot().conversationId).toBe("conversation-a");
+        expect(h.client.getSnapshot().problem).toBeNull();
+        expect(h.client.getSnapshot().confirmationRefusal).toBeUndefined();
+      }
+    } finally {
+      write.resolve();
+      h.refuse(refusal);
+      await Promise.all([drafted, switching, pressed]);
+    }
+  },
+);
 
 it.each(["accepted", "refused", "read failed", "switch lands during read"])(
   "settles a direct reply while navigation waits: %s",

@@ -4174,7 +4174,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           switchTo,
           update,
           tabSelected: () => tabSelected,
-          sendReply,
+          sendReplyOutcome,
           confirmed: (planId, digest) =>
             confirmedDigests.set(approvalKey(planId), digest),
           run: (scope, planId, digest, acceptance) =>

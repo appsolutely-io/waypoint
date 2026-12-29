@@ -312,7 +312,8 @@ export async function runFormFillSuite(
     const stored = (
       await read(
         (ordinary.body as Conversation).id,
-        (messages) => copies(messages) > 0,
+        // A null message is an answer too: `copies` then fails the check.
+        (messages) => messages.includes(null as never) || copies(messages) > 0,
       )
     ).body as Conversation;
     const forbidden = messageReply(protocol, {

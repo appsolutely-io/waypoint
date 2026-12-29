@@ -1341,6 +1341,21 @@ for (const target of ["attachment-only", "general-message"] as const)
     expect(copies).toBe(2);
   });
 
+it("does not let a later read replace a stored list with a null message", async () => {
+  let conversation = "";
+  let shaped = 0;
+  const result = await probe(async (path, body, method, go) => {
+    if (isTurn(body, "general-message-"))
+      conversation = path.replace(/\/messages$/, "");
+    const response = await go();
+    if (method === "GET" && path === conversation && shaped++ === 0)
+      (view(response).messages as unknown[]).push(null);
+    return response;
+  });
+  expect(shaped).toBeGreaterThan(0);
+  expect(result.failures).toContain("form refuses general replies");
+});
+
 for (const shape of [
   "no returned client id",
   "one late read",

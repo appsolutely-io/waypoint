@@ -1426,9 +1426,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       }
     }
   };
-  const publishProblem = (problem: Problem, keepShown = false) => {
-    if (!keepShown || !state.problem)
-      update({ problem, announcement: state.announcement + 1 });
+  const publishProblem = (problem: Problem) => {
+    update({ problem, announcement: state.announcement + 1 });
     emit({ type: "problem", problemId: problem.id });
   };
   const report = (problem: Problem) => publishProblem(problem);
@@ -4135,8 +4134,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           awaited: awaitedCallback,
           restricted,
           formMode,
-          report: (problem, keepShown) => {
-            publishProblem(problem, keepShown);
+          report: (problem) => {
+            report(problem);
             return problem;
           },
           emit,

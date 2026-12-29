@@ -326,6 +326,7 @@ function unmarkedElements(text: string, filename: string): string[] {
     )
       report(node, "unapproved HTML writer");
     // Aliases, reflection, insertRow, cloneNode and marker removal in refs require manual review.
+    // So do host slots with a native fallback (slot ?? "button") and prop spreads after a marker spread.
     if (
       ts.isNewExpression(node) &&
       refusedConstructors.has(method(node.expression) ?? "")

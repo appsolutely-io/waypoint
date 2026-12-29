@@ -384,10 +384,8 @@ const budgets = [
   {
     name: "antd skin",
     path: "dist/skin-antd/index.js",
-    // The skin's own code, measured with Node 22's zlib as CI measures it,
-    // plus 10%, rounded down: 3,498 B measured, with the button that keeps
-    // antd's control height.
-    limit: "3.847 kB",
+    // Node 22 lockfile build: 3,910 B with owned controls and an accessible drawer close button.
+    limit: "3950 B",
     gzip: true,
     brotli: false,
     // dayjs is antd's own dependency, shipped by every antd host; the skin
@@ -403,9 +401,9 @@ const budgets = [
     // headroom rounded up to 100 B. Lowest peers measure the same: the
     // entry's peer imports are react and @testing-library/react, which
     // this budget ignores, and it does not import antd.
-    // Node 22 lockfile build: 102,802 B. Leave at least 25 B and round
+    // Node 22 lockfile build: 103,020 B. Leave at least 25 B and round
     // the budget up to a multiple of 50 B. React peers are excluded.
-    limit: "102850 B",
+    limit: "103050 B",
     gzip: true,
     brotli: false,
     ignore: [

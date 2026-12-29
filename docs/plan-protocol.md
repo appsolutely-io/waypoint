@@ -105,7 +105,8 @@ The two core budgets use gzip reference limits chosen for retained input and rec
 | messages zh-Hans         |       7.3 KB | Simplified Chinese reply recovery, host activity and named-sender/notice text matches the English catalogue.                            |
 | lazy reply controls      |       2.0 KB | Independent recovery and host-activity controls retain their focus handoffs in the optional reply chunk.                                |
 | lazy message actions     |       2200 B | Host-selected regeneration shares message actions and their scoped recovery guard.                                                      |
-| testing                  |     102850 B | The scripted host and React test fixtures include reply recovery, reconciliation and the expanded presentation contracts.               |
+| antd skin                |       3950 B | Owned controls and an accessible drawer close button retain the stock control layout.                                                   |
+| testing                  |     103050 B | The scripted host and React test fixtures include reply recovery, reconciliation and the expanded presentation contracts.               |
 | lazy value formatting    |        450 B | Optional formatting of values in chat and plan details.                                                                                 |
 | lazy conversation pages  |       2.4 KB | Optional body/index reconciliation loads only for hosts with `readPage`.                                                                |
 

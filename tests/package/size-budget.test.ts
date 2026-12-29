@@ -89,7 +89,8 @@ it.each(["22.0.0", "22.12.0"])(
 );
 
 it.each([
-  ["testing", "102850 B"],
+  ["antd skin", "3950 B"],
+  ["testing", "103050 B"],
   ["lazy value formatting", "450 B"],
 ])("keeps the measured %s reference limit in exact bytes", (name, limit) => {
   expect(

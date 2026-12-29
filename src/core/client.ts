@@ -4151,8 +4151,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   let onDemand: Promise<OnDemand> | undefined;
   let actionCode: OnDemand | undefined;
-  const later = <T = void>(use: (actions: OnDemand) => Promise<T>) => {
-    const scope = conversationScope.signal;
+  const later = <T = void>(
+    use: (actions: OnDemand) => Promise<T>,
+    scope = conversationScope.signal,
+  ) => {
     return (onDemand ??= recoverActionLoad(
       loadActionModule().then(async (module) => {
         held ??= (await import("./version-display")).createVersionDisplay(
@@ -4230,7 +4232,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       onDemand = undefined;
       throw error;
     })).then(use, () => {
-      if (scope.aborted || scope !== conversationScope.signal) return;
+      if (scope.aborted) return;
       actionLoadProblem = { code: "retryable", id: "on-demand-load" };
       report(actionLoadProblem);
     });
@@ -4401,7 +4403,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const scope = conversationScope.signal;
       return ready.then(async () => {
         if (!formMode())
-          await later((actions) => actions.version(scope, "regenerate", id));
+          await later(
+            (actions) => actions.version(scope, "regenerate", id),
+            scope,
+          );
       });
     },
     canRegenerate: (id) => negotiated && !isDisposed() && !!regeneration(id),
@@ -5116,7 +5121,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               ? "retrying"
               : "loading",
         });
-        await later((actions) => actions.loadFlows(load));
+        await later((actions) => actions.loadFlows(load), clientScope.signal);
       } finally {
         // The client actions' code could not load, so no load ended it.
         if (
@@ -5139,7 +5144,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       update({ flowTab });
     },
     setFavourite: (id, favourite) =>
-      later((actions) => actions.setFavourite(id, favourite)),
+      later(
+        (actions) => actions.setFavourite(id, favourite),
+        clientScope.signal,
+      ),
     canPrepareFlow: () => !!config.flowSource?.load,
     flowRunId: () => readId(),
     keepWaiting() {

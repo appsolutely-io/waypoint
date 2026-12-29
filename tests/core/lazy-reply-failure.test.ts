@@ -338,6 +338,36 @@ for (const part of ["on-demand", "version-display"] as const)
     },
   );
 
+it.each(["favourite", "list"] as const)(
+  "keeps a client-owned %s load failure after switching conversations",
+  async (action) => {
+    const base = config();
+    const list = vi.fn(() => []);
+    const setFavourite = vi.fn();
+    const client = await load({
+      tabs: ["recent"],
+      transport: { ...base.transport, read: async (id) => ordinary(id) },
+      flowSource: { list, setFavourite },
+    });
+    await client.ready;
+    chunk.wait = new Promise<void>((resolve) => {
+      chunk.release = resolve;
+    });
+    chunk.fail = true;
+    const pending =
+      action === "favourite"
+        ? client.setFavourite("flow-a", true)
+        : client.loadFlows();
+    await vi.waitFor(() => expect(chunk.loads).toBe(1));
+    await client.switchConversation("conversation-b");
+    chunk.release?.();
+    await pending;
+    expect(setFavourite).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+    expect(client.getSnapshot().problem?.id).toBe("on-demand-load");
+  },
+);
+
 it("a shared rejected action load reports only the current invocation", async () => {
   const base = config();
   const client = await load({

@@ -2,4 +2,4 @@
 "@appsolutely-io/waypoint": patch
 ---
 
-Report action-code loading failures only in the conversation visit that invoked the action. Leaving and returning discards an old failure without replaying the action; a new action can load the code again.
+Report conversation action-code loading failures only in the visit that invoked the action. Leaving and returning discards an old failure, and a new action can load the code again. Favourite changes and flow-list requests can still report a failure after switching conversations.

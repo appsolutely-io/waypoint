@@ -186,7 +186,7 @@ A host that answers with the capability but returns the copy without the id brea
 
 ## Action code loading
 
-An action's code-load failure belongs to the conversation visit that invoked it. Only a still-current visit reports `retryable` / `on-demand-load`; leaving, returning to the same conversation, or disposing the client discards the old failure. Shared code loading does not share invocation ownership. A new invocation in the current visit can report its own failure. Press the original action again to retry loading it; the generic conversation Retry does not replay the old action.
+A conversation action's code-load failure belongs to the visit that invoked it. Only a still-current visit reports `retryable` / `on-demand-load`. A failed load for a favourite change or a flow-list request can still report after a conversation switch. Disposing the client discards failures from both kinds of action. Each invocation of a shared load keeps its own owner. Press the original action again to retry loading it; the generic conversation Retry does not replay the old action.
 
 ## Host callback failures
 

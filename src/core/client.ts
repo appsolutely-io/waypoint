@@ -1481,7 +1481,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         content: string;
         /** An accepted send already carried the text. */
         sent?: boolean;
-        discarded?: boolean;
       }
     | { kind: "add"; row: OutboxRow }
     | { kind: "claim"; id: string; attempt: string }
@@ -1857,28 +1856,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       read.draftWriter === writer
     )
       return operations;
-    const dropped = new Set<string>();
-    return operations.filter((operation) => {
-      if (operation.kind === "discard" && dropped.has(operation.id))
-        return false;
-      if (!carried.operations.has(operation)) {
-        if (operation.kind === "edit-restored") dropped.delete(operation.id);
-        return true;
-      }
-      if (operation.kind === "edit-restored") {
-        if (
-          !operation.sent &&
-          !read.restoredEdits.some(
-            (edit) => edit.operation === operation.operation,
-          )
-        )
-          dropped.add(operation.id);
-        else dropped.delete(operation.id);
-        return false;
-      }
-      if (operation.kind === "draft" && !operation.unchanged) return false;
-      return true;
-    });
+    return operations.filter(
+      (operation) =>
+        !carried.operations.has(operation) ||
+        (operation.kind === "draft"
+          ? operation.unchanged
+          : operation.kind !== "edit-restored"),
+    );
   };
   const livePendingIds = new Set<string>();
   let pendingRestoration = { visit: 0, ids: [] as readonly string[] };
@@ -4431,11 +4415,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             ? ""
             : undefined;
         for (const operation of captured)
-          if (operation.kind === "edit-restored") {
-            operation.sent = true;
-            if (operation.discarded)
-              record({ kind: "discard", id: operation.id }, owner);
-          }
+          if (operation.kind === "edit-restored") operation.sent = true;
         record(
           {
             kind: "draft",
@@ -4769,9 +4749,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       await persist();
     },
     async discardRestored(id) {
-      for (const operation of outbox.queued)
-        if (operation.kind === "edit-restored" && operation.id === id)
-          operation.discarded = true;
       record({ kind: "discard", id });
       await persist();
     },

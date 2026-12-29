@@ -144,6 +144,27 @@ Every client owns its state, listeners, streams and send failures. Providers cha
 
 A callback a host keeps for Send, a failed message's Retry, Withdraw or Dismiss, a flow's Run or favourite, or choosing a conversation still calls the client that rendered it after that client is replaced. Use the callbacks from the props of the current render; do not store them across a client replacement.
 
+### Styles in a host application
+
+Import `@appsolutely-io/waypoint/styles.css` once. Its rules are unlayered and select library-owned nodes with `data-wp-owned`. Most rules put the remaining selector inside `:where(...)` and weigh one attribute. Standard control rules also keep the element outside `:where(...)`, such as `button[data-wp-owned]`: all properties of a control use that same weight, beating typed element resets and tying `.app button`, so source order decides together. Focus rules keep `:focus-visible` outside `:where(...)`. Explicitly stronger rules preserve antd drawer positioning, unavailable states and control sizing. Reduced-motion rules also reach antd's unmarked `.ant-wave` inside owned buttons and Checkbox labels. Do not add ownership markers to host slot contents or custom renderers to obtain styling.
+
+The antd date field now leaves its inner input border to Ant Design: with the stock fine-pointer theme, that border changes from 1px to 0 and the picker height from 34px to 32px. If the host styled that inner input, move the visible boundary and sizing to the `.ant-picker` wrapper or configure the antd theme tokens, rather than relying on the package's former nested-input rule. A custom `datePicker` primitive owns its own styling. The antd textarea keeps its themed minimum, 32px with the default fine-pointer theme instead of 24px; coarse-pointer controls retain a 44px minimum.
+
+Non-control rules also have lower specificity than broad application selectors such as `.app div { padding-top: 11px }`, `.app ul { list-style-type: square }`, `.app h2 { margin-top: 19px }` or `.app span { color: green }`; those selectors can change the chat's spacing, lists or text where the older package rules won. Narrow application styling to classes that belong only to host elements, such as `.app .host-box` or `.app .host-heading`, so it does not match library nodes. Importing the unlayered package stylesheet later does not overcome a more specific host selector.
+
+Host-created `.waypoint` containers, slot contents, custom renderers and replacement primitives no longer receive package styling through their class name or nesting alone. Give host controls their own CSS classes or use the library's stock primitives. The ownership marker is internal: do not add it to host containers or controls to reactivate package styling. Style a standalone host container with its own class and provide theme custom properties for the stock parts it contains.
+
+This is selector isolation, with ordinary CSS inheritance. Host descendants can inherit `color`, font properties, `line-height`, `text-align`, `cursor`, `accent-color`, `white-space`, `overflow-wrap`, direction and custom properties from the part they inhabit; set the host region's own values when needed. The stylesheet defines global animation names `wp-writing` and `wp-fade-in`. The antd skin also keeps its inherited `ConfigProvider` theme and motion context: host antd controls within it inherit that context. A host popup inside a chat drawer mounts in that drawer.
+
+Hosts may explicitly opt into a CSS layer with the standard [`@import ... layer()` syntax](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/@import). With Tailwind 4, declare the complete layer order before any imports or other layers:
+
+```css
+@layer theme, base, waypoint, components, utilities;
+@import "@appsolutely-io/waypoint/styles.css" layer(waypoint);
+```
+
+This puts the chat above layered base resets and below components and utilities. Unlayered host resets beat every normal layered rule, including the chat's; opting into a layer therefore changes reset protection. There is no separate layered stylesheet.
+
 These extension points are public:
 
 | Extension point        | Example                                                                                                                                                                                                                             |

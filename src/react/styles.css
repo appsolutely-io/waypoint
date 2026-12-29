@@ -215,7 +215,9 @@ textarea[data-wp-owned]:where(
 textarea[data-wp-owned]:where(.waypoint .wp-antd-textarea) {
   min-block-size: 24px;
 }
-.wp-date-label input[data-wp-owned]:where(.waypoint *) {
+.wp-date-label input[data-wp-owned]:where(.waypoint *),
+.wp-input-label
+  input[data-wp-owned]:where(.waypoint :is(.wp-antd-input, .wp-antd-input *)) {
   border: 1px solid var(--wp-control-border);
 }
 textarea[data-wp-owned]:where(.waypoint textarea) {

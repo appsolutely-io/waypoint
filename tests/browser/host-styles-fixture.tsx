@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import {
+  Fragment,
   cloneElement,
   isValidElement,
   useContext,
@@ -258,6 +259,8 @@ function ControlGallery(): ReactNode {
   const I = primitives.input!;
   const C = primitives.checkbox!;
   const D = primitives.datePicker!;
+  const InputFeedback =
+    query.get("inputFeedback") === "stock" ? Fragment : HostPickerFeedback;
   return (
     <section data-wp-owned="" data-library-controls="">
       <B id="gallery-button">Available action</B>
@@ -277,9 +280,9 @@ function ControlGallery(): ReactNode {
       {query.has("inputFeedback") ? (
         <Form>
           <Form.Item hasFeedback validateStatus="error">
-            <HostPickerFeedback>
+            <InputFeedback>
               <I label="Gallery input" value="Value" onChange={() => {}} />
-            </HostPickerFeedback>
+            </InputFeedback>
           </Form.Item>
         </Form>
       ) : (

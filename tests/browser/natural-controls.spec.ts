@@ -356,6 +356,24 @@ test("antd date field and textarea retain base inner border, height and minimum"
   }
 });
 
+for (const feedback of [false, true])
+  test(`antd text input retains its historical border and height (feedback: ${feedback})`, async ({
+    page,
+  }) => {
+    await page.goto(
+      `/tests/browser/host-styles.html?skin=antd&controls=1${feedback ? "&inputFeedback=stock" : ""}`,
+    );
+    const input = page.locator("[data-library-controls] .wp-input-label input");
+    await expect(input).toBeVisible();
+    const properties = ["border-top-color", "border-top-width", "height"];
+    await input.hover();
+    const hovered = await compareStyles(input, properties);
+    expect.soft(hovered.actual).toEqual(hovered.baseline);
+    await input.focus();
+    const focused = await compareStyles(input, properties);
+    expect(focused.actual).toEqual(focused.baseline);
+  });
+
 test("old antd drawer without forwarded data attributes covers the viewport and keeps inset focus", async ({
   page,
 }) => {

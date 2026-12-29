@@ -179,6 +179,7 @@ import {
   problemView,
 } from "./problem-view";
 import { conversationTail } from "../core/reply-recovery";
+import { isPlanNotice } from "../core/plan-notice";
 // The stock renderer's chunk, shared by every message: loaded once on first
 // use, and tried again after a failure when a message body next asks or a
 // Retry is pressed.
@@ -620,11 +621,12 @@ export interface WaypointProviderProps {
    * `problemText` with code `refused` or `agreement-expired` and id
    * `reply-stop-refused`. Before branching on `problem.code` or `problem.host`,
    * test `problem.id === "reply-stop-refused"` and return a Stop sentence or
-   * `undefined` to keep the stock one. The default Refresh action is not
-   * drawn anywhere, including the confirmation card, when `problemText` is
-   * provided, even when it returns `undefined`; a host that wants Refresh
-   * returns it as `action`. While the confirmation card says that the
-   * confirmation changed, it draws no action, not even one returned here.
+   * `undefined` to keep the stock one. Also match the exact `refused` /
+   * `active-plan` and `stopped` / `plan-stopped-here` pairs first. With
+   * `problemText`, supply any Refresh or Reload conversation control as
+   * `action`, even if returning the stock wording is preferred. While the
+   * confirmation card says that the confirmation changed, it draws no
+   * action, not even one returned here.
    */
   problemText?: (
     problem: Problem,
@@ -1218,7 +1220,11 @@ function ProblemAction({
     <ActionButton
       action={{
         id: "status",
-        labelKey: action === "retry" ? "chat.retry" : "chat.problem.refresh",
+        labelKey: isPlanNotice(problem)
+          ? "chat.reload"
+          : action === "retry"
+            ? "chat.retry"
+            : "chat.problem.refresh",
         available: !waiting && !refresh.busy,
         busy: refresh.busy,
         ...(waiting && { reasonKey: "chat.problem.rateLimited" as MessageKey }),

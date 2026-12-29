@@ -33,7 +33,13 @@ import { registerReadConfirmation } from "./read-confirmation";
 import { editProblems, registerClientVisit } from "./client-visit";
 import { loadReadHandlers, STREAM_READS_UNAVAILABLE } from "./reads";
 import { load as loadReads, loaded as readCode } from "./reads-load";
-import { createPlanRunner, PlanReadRefused, type RunnerPorts } from "./runner";
+import type { RunnerPorts } from "./runner";
+import { isPlanNotice, planBusy, planStoppedHere } from "./plan-notice";
+import {
+  createInternalPlanRunner,
+  PlanReadRefused,
+  type RunHandoff,
+} from "./runner-internal";
 import {
   adoptedEntry,
   gateDecision,
@@ -4017,7 +4023,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const makeRunner = () => {
     const scope = conversationScope.signal;
     return config.plans
-      ? createPlanRunner({
+      ? createInternalPlanRunner({
           ...config.plans,
           signal: scope,
           read: (id) => {
@@ -4080,7 +4086,67 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       : undefined;
   };
   let runner = makeRunner();
+  const runConfirmed = (
+    scope: ScopeSignal,
+    planId: string,
+    digest: string,
+    acceptance?: ExecutionAcceptance,
+  ): RunHandoff | undefined => {
+    const handoff = runner?.runWithOutcome(planId, digest, acceptance);
+    if (!scope.aborted && handoff?.outcome === "other-active")
+      report({ ...planBusy });
+    if (
+      !scope.aborted &&
+      handoff?.outcome === "banned" &&
+      (!state.problem || isPlanNotice(state.problem))
+    )
+      report({ ...planStoppedHere });
+    return handoff;
+  };
   const stoppedPlans = new Set<string>();
+  const runLegacyPlan = async (
+    id: string,
+    confirmedDigest: string,
+    confirmation?: ScopeSignal,
+  ): Promise<void> => {
+    if (restricted()) return;
+    await ready;
+    if (restricted()) return;
+    if (isDisposed() || confirmation?.aborted) return;
+    if (stoppedPlans.has(gateKey(id))) {
+      report({ code: "stopped", id });
+      return;
+    }
+    if (!negotiated) return;
+    // A protected plan starts only through its confirmation, under the
+    // private acceptance; this public entry point refuses it.
+    if (
+      adopted.has(gateKey(id)) ||
+      (state.plan?.id === id && state.plan.recovery)
+    ) {
+      report({ code: "refused", id });
+      return;
+    }
+    const scope = conversationScope.signal;
+    if (id) {
+      let handoff: RunHandoff | undefined;
+      try {
+        if (confirmation)
+          handoff = runConfirmed(confirmation, id, confirmedDigest);
+        await (confirmation
+          ? handoff?.promise
+          : runner?.run(id, confirmedDigest));
+      } catch (error) {
+        // A binding refusal belongs to the binding owner, not the plan.
+        if (
+          handoff?.outcome !== "other-active" &&
+          !scope.aborted &&
+          !isAgreementRefusal(error)
+        )
+          report({ code: "invalid-plan", id });
+      }
+    }
+  };
   const confirmedDigests = new Map<string, string>();
   // The answer of a confirmation that sends nothing.
   const sendsNothing = Promise.resolve();
@@ -4197,15 +4263,19 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           sendReplyOutcome,
           confirmed: (planId, digest) =>
             confirmedDigests.set(gateKey(planId), digest),
-          run: (scope, planId, digest, acceptance) =>
-            acceptance
-              ? runner?.run(planId, digest, acceptance).catch((error) => {
-                  // A refused read was reported by the gate; any other
-                  // failure ended the run as an interruption.
-                  if (!scope.aborted && !(error instanceof PlanReadRefused))
-                    report({ code: "unavailable", id: planId });
-                })
-              : client.runPlan(planId, digest),
+          runConfirmed: (scope, planId, digest, acceptance) => {
+            if (!acceptance) return runLegacyPlan(planId, digest, scope);
+            const handoff = runConfirmed(scope, planId, digest, acceptance);
+            return handoff?.promise.catch((error: unknown) => {
+              // A refused read was already reported by the gate.
+              if (
+                handoff.outcome !== "other-active" &&
+                !scope.aborted &&
+                !(error instanceof PlanReadRefused)
+              )
+                report({ code: "unavailable", id: planId });
+            });
+          },
         }));
       }),
     ).catch((error: unknown) => {
@@ -4966,36 +5036,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       });
       return attempt.active;
     },
-    async runPlan(id, confirmedDigest) {
-      if (restricted()) return;
-      await ready;
-      if (restricted()) return;
-      if (isDisposed()) return;
-      if (stoppedPlans.has(gateKey(id))) {
-        report({ code: "stopped", id });
-        return;
-      }
-      if (!negotiated) return;
-      // A protected plan starts only through its confirmation, under the
-      // private acceptance; this public entry point refuses it.
-      if (
-        adopted.has(gateKey(id)) ||
-        (state.plan?.id === id && state.plan.recovery)
-      ) {
-        report({ code: "refused", id });
-        return;
-      }
-      const scope = conversationScope.signal;
-      if (id) {
-        try {
-          await runner?.run(id, confirmedDigest);
-        } catch (error) {
-          // A binding refusal belongs to the binding owner, not the plan.
-          if (!scope.aborted && !isAgreementRefusal(error))
-            report({ code: "invalid-plan", id });
-        }
-      }
-    },
+    runPlan: (id, digest) => runLegacyPlan(id, digest),
     stopPlan(id = state.plan?.id) {
       if (id && readOnly(adoptedRecord(id))) report({ code: "refused", id });
       else if (id) {
@@ -5595,12 +5636,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           update({});
         }
         boundResponse(bound);
-        // An answered retry of a confirmation settles the doubt its lost
-        // attempt left; any other problem stays.
         if (
+          current() &&
           reply.kind === "confirm" &&
-          state.problem?.code === "in-doubt" &&
-          state.problem.id === reply.clientReplyId
+          (isPlanNotice(state.problem) ||
+            (state.problem?.code === "in-doubt" &&
+              state.problem.id === reply.clientReplyId))
         )
           update({ problem: null });
         if (current()) await readAfter(refresh(owner), owner ?? scope);

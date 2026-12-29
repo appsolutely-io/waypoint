@@ -628,13 +628,17 @@ test("old antd drawer without forwarded data attributes covers the viewport and 
   await expect(dialog).toHaveCSS("outline-offset", "-2px");
 });
 
-for (const prefix of ["ant", "custom"])
-  test(`${prefix}: owned date popup retains coarse targets and leaves a host picker untouched`, async ({
+for (const [prefix, scheme] of [
+  ["ant", "light"],
+  ["ant", "dark"],
+  ["custom", "light"],
+] as const)
+  test(`${prefix} ${scheme}: owned date popup retains coarse targets and leaves a host picker untouched`, async ({
     page,
   }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto(
-      `/tests/browser/host-styles.html?skin=antd&controls=1&popup=1&prefix=${prefix}`,
+      `/tests/browser/host-styles.html?skin=antd&controls=1&popup=1&prefix=${prefix}${scheme === "dark" ? "&dark=1" : ""}`,
     );
     await expect(page.locator("#gallery-button")).toBeVisible();
     await page
@@ -642,17 +646,34 @@ for (const prefix of ["ant", "custom"])
       .click();
     const dialog = page.getByRole("dialog", { name: "Style drawer" });
     await expect(dialog).toBeVisible();
+    const input = page.getByRole("textbox", {
+      name: "Drawer date",
+      exact: true,
+    });
+    const popup = dialog.locator(`.${prefix}-picker-dropdown`);
+    const ok = popup.getByRole("button", { name: "OK", exact: true });
+    if (prefix === "ant") {
+      expect(
+        await page.evaluate(() => matchMedia("(pointer: fine)").matches),
+      ).toBe(true);
+      await input.click();
+      await expect(popup).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      const geometry = await compareStyles(ok, [
+        "height",
+        "max-inline-size",
+        "white-space",
+      ]);
+      expect
+        .soft(geometry.actual, "fine-pointer popup confirmation geometry")
+        .toEqual(geometry.baseline);
+    }
     const session = await page.context().newCDPSession(page);
     await session.send("Emulation.setTouchEmulationEnabled", { enabled: true });
     expect(
       await page.evaluate(() => matchMedia("(pointer: coarse)").matches),
     ).toBe(true);
-    const input = page.getByRole("textbox", {
-      name: "Drawer date",
-      exact: true,
-    });
-    await input.click();
-    const popup = dialog.locator(`.${prefix}-picker-dropdown`);
+    if (prefix !== "ant") await input.click();
     await expect(popup).toBeVisible();
     const sheet = page.locator(
       'style[data-vite-dev-id$="/src/react/styles.css"]',
@@ -704,10 +725,7 @@ for (const prefix of ["ant", "custom"])
       .soft(nowStyle.baseline)
       .toMatchObject({ width: "44px", height: "44px" });
     expect.soft(nowStyle.actual).toEqual(nowStyle.baseline);
-    for (const target of [
-      popup.locator(`.${prefix}-picker-header-next-btn`).first(),
-      popup.getByRole("button", { name: "OK", exact: true }),
-    ]) {
+    for (const target of [next, ok]) {
       const values = await compareStyles(target, [
         "min-block-size",
         "min-inline-size",

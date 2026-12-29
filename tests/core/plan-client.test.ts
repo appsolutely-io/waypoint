@@ -44,11 +44,12 @@ it("the public plan API confirms then runs through server-recorded outcomes", as
   expect(client.getSnapshot().plan?.state).toBe("completed");
   client.dispose();
 });
-it("waits one read for a public confirmation's step proof", async () => {
+it("joins a legacy proof wait on Resume without another step request", async () => {
   const time = createManualClock();
   const record = structuredClone(samples.PlanRecord) as PlanRecord;
   record.state = "awaiting-confirmation";
-  let wrote = false;
+  let writes = 0;
+  const resume = vi.fn(async () => record);
   let afterWrite = 0;
   const firstRead = deferred<void>();
   const base = config();
@@ -64,7 +65,7 @@ it("waits one read for a public confirmation's step proof", async () => {
     },
     plans: {
       read: async () => {
-        if (wrote) {
+        if (writes > 0) {
           afterWrite++;
           if (afterWrite === 1) firstRead.resolve();
           if (afterWrite === 2) {
@@ -78,8 +79,9 @@ it("waits one read for a public confirmation's step proof", async () => {
       },
       heartbeat: async () => {},
       request: async () => {
-        wrote = true;
+        writes++;
       },
+      resume,
     },
   });
   try {
@@ -87,11 +89,19 @@ it("waits one read for a public confirmation's step proof", async () => {
     client.setPlan(record);
     const confirming = client.confirmPlan();
     await firstRead.promise;
+    const resumeSettled = vi.fn();
+    const resumed = client.resumePlan().then(resumeSettled);
     await time.advance(499);
+    expect(resume).toHaveBeenCalledExactlyOnceWith(record.id);
+    expect(resumeSettled).not.toHaveBeenCalled();
+    expect(writes).toBe(1);
     expect(afterWrite).toBe(1);
     expect(client.getSnapshot().plan?.state).toBe("running");
     await time.advance(1);
     await confirming;
+    await resumed;
+    expect(resumeSettled).toHaveBeenCalledTimes(1);
+    expect(writes).toBe(1);
     expect(afterWrite).toBe(2);
     expect(client.getSnapshot().plan?.state).toBe("completed");
   } finally {
@@ -100,6 +110,7 @@ it("waits one read for a public confirmation's step proof", async () => {
 });
 it.each([
   "open",
+  "open across a silent read",
   "return",
   "higher revision",
   "supersede proof",
@@ -133,6 +144,7 @@ it.each([
     second.confirmation = { ...second.confirmation!, planId: second.id };
     const firstRead = deferred<void>();
     const pendingRead = deferred<PlanRecord>();
+    const secondReadStarted = deferred<void>();
     const completed: PlanRecord = {
       ...first,
       state: "completed",
@@ -180,6 +192,10 @@ it.each([
       plans: {
         read: async (id, context) => {
           if (id === second.id) {
+            if (action === "open across a silent read") {
+              secondReadStarted.resolve();
+              return pendingRead.promise;
+            }
             if (
               action === "replace agreement" &&
               context?.agreementId === "agreement-1"
@@ -283,13 +299,20 @@ it.each([
           expect(client.getSnapshot().plan?.id).toBe(second.id);
         return;
       }
-      await client.readPlan(second.id);
+      if (action === "open across a silent read") {
+        const opening = client.readPlan(second.id);
+        await secondReadStarted.promise;
+        await time.advance(500);
+        expect(afterWrite).toBe(2);
+        pendingRead.resolve(second);
+        await opening;
+      } else await client.readPlan(second.id);
       if (action === "confirm another") {
         await client.confirmPlan();
         expect(accepted).toEqual([first.id, second.id]);
         expect(client.getSnapshot().problem).toMatchObject({ id: second.id });
       }
-      await time.advance(500);
+      if (action !== "open across a silent read") await time.advance(500);
       expect(client.getSnapshot().plan?.id).toBe(second.id);
       expect(published).not.toHaveBeenCalled();
       if (action === "higher revision") {

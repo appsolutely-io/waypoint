@@ -1,4 +1,4 @@
-import { it, expect } from "vitest";
+import { it, expect, onTestFinished, vi } from "vitest";
 import {
   createPlanRunner,
   canTransition,
@@ -882,37 +882,36 @@ it("publishes delayed proof with receiver-sensitive global timers", async () => 
   const runner = createPlanRunner({
     heartbeat: async () => {},
     read: async () =>
-      wrote && ++readsAfterWrite === 2 ? hasProof(record) : record,
+      wrote && ++readsAfterWrite >= 2 ? hasProof(record) : record,
     request: async () => {
       wrote = true;
     },
     onRecord: (value) => published.push(value),
   });
-  try {
-    globalThis.setTimeout = Object.assign(function (
-      this: unknown,
-      ...args: Parameters<typeof setTimeout>
-    ) {
-      if (!allowedReceiver(this))
-        throw new TypeError("Illegal setTimeout receiver");
-      return originalSetTimeout(...args);
-    }, originalSetTimeout);
-    globalThis.clearTimeout = function (
-      this: unknown,
-      ...args: Parameters<typeof clearTimeout>
-    ) {
-      if (!allowedReceiver(this))
-        throw new TypeError("Illegal clearTimeout receiver");
-      originalClearTimeout(...args);
-    };
-    await runner.run(record.id, "plan-digest");
-    expect(readsAfterWrite).toBe(2);
-    expect(published.at(-1)).toEqual(hasProof(record));
-  } finally {
+  onTestFinished(() => {
     globalThis.setTimeout = originalSetTimeout;
     globalThis.clearTimeout = originalClearTimeout;
     runner.dispose();
-  }
+  });
+  globalThis.setTimeout = Object.assign(function (
+    this: unknown,
+    ...args: Parameters<typeof setTimeout>
+  ) {
+    if (!allowedReceiver(this))
+      throw new TypeError("Illegal setTimeout receiver");
+    return originalSetTimeout(...args);
+  }, originalSetTimeout);
+  globalThis.clearTimeout = function (
+    this: unknown,
+    ...args: Parameters<typeof clearTimeout>
+  ) {
+    if (!allowedReceiver(this))
+      throw new TypeError("Illegal clearTimeout receiver");
+    originalClearTimeout(...args);
+  };
+  await expect(runner.run(record.id, "plan-digest")).resolves.toBeUndefined();
+  expect(readsAfterWrite).toBe(2);
+  expect(published.at(-1)).toEqual(hasProof(record));
 });
 
 it.each(["immediate", "delayed"] as const)(
@@ -1456,7 +1455,35 @@ it("honors a local Stop triggered by publishing a non-running record", async () 
   expect(run.time.pending()).toBe(0);
 });
 
-it("clears the proof budget before a later step that runs longer", async () => {
+it("stops using the proof-wait record if publication retires the run", async () => {
+  const stateRead = vi.fn(() => "completed" as const);
+  const run = proofRun({
+    readAfterWrite: (read, record) =>
+      read === 1
+        ? record
+        : {
+            ...record,
+            reason: "terminal",
+            get state() {
+              return stateRead();
+            },
+          },
+    publish: (record) => {
+      if (record.reason !== "terminal") return;
+      stateRead.mockClear();
+      run.runner.interrupt!();
+    },
+  });
+  onTestFinished(() => run.runner.dispose());
+  await run.beganRequest.promise;
+  run.request.resolve();
+  await run.time.advance(500);
+  await run.running;
+  expect(run.events.at(-1)).toBe("publish:terminal");
+  expect(stateRead).not.toHaveBeenCalled();
+});
+
+it("clears the proof budget and listener before a later step", async () => {
   const second = deferred<void>();
   const run = proofRun({
     twoSteps: true,
@@ -1465,9 +1492,26 @@ it("clears the proof budget before a later step that runs longer", async () => {
       read === 1 ? record : hasProof(record, read === 4 ? "step-b" : "step-a"),
   });
   await run.beganRequest.promise;
+  const register = vi.spyOn(AbortSignal.prototype, "addEventListener");
+  const unregister = vi.spyOn(AbortSignal.prototype, "removeEventListener");
+  onTestFinished(() => {
+    register.mockRestore();
+    unregister.mockRestore();
+    run.runner.dispose();
+  });
   run.request.resolve();
+  await run.time.advance(0);
+  expect(register).toHaveBeenCalledExactlyOnceWith(
+    "abort",
+    expect.any(Function),
+    { once: true },
+  );
+  const waitListener = register.mock.calls[0]![1];
+  const invocationSignal = register.mock.contexts[0];
   await run.time.advance(500);
   expect(run.events.at(-1)).toBe("write:step-b");
+  expect(unregister).toHaveBeenCalledExactlyOnceWith("abort", waitListener);
+  expect(unregister.mock.contexts[0]).toBe(invocationSignal);
   expect(run.time.pending()).toBe(1); // The heartbeat continues.
   await run.time.advance(5000);
   expect(run.events.at(-1)).toBe("write:step-b");

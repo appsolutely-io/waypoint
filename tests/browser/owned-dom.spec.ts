@@ -290,6 +290,10 @@ for (const prefix of ["ant", "custom"])
         .locator(".wp-antd-drawer")
         .evaluate((node) => getComputedStyle(node).position),
     ).toBe("fixed");
+    await expect(page.locator(".wp-antd-drawer")).toHaveAttribute(
+      "data-wp-modal-root",
+      "",
+    );
     expect(await scan(page, ".wp-antd-drawer")).toEqual([]);
     const reporter = dialog.locator("span[hidden][data-wp-owned]");
     await expect(reporter).toHaveCount(1);

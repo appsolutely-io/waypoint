@@ -20,6 +20,7 @@ import {
   ConfirmSheet,
   type WaypointChatProps,
   type PartProps,
+  type ButtonProps,
 } from "../../src/react/index";
 import { defaults, partNames } from "../../src/react/ui";
 import { createTestPlatform } from "../../src/testing/transport";
@@ -234,8 +235,8 @@ function StructureGallery(): ReactNode {
     </section>
   );
 }
-function ReplacementButton({ children }: { children?: ReactNode }): ReactNode {
-  return <button data-host-canary="replacement">{children}</button>;
+function ReplacementButton({ onPress, ...props }: ButtonProps): ReactNode {
+  return <button {...props} onClick={onPress} data-host-canary="replacement" />;
 }
 function ControlGallery(): ReactNode {
   const primitives = query.get("skin") === "antd" ? antdPrimitives : defaults;

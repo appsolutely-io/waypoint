@@ -485,7 +485,7 @@ Read frames are answered by the client when `reads` is configured. For example, 
 
 `DEFAULT_FLOW_TABS` is the shared ordered built-in list. Add host tabs with `tabs: [{ id: "team", labelKey: "host.team" }]` and resolve their labels with `flowTabLabel={key => hostMessages(key)}`. Built-in tab names retain their typed catalogue keys.
 
-Direct runner integrations call `runner.run(planId, confirmedDigest)` with the digest the user confirmed. `client.confirmPlan()` captures that digest and deduplicates simultaneous confirmations of the same digest. `client.stopPlan(planId)` records stop intent even before execution begins; a stopped identifier cannot restart forward writes in that conversation for the lifetime of the client, including after leaving and returning. Another conversation can use the same plan id independently.
+Direct runner integrations call `runner.run(planId, confirmedDigest)` with the digest the user confirmed. `client.confirmPlan()` captures that digest and deduplicates simultaneous confirmations of the same digest. `client.stopPlan(planId)` records Stop for the conversation shown when it is called, even before execution begins. To stop a plan in that conversation, call it before switching away. A stopped identifier cannot restart forward writes there for the lifetime of the client, including after leaving and returning. Another conversation can use the same plan id independently.
 
 Relative links (`docs/page`, `?q=1`) are refused. For application navigation, only absolute same-origin paths (beginning with `/`, excluding `//` and `/\`) are allowed; fragments and the explicitly allowed URL schemes remain supported.
 

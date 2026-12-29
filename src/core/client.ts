@@ -670,6 +670,10 @@ export interface WaypointClient {
   setPlan(plan: PlanRecord): void;
   confirmPlan(): Promise<void>;
   runPlan(id: string, confirmedDigest: string): Promise<void>;
+  /**
+   * Stops a plan in the conversation shown when called. To stop a plan in
+   * that conversation, call this before switching away.
+   */
   stopPlan(id?: string): void;
   /**
    * Declines a protected plan's initial review: an initial Cancel through
@@ -4106,8 +4110,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // Actions that wait for readiness first and are not needed for the
   // first render load with their own chunk on first use.
   let actionLoadProblem: Problem | undefined;
+  let reportedActionLoadProblem: Problem | undefined;
   const recoverActionLoad = <T>(load: Promise<T>): Promise<T> => {
-    const previous = actionLoadProblem;
+    const previous = reportedActionLoadProblem;
     return load.then((module) => {
       if (previous && state.problem === previous) update({ problem: null });
       return module;
@@ -4207,9 +4212,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       onDemand = undefined;
       throw error;
     })).then(use, () => {
-      if (scope.aborted) return;
       actionLoadProblem = { code: "retryable", id: "on-demand-load" };
-      report(actionLoadProblem);
+      if (!scope.aborted) {
+        reportedActionLoadProblem = actionLoadProblem;
+        report(reportedActionLoadProblem);
+      }
     });
   };
   // Every plan record, from any source, is adopted only through the gate.

@@ -208,6 +208,71 @@ it("owns a rejecting automatic agreement renewal", async () => {
   }
 });
 
+it("reopens the replacement stream after its initial read rejects", async () => {
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("replacement read clock unavailable");
+  const h = harness({
+    duringSubscribe: (_id, _subscription, index) => {
+      if (index !== 1) return;
+      h.control.read = "network";
+      vi.spyOn(h.manual.clock, "now").mockImplementationOnce(() => {
+        throw original;
+      });
+    },
+  });
+  try {
+    await h.start();
+    h.control.read = "expired";
+    h.last().listener({ type: "invalidate" });
+    await flush();
+    expect(h.subscriptions).toHaveLength(2);
+    expect(diagnostic).toHaveBeenCalledWith(
+      "Waypoint client.read failed",
+      original,
+    );
+
+    h.control.read = "ok";
+    h.status("reconnecting");
+    await h.manual.advance(250);
+    expect(h.subscriptions.map(({ agreement }) => agreement)).toEqual([
+      "agreement-1",
+      "agreement-2",
+      "agreement-2",
+    ]);
+  } finally {
+    h.client.dispose();
+    vi.restoreAllMocks();
+  }
+});
+
+it("does not diagnose a recovery rejection after its stream retires", async () => {
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const original = new Error("reopen interrupted by disposal");
+  const reopen = vi.fn(() => {
+    h.client.dispose();
+    throw original;
+  });
+  const h = harness({
+    duringSubscribe: (_id, _subscription, index) => {
+      if (index === 1) reopen();
+    },
+  });
+  try {
+    await h.start();
+    h.status("reconnecting");
+    await h.manual.advance(250);
+    expect(reopen).toHaveBeenCalledOnce();
+    expect(h.client.signal?.aborted).toBe(true);
+    expect(diagnostic).not.toHaveBeenCalledWith(
+      "Waypoint client.read failed",
+      original,
+    );
+  } finally {
+    h.client.dispose();
+    vi.restoreAllMocks();
+  }
+});
+
 it("leaves the original agreement renewal rejection with a direct Retry", async () => {
   const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
   const original = new Error("renewal clock unavailable");

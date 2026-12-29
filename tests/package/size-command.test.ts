@@ -280,7 +280,8 @@ it.each([
     diagnostic: "No size-limit measurement for lazy",
   },
   {
-    output: [{ ...measurement("core", 2000), sizeLimit: null }],
+    output: [{ ...measurement("core", 2000), sizeLimit: null, passed: false }],
+    childStatus: 1,
     diagnostic: "Invalid size-limit measurement for core",
   },
   {

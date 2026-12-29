@@ -203,8 +203,7 @@
 }
 button[data-wp-owned]:where(
     .waypoint button:not(:is(.ant-btn, .wp-antd-button))
-  ),
-.wp-antd-date-popup:where(.waypoint *) button:not(.ant-btn) {
+  ) {
   display: inline-block;
 }
 /* antd supplies its themed textarea minimum; only native fields need this fallback. */
@@ -345,7 +344,8 @@ button[data-wp-owned]:where(
 [data-wp-owned]:where(.waypoint .wp-rail ul ul) {
   padding-inline-start: var(--wp-space);
 }
-a[data-wp-owned]:where(.waypoint a) {
+a[data-wp-owned]:where(.waypoint a),
+.wp-antd-date-popup:where(.waypoint *) a {
   color: var(--wp-accent);
 }
 [data-wp-owned]:where(.waypoint [role="alert"]) {
@@ -719,6 +719,7 @@ select[data-wp-owned]:where(.waypoint select),
 [data-wp-owned]:where(.waypoint summary),
 a[data-wp-owned]:where(.waypoint nav a),
 a[data-wp-owned]:where(.waypoint li > a),
+.wp-antd-date-popup:where(.waypoint *) li > a,
 [data-wp-owned]:where(.waypoint .wp-check),
 .wp-antd-checkbox:where(.waypoint label:has(> span > input[data-wp-owned])),
 [data-wp-owned]:where(.waypoint .ant-input, .waypoint .wp-antd-textarea),
@@ -729,6 +730,7 @@ a[data-wp-owned]:where(.waypoint li > a),
 }
 a[data-wp-owned]:where(.waypoint nav a),
 a[data-wp-owned]:where(.waypoint li > a),
+.wp-antd-date-popup:where(.waypoint *) li > a,
 [data-wp-owned]:where(.waypoint .wp-check),
 .wp-antd-checkbox:where(.waypoint label:has(> span > input[data-wp-owned])) {
   display: inline-flex;
@@ -771,6 +773,7 @@ input[data-wp-owned]:where(.waypoint input[type="checkbox"]) {
   [data-wp-owned]:where(.waypoint summary),
   a[data-wp-owned]:where(.waypoint nav a),
   a[data-wp-owned]:where(.waypoint li > a),
+  .wp-antd-date-popup:where(.waypoint *) li > a,
   [data-wp-owned]:where(.waypoint .wp-check),
   .wp-antd-checkbox:where(.waypoint label:has(> span > input[data-wp-owned])),
   input[data-wp-owned]:where(

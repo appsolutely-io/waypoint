@@ -416,6 +416,22 @@ for (const prefix of ["ant", "custom"])
       .click();
     const popup = dialog.locator(`.${prefix}-picker-dropdown`);
     await expect(popup).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    for (const direction of ["prev", "next"]) {
+      const header = popup.locator(`.${prefix}-picker-header-${direction}-btn`);
+      const icon = header.locator(`.${prefix}-picker-${direction}-icon`);
+      const layout = await compareStyles(header, ["display"]);
+      expect.soft(layout.actual).toEqual(layout.baseline);
+      const shape = await compareStyles(icon, ["width", "height", "transform"]);
+      expect.soft(shape.actual).toEqual(shape.baseline);
+      expect.soft((await icon.boundingBox())?.width).toBeGreaterThan(0);
+    }
+    const now = popup.getByText("Now", { exact: true });
+    const nowStyle = await compareStyles(now, ["width", "height", "color"]);
+    expect
+      .soft(nowStyle.baseline)
+      .toMatchObject({ width: "44px", height: "44px" });
+    expect.soft(nowStyle.actual).toEqual(nowStyle.baseline);
     for (const target of [
       popup.locator(`.${prefix}-picker-header-next-btn`).first(),
       popup.getByRole("button", { name: "OK", exact: true }),

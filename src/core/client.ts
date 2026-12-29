@@ -2862,7 +2862,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     void done.then(resolve, reject).finally(() => {
       if (reading?.done !== done) return;
       reading = undefined;
-      if (trailing?.scope === scope) drainInvalidated();
+      drainInvalidated();
     });
     let current = read;
     for (;;) {
@@ -3010,7 +3010,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           !scope.aborted &&
           !isDisposed() &&
           token === readGeneration &&
-          baseRead === appliedRead &&
           state.history?.loading
         )
           update({ history: { ...state.history, loading: false } });
@@ -4195,7 +4194,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           switchTo,
           update,
           tabSelected: () => tabSelected,
-          sendReply,
+          sendReplyOutcome,
           confirmed: (planId, digest) =>
             confirmedDigests.set(gateKey(planId), digest),
           run: (scope, planId, digest, acceptance) =>
@@ -5457,14 +5456,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const conversationId = state.conversationId;
     const scope = conversationScope.signal;
     const navigation = navigationEpoch;
-    const current = () =>
-      !scope.aborted && !owner?.aborted && navigation === navigationEpoch;
+    const current = () => !scope.aborted && !owner?.aborted;
+    const dispatchCurrent = () => current() && navigation === navigationEpoch;
     const operation = async (): Promise<ReplyOutcome> => {
       await ready;
       if (
         !negotiated ||
         state.conversationUnavailable ||
-        !current() ||
+        !dispatchCurrent() ||
         canSend?.() === false ||
         (reply.kind === "stop" && !stopOffered())
       )
@@ -5506,7 +5505,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             (entry) => entry.id === reply.clientMessageId,
           );
           undoMessage = () => {
-            if (!current()) return;
+            if (!dispatchCurrent()) return;
             const at = prepared ? entries.indexOf(prepared) : -1;
             if (at >= 0) {
               entries.splice(at, 1);
@@ -5544,7 +5543,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           if (!stopOffered()) return notSent;
         }
         if (
-          !current() ||
+          !dispatchCurrent() ||
           state.conversationUnavailable ||
           canSend?.() === false
         )

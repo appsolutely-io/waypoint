@@ -169,7 +169,14 @@ it("confirmation identities follow the issued confirmation and survive failed re
   expect(keys[3]).toBe(keys[2]);
   client.dispose();
 });
-it.each(["switch", "dispose", "replace", "stop", "unchanged"] as const)(
+it.each([
+  "switch",
+  "report and switch",
+  "dispose",
+  "replace",
+  "stop",
+  "unchanged",
+] as const)(
   "confirmation rechecks its press after a reply observer acts (%s)",
   async (action) => {
     const base = config();
@@ -188,7 +195,9 @@ it.each(["switch", "dispose", "replace", "stop", "unchanged"] as const)(
       client.on((event) => {
         if (event.type !== "reply") return;
         replies++;
-        if (action === "switch")
+        if (action === "report and switch")
+          client.report({ code: "refused", id: event.replyId });
+        if (action === "switch" || action === "report and switch")
           switching = client.switchConversation("conversation-b");
         if (action === "dispose") client.dispose();
         if (action === "stop") client.stopPlan(record.id);
@@ -202,7 +211,12 @@ it.each(["switch", "dispose", "replace", "stop", "unchanged"] as const)(
       await switching;
       expect(replies).toBe(1);
       expect(send).toHaveBeenCalledTimes(action === "unchanged" ? 1 : 0);
-      if (action === "switch" || action === "dispose" || action === "stop")
+      if (
+        action === "switch" ||
+        action === "report and switch" ||
+        action === "dispose" ||
+        action === "stop"
+      )
         expect(client.getSnapshot().confirmationRefusal).toBeUndefined();
       if (action === "unchanged") {
         expect(send.mock.calls[0]![0]).toMatchObject({

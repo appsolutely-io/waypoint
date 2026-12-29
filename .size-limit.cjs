@@ -452,8 +452,7 @@ module.exports = withSharedChunks(budgets, {
   dist: "dist",
   // Chunks the build splits out of lazy chunks only, named by hash; each is
   // found by a source module it holds. The lazy chunks that import them
-  // leave them out ("./chunk-*"). Each entry records its Node 22
-  // measurement and headroom.
+  // leave them out ("./chunk-*").
   shared: [
     {
       name: "lazy conversation pages",

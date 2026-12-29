@@ -235,7 +235,13 @@ it.each(["automatic", "before", "during", "after"] as const)(
     const base = config();
     const destination = "conversation-b";
     const local = deferred<null>();
-    const load = vi.fn(() => local.promise);
+    const records = new Map<string, string>();
+    const load = vi
+      .fn(
+        (key: string): string | null | Promise<null> =>
+          records.get(key) ?? null,
+      )
+      .mockImplementationOnce(() => local.promise);
     const renewal = deferred<void>();
     const negotiate = vi
       .fn<typeof host.transport.negotiate>()
@@ -254,9 +260,16 @@ it.each(["automatic", "before", "during", "after"] as const)(
     const client = createWaypointClient({
       ...base,
       storage: {
-        get: (key) => (key.includes(`"${destination}"`) ? load() : null),
-        set: () => {},
-        remove: () => {},
+        get: (key) =>
+          key.includes(`"${destination}"`)
+            ? load(key)
+            : (records.get(key) ?? null),
+        set: (key, value) => {
+          records.set(key, value);
+        },
+        remove: (key) => {
+          records.delete(key);
+        },
       },
       transport: {
         ...host.transport,
@@ -280,12 +293,26 @@ it.each(["automatic", "before", "during", "after"] as const)(
       void client.switchConversation(destination);
       await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
       expect(active).toBeUndefined();
-      if (refresh === "before" || refresh === "during") void client.refresh();
+      const retry = refresh === "before" ? client.refresh() : undefined;
+      if (refresh === "during") {
+        const readsBeforeRefresh = read.mock.calls.length;
+        const result = await client.refresh();
+        expect(read).toHaveBeenCalledTimes(readsBeforeRefresh + 1);
+        expect(read).toHaveBeenLastCalledWith(
+          destination,
+          expect.objectContaining({ agreementId: "agreement-1" }),
+        );
+        expect(result).toEqual({
+          kind: "unavailable",
+          conversationId: destination,
+        });
+      }
       renewal.resolve();
-      if (refresh === "after") {
-        await vi.waitFor(() => expect(host.log.negotiate).toHaveLength(2));
-        await flush();
-        void client.refresh();
+      if (retry) {
+        expect(await retry).toMatchObject({
+          kind: "loaded",
+          conversationId: destination,
+        });
       }
       await vi.waitFor(() => {
         expect(active).toEqual({ id: destination, agreement: "agreement-2" });
@@ -295,6 +322,21 @@ it.each(["automatic", "before", "during", "after"] as const)(
         );
         expect(client.getSnapshot().conversation?.id).toBe(destination);
       });
+      if (refresh === "after") {
+        const readsBeforeRefresh = read.mock.calls.length;
+        const streamBeforeRefresh = active;
+        const result = await client.refresh();
+        expect(read).toHaveBeenCalledTimes(readsBeforeRefresh + 1);
+        expect(read).toHaveBeenLastCalledWith(
+          destination,
+          expect.objectContaining({ agreementId: "agreement-2" }),
+        );
+        expect(result).toMatchObject({
+          kind: "loaded",
+          conversationId: destination,
+        });
+        expect(active).toBe(streamBeforeRefresh);
+      }
     } finally {
       client.dispose();
       local.resolve(null);

@@ -400,6 +400,82 @@ test("forced colors retain neutral rail and user bubble border widths", async ({
   expect(bubbleBorder.actual).toEqual(bubbleBorder.baseline);
 });
 
+for (const { coarse, prefix, legacy } of [
+  { coarse: false, prefix: "ant", legacy: false },
+  { coarse: true, prefix: "host-antd", legacy: false },
+  { coarse: true, prefix: "host-antd", legacy: true },
+]) {
+  test(`stock drawer close keeps its historical styles, coarse=${coarse}, legacy=${legacy}`, async ({
+    page,
+  }) => {
+    if (coarse) {
+      const session = await page.context().newCDPSession(page);
+      await session.send("Emulation.setTouchEmulationEnabled", {
+        enabled: true,
+      });
+    }
+    await page.goto(
+      `/tests/browser/host-styles.html?skin=antd&drawer=1&stockClose=1&prefix=${prefix}`,
+    );
+    await page
+      .getByRole("button", { name: "Open drawer", exact: true })
+      .click();
+    const close = page
+      .locator(
+        `.wp-antd-dialog .${prefix}-drawer-header .${prefix}-drawer-close`,
+      )
+      .first();
+    await expect(close).toBeVisible();
+    if (legacy) {
+      await page.locator(".wp-antd-dialog").evaluate((dialog, vendorPrefix) => {
+        const wrapper = document.createElement("div");
+        wrapper.className = `${vendorPrefix}-drawer-wrapper-body`;
+        wrapper.append(...dialog.children);
+        dialog.append(wrapper);
+      }, prefix);
+    }
+    const properties = [
+      "width",
+      "height",
+      "min-inline-size",
+      "min-block-size",
+      "padding",
+      "border-top-width",
+      "border-radius",
+      "background-color",
+      "color",
+    ];
+    const styles = await compareStyles(close, properties);
+    expect.soft(styles.baseline.height).toBe(coarse ? "44px" : "24px");
+    expect.soft(styles.actual).toEqual(styles.baseline);
+
+    const hostButtons = page.locator(
+      `.wp-antd-dialog .${prefix}-drawer-body button`,
+    );
+    await expect(hostButtons).toHaveCount(2);
+    const hostStyles = () =>
+      hostButtons.evaluateAll(
+        (buttons, names) =>
+          buttons.map((button) =>
+            Object.fromEntries(
+              names.map((name) => [
+                name,
+                getComputedStyle(button).getPropertyValue(name),
+              ]),
+            ),
+          ),
+        properties,
+      );
+    const actual = await hostStyles();
+    await page
+      .locator('style[data-vite-dev-id$="/src/react/styles.css"]')
+      .evaluate((node: HTMLStyleElement) => {
+        node.sheet!.disabled = true;
+      });
+    expect(await hostStyles()).toEqual(actual);
+  });
+}
+
 test("coarse antd buttons keep the historical target with a large host scale", async ({
   page,
 }) => {

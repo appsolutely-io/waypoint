@@ -264,6 +264,12 @@ button[data-wp-owned]:where(.waypoint [role="tab"][aria-selected="true"]) {
   box-shadow: inset 0 -3px 0 var(--wp-accent);
 }
 button[data-wp-owned]:where(.waypoint button),
+:is(.wp-antd-dialog, .wp-antd-dialog > :where([class$="-drawer-wrapper-body"]))
+  > :where([class$="-drawer-header"], [class*="-drawer-header "])
+  > :where(div)
+  > button:is([class$="-drawer-close"], [class*="-drawer-close "]):where(
+    .waypoint *
+  ),
 input[data-wp-owned]:where(.waypoint input),
 .wp-antd-date-popup:where(.waypoint *) button {
   font: inherit;
@@ -287,12 +293,18 @@ button[data-wp-owned]:where(.waypoint button:not(:has(~ button))),
 [data-wp-owned]:where(.waypoint [role="group"] > [role="status"]:empty) {
   position: absolute;
 }
-/* Neutral buttons are drawn from the tokens, so an unavailable one can
-   look different from an available one. */
+/* Neutral buttons use chat tokens. The stock drawer close button has no
+   marker, and older antd versions wrap its header in a wrapper-body. */
 button[data-wp-owned]:where(
     .waypoint button:not(:is(.ant-btn, .wp-antd-button))
   ),
-.wp-antd-date-popup:where(.waypoint *) button:not(.ant-btn) {
+.wp-antd-date-popup:where(.waypoint *) button:not(.ant-btn),
+:is(.wp-antd-dialog, .wp-antd-dialog > :where([class$="-drawer-wrapper-body"]))
+  > :where([class$="-drawer-header"], [class*="-drawer-header "])
+  > :where(div)
+  > button:is([class$="-drawer-close"], [class*="-drawer-close "]):where(
+    .waypoint *
+  ) {
   color: var(--wp-foreground);
   background: var(--wp-surface);
   border: 1px solid var(--wp-control-border);
@@ -302,7 +314,13 @@ button[data-wp-owned]:where(
 button[data-wp-owned]:where(
     .waypoint button:not(:is(.ant-btn, .wp-antd-button))
   ),
-.wp-antd-date-popup:where(.waypoint *) button:not(.ant-btn) {
+.wp-antd-date-popup:where(.waypoint *) button:not(.ant-btn),
+:is(.wp-antd-dialog, .wp-antd-dialog > :where([class$="-drawer-wrapper-body"]))
+  > :where([class$="-drawer-header"], [class*="-drawer-header "])
+  > :where(div)
+  > button:is([class$="-drawer-close"], [class*="-drawer-close "]):where(
+    .waypoint *
+  ) {
   transition: border-color var(--wp-motion-fast) var(--wp-easing);
 }
 button[data-wp-owned]:where(
@@ -311,7 +329,13 @@ button[data-wp-owned]:where(
         :disabled,
         [aria-disabled="true"]
       )
-  ) {
+  ),
+:is(.wp-antd-dialog, .wp-antd-dialog > :where([class$="-drawer-wrapper-body"]))
+  > :where([class$="-drawer-header"], [class*="-drawer-header "])
+  > :where(div)
+  > button:is([class$="-drawer-close"], [class*="-drawer-close "]):where(
+    .waypoint *
+  ):hover {
   border-color: var(--wp-accent);
 }
 /* Reset pseudo-classes must not make unavailable actions look clickable. */
@@ -716,6 +740,12 @@ input[data-wp-owned]:where(
 /* Every control is a target of at least 24 by 24 px (WCAG 2.5.8), and 44
    by 44 on a coarse pointer; inline links in message text are exempt. */
 button[data-wp-owned]:where(.waypoint button),
+:is(.wp-antd-dialog, .wp-antd-dialog > :where([class$="-drawer-wrapper-body"]))
+  > :where([class$="-drawer-header"], [class*="-drawer-header "])
+  > :where(div)
+  > button:is([class$="-drawer-close"], [class*="-drawer-close "]):where(
+    .waypoint *
+  ),
 .wp-antd-date-popup:where(.waypoint *) button,
 select[data-wp-owned]:where(.waypoint select),
 [data-wp-owned]:where(.waypoint summary),
@@ -782,6 +812,15 @@ input[data-wp-owned]:where(.waypoint input[type="checkbox"]) {
   }
 
   button[data-wp-owned]:where(.waypoint button),
+  :is(
+      .wp-antd-dialog,
+      .wp-antd-dialog > :where([class$="-drawer-wrapper-body"])
+    )
+    > :where([class$="-drawer-header"], [class*="-drawer-header "])
+    > :where(div)
+    > button:is([class$="-drawer-close"], [class*="-drawer-close "]):where(
+      .waypoint *
+    ),
   .wp-antd-date-popup:where(.waypoint *) button,
   select[data-wp-owned]:where(.waypoint select),
   [data-wp-owned]:where(.waypoint summary),

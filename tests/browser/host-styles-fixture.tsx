@@ -8,7 +8,14 @@ import {
   type ReactNode,
   type CSSProperties,
 } from "react";
-import { Button, Checkbox, ConfigProvider, DatePicker, Form } from "antd";
+import {
+  Button,
+  Checkbox,
+  ConfigProvider,
+  DatePicker,
+  Drawer as HostDrawer,
+  Form,
+} from "antd";
 import { FormItemInputContext } from "antd/es/form/context";
 import {
   createWaypointClient,
@@ -88,7 +95,19 @@ function DrawerLauncher() {
       <button data-host-canary="" onClick={() => setOpen(true)}>
         Open drawer
       </button>
-      {open && query.has("popup") ? (
+      {open && query.has("stockClose") ? (
+        <Drawer open label="Stock drawer" onClose={() => setOpen(false)}>
+          <button>Host drawer action</button>
+          <HostDrawer
+            open
+            getContainer={false}
+            mask={false}
+            title="Nested drawer"
+          >
+            Nested content
+          </HostDrawer>
+        </Drawer>
+      ) : open && query.has("popup") ? (
         <Drawer open label="Style drawer" onClose={() => setOpen(false)}>
           <Picker label="Drawer date" value="" onChange={() => {}} />
           <DatePicker

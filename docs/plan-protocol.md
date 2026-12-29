@@ -36,6 +36,8 @@ A step's `Outcome` (in the plan record's `outcomes` and on a `plan.step` frame) 
 
 ## Bounded terminal intents
 
+Before capturing an automatic Stop, the client compares the interrupted run's accepted execution ID with the latest adopted record for that plan. If both IDs are known and differ, it sends no Stop: the record describes another execution, which can be newer or older than the interrupted one, and the client has no valid round and slot version for the interrupted one. The suppressed Stop itself adds no Problem; a failed read of the plan still reports its own. A host that wants to tell the person that the local run ended does so itself. A record without an execution ID still targets the generation. A fence change alone does not change the target. A user Stop still captures the current adopted record, and the host decides what a previously captured request applies to without the client retargeting it.
+
 There are five fixed slots, one each for `stop`, `cancel-initial`, `cancel-review`, `leave` and `keep`. A slot is bounded durable semantic state, not an unbounded request log. The resolver orders Stop above Cancel, Keep and Leave; safety-only replacement and compatible same-round Keep/Leave joining preserve actual effects and the original disposition. An old captured request cannot affect an independent later execution. Both evidence/winner and decision-resolution floors matter when joining rounds.
 
 The client captures the target, round, expected slot version and correlation before awaiting delivery. An illustrative Stop body is:

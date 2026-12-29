@@ -99,6 +99,24 @@ export function canTransition(from: PlanState, to: PlanState): boolean {
   };
   return allowed[from].includes(to);
 }
+declare const setTimeout: (callback: () => void, ms: number) => unknown;
+declare const clearTimeout: (timer: unknown) => void;
+const PROOF_BUDGET_MS = 5000;
+const PROOF_INTERVAL_MS = 500;
+
+const hasStepProof = (
+  record: PlanRecord | undefined,
+  stepId: string,
+): boolean =>
+  Array.isArray(record?.outcomes) &&
+  record.outcomes.some(
+    (outcome) =>
+      outcome?.stepId === stepId &&
+      outcome.attributed === true &&
+      outcome.status >= 200 &&
+      outcome.status < 300,
+  );
+
 const retired = new Error("retired");
 export function createPlanRunner(ports: RunnerPorts): PlanRunner {
   let active: Promise<void> | null = null;
@@ -156,14 +174,85 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
           await read(id, invocation).catch(() => undefined);
       }
     };
-    // Every read during the run is an interruption point when it fails.
-    const guardedRead = async () => {
+    const guardRead = async <T>(
+      operation: () => T | Promise<T>,
+    ): Promise<T> => {
       try {
-        return await read(id, invocation);
+        return await operation();
       } catch (error) {
         if (error !== retired)
           await halt(readCause(error)).catch(() => undefined);
         throw error;
+      }
+    };
+    const guardedRead = () => guardRead(() => read(id, invocation));
+    const differentExecution = (record: PlanRecord): boolean => {
+      const accepted = invocation.acceptance?.executionId;
+      const observed = record.recovery?.executionId;
+      return !!accepted && !!observed && observed !== accepted;
+    };
+    const waitForProof = async (
+      stepId: string,
+    ): Promise<PlanRecord | undefined> => {
+      const clock: Pick<PlatformPorts["clock"], "setTimeout" | "clearTimeout"> =
+        ports.clock ?? {
+          setTimeout: (fn, ms) => setTimeout(fn, ms),
+          clearTimeout: (handle) =>
+            clearTimeout(handle as ReturnType<typeof setTimeout>),
+        };
+      let budget: unknown;
+      let interval: unknown;
+      let release = () => {};
+      const ended = new Promise<void>((resolve) => {
+        release = onAbort(invocation.signal, resolve);
+        budget = clock.setTimeout(resolve, PROOF_BUDGET_MS);
+      });
+      const observe = async (): Promise<
+        PlanRecord | PlanReadRefused | null
+      > => {
+        try {
+          return (await ports.read(id)) ?? null;
+        } catch (error) {
+          return error instanceof PlanReadRefused ? error : null;
+        }
+      };
+      try {
+        for (;;) {
+          const elapsed = await Promise.race([
+            ended,
+            new Promise<true>((resolve) => {
+              interval = clock.setTimeout(
+                () => resolve(true),
+                PROOF_INTERVAL_MS,
+              );
+            }),
+          ]);
+          if (!elapsed || invocation.signal.aborted || stoppedPlans.has(id))
+            return;
+          interval = undefined;
+          // Only this side of the race can publish a record. The read may
+          // still settle after the budget or the invocation has ended.
+          const seen = await Promise.race([ended, observe()]);
+          if (invocation.signal.aborted || seen === undefined) return;
+          if (
+            seen &&
+            !(seen instanceof PlanReadRefused) &&
+            hasStepProof(seen, stepId)
+          )
+            return seen;
+          if (stoppedPlans.has(id)) return;
+          if (seen instanceof PlanReadRefused) throw seen;
+          if (
+            seen &&
+            (differentExecution(seen) ||
+              (typeof seen.state === "string" && seen.state !== "running"))
+          )
+            return seen;
+        }
+      } finally {
+        release();
+        clock.clearTimeout(budget);
+        if (interval !== undefined) clock.clearTimeout(interval);
       }
     };
     const tick = async () => {
@@ -245,6 +334,7 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
         if (invocation.signal.aborted) return;
         if (heartbeatFailed) return halt("renewal-refused");
         if (stoppedPlans.has(id)) return halt();
+        if (differentExecution(record)) return halt("plan-changed");
         if (record.state !== "running") return;
         if (
           record.outcomes.some(
@@ -298,6 +388,11 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
           if (heartbeatFailed) return halt("renewal-refused");
           if (stoppedPlans.has(id)) return halt();
           record = await guardedRead();
+          if (invocation.signal.aborted) return;
+          if (stoppedPlans.has(id))
+            return halt(heartbeatFailed ? "renewal-refused" : undefined);
+          if (differentExecution(record))
+            return halt(heartbeatFailed ? "renewal-refused" : "plan-changed");
           if (record.state !== "running") return;
           if (
             record.plan.kind !== "immediate" ||
@@ -339,17 +434,27 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
           if (invocation.context === context) invocation.context = undefined;
         }
         record = await guardedRead();
-        if (
-          !record.outcomes.some(
-            (outcome) =>
-              outcome.stepId === step.id &&
-              outcome.attributed &&
-              outcome.status >= 200 &&
-              outcome.status < 300,
-          )
-        )
-          return halt("attribution-missing");
+        if (invocation.signal.aborted) return;
         if (stoppedPlans.has(id)) return halt();
+        if (differentExecution(record)) return halt("plan-changed");
+        if (hasStepProof(record, step.id)) continue;
+        if (record.state === "running") {
+          const seen = await guardRead(() => waitForProof(step.id));
+          if (invocation.signal.aborted) return;
+          const replaced = seen !== undefined && differentExecution(seen);
+          const proved = !replaced && hasStepProof(seen, step.id);
+          if (seen) {
+            await guardRead(() => ports.onRecord?.(seen));
+            record = seen;
+          }
+          if (invocation.signal.aborted) return;
+          if (stoppedPlans.has(id)) return halt();
+          if (replaced) return halt("plan-changed");
+          if (proved) continue;
+        }
+        return record.state === "completed" || record.state === "undone"
+          ? halt()
+          : halt("attribution-missing");
       }
     } catch (error) {
       if (

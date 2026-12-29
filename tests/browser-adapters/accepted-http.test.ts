@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { createBrowserHttp } from "../../src/browser/http";
 import {
   createWaypointClient,
@@ -591,7 +591,16 @@ it.each([false, true])(
   "an empty protected confirmation reports uncertainty unless stale: %s",
   async (stale) => {
     const host = await protectedHost();
-    const writes = vi.fn(async () => {});
+    const writes = vi.fn<
+      NonNullable<ReturnType<typeof config>["plans"]>["request"]
+    >(async (canonical, context) => {
+      const result = await host.request(canonical.path, {
+        method: canonical.method,
+        headers: { "Content-Type": "application/json", ...context.headers },
+        body: canonical.body,
+      });
+      if (result.status >= 400) throw new Error("step refused");
+    });
     const heartbeat = vi.fn(async () => {});
     const accepted: unknown[] = [];
     const replyIds: string[] = [];
@@ -633,31 +642,30 @@ it.each([false, true])(
         },
       }),
     );
-    try {
-      await client.ready;
-      const record = await host.read();
-      client.setPlan(record);
-      await expect(client.confirmPlan()).resolves.toBeUndefined();
-      expect(accepted).toHaveLength(1);
-      expect(accepted[0]).toMatchObject({ acceptance: { planId: record.id } });
-      expect(read).toHaveBeenCalledTimes(2);
-      expect(client.getSnapshot().problem).toEqual(
-        stale ? null : { code: "in-doubt", id: replyIds[0] },
-      );
-      expect(writes).not.toHaveBeenCalled();
-      expect(heartbeat).not.toHaveBeenCalled();
-      if (!stale) {
-        cut = false;
-        await client.confirmPlan();
-        expect(replyIds).toEqual([replyIds[0], replyIds[0]]);
-        expect(client.getSnapshot().problem).toBeNull();
-        expect(read).toHaveBeenCalledTimes(3);
-        expect(writes).toHaveBeenCalled();
-        expect(heartbeat).toHaveBeenCalled();
-      }
-    } finally {
+    onTestFinished(async () => {
       client.dispose();
       await host.close();
+    });
+    await client.ready;
+    const record = await host.read();
+    client.setPlan(record);
+    await expect(client.confirmPlan()).resolves.toBeUndefined();
+    expect(accepted).toHaveLength(1);
+    expect(accepted[0]).toMatchObject({ acceptance: { planId: record.id } });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(client.getSnapshot().problem).toEqual(
+      stale ? null : { code: "in-doubt", id: replyIds[0] },
+    );
+    expect(writes).not.toHaveBeenCalled();
+    expect(heartbeat).not.toHaveBeenCalled();
+    if (!stale) {
+      cut = false;
+      await client.confirmPlan();
+      expect(replyIds).toEqual([replyIds[0], replyIds[0]]);
+      expect(client.getSnapshot().problem).toBeNull();
+      expect(read).toHaveBeenCalledTimes(3);
+      expect(writes).toHaveBeenCalled();
+      expect(heartbeat).toHaveBeenCalled();
     }
   },
 );

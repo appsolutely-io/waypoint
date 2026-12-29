@@ -1,4 +1,4 @@
-import { it, expect } from "vitest";
+import { it, expect, onTestFinished, vi } from "vitest";
 import {
   createPlanRunner,
   canTransition,
@@ -7,9 +7,11 @@ import {
 import type {
   PlanRecord,
   CanonicalRequest,
+  ExecutionAcceptance,
 } from "../../src/protocol/generated";
 import samples from "../protocol/samples.json";
 import { reorder } from "../support/reorder";
+import { createManualClock, deferred, flush } from "../support/client";
 const plan = () => structuredClone(samples.PlanRecord) as PlanRecord;
 it("sends canonical bytes, ephemeral code and verified outcome; refuses duplicate starts", async () => {
   const record = plan();
@@ -87,9 +89,11 @@ for (const [refusal, cause] of [
     let writes = 0;
     let stops = 0;
     const causes: string[] = [];
+    const time = createManualClock();
     let readsAfterInterrupt = 0;
     let interrupted = false;
     const runner = createPlanRunner({
+      clock: time.clock,
       read: async () => {
         if (interrupted) readsAfterInterrupt++;
         return record;
@@ -116,7 +120,9 @@ for (const [refusal, cause] of [
         ];
       },
     });
-    await runner.run("plan-a", "plan-digest");
+    const running = runner.run("plan-a", "plan-digest");
+    await time.advance(5000);
+    await running;
     expect(writes).toBe(cancelled ? 0 : 1);
     expect(stops).toBe(0);
     expect(causes).toEqual([cause]);
@@ -774,4 +780,743 @@ it("a rejected Stop submission still reads facts without resubmitting Stop", asy
   expect(stops).toBe(1);
   expect(readBacks).toBe(1);
   runner.dispose();
+});
+
+function proofRun(options: {
+  readAfterWrite: (
+    read: number,
+    record: PlanRecord,
+  ) => PlanRecord | Promise<PlanRecord>;
+  publish?: (record: PlanRecord) => void;
+  renew?: (beat: number) => void;
+  twoSteps?: boolean;
+  holdSecond?: Promise<void>;
+  acceptance?: ExecutionAcceptance;
+}) {
+  const time = createManualClock();
+  const clock = {
+    ...time.clock,
+    now: () => {
+      throw new Error("runner read the clock");
+    },
+  };
+  const record = plan();
+  if (record.plan.kind !== "immediate" || record.plan.stage !== "final")
+    throw new Error("expected an immediate final plan");
+  if (options.twoSteps)
+    record.plan.steps.push({
+      ...structuredClone(record.plan.steps[0]!),
+      id: "step-b",
+    });
+  const events: string[] = [];
+  const interruptions: unknown[] = [];
+  const beganRequest = deferred<void>();
+  const request = deferred<void>();
+  let reads = 0;
+  let writes = 0;
+  let beats = 0;
+  const runner = createPlanRunner({
+    clock,
+    heartbeatMs: 250,
+    heartbeat: async () => options.renew?.(++beats),
+    read: async () => {
+      if (writes === 0) {
+        events.push("read:initial");
+        return record;
+      }
+      events.push(`read:${++reads}`);
+      return options.readAfterWrite(reads, record);
+    },
+    onRecord: (value) => {
+      events.push(`publish:${value.reason ?? value.state}`);
+      options.publish?.(value);
+    },
+    request: async (_request, context) => {
+      writes++;
+      events.push(`write:${context.stepId}`);
+      if (writes === 1) {
+        beganRequest.resolve();
+        await request.promise;
+      } else if (options.holdSecond) await options.holdSecond;
+    },
+    interrupted: async (id, cause, acceptance) => {
+      events.push(`interrupt:${cause}`);
+      interruptions.push([id, cause, acceptance]);
+    },
+    stop: async () => {
+      throw new Error("unexpected call to deprecated stop");
+    },
+  });
+  const running = runner.run(
+    record.id,
+    record.plan.digest!,
+    options.acceptance,
+  );
+  void running.catch(() => {});
+  return {
+    runner,
+    running,
+    time,
+    events,
+    interruptions,
+    beganRequest,
+    request,
+  };
+}
+
+const hasProof = (record: PlanRecord, stepId = "step-a"): PlanRecord => ({
+  ...record,
+  reason: `proof:${stepId}`,
+  outcomes: [{ stepId, attributed: true, status: 299 }],
+});
+
+it("publishes delayed proof with receiver-sensitive global timers", async () => {
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  const allowedReceiver = (receiver: unknown): boolean =>
+    receiver === undefined || receiver === globalThis;
+  const record = plan();
+  const published: PlanRecord[] = [];
+  let readsAfterWrite = 0;
+  let wrote = false;
+  const runner = createPlanRunner({
+    heartbeat: async () => {},
+    read: async () =>
+      wrote && ++readsAfterWrite >= 2 ? hasProof(record) : record,
+    request: async () => {
+      wrote = true;
+    },
+    onRecord: (value) => published.push(value),
+  });
+  onTestFinished(() => {
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+    runner.dispose();
+  });
+  globalThis.setTimeout = Object.assign(function (
+    this: unknown,
+    ...args: Parameters<typeof setTimeout>
+  ) {
+    if (!allowedReceiver(this))
+      throw new TypeError("Illegal setTimeout receiver");
+    return originalSetTimeout(...args);
+  }, originalSetTimeout);
+  globalThis.clearTimeout = function (
+    this: unknown,
+    ...args: Parameters<typeof clearTimeout>
+  ) {
+    if (!allowedReceiver(this))
+      throw new TypeError("Illegal clearTimeout receiver");
+    originalClearTimeout(...args);
+  };
+  await expect(runner.run(record.id, "plan-digest")).resolves.toBeUndefined();
+  expect(readsAfterWrite).toBe(2);
+  expect(published.at(-1)).toEqual(hasProof(record));
+});
+
+it.each(["immediate", "delayed"] as const)(
+  "publishes %s proof before sending the next step",
+  async (delivery) => {
+    const initial = [
+      "read:initial",
+      "publish:running",
+      "read:initial",
+      "publish:running",
+      "write:step-a",
+    ];
+    const waiting = delivery === "delayed";
+    const run = proofRun({
+      twoSteps: true,
+      readAfterWrite: (read, record) => {
+        if (waiting && read <= 2)
+          return {
+            ...record,
+            reason: `missing:${read}`,
+            outcomes: [
+              {
+                stepId: "step-a",
+                attributed: read === 1,
+                status: read === 1 ? 300 : 200,
+              },
+            ],
+          };
+        return hasProof(
+          record,
+          read === (waiting ? 5 : 3) ? "step-b" : "step-a",
+        );
+      },
+    });
+    await run.beganRequest.promise;
+    run.request.resolve();
+    if (waiting) {
+      await run.time.advance(499);
+      expect(run.events).toEqual([...initial, "read:1", "publish:missing:1"]);
+      await run.time.advance(500);
+      expect(run.events).toEqual([
+        ...initial,
+        "read:1",
+        "publish:missing:1",
+        "read:2",
+      ]);
+      await run.time.advance(1);
+    }
+    await run.running;
+    expect(run.events).toEqual([
+      ...initial,
+      ...(waiting ? ["read:1", "publish:missing:1", "read:2"] : []),
+      `read:${waiting ? 3 : 1}`,
+      "publish:proof:step-a",
+      `read:${waiting ? 4 : 2}`,
+      "publish:proof:step-a",
+      "write:step-b",
+      `read:${waiting ? 5 : 3}`,
+      "publish:proof:step-b",
+    ]);
+    expect(run.time.pending()).toBe(0);
+  },
+);
+
+it.each([
+  "network",
+  "renewal",
+  "unreadable outcomes",
+  "unreadable state",
+] as const)(
+  "continues to the proof after %s during the wait",
+  async (fault) => {
+    const run = proofRun({
+      twoSteps: true,
+      renew: (beat) => {
+        if (fault === "renewal" && beat === 2)
+          throw new Error("renewal refused");
+      },
+      readAfterWrite: (read, record) => {
+        if (read === 1) return record;
+        if (read === 2 && fault === "network") throw new Error("unavailable");
+        if (read === 2 && fault === "unreadable outcomes")
+          return { ...record, outcomes: null as never };
+        if (read === 2 && fault === "unreadable state")
+          return { ...record, state: undefined as never };
+        if (read === 5) return hasProof(record, "step-b");
+        return hasProof(record);
+      },
+    });
+    await run.beganRequest.promise;
+    run.request.resolve();
+    await run.time.advance(1000);
+    await run.running;
+    expect(run.events.slice(5, 10)).toEqual([
+      "read:1",
+      "publish:running",
+      "read:2",
+      ...(fault === "renewal"
+        ? ["publish:proof:step-a", "interrupt:renewal-refused"]
+        : ["read:3", "publish:proof:step-a"]),
+    ]);
+    expect(run.events.filter((event) => event.startsWith("write:"))).toEqual(
+      fault === "renewal" ? ["write:step-a"] : ["write:step-a", "write:step-b"],
+    );
+    expect(run.time.pending()).toBe(0);
+  },
+);
+
+it.each(["completed", "undone", "needs-attention"] as const)(
+  "halts on a %s record without proof",
+  async (state) => {
+    for (const duringWait of [false, true]) {
+      const run = proofRun({
+        readAfterWrite: (read, record) =>
+          read === 1 && duringWait ? record : { ...record, state },
+      });
+      await run.beganRequest.promise;
+      run.request.resolve();
+      await run.time.advance(duringWait ? 500 : 0);
+      await run.running;
+      const terminalRead = duringWait ? 2 : 1;
+      expect(run.events.slice(5)).toEqual([
+        ...(duringWait ? ["read:1", "publish:running"] : []),
+        `read:${terminalRead}`,
+        `publish:${state}`,
+        ...(state === "needs-attention"
+          ? ["interrupt:attribution-missing"]
+          : []),
+        `read:${terminalRead + 1}`,
+        `publish:${state}`,
+      ]);
+      expect(run.time.pending()).toBe(0);
+    }
+  },
+);
+
+it.each([
+  "first read",
+  "silent refusal",
+  "proof publication",
+  "terminal publication",
+] as const)(
+  "preserves the original error and reads back after %s fails",
+  async (fault) => {
+    const error =
+      fault === "silent refusal" ? new PlanReadRefused() : new Error("failed");
+    const run = proofRun({
+      readAfterWrite: (read, record) => {
+        if (fault === "first read" && read === 1) throw error;
+        if (fault === "silent refusal" && read === 2) throw error;
+        if (fault === "proof publication" && read === 2)
+          return hasProof(record);
+        if (fault === "terminal publication" && read === 2)
+          return { ...record, state: "completed", reason: "terminal" };
+        return record;
+      },
+      publish: (record) => {
+        if (record.reason === "proof:step-a" || record.reason === "terminal")
+          throw error;
+      },
+    });
+    await run.beganRequest.promise;
+    run.request.resolve();
+    await run.time.advance(500);
+    await expect(run.running).rejects.toBe(error);
+    expect(run.events.slice(-3)).toEqual([
+      `interrupt:${fault === "silent refusal" ? "plan-changed" : "connection-lost"}`,
+      `read:${fault === "first read" ? 2 : 3}`,
+      "publish:running",
+    ]);
+    expect(run.time.pending()).toBe(0);
+  },
+);
+
+it.each([
+  "before post-answer read",
+  "during post-answer read",
+  "between reads",
+  "hanging read",
+] as const)("retires without publishing further records %s", async (stage) => {
+  const pending = deferred<PlanRecord>();
+  const run = proofRun({
+    acceptance: samples.ExecutionAcceptance,
+    readAfterWrite: (read, record) =>
+      (read === 1 && stage === "during post-answer read") ||
+      (read === 2 && stage === "hanging read")
+        ? pending.promise
+        : record,
+  });
+  await run.beganRequest.promise;
+  if (stage === "before post-answer read") run.runner.interrupt!();
+  run.request.resolve();
+  await run.time.advance(stage === "hanging read" ? 500 : 0);
+  const before = [...run.events];
+  run.runner.interrupt!();
+  await run.time.advance(0);
+  expect(run.time.pending()).toBe(0);
+  if (stage === "during post-answer read") pending.resolve(hasProof(plan()));
+  await run.running;
+  if (stage === "hanging read") pending.reject(new PlanReadRefused());
+  await run.time.advance(5000);
+  expect(run.interruptions).toEqual([]);
+  expect(run.events).toEqual(before);
+  expect(run.events.includes("read:1")).toBe(
+    stage !== "before post-answer read",
+  );
+});
+
+it.each([
+  "interval",
+  "late proof",
+  "late rejection",
+  "stopped during read",
+] as const)("ends the proof wait at the budget with %s", async (ending) => {
+  const pending = deferred<PlanRecord>();
+  const run = proofRun({
+    twoSteps: true,
+    readAfterWrite: (read, record) =>
+      read === 2 && ending !== "interval" ? pending.promise : record,
+  });
+  await run.beganRequest.promise;
+  await run.time.advance(1000);
+  run.request.resolve();
+  await run.time.advance(4999);
+  if (ending === "stopped during read") run.runner.stop();
+  expect(run.events.filter((event) => event.startsWith("interrupt:"))).toEqual(
+    [],
+  );
+  await run.time.advance(1);
+  expect(run.events.slice(-2)).toEqual([
+    `read:${ending === "interval" ? 11 : 3}`,
+    "publish:running",
+  ]);
+  await run.running;
+  expect(run.events.filter((event) => event.startsWith("interrupt:"))).toEqual(
+    ending === "stopped during read" ? [] : ["interrupt:attribution-missing"],
+  );
+  const finished = [...run.events];
+  if (ending === "late proof") pending.resolve(hasProof(plan()));
+  if (ending === "late rejection") pending.reject(new PlanReadRefused());
+  await flush();
+  expect(run.events).toEqual(finished);
+  expect(run.time.pending()).toBe(0);
+});
+
+it.each([
+  ["before the next step", false, false],
+  ["before the next step", false, true],
+  ["after step-up", true, false],
+  ["after step-up", true, true],
+] as const)(
+  "halts on another execution %s (step-up: %s, proof: %s)",
+  async (_when, stepUp, proof) => {
+    const acceptance = samples.ExecutionAcceptance;
+    const record = plan();
+    if (record.plan.kind !== "immediate" || record.plan.stage !== "final")
+      throw new Error("expected an immediate final plan");
+    record.plan.steps.push({
+      ...record.plan.steps[0]!,
+      id: "step-b",
+      stepUp,
+    });
+    record.recovery = samples.RecoveryView as NonNullable<
+      PlanRecord["recovery"]
+    >;
+    const replacement = {
+      ...(proof ? hasProof(record, "step-b") : record),
+      recovery: { ...record.recovery, executionId: "execution-elsewhere" },
+    };
+    const writes: string[] = [];
+    const observations: unknown[] = [];
+    let reads = 0;
+    const runner = createPlanRunner({
+      read: async () => {
+        if (++reads === (stepUp ? 5 : 4)) return replacement;
+        return writes.length ? hasProof(record, writes.at(-1)) : record;
+      },
+      onRecord: (seen) => {
+        if (seen === replacement) observations.push(seen);
+      },
+      heartbeat: async () => {},
+      stepUp: async () => "ephemeral",
+      request: async (_request, context) => {
+        writes.push(context.stepId);
+      },
+      interrupted: async (id, cause, target) => {
+        observations.push([id, cause, target]);
+      },
+    });
+    await runner.run(record.id, record.plan.digest!, acceptance);
+    expect(writes).toEqual(["step-a"]);
+    expect(observations).toEqual([
+      replacement,
+      [record.id, "plan-changed", acceptance],
+    ]);
+  },
+);
+
+it.each([
+  ["before dispatch", "local Stop", "another execution", true, false],
+  ["after step-up", "local Stop", "another execution", true, false],
+  ["after step-up", "failed renewal", "another execution", false, true],
+  [
+    "after step-up",
+    "local Stop and failed renewal",
+    "another execution",
+    true,
+    true,
+  ],
+  ["after an answer", "local Stop", "another execution", true, false],
+  ["after an answer", "local Stop", "needs-attention", true, false],
+] as const)(
+  "during a read %s, gives %s precedence over %s",
+  async (when, _cause, observed, stop, failRenewal) => {
+    const stepUp = when === "after step-up";
+    const afterAnswer = when === "after an answer";
+    const acceptance = samples.ExecutionAcceptance;
+    const record = plan();
+    if (record.plan.kind !== "immediate" || record.plan.stage !== "final")
+      throw new Error("expected an immediate final plan");
+    record.plan.steps[0]!.stepUp = stepUp;
+    record.recovery = samples.RecoveryView as NonNullable<
+      PlanRecord["recovery"]
+    >;
+    const response: PlanRecord =
+      observed === "needs-attention"
+        ? { ...record, state: observed }
+        : {
+            ...record,
+            recovery: {
+              ...record.recovery,
+              executionId: "execution-elsewhere",
+            },
+          };
+    const time = createManualClock();
+    const beganRead = deferred<void>();
+    const pendingRead = deferred<PlanRecord>();
+    const writes: string[] = [];
+    const interruptions: unknown[] = [];
+    let reads = 0;
+    let renewals = 0;
+    const runner = createPlanRunner({
+      clock: time.clock,
+      heartbeatMs: 250,
+      read: async () => {
+        if (++reads !== (stepUp || afterAnswer ? 3 : 2)) return record;
+        beganRead.resolve();
+        return pendingRead.promise;
+      },
+      heartbeat: async () => {
+        if (++renewals === 2 && failRenewal) throw new Error("renewal failed");
+      },
+      stepUp: async () => "ephemeral",
+      request: async (_request, context) => {
+        writes.push(context.stepId);
+      },
+      interrupted: async (id, cause, target) => {
+        interruptions.push([id, cause, target]);
+      },
+    });
+    const running = runner.run(record.id, record.plan.digest!, acceptance);
+    await beganRead.promise;
+    if (stop) runner.stop();
+    if (failRenewal) await time.advance(250);
+    pendingRead.resolve(response);
+    await running;
+    expect(interruptions).toEqual(
+      failRenewal ? [[record.id, "renewal-refused", acceptance]] : [],
+    );
+    expect(writes).toEqual(afterAnswer ? ["step-a"] : []);
+  },
+);
+
+it.each(["accepted", "observed"] as const)(
+  "continues when the %s execution ID is missing before a write",
+  async (missing) => {
+    const record = plan();
+    const recovery = samples.RecoveryView as NonNullable<
+      PlanRecord["recovery"]
+    >;
+    const acceptance =
+      missing === "accepted" ? undefined : samples.ExecutionAcceptance;
+    if (acceptance) record.recovery = recovery;
+    const beforeWrite = {
+      ...record,
+      recovery: missing === "observed" ? undefined : recovery,
+    };
+    const writes: string[] = [];
+    const interruptions: string[] = [];
+    let reads = 0;
+    const runner = createPlanRunner({
+      read: async () => {
+        if (++reads === 1) return record;
+        return writes.length ? hasProof(record) : beforeWrite;
+      },
+      heartbeat: async () => {},
+      request: async (_request, context) => {
+        writes.push(context.stepId);
+      },
+      interrupted: async (_id, cause) => {
+        interruptions.push(cause);
+      },
+    });
+    await runner.run(record.id, "plan-digest", acceptance);
+    expect(writes).toEqual(["step-a"]);
+    expect(interruptions).toEqual([]);
+  },
+);
+
+it.each([
+  "replacement during wait",
+  "replacement with unreadable state during wait",
+  "replacement on first read without proof",
+  "replacement on first read with proof",
+  "budget",
+  "user Stop",
+] as const)(
+  "reports an accepted proof wait ending by %s without a duplicate interruption",
+  async (ending) => {
+    const acceptance = structuredClone(samples.ExecutionAcceptance);
+    const replacement = {
+      ...samples.RecoveryView,
+      executionId: "execution-elsewhere",
+    } as NonNullable<PlanRecord["recovery"]>;
+    const run = proofRun({
+      acceptance,
+      twoSteps: true,
+      readAfterWrite: (read, record) => {
+        if (!ending.startsWith("replacement")) return record;
+        if (read !== (ending.endsWith("during wait") ? 2 : 1)) return record;
+        return {
+          ...(ending === "replacement on first read with proof"
+            ? hasProof(record)
+            : record),
+          ...(ending === "replacement with unreadable state during wait"
+            ? { state: undefined as never }
+            : {}),
+          recovery: replacement,
+        };
+      },
+    });
+    try {
+      await run.beganRequest.promise;
+      run.request.resolve();
+      await run.time.advance(0);
+      if (ending === "user Stop") run.runner.stop();
+      await run.time.advance(ending === "budget" ? 5000 : 500);
+      expect(run.interruptions).toEqual(
+        ending === "user Stop"
+          ? []
+          : [
+              [
+                acceptance.planId,
+                ending.startsWith("replacement")
+                  ? "plan-changed"
+                  : "attribution-missing",
+                acceptance,
+              ],
+            ],
+      );
+      await run.running;
+      expect(run.events.filter((event) => event.startsWith("write:"))).toEqual([
+        "write:step-a",
+      ]);
+      expect(run.time.pending()).toBe(0);
+    } finally {
+      run.runner.dispose();
+    }
+  },
+);
+
+it.each(["first read", "interval", "silent read", "with proof"] as const)(
+  "halts after a local Stop at the %s check",
+  async (when) => {
+    const run = proofRun({
+      twoSteps: true,
+      readAfterWrite: (read, record) => {
+        if (read === 2 && (when === "silent read" || when === "with proof"))
+          run.runner.stop();
+        return read === 2 && when === "with proof" ? hasProof(record) : record;
+      },
+    });
+    await run.beganRequest.promise;
+    if (when === "first read") run.runner.stop();
+    run.request.resolve();
+    await run.time.advance(0);
+    if (when === "interval") run.runner.stop();
+    await run.time.advance(500);
+    await run.running;
+    expect(run.events.slice(5)).toEqual([
+      "read:1",
+      "publish:running",
+      "read:2",
+      ...(when === "silent read" ? ["read:3"] : []),
+      ...(when === "with proof" ? ["publish:proof:step-a", "read:3"] : []),
+      "publish:running",
+    ]);
+    expect(run.time.pending()).toBe(0);
+  },
+);
+
+it("refuses to write when the outcomes are unreadable before a step", async () => {
+  const record = { ...plan(), outcomes: null as never };
+  const writes: string[] = [];
+  const causes: string[] = [];
+  const runner = createPlanRunner({
+    read: async () => record,
+    request: async (_request, context) => {
+      writes.push(context.stepId);
+    },
+    heartbeat: async () => {},
+    interrupted: async (_id, cause) => {
+      causes.push(cause);
+    },
+  });
+  await expect(runner.run(record.id, "plan-digest")).rejects.toThrow(TypeError);
+  expect(writes).toEqual([]);
+  expect(causes).toEqual(["plan-changed"]);
+});
+
+it("honors a local Stop triggered by publishing a non-running record", async () => {
+  const run = proofRun({
+    readAfterWrite: (read, record) =>
+      read === 2 ? { ...record, state: "needs-attention" } : record,
+    publish: (record) => {
+      if (record.state === "needs-attention") run.runner.stop();
+    },
+  });
+  await run.beganRequest.promise;
+  run.request.resolve();
+  await run.time.advance(500);
+  await run.running;
+  expect(run.events.slice(5)).toEqual([
+    "read:1",
+    "publish:running",
+    "read:2",
+    "publish:needs-attention",
+    "read:3",
+    "publish:running",
+  ]);
+  expect(run.time.pending()).toBe(0);
+});
+
+it("stops using the proof-wait record if publication retires the run", async () => {
+  const stateRead = vi.fn(() => "completed" as const);
+  const run = proofRun({
+    readAfterWrite: (read, record) =>
+      read === 1
+        ? record
+        : {
+            ...record,
+            reason: "terminal",
+            get state() {
+              return stateRead();
+            },
+          },
+    publish: (record) => {
+      if (record.reason !== "terminal") return;
+      stateRead.mockClear();
+      run.runner.interrupt!();
+    },
+  });
+  onTestFinished(() => run.runner.dispose());
+  await run.beganRequest.promise;
+  run.request.resolve();
+  await run.time.advance(500);
+  await run.running;
+  expect(run.events.at(-1)).toBe("publish:terminal");
+  expect(stateRead).not.toHaveBeenCalled();
+});
+
+it("clears the proof budget and listener before a later step", async () => {
+  const second = deferred<void>();
+  const run = proofRun({
+    twoSteps: true,
+    holdSecond: second.promise,
+    readAfterWrite: (read, record) =>
+      read === 1 ? record : hasProof(record, read === 4 ? "step-b" : "step-a"),
+  });
+  await run.beganRequest.promise;
+  const register = vi.spyOn(AbortSignal.prototype, "addEventListener");
+  const unregister = vi.spyOn(AbortSignal.prototype, "removeEventListener");
+  onTestFinished(() => {
+    register.mockRestore();
+    unregister.mockRestore();
+    run.runner.dispose();
+  });
+  run.request.resolve();
+  await run.time.advance(0);
+  expect(register).toHaveBeenCalledExactlyOnceWith(
+    "abort",
+    expect.any(Function),
+    { once: true },
+  );
+  const waitListener = register.mock.calls[0]![1];
+  const invocationSignal = register.mock.contexts[0];
+  await run.time.advance(500);
+  expect(run.events.at(-1)).toBe("write:step-b");
+  expect(unregister).toHaveBeenCalledExactlyOnceWith("abort", waitListener);
+  expect(unregister.mock.contexts[0]).toBe(invocationSignal);
+  expect(run.time.pending()).toBe(1); // The heartbeat continues.
+  await run.time.advance(5000);
+  expect(run.events.at(-1)).toBe("write:step-b");
+  second.resolve();
+  await run.running;
+  expect(run.events.at(-1)).toBe("publish:proof:step-b");
+  expect(run.time.pending()).toBe(0);
 });

@@ -1938,6 +1938,7 @@ it.each(recoveryOrders)(
             expect(reference).not.toBe(original);
             retained = true;
           }
+          if (second !== "settled-before") retained = true;
           if (visit === "away")
             await h.client.switchConversation("conversation-b");
         }
@@ -1956,7 +1957,7 @@ it.each(recoveryOrders)(
         const newer = await press();
         checkId(newer.request.input.clientReplyId, reference, retained);
         reference = newer.request.input.clientReplyId;
-        retained = reference !== original;
+        retained = true;
         refuse(late!);
         await flush();
       }

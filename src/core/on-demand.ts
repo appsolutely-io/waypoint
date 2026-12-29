@@ -182,7 +182,7 @@ export function createOnDemand(context: OnDemandContext) {
     | undefined;
   let preparation = 0;
   const feedbackAttempts = new Map<string, Promise<boolean>>();
-  const replyReplay = new Map<string, string>();
+  const replyReplay = new Map<string, { id: string }>();
   const retireVersions = (messageKey: string) => {
     for (const [key, attempt] of versionAttempts)
       if (attempt.messageKey === messageKey && !attempt.active)
@@ -235,10 +235,11 @@ export function createOnDemand(context: OnDemandContext) {
         request.messageId,
         version,
       ]);
-      const clientReplyId = replyReplay.get(key) ?? context.readId();
-      replyReplay.set(key, clientReplyId);
+      const replay = { id: replyReplay.get(key)?.id ?? context.readId() };
+      const clientReplyId = replay.id;
+      replyReplay.set(key, replay);
       const retireReplay = () => {
-        if (replyReplay.get(key) === clientReplyId) replyReplay.delete(key);
+        if (replyReplay.get(key) === replay) replyReplay.delete(key);
       };
       const input: ReplyRecoveryInput = {
         conversationId: state.conversationId,

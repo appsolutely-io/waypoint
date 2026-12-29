@@ -55,6 +55,15 @@ const content: Conversation = {
     },
   ],
 };
+if (query.has("attachments"))
+  content.messages[0]!.attachments = [
+    {
+      id: "report",
+      name: "quarterly-statements-and-supporting-documentation.pdf",
+      mediaType: "application/pdf",
+      size: 1_024,
+    },
+  ];
 if (query.has("choice"))
   content.messages[0]!.blocks = [
     {

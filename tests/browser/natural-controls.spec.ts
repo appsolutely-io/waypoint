@@ -298,10 +298,12 @@ for (const skin of ["neutral", "antd"]) {
       ]);
       expect(values.actual).toEqual(values.baseline);
     });
-  test(`${skin}: quotation, rail list, heading and table cells retain base styles`, async ({
+  test(`${skin}: transcript, rail and heading retain their historical styles`, async ({
     page,
   }) => {
-    await page.goto(`/tests/browser/host-styles.html?skin=${skin}&rail=1`);
+    await page.goto(
+      `/tests/browser/host-styles.html?skin=${skin}&rail=1&attachments=1`,
+    );
     await expect(page.locator("#host .wp-markdown blockquote")).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     for (const selector of [
@@ -325,6 +327,19 @@ for (const skin of ["neutral", "antd"]) {
       ]);
       expect(values.actual).toEqual(values.baseline);
     }
+    const attachment = page.locator("#host .wp-attachment-name");
+    await expect(attachment).toBeVisible();
+    const nameStyles = await compareStyles(attachment, [
+      "min-inline-size",
+      "overflow-wrap",
+    ]);
+    expect(nameStyles.baseline).toEqual({
+      "min-inline-size": "0px",
+      "overflow-wrap": "anywhere",
+    });
+    expect(nameStyles.actual, "attachment name sizing and wrapping").toEqual(
+      nameStyles.baseline,
+    );
   });
 }
 

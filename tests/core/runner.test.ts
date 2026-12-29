@@ -1050,6 +1050,7 @@ it.each([
 ] as const)("retires without publishing further records %s", async (stage) => {
   const pending = deferred<PlanRecord>();
   const run = proofRun({
+    acceptance: samples.ExecutionAcceptance,
     readAfterWrite: (read, record) =>
       (read === 1 && stage === "during post-answer read") ||
       (read === 2 && stage === "hanging read")
@@ -1068,6 +1069,7 @@ it.each([
   await run.running;
   if (stage === "hanging read") pending.reject(new PlanReadRefused());
   await run.time.advance(5000);
+  expect(run.interruptions).toEqual([]);
   expect(run.events).toEqual(before);
   expect(run.events.includes("read:1")).toBe(
     stage !== "before post-answer read",
@@ -1161,6 +1163,65 @@ it.each([
       replacement,
       [record.id, "plan-changed", acceptance],
     ]);
+  },
+);
+
+it.each([
+  ["before dispatch", "local Stop", false, true, false],
+  ["after step-up", "local Stop", true, true, false],
+  ["after step-up", "failed renewal", true, false, true],
+  ["after step-up", "local Stop and failed renewal", true, true, true],
+] as const)(
+  "during a read %s, gives %s precedence over another execution",
+  async (_when, _cause, stepUp, stop, failRenewal) => {
+    const acceptance = samples.ExecutionAcceptance;
+    const record = plan();
+    if (record.plan.kind !== "immediate" || record.plan.stage !== "final")
+      throw new Error("expected an immediate final plan");
+    record.plan.steps[0]!.stepUp = stepUp;
+    record.recovery = samples.RecoveryView as NonNullable<
+      PlanRecord["recovery"]
+    >;
+    const replacement = {
+      ...record,
+      recovery: { ...record.recovery, executionId: "execution-elsewhere" },
+    };
+    const time = createManualClock();
+    const beganRead = deferred<void>();
+    const pendingRead = deferred<PlanRecord>();
+    const writes: string[] = [];
+    const interruptions: unknown[] = [];
+    let reads = 0;
+    let renewals = 0;
+    const runner = createPlanRunner({
+      clock: time.clock,
+      heartbeatMs: 250,
+      read: async () => {
+        if (++reads !== (stepUp ? 3 : 2)) return record;
+        beganRead.resolve();
+        return pendingRead.promise;
+      },
+      heartbeat: async () => {
+        if (++renewals === 2 && failRenewal) throw new Error("renewal failed");
+      },
+      stepUp: async () => "ephemeral",
+      request: async (_request, context) => {
+        writes.push(context.stepId);
+      },
+      interrupted: async (id, cause, target) => {
+        interruptions.push([id, cause, target]);
+      },
+    });
+    const running = runner.run(record.id, record.plan.digest!, acceptance);
+    await beganRead.promise;
+    if (stop) runner.stop();
+    if (failRenewal) await time.advance(250);
+    pendingRead.resolve(replacement);
+    await running;
+    expect(interruptions).toEqual(
+      failRenewal ? [[record.id, "renewal-refused", acceptance]] : [],
+    );
+    expect(writes).toEqual([]);
   },
 );
 

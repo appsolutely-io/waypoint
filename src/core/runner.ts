@@ -386,7 +386,8 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
           if (invocation.signal.aborted) return;
           if (stoppedPlans.has(id))
             return halt(heartbeatFailed ? "renewal-refused" : undefined);
-          if (differentExecution(record)) return halt("plan-changed");
+          if (differentExecution(record))
+            return halt(heartbeatFailed ? "renewal-refused" : "plan-changed");
           if (record.state !== "running") return;
           if (
             record.plan.kind !== "immediate" ||

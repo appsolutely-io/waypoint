@@ -2761,7 +2761,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
                 config.formSession?.receive(block.body),
               );
       }
-      await persist(outbox, backgroundFailure);
+      // The switch will save after hydration; this read need not wait on the same record.
+      if (hydrating !== scope) await persist(outbox, backgroundFailure);
       return result;
     } catch (error) {
       if (
@@ -4792,7 +4793,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     refresh: () => {
       // An explicit refresh is the Retry of a stream that gave up.
       if (stream?.gaveUp && negotiated && !isDisposed()) connect();
-      return negotiated && bindingStalled && !isDisposed()
+      return negotiated &&
+        !isDisposed() &&
+        (bindingStalled ||
+          (rebinding && hydrating === conversationScope.signal))
         ? retryBinding()
         : !negotiated && !isDisposed()
           ? startup().then(
@@ -5776,7 +5780,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     ),
   };
   let agreement: string | undefined;
-  let rebinding: Promise<ConversationReadResult | undefined> | undefined;
+  type RebindResult =
+    | ConversationReadResult
+    | (() => Promise<ConversationReadResult>)
+    | undefined;
+  let rebinding: Promise<RebindResult> | undefined;
   let replacementPending = false;
   let bindingStalled = false;
   const requestContext = (
@@ -5834,7 +5842,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     bindingStalled = true;
     report({ code, id: "agreement" });
   };
-  const rebind = async (): Promise<ConversationReadResult | undefined> => {
+  const rebind = async (): Promise<RebindResult> => {
     const episode = createScope("binding", clientScope.signal);
     try {
       return await rebindIn(episode.signal);
@@ -5842,9 +5850,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       episode.end();
     }
   };
-  const rebindIn = async (
-    episode: ScopeSignal,
-  ): Promise<ConversationReadResult | undefined> => {
+  const rebindIn = async (episode: ScopeSignal): Promise<RebindResult> => {
     close();
     negotiating++;
     // Not left to the next view: a transport that throws at once has ended the
@@ -5893,16 +5899,29 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     update({ capabilities });
     // A successful authenticated negotiation counts as signed in.
     machine?.authenticated(false);
-    // A switch still loading its local record owns the first read.
-    if (episode.aborted || hydrating === conversationScope.signal)
-      return undefined;
-    connect();
     if (episode.aborted) return undefined;
-    const settling = refresh();
-    // The replacement binding owns its recovery from now on; outcomes that
-    // arrive before this read settles wait for it.
-    if (stream) stream.settling = settling;
-    const result = await settling;
+    const scope = conversationScope.signal;
+    const id = state.conversationId;
+    const previousStream = stream;
+    const readReplacement = (): Promise<ConversationReadResult> => {
+      const ended = (kind: "superseded" | "unavailable") =>
+        Promise.resolve<ConversationReadResult>({ kind, conversationId: id });
+      if (scope.aborted) return ended("superseded");
+      if (bindingStalled || agreement !== answer.agreementId)
+        return ended("unavailable");
+      if (stream === previousStream) connect();
+      if (scope.aborted) return ended("superseded");
+      const binding = stream;
+      const settling = refresh();
+      if (binding) binding.settling = settling;
+      return settling;
+    };
+    if (hydrating === scope) {
+      // Automatic renewal leaves the first read to the switch; explicit callers can share a read now.
+      let read: Promise<ConversationReadResult> | undefined;
+      return () => (read ??= readReplacement());
+    }
+    const result = await readReplacement();
     const interruptedPlan = state.plan?.id;
     if (
       !episode.aborted &&
@@ -5923,7 +5942,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   const bindingRefused = (
     refused: string | undefined,
-  ): Promise<ConversationReadResult | undefined> | undefined => {
+  ): Promise<RebindResult> | undefined => {
     if (isDisposed() || refused === undefined || refused !== agreement)
       return undefined;
     // An owned refusal retires the active legacy invocation locally: no
@@ -5948,15 +5967,19 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   const retryBinding = async (): Promise<ConversationReadResult> => {
     const scope = conversationScope.signal;
+    const id = state.conversationId;
     const bound = agreement;
     const problem = state.problem;
-    bindingStalled = false;
-    replacementPending = false;
-    const pending = rebinding ?? bindingRefused(agreement);
-    const result = (await pending) ?? {
-      kind: "unavailable" as const,
-      conversationId: state.conversationId,
-    };
+    if (bindingStalled) {
+      bindingStalled = false;
+      replacementPending = false;
+    }
+    const renewed = await (rebinding ?? bindingRefused(agreement));
+    if (scope.aborted) return { kind: "superseded", conversationId: id };
+    const result =
+      typeof renewed === "function"
+        ? await renewed()
+        : (renewed ?? { kind: "unavailable" as const, conversationId: id });
     if (
       result.kind === "loaded" &&
       !isDisposed() &&

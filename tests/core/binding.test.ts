@@ -1,4 +1,4 @@
-import { it, expect, describe } from "vitest";
+import { it, expect, describe, vi } from "vitest";
 import {
   asProblem,
   ConversationReadError,
@@ -9,7 +9,7 @@ import {
 import { createHttpTransport } from "../../src/core/transports";
 import { CAPABILITIES, negotiate } from "../../src/protocol/index";
 import type { Conversation, PlanRecord } from "../../src/protocol/generated";
-import { config, createManualClock, flush } from "../support/client";
+import { config, createManualClock, deferred, flush } from "../support/client";
 import samples from "../protocol/samples.json";
 import { protectedHost } from "../support/protected";
 
@@ -227,6 +227,215 @@ it("does not authenticate a newer sign-in wait by reusing an adopted read", asyn
     await fixture.close();
   }
 });
+
+async function switchingRetry(stalled: boolean, holdEveryLoad = false) {
+  const host = bindingHost();
+  const base = config();
+  const destination = "conversation-b";
+  const next = "conversation-c";
+  const negotiation = deferred<void>();
+  const local = deferred<string | null>();
+  const nextLocal = deferred<null>();
+  const hostRead = deferred<void>();
+  const record = JSON.stringify({
+    draft: "Saved draft",
+    pending: [],
+    editingId: null,
+  });
+  const load = vi.fn(() => local.promise);
+  const loadNext = vi.fn(() => nextLocal.promise);
+  const negotiate = vi
+    .fn<typeof host.transport.negotiate>()
+    .mockImplementationOnce(host.transport.negotiate);
+  if (stalled) negotiate.mockRejectedValueOnce(new Error("Renewal failed"));
+  negotiate.mockImplementationOnce(async (...args) => {
+    await negotiation.promise;
+    return host.transport.negotiate(...args);
+  });
+  const read = vi.fn<typeof host.transport.read>(async (id, context) => {
+    if (id === destination) await hostRead.promise;
+    return { ...(await host.transport.read(id, context)), id };
+  });
+  const streams = new Set<string>();
+  const subscribe = vi.fn<typeof host.transport.subscribe>((id) => {
+    expect(streams.size).toBe(0);
+    streams.add(id);
+    return () => {
+      streams.delete(id);
+    };
+  });
+  const client = createWaypointClient({
+    ...base,
+    storage: {
+      get: (key) => {
+        const [, , id] = JSON.parse(key) as string[];
+        if (id === next) return loadNext();
+        if (id !== destination) return null;
+        return holdEveryLoad || load.mock.calls.length === 0 ? load() : record;
+      },
+      set: () => {},
+      remove: () => {},
+    },
+    transport: { ...host.transport, negotiate, read, subscribe },
+  });
+  await client.ready;
+  host.expire("agreement-1");
+  await client.refresh();
+  await vi.waitFor(() => expect(negotiate).toHaveBeenCalledTimes(2));
+  if (stalled)
+    expect(client.getSnapshot().problem).toMatchObject({ id: "agreement" });
+  const switching = client.switchConversation(destination);
+  await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+  return {
+    client,
+    destination,
+    next,
+    streams,
+    subscribe,
+    read,
+    negotiate,
+    negotiation,
+    local,
+    loadNext,
+    nextLocal,
+    hostRead,
+    record,
+    switching,
+  };
+}
+
+it.each(["never", "during read", "after read"] as const)(
+  "explicit renewal Retry reads a switching conversation when its record arrives %s",
+  async (arrival) => {
+    const h = await switchingRetry(true, arrival === "never");
+    try {
+      const refreshed = h.client.refresh();
+      h.negotiation.resolve();
+      await vi.waitFor(() =>
+        expect(h.read).toHaveBeenLastCalledWith(
+          h.destination,
+          expect.objectContaining({ agreementId: "agreement-2" }),
+        ),
+      );
+      expect([...h.streams]).toEqual([h.destination]);
+      if (arrival === "during read") {
+        await h.client.setDraft("Still typing");
+        h.local.resolve(h.record);
+        await flush();
+        expect(h.client.getSnapshot().draft).toBe("Still typing");
+      }
+      h.hostRead.resolve();
+      const settled = vi.fn();
+      void refreshed.then(settled);
+      await vi.waitFor(() =>
+        expect(settled).toHaveBeenCalledWith(
+          expect.objectContaining({
+            kind: "loaded",
+            conversationId: h.destination,
+          }),
+        ),
+      );
+      if (arrival === "after read") h.local.resolve(h.record);
+      if (arrival !== "never") {
+        await expect(h.switching).resolves.toMatchObject({
+          kind: "loaded",
+          conversationId: h.destination,
+        });
+        expect(h.client.getSnapshot().draft).toBe(
+          arrival === "during read" ? "Still typing" : "Saved draft",
+        );
+      }
+      expect([...h.streams]).toEqual([h.destination]);
+      expect(h.client.getSnapshot().problem).toBeNull();
+    } finally {
+      h.client.dispose();
+      h.local.resolve(null);
+      h.hostRead.resolve();
+      await h.switching;
+      expect(h.streams.size).toBe(0);
+    }
+  },
+);
+
+it("explicit refresh joins automatic renewal while a switch waits for its record", async () => {
+  const h = await switchingRetry(false);
+  try {
+    const refreshed = h.client.refresh();
+    const joined = h.client.refresh();
+    h.negotiation.resolve();
+    h.hostRead.resolve();
+    for (const result of await Promise.all([refreshed, joined]))
+      expect(result).toMatchObject({
+        kind: "loaded",
+        conversationId: h.destination,
+      });
+    expect(h.negotiate).toHaveBeenCalledTimes(2);
+    expect(h.read.mock.calls.filter(([id]) => id === h.destination)).toEqual([
+      [h.destination, expect.objectContaining({ agreementId: "agreement-2" })],
+    ]);
+    expect([...h.streams]).toEqual([h.destination]);
+  } finally {
+    h.client.dispose();
+    h.local.resolve(null);
+    await h.switching;
+  }
+});
+
+it("an explicit Retry reports unavailable if renewal fails during a switch", async () => {
+  const h = await switchingRetry(true);
+  try {
+    const refreshed = h.client.refresh();
+    h.negotiation.reject(new Error("Retry failed"));
+    await expect(refreshed).resolves.toEqual({
+      kind: "unavailable",
+      conversationId: h.destination,
+    });
+    expect(h.client.getSnapshot().problem).toEqual({
+      code: "unavailable",
+      id: "agreement",
+    });
+    expect(h.read.mock.calls.map(([id]) => id)).toEqual([
+      conversation.id,
+      conversation.id,
+    ]);
+    expect(h.streams.size).toBe(0);
+  } finally {
+    h.client.dispose();
+    h.local.resolve(null);
+    await h.switching;
+  }
+});
+
+it.each(["leave", "dispose"] as const)(
+  "a waiting explicit renewal Retry returns superseded on %s",
+  async (ending) => {
+    const h = await switchingRetry(true);
+    const refreshed = h.client.refresh();
+    let onward: typeof h.switching | undefined;
+    try {
+      if (ending === "leave") {
+        onward = h.client.switchConversation(h.next);
+        await vi.waitFor(() => expect(h.loadNext).toHaveBeenCalledOnce());
+      } else h.client.dispose();
+      h.negotiation.resolve();
+      await expect(refreshed).resolves.toEqual({
+        kind: "superseded",
+        conversationId: h.destination,
+      });
+      expect(h.read.mock.calls.map(([id]) => id)).toEqual([
+        conversation.id,
+        conversation.id,
+      ]);
+      expect(h.streams.size).toBe(0);
+    } finally {
+      h.client.dispose();
+      h.local.resolve(null);
+      h.nextLocal.resolve(null);
+      h.hostRead.resolve();
+      await Promise.all([h.switching, onward]);
+    }
+  },
+);
 
 async function stalledRetry() {
   const host = bindingHost();

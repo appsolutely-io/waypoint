@@ -281,7 +281,10 @@ test("a native primary under antd follows the host paint at the owned control we
   const previous = await measure(page, "primary");
   expect(previous.background).toBe("rgb(245, 245, 245)");
   expect(previous.color).toBe("rgba(0, 0, 0, 0.88)");
-  await old.evaluate((element) => element.remove());
+  await old.evaluate((element) => {
+    if (!(element instanceof Element)) throw new Error("no style element");
+    element.remove();
+  });
   expect(current.background).toBe("rgb(10, 92, 54)");
   expect(current.color).toBe("rgb(255, 255, 255)");
 });

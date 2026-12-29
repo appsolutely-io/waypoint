@@ -1,0 +1,34 @@
+{
+  "preflight-3.css": {
+    "version": "3.4.17",
+    "source": "https://github.com/tailwindlabs/tailwindcss/blob/v3.4.17/src/css/preflight.css",
+    "license": "tailwind-3-license.txt",
+    "sha256": "47fb164470abd5fd21d5538497932b8a6f0723658e6eff89b0ee83c714442309",
+    "licenseSha256": "60e0b68c0f35c078eef3a5d29419d0b03ff84ec1df9c3f9d6e39a519a5ae7985",
+    "upstreamSha256": "1d85e5cc0262f68a4f1313c4754a61c7ff56da4cc24866e76bcde9d4e467feac",
+    "modification": "Removed the line-number fragment from a source comment URL; CSS rules and license are unchanged."
+  },
+  "preflight-4.css": {
+    "version": "4.1.3",
+    "source": "https://github.com/tailwindlabs/tailwindcss/blob/v4.1.3/packages/tailwindcss/preflight.css",
+    "license": "tailwind-4-license.txt",
+    "sha256": "b0e819f3c741d4ea805bb1b599f687ed4e94437e52a5e3f642d5f6cc7b6c8dc6",
+    "licenseSha256": "60e0b68c0f35c078eef3a5d29419d0b03ff84ec1df9c3f9d6e39a519a5ae7985",
+    "upstreamSha256": "3874fa3fba44b6b2424774f348a99618134f09079d6095b8dadb57f1da5ebd0a",
+    "modification": "Removed the line-number fragment from a source comment URL; CSS rules and license are unchanged."
+  },
+  "reboot.css": {
+    "version": "5.3.3",
+    "source": "https://github.com/twbs/bootstrap/blob/v5.3.3/dist/css/bootstrap-reboot.css",
+    "license": "bootstrap-license.txt",
+    "sha256": "968f5823cd8e174defa2376ef97391dfe0d1acb229321a7364d9876cce420cc0",
+    "licenseSha256": "8c14611ae41ac6fd543c13349f22188eb12c69b3e59105c5eca3925a8e4eca3e"
+  },
+  "antd-reset.css": {
+    "version": "5.29.3",
+    "source": "https://unpkg.com/antd@5.29.3/dist/reset.css",
+    "license": "antd-license.txt",
+    "sha256": "121636838233c4457a5fe6b3c8c79a816f969109087ef4a65f5a3551bf2dd865",
+    "licenseSha256": "3c82654bb472ebbcacc4c1ff00f94aa8c60c4b7ee011b16bafcbacecc3703458"
+  }
+}

@@ -1,0 +1,267 @@
+import { createRoot } from "react-dom/client";
+import {
+  cloneElement,
+  isValidElement,
+  useContext,
+  useState,
+  type ReactNode,
+} from "react";
+import { Button, ConfigProvider, Form } from "antd";
+import { FormItemInputContext } from "antd/es/form/context";
+import {
+  createWaypointClient,
+  type Conversation,
+  type PlanRecord,
+} from "../../src/index";
+import samples from "../protocol/samples.json";
+import {
+  WaypointChat,
+  ConfirmSheet,
+  type WaypointChatProps,
+  type PartProps,
+} from "../../src/react/index";
+import { defaults, partNames } from "../../src/react/ui";
+import { createTestPlatform } from "../../src/testing/transport";
+import { antdSkin, antdPrimitives } from "../../src/skin-antd/index";
+import "../../src/react/styles.css";
+
+const query = new URLSearchParams(location.search);
+const layout = (query.get("layout") ?? "panel") as WaypointChatProps["layout"];
+const skin = query.get("skin") === "antd" ? antdSkin : {};
+const width = Number(query.get("width") ?? 768);
+const content: Conversation = {
+  protocol: "1.0",
+  id: "style-fixture",
+  title: "Conversation",
+  messages: [
+    {
+      id: "message",
+      role: "assistant",
+      status: "completed",
+      createdAt: 0,
+      content:
+        "Message 0\n\n> A quotation\n\n| Key | Value |\n| --- | --- |\n| A | B |\n\n- [ ] Task",
+      blocks: [],
+    },
+  ],
+};
+if (query.has("choice"))
+  content.messages[0]!.blocks = [
+    {
+      id: "choice",
+      type: "choice",
+      fallback: "Choose an option",
+      body: {
+        options: ["First option", "Second option"],
+        mode: query.get("choice") === "multiple" ? "multi" : "single",
+      },
+    },
+  ];
+const client = createWaypointClient({
+  accountId: "style-fixture",
+  conversationId: content.id,
+  platform: createTestPlatform(),
+  transport: {
+    negotiate: async () => ({
+      protocol: "1.0",
+      capabilities: ["widgets", "plans"],
+    }),
+    read: async () => structuredClone(content),
+    subscribe: () => () => {},
+    send: async (reply) => ({ id: reply.clientReplyId }),
+  },
+});
+await client.ready;
+if (query.has("plan"))
+  client.setPlan(structuredClone(samples.PlanRecord) as PlanRecord);
+await client.setDraft("Keep this draft");
+if (query.has("error")) client.report({ code: "retryable", id: "style-error" });
+function DrawerLauncher() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button data-host-canary="" onClick={() => setOpen(true)}>
+        Open drawer
+      </button>
+      {open && (
+        <ConfirmSheet
+          title="Style drawer"
+          body="Drawer body"
+          onProceed={() => setOpen(false)}
+          onCancel={() => setOpen(false)}
+        />
+      )}
+    </>
+  );
+}
+function Canary({ name }: { name: string }) {
+  return (
+    <section
+      data-host-canary={name}
+      style={{
+        font: "14px monospace",
+        color: "rgb(31, 47, 63)",
+        textAlign: "start",
+      }}
+    >
+      <button>Host button</button>
+      <input aria-label={`Host ${name}`} />
+      <textarea aria-label={`Host text ${name}`} />
+      <select aria-label={`Host select ${name}`}>
+        <option>Choice</option>
+      </select>
+      <a href="#host">Host link</a>
+      <p>
+        Host paragraph <code>host code</code>
+      </p>
+      <h1>Host heading</h1>
+      <h2>Host subheading</h2>
+      <h3>Host detail heading</h3>
+      <blockquote>Host quotation</blockquote>
+      <ol>
+        <li>Host ordered item</li>
+      </ol>
+      <img
+        alt="Host illustration"
+        width={12}
+        height={12}
+        src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Crect width='12' height='12' fill='gray'/%3E%3C/svg%3E"
+      />
+      <details>
+        <summary>Host disclosure</summary>Text
+      </details>
+      <span role="alert" data-tone="danger">
+        Host alert
+      </span>
+      <span role="status">Host status</span>
+      <div role="group">
+        <span role="status" />
+      </div>
+      <button role="tab" aria-selected="true">
+        Host tab
+      </button>
+      <div role="tabpanel">
+        <ul>
+          <li>Host item</li>
+        </ul>
+      </div>
+      <table>
+        <tbody>
+          <tr>
+            <td>Host cell</td>
+          </tr>
+        </tbody>
+      </table>
+      <label>
+        Host label
+        <input type="checkbox" />
+      </label>
+      <Button>Host antd button</Button>
+    </section>
+  );
+}
+function HostPickerFeedback({ children }: { children: ReactNode }): ReactNode {
+  const context = useContext(FormItemInputContext);
+  const framing = context.feedbackIcon;
+  if (!isValidElement<{ children?: ReactNode }>(framing))
+    throw new Error("Expected Form.Item feedback framing");
+  // The input context exposes custom feedback even in the minimum antd version.
+  return (
+    <FormItemInputContext.Provider
+      value={{
+        ...context,
+        feedbackIcon: cloneElement(
+          framing,
+          {},
+          <span
+            data-host-canary="picker-feedback"
+            className="waypoint ant-picker-input"
+          >
+            Host feedback
+            <button className="ant-picker-suffix">Host feedback action</button>
+          </span>,
+        ),
+      }}
+    >
+      {children}
+    </FormItemInputContext.Provider>
+  );
+}
+function ControlGallery(): ReactNode {
+  const primitives = query.get("skin") === "antd" ? antdPrimitives : defaults;
+  const B = primitives.button!;
+  const T = primitives.textarea!;
+  const I = primitives.input!;
+  const C = primitives.checkbox!;
+  const D = primitives.datePicker!;
+  return (
+    <section data-wp-owned="" data-library-controls="">
+      <B id="gallery-button">Available action</B>
+      <button data-wp-owned="" id="gallery-primary" type="submit">
+        Save
+      </button>
+      <a data-wp-owned="" id="gallery-link" href="#host">
+        Gallery link
+      </a>
+      <select data-wp-owned="" id="gallery-select" aria-label="Gallery select">
+        <option>Choice</option>
+      </select>
+      <B id="gallery-unavailable" aria-disabled>
+        Unavailable action
+      </B>
+      <T label="Gallery text" value="Draft" onChange={() => {}} />
+      <I label="Gallery input" value="Value" onChange={() => {}} />
+      <C label="Gallery checkbox" checked={false} onChange={() => {}} />
+      {query.has("feedback") ? (
+        <Form
+          prefixCls={
+            query.get("feedback") === "custom" ? "host-form" : undefined
+          }
+        >
+          <Form.Item hasFeedback validateStatus="error">
+            <HostPickerFeedback>
+              <D label="Gallery date" value="" onChange={() => {}} />
+            </HostPickerFeedback>
+          </Form.Item>
+        </Form>
+      ) : (
+        <D label="Gallery date" value="" onChange={() => {}} />
+      )}
+      <DrawerLauncher />
+    </section>
+  );
+}
+
+const realCanaries = Object.fromEntries(
+  partNames.map((name) => [
+    name,
+    ({ children }: PartProps) => (
+      <>
+        {children}
+        <Canary name={`real-${name}`} />
+      </>
+    ),
+  ]),
+);
+createRoot(document.getElementById("root")!).render(
+  <ConfigProvider>
+    <div id="host" style={{ inlineSize: width }}>
+      <WaypointChat
+        client={client}
+        {...skin}
+        layout={layout}
+        colorScheme={query.has("dark") ? "dark" : "light"}
+        dir={query.has("rtl") ? "rtl" : "ltr"}
+        slots={{
+          ...(query.has("canaries") ? realCanaries : {}),
+          ...(query.has("drawer")
+            ? { stepUpPrompt: () => <DrawerLauncher /> }
+            : {}),
+          ...(query.has("controls")
+            ? { stepUpPrompt: () => <ControlGallery /> }
+            : {}),
+        }}
+      />
+    </div>
+  </ConfigProvider>,
+);

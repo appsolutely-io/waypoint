@@ -1732,7 +1732,7 @@ it("wraps the lines that name files", async () => {
   const css = readFileSync("src/react/styles.css", "utf8");
   // A long name wraps instead of widening the row it sits in.
   expect(css).toMatch(
-    /\.waypoint \.wp-composer-status,\s*\.waypoint \.wp-attachment-line\s*\{\s*overflow-wrap: anywhere;/,
+    /\[data-wp-owned\]:where\(\.waypoint \.wp-composer-status\),\s*\[data-wp-owned\]:where\(\.waypoint \.wp-attachment-line\)\s*\{\s*overflow-wrap: anywhere;/,
   );
   const base = config();
   const client = createWaypointClient({

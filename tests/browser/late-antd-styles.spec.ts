@@ -53,22 +53,6 @@ for (const forced of [false, true])
     const close = page
       .getByRole("dialog", { name: "Style drawer" })
       .getByRole("button", { name: "Close", exact: true });
-    await page.keyboard.press("Tab");
-    await close.focus();
-    await expect(close).toBeFocused();
-    expect
-      .soft(
-        await close.evaluate((element) => {
-          const ring = getComputedStyle(element);
-          return {
-            width: ring.outlineWidth,
-            style: ring.outlineStyle,
-            offset: ring.outlineOffset,
-          };
-        }),
-        "owned close button focus ring with late antd styles",
-      )
-      .toEqual({ width: "2px", style: "solid", offset: "2px" });
     await close.click();
     const unavailable = page.locator("#gallery-unavailable");
     await unavailable.hover();

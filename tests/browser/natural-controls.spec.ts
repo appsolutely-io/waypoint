@@ -327,6 +327,36 @@ for (const skin of ["neutral", "antd"]) {
     }
   });
 }
+
+test("antd: a later host button class retains historical focus precedence", async ({
+  page,
+}) => {
+  await page.goto("/tests/browser/host-styles.html?skin=antd&controls=1");
+  const target = page.locator("#gallery-button");
+  await expect(target).toBeVisible();
+  await page.locator("body").evaluate((node) => node.classList.add("app"));
+  await page.addStyleTag({
+    content:
+      ".app .ant-btn:focus-visible { outline: 4px dashed rgb(93, 26, 135); outline-offset: 5px }",
+  });
+  await page.keyboard.press("Tab");
+  await target.focus();
+  await expect(target).toBeFocused();
+  const ring = await compareStyles(target, [
+    "outline-style",
+    "outline-width",
+    "outline-color",
+    "outline-offset",
+  ]);
+  expect(ring.baseline).toEqual({
+    "outline-style": "dashed",
+    "outline-width": "4px",
+    "outline-color": "rgb(93, 26, 135)",
+    "outline-offset": "5px",
+  });
+  expect(ring.actual, "late host button focus ring").toEqual(ring.baseline);
+});
+
 test("flow tab rows and parameter form retain their historical layout", async ({
   page,
 }) => {

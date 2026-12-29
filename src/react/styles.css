@@ -1009,8 +1009,8 @@ input[data-wp-owned]:where(.waypoint input[type="checkbox"]) {
   }
 }
 
-/* antd's unlayered focus rules must not replace the chat's visible ring. */
-button.wp-antd-button[data-wp-owned]:focus-visible:where(.waypoint *),
+/* The darker ring depends on stylesheet order so an equally specific host rule can win. */
+.wp-antd-button[data-wp-owned]:focus-visible:where(.waypoint *),
 .wp-antd-picker:focus-within:where(
     .waypoint [data-wp-owned].wp-date-label > *
   ) {

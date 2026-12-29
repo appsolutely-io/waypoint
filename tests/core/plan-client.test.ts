@@ -796,6 +796,138 @@ it.each(["in flight", "rate limited", "unknown outcome"] as const)(
   },
 );
 
+it.each(["in flight", "retired before capture"] as const)(
+  "isolates an automatic Stop across a conversation round trip when %s",
+  async (delivery) => {
+    const origin = config().conversationId;
+    const other = "conversation-b";
+    const acceptance = structuredClone(samples.ExecutionAcceptance);
+    const otherAcceptance = { ...acceptance, executionId: "execution-other" };
+    const firstWrite = deferred<void>();
+    const firstStep = deferred<void>();
+    const firstIntent = deferred<void>();
+    const releaseIntent = deferred<void>();
+    let nextAcceptance = acceptance;
+    let current: PlanRecord;
+    const dispatched = vi.fn<(executionId: string | undefined) => void>();
+    const h = interruptionClient({
+      create: (options) =>
+        createWaypointClient({
+          ...options,
+          transport: {
+            ...options.transport,
+            send: async () => ({ id: "confirmed", acceptance: nextAcceptance }),
+          },
+        }),
+      read: async () => current,
+      request: async (_request, context) => {
+        const executionId = context.headers["Waypoint-Execution"];
+        dispatched(executionId);
+        if (executionId === acceptance.executionId) {
+          firstWrite.resolve();
+          return firstStep.promise;
+        }
+        current = {
+          ...current,
+          state: "completed",
+          recovery: {
+            ...current.recovery!,
+            revision: current.recovery!.revision + 1,
+          },
+          outcomes: [{ stepId: "step-a", status: 200, attributed: true }],
+        };
+      },
+      deliver: async ({ target }) => {
+        if (target.type !== "execution" || target.id !== acceptance.executionId)
+          return;
+        firstIntent.resolve();
+        await releaseIntent.promise;
+      },
+    });
+    current = h.running;
+    const diagnostics = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await h.ready;
+      const run = h.client.confirmPlan();
+      await firstWrite.promise;
+      if (delivery === "in flight") {
+        firstStep.reject(new Error("step failed"));
+        await firstIntent.promise;
+      }
+      const expectedIntents =
+        delivery === "in flight"
+          ? [
+              expect.objectContaining({
+                kind: "stop",
+                planId: h.running.id,
+                cause: "step-failed",
+                target: { type: "execution", id: acceptance.executionId },
+              }),
+            ]
+          : [];
+      expect(h.intents).toEqual(expectedIntents);
+
+      await h.client.switchConversation(other);
+      nextAcceptance = otherAcceptance;
+      const initial = structuredClone(samples.PlanRecord) as PlanRecord;
+      initial.state = "awaiting-confirmation";
+      initial.confirmation = {
+        ...initial.confirmation!,
+        conversationId: other,
+      };
+      const recovery = h.running.recovery!;
+      initial.recovery = {
+        ...recovery,
+        revision: initial.confirmation.revision,
+        phase: "initial-review",
+        conversationId: other,
+      };
+      delete initial.recovery.executionId;
+      current = {
+        ...h.running,
+        recovery: {
+          ...recovery,
+          conversationId: other,
+          executionId: otherAcceptance.executionId,
+          decisionKey: otherAcceptance.executionId,
+        },
+      };
+      h.client.setPlan(initial);
+      await h.client.confirmPlan();
+      expect(dispatched.mock.calls).toEqual([
+        [acceptance.executionId],
+        [otherAcceptance.executionId],
+      ]);
+      expect(h.client.getSnapshot().plan).toMatchObject({
+        id: h.running.id,
+        state: "completed",
+        recovery: { executionId: otherAcceptance.executionId },
+      });
+
+      await h.client.switchConversation(origin);
+      current = h.running;
+      h.client.setPlan(h.running);
+      const observations = h.observations.length;
+      if (delivery === "retired before capture")
+        firstStep.reject(new Error("retired step failed"));
+      releaseIntent.resolve();
+      await run;
+      expect(h.intents).toEqual(expectedIntents);
+      expect(h.observations.slice(observations)).toEqual([]);
+      await h.client.runPlan(h.running.id, samples.PlanRecord.plan.digest);
+      expect(h.client.getSnapshot().problem).toEqual({
+        code: "refused",
+        id: h.running.id,
+      });
+    } finally {
+      firstStep.resolve();
+      releaseIntent.resolve();
+      h.client.dispose();
+      diagnostics.mockRestore();
+    }
+  },
+);
+
 it.each([
   "before capture",
   "after execution capture",

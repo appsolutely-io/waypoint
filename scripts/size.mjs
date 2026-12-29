@@ -15,10 +15,10 @@ try {
     failed ||= exceedsTolerance;
     const roundedPercent =
       over === 0 ? "0.00" : ((over / currentLimit) * 100).toFixed(2);
-    const percent =
-      exceedsTolerance && Number(roundedPercent) === tolerancePercent
-        ? `>${tolerancePercent}%`
-        : `${roundedPercent}%`;
+    let percent = `${roundedPercent}%`;
+    if (over > 0 && roundedPercent === "0.00") percent = "<0.01%";
+    if (exceedsTolerance && Number(roundedPercent) === tolerancePercent)
+      percent = `>${tolerancePercent}%`;
     const status = exceedsTolerance ? "FAILED" : over > 0 ? "OVER" : "OK";
     console.log(
       `${name} | ${size} | ${currentLimit} | ${over} | ${percent} | ${status}`,

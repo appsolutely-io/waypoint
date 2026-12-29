@@ -165,6 +165,19 @@ it.each([
   },
 );
 
+it("shows a positive overrun when its percentage rounds to zero", () => {
+  const result = runSize({
+    names: ["testing"],
+    limit: 102800,
+    output: [measurement("testing", 102801, 102800)],
+    childStatus: 1,
+  });
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toContain(
+    "testing | 102801 | 102800 | 1 | <0.01% | OVER",
+  );
+});
+
 it("identifies a threshold breach that rounds to 5.00%", () => {
   const result = runSize({
     names: ["react"],

@@ -10,6 +10,7 @@ import {
 import type { Conversation } from "../../src/protocol/generated";
 import { createFormSession } from "../../src/core/form-session";
 import { config, deferred, flush } from "../support/client";
+import { memoryStorage } from "../support/storage";
 
 const clients: WaypointClient[] = [];
 afterEach(() => clients.splice(0).forEach((client) => client.dispose()));
@@ -874,6 +875,146 @@ it("acceptance ignores an older read once the newest refresh has ended", async (
     ),
   );
   expect(h.read).toHaveBeenCalledTimes(reads + 3);
+});
+
+it.each(["accepted", "refused", "read failed", "switch lands during read"])(
+  "settles a direct reply while navigation waits: %s",
+  async (outcome) => {
+    const write = deferred<void>();
+    const read = deferred<Conversation>();
+    let holding = false;
+    const save = vi.fn(async () => {
+      if (holding) await write.promise;
+    });
+    const h = harness("message", undefined, false, memoryStorage(save).storage);
+    const flow = vi
+      .fn()
+      .mockResolvedValueOnce({ conversationId: "conversation-b" });
+    h.cfg.flowSource = {
+      list: async () => [],
+      setFavourite: async () => {},
+      run: flow,
+    };
+    await h.client.ready;
+    save.mockClear();
+    holding = true;
+    const reply = h.client.replyOutcome({
+      kind: "message",
+      clientReplyId: "direct",
+      clientMessageId: "direct",
+      content: "Direct message",
+    });
+    await vi.waitFor(() => expect(h.host).toHaveBeenCalledOnce());
+    const drafted = h.client.setDraft("pending");
+    const switching =
+      outcome === "accepted"
+        ? h.client.runFlow("first", {})
+        : h.client.switchConversation("conversation-b");
+    try {
+      await vi.waitFor(() => expect(save).toHaveBeenCalled());
+      if (outcome === "accepted") {
+        await vi.waitFor(() => expect(flow).toHaveBeenCalledOnce());
+        await flush();
+        await h.client.runFlow("second", {});
+        expect(flow).toHaveBeenCalledTimes(2);
+      }
+      const reads = h.read.mock.calls.length;
+      if (outcome === "read failed")
+        h.read.mockRejectedValueOnce(new Error("Read failed"));
+      if (outcome === "switch lands during read")
+        h.read.mockImplementationOnce(() => read.promise);
+      if (outcome === "refused") h.refuse();
+      else h.accept();
+      await vi.waitFor(() => expect(h.read).toHaveBeenCalledTimes(reads + 1));
+      if (outcome === "switch lands during read") {
+        write.resolve();
+        await switching;
+        await expect(reply).resolves.toEqual({ accepted: false });
+        const destination = h.client.getSnapshot().conversation;
+        read.resolve(h.conversation());
+        await flush();
+        expect(h.client.getSnapshot().conversation).toBe(destination);
+      } else {
+        if (outcome === "refused") {
+          expect(h.client.getSnapshot().problem).toMatchObject({
+            code: "refused",
+            id: "direct",
+          });
+          expect(h.client.getSnapshot().pending).toEqual([]);
+        } else if (outcome === "read failed") {
+          await expect(reply).resolves.toEqual({ accepted: true });
+          expect(h.client.getSnapshot().problem?.id).toBe("conversation-read");
+        } else {
+          expect(
+            h.client.getSnapshot().conversation?.messages[1]?.content,
+          ).toBe("Accepted");
+          write.resolve();
+          await expect(reply).resolves.toEqual({ accepted: true });
+          await switching;
+          expect(h.client.getSnapshot().conversationId).toBe("conversation-a");
+        }
+      }
+      expect(h.host).toHaveBeenCalledOnce();
+    } finally {
+      read.resolve(h.conversation());
+      write.resolve();
+      await Promise.all([drafted, switching, reply]);
+    }
+  },
+);
+
+it("lets a hydrating destination make the first read under the replacement agreement", async () => {
+  const localRead = deferred<null>();
+  const hydrating = vi.fn(() => localRead.promise);
+  const answer = { protocol: "1.1", capabilities: [], agreementId: "second" };
+  const negotiated = deferred<typeof answer>();
+  const replacement = vi.fn(() => negotiated.promise);
+  const base = config();
+  const read = vi.fn<typeof base.transport.read>(async (id) => ({
+    protocol: "1.1",
+    id,
+    title: "Chat",
+    messages: [],
+  }));
+  const client = createWaypointClient({
+    ...base,
+    storage: {
+      ...createMemoryStorage(),
+      get: (key) => (key.includes('"conversation-b"') ? hydrating() : null),
+    },
+    transport: {
+      ...base.transport,
+      negotiate: vi
+        .fn<typeof base.transport.negotiate>()
+        .mockResolvedValueOnce({ ...answer, agreementId: "first" })
+        .mockImplementation(replacement),
+      read,
+    },
+  });
+  clients.push(client);
+  await client.ready;
+  read.mockRejectedValueOnce({ code: "agreement-expired" });
+  const expired = client.refresh();
+  await vi.waitFor(() => expect(replacement).toHaveBeenCalledOnce());
+  const switching = client.switchConversation("conversation-b");
+  try {
+    await vi.waitFor(() => expect(hydrating).toHaveBeenCalledOnce());
+    negotiated.resolve(answer);
+    await flush();
+    expect(read.mock.calls.filter(([id]) => id === "conversation-b")).toEqual(
+      [],
+    );
+    expect(client.getSnapshot().conversation).toBeNull();
+  } finally {
+    negotiated.resolve(answer);
+    localRead.resolve(null);
+    await expired;
+    await switching;
+  }
+  expect(read.mock.calls.filter(([id]) => id === "conversation-b")).toEqual([
+    ["conversation-b", expect.objectContaining({ agreementId: "second" })],
+  ]);
+  expect(client.getSnapshot().conversation?.id).toBe("conversation-b");
 });
 
 it("acceptance ignores a direct replacement-agreement read after refresh ended", async () => {

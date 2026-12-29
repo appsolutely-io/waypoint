@@ -114,7 +114,11 @@ it.each([
     const time = createManualClock();
     const first = structuredClone(samples.PlanRecord) as PlanRecord;
     first.state = "awaiting-confirmation";
-    if (action === "higher revision")
+    const retires =
+      action === "dispose" ||
+      action === "leave conversation" ||
+      action === "replace agreement";
+    if (action === "higher revision" || action === "stop" || retires)
       first.recovery = {
         ...samples.RecoveryView,
         revision: first.confirmation!.revision,
@@ -136,15 +140,13 @@ it.each([
     };
     const published = vi.fn<(record: PlanRecord) => void>();
     const intent = vi.fn(
-      async (): Promise<PlanIntentReply> =>
-        samples.PlanIntentReply as PlanIntentReply,
+      async (request: IntentRequest): Promise<PlanIntentReply> => ({
+        ...(samples.PlanIntentReply as PlanIntentReply),
+        correlation: request.correlation,
+      }),
     );
     const writes: string[] = [];
     const accepted: string[] = [];
-    const retires =
-      action === "dispose" ||
-      action === "leave conversation" ||
-      action === "replace agreement";
     let afterWrite = 0;
     let agreements = 0;
     const base = config();
@@ -195,6 +197,7 @@ it.each([
           if (afterWrite === 1) firstRead.resolve();
           if (afterWrite === 2 && (retires || action === "supersede proof"))
             return pendingRead.promise;
+          if (afterWrite === 2 && action === "stop") return first;
           if (afterWrite === 2 && first.recovery)
             return {
               ...first,
@@ -245,14 +248,17 @@ it.each([
       published.mockClear();
       if (action === "stop") {
         client.stopPlan(first.id);
+        await client.checkIntentStatus(first.id);
         await time.advance(500);
         await confirming;
-        expect(afterWrite).toBe(2);
+        expect(afterWrite).toBe(3);
         expect(writes).toEqual([first.id]);
         expect(published.mock.calls.map(([record]) => record.state)).toEqual([
           "running",
         ]);
-        expect(intent).not.toHaveBeenCalled();
+        expect(intent.mock.calls).toEqual([
+          [expect.objectContaining({ kind: "stop", cause: "user" })],
+        ]);
         return;
       }
       if (retires || action === "supersede proof") {

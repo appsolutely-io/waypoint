@@ -137,6 +137,19 @@ const client = createWaypointClient({
   },
 });
 await client.ready;
+if (params.has("suggestion")) {
+  session.edit("title", "Edited title");
+  const { requestId } = session.begin({ text: "" });
+  session.receive({
+    requestId,
+    values: {
+      title: {
+        value: "Suggested title",
+        validation: { status: "valid", messages: [] },
+      },
+    },
+  });
+}
 function App() {
   const [open, setOpen] = useState(params.has("open")),
     [field, setField] = useState<string | undefined>();

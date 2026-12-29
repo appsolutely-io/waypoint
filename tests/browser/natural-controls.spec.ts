@@ -335,6 +335,48 @@ for (const skin of ["neutral", "antd"]) {
     }
   });
 }
+test("form suggestion and its actions retain their historical layout", async ({
+  page,
+}) => {
+  await page.goto("/tests/browser/form-fill.html?skin=antd&suggestion=1");
+  const suggestion = page.locator("[data-suggestion]");
+  await expect(suggestion).toBeVisible();
+  const aside = await compareStyles(suggestion, [
+    "display",
+    "gap",
+    "padding-inline-start",
+    "border-inline-start-width",
+  ]);
+  expect.soft(aside.actual).toEqual(aside.baseline);
+  const actions = await compareStyles(suggestion.locator(".wp-actions"), [
+    "display",
+    "flex-wrap",
+    "align-items",
+    "gap",
+  ]);
+  expect(actions.actual).toEqual(actions.baseline);
+});
+
+test("forced colors retain the rail toggle and current conversation edges", async ({
+  page,
+}) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.goto("/tests/browser/layout.html?skin=antd&width=480");
+  const toggle = page.locator("[data-rail-toggle] button");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const current = page.locator('.wp-rail [aria-current="page"]');
+  await expect(current).toBeVisible();
+  for (const target of [toggle, current]) {
+    const edge = await compareStyles(target, [
+      "border-block-end-width",
+      "border-block-end-color",
+    ]);
+    expect(edge.baseline["border-block-end-width"]).toBe("2px");
+    expect(edge.actual).toEqual(edge.baseline);
+  }
+});
+
 test("antd date field and textarea retain base inner border, height and minimum", async ({
   page,
 }) => {

@@ -812,9 +812,10 @@ export interface WaypointClient {
    * Loads and validates a flow's document, to ask for its parameters, and
    * keeps it for the next `runFlow` of that flow in this conversation (a
    * failed run keeps it for a retry); without an id, forgets it. Resolves
-   * with nothing when the source cannot load documents or without an id
-   * (also when the client actions' code cannot load, which reports the
-   * retryable `on-demand-load` problem). Rejects with what `load` or the
+   * with nothing when the source cannot load documents, without an id, or
+   * when the client actions' code cannot load. A code-load failure reports
+   * the retryable `on-demand-load` problem only while the originating
+   * conversation visit is still current. Rejects with what `load` or the
    * document's validation threw, with `{ code: "refused", id:
    * "flow-identity" }` when the document is another request's (and not an
    * alias the source declares), and with `{ code: "refused", id:
@@ -4134,8 +4135,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const later = <T = void>(
     use: (actions: OnDemand) => Promise<T>,
     scope = conversationScope.signal,
-  ) => {
-    return (onDemand ??= recoverActionLoad(
+  ) =>
+    (onDemand ??= recoverActionLoad(
       loadActionModule().then(async (module) => {
         held ??= (await import("./version-display")).createVersionDisplay(
           () => state,
@@ -4218,7 +4219,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         report(reportedActionLoadProblem);
       }
     });
-  };
   // Every plan record, from any source, is adopted only through the gate.
   const adoptPlan = (plan: PlanRecord): boolean => {
     if (restricted()) return false;

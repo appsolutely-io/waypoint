@@ -182,7 +182,7 @@ function unmarkedElements(text: string, filename: string): string[] {
     }
     return false;
   }
-  function antdName(expression: ts.Expression): string | undefined {
+  function antdName(expression: ts.Node): string | undefined {
     if (ts.isIdentifier(expression)) {
       const imported = imports.get(expression.text);
       return imported?.module.startsWith("antd") ? imported.name : undefined;

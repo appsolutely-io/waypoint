@@ -331,9 +331,15 @@ test("flow tab rows and parameter form retain their historical layout", async ({
   page,
 }) => {
   await page.goto("/tests/browser/flows.html?skin=antd");
-  const row = page.locator('[role="tabpanel"] > ul > li').first();
+  const list = page.locator('[role="tabpanel"] > ul').first();
+  const row = list.locator("> li").first();
   const open = row.getByRole("button", { name: "Rename item", exact: true });
   await expect(open).toBeVisible();
+  const listStyles = await compareStyles(list, [
+    "padding-inline-start",
+    "list-style-type",
+  ]);
+  expect.soft(listStyles.actual, "flow tab list").toEqual(listStyles.baseline);
   const rowStyles = await compareStyles(row, [
     "display",
     "flex-wrap",

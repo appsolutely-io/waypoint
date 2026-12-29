@@ -187,6 +187,44 @@ it("a read frame in a reply that starts before the acknowledgement is answered a
   await flush(20);
 });
 
+it("does not prepare a direct reply when a switch starts before preparation", async () => {
+  const write = deferred<void>();
+  let holding = false;
+  const save = vi.fn(async () => {
+    if (holding) await write.promise;
+  });
+  const h = host({ config: { storage: memoryStorage(save).storage } });
+  await h.ready();
+  save.mockClear();
+  holding = true;
+  const drafted = h.client.setDraft("Waiting for storage");
+  const replyEvent = vi.fn();
+  h.client.on((event) => {
+    if (event.type === "reply") replyEvent(event);
+  });
+  await vi.waitFor(() => expect(save).toHaveBeenCalled());
+  const reply = h.client.reply({
+    kind: "message",
+    clientReplyId: "unsent",
+    clientMessageId: "unsent",
+    content: "Do not prepare",
+  });
+  // Let the reply enter the send gate, where it captures navigation before awaiting ready.
+  await Promise.resolve();
+  const switching = h.client.switchConversation("conversation-b");
+  try {
+    await expect(reply).resolves.toBe(false);
+    expect(h.snapshot().conversationId).toBe("conversation-a");
+    expect(h.log.sends).toEqual([]);
+    expect(replyEvent).not.toHaveBeenCalled();
+    expect(h.snapshot().awaitedReplies).toEqual([]);
+  } finally {
+    write.resolve();
+    await Promise.all([drafted, switching, reply]);
+  }
+  expect(h.snapshot().conversationId).toBe("conversation-b");
+});
+
 it("does not send when a reply observer starts a switch that has not landed", async () => {
   const write = deferred<void>();
   let holding = false;

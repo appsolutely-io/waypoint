@@ -1516,6 +1516,9 @@ describe("the visit and the client around a refused Stop", () => {
           if (holding) await gate.promise;
         }).storage,
       });
+      const diagnostic = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => {});
       try {
         const pressed = await h.press();
         holding = true;
@@ -1544,7 +1547,11 @@ describe("the visit and the client around a refused Stop", () => {
         expect(h.client.getSnapshot().conversationId).toBe("other");
         expect(h.view().problem).toBeNull();
         expect(h.problems).toEqual([REFUSED]);
+        expect(diagnostic.mock.calls).toEqual([
+          ["Waypoint transport.send failed", expect.objectContaining({ code })],
+        ]);
       } finally {
+        diagnostic.mockRestore();
         gate.resolve();
         h.dispose();
       }

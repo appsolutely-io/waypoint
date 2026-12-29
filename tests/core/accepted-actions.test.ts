@@ -987,6 +987,10 @@ it.each(["accepted", "refused", "read failed", "switch lands during read"])(
       outcome === "accepted"
         ? h.client.runFlow("first", {})
         : h.client.switchConversation("conversation-b");
+    const diagnostic =
+      outcome === "refused"
+        ? vi.spyOn(console, "error").mockImplementation(() => {})
+        : undefined;
     try {
       await vi.waitFor(() => expect(save).toHaveBeenCalled());
       if (outcome === "accepted") {
@@ -1017,6 +1021,12 @@ it.each(["accepted", "refused", "read failed", "switch lands during read"])(
             code: "refused",
             id: "direct",
           });
+          expect(diagnostic?.mock.calls).toEqual([
+            [
+              "Waypoint transport.send failed",
+              { code: "refused", id: "old-action" },
+            ],
+          ]);
           expect(h.client.getSnapshot().pending).toEqual([]);
         } else if (outcome === "read failed") {
           await expect(reply).resolves.toEqual({ accepted: true });
@@ -1033,6 +1043,7 @@ it.each(["accepted", "refused", "read failed", "switch lands during read"])(
       }
       expect(h.host).toHaveBeenCalledOnce();
     } finally {
+      diagnostic?.mockRestore();
       read.resolve(h.conversation());
       write.resolve();
       await Promise.all([drafted, switching, reply]);

@@ -4052,8 +4052,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           // with its cause before the runner reads every step.
           // It belongs to the interrupted plan, from that plan's last
           // validated record, whichever plan is displayed now.
-          interrupted: async (id, cause) => {
-            const plan = adopted.get(gateKey(id))?.record;
+          interrupted: async (id, cause, acceptance) => {
+            const plan = adoptedRecord(id);
+            const executionId = plan?.recovery?.executionId;
+            if (
+              executionId &&
+              acceptance?.executionId &&
+              executionId !== acceptance.executionId
+            )
+              return;
             if (plan && protectedPlan(plan))
               await submitIntent(plan, "stop", cause, true);
           },

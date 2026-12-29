@@ -36,10 +36,15 @@ export interface RunnerPorts {
   stop?(id: string): Promise<PlanRecord>;
   /**
    * Called once when a run is interrupted by a failure, with its cause,
-   * before the runner reads every step again. A client submits its Stop
-   * intent here; legacy runs leave it unset.
+   * before the runner reads every step again. The third argument is the
+   * invocation's acceptance, or undefined for a run without one. Existing
+   * handlers that take only the id and cause continue to work.
    */
-  interrupted?(id: string, cause: IntentCause): Promise<void>;
+  interrupted?(
+    id: string,
+    cause: IntentCause,
+    acceptance?: ExecutionAcceptance,
+  ): Promise<void>;
   /**
    * Delivers a terminal intent (Stop or Cancel) for a protected plan through
    * the host's safety-control route. A client offers `plan-recovery` only
@@ -143,7 +148,8 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
       if (invocation.signal.aborted) return;
       if (invocation.acceptance) stoppedPlans.add(id);
       try {
-        if (cause && ports.interrupted) await ports.interrupted(id, cause);
+        if (cause && ports.interrupted)
+          await ports.interrupted(id, cause, invocation.acceptance);
       } finally {
         // A failing read-back never stops again.
         if (!invocation.signal.aborted)

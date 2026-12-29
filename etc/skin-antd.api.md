@@ -2961,7 +2961,7 @@ export interface RunnerPorts {
     // (undocumented)
     heartbeatMs?: number;
     intent?(request: IntentRequest): Promise<PlanIntentReply>;
-    interrupted?(id: string, cause: IntentCause): Promise<void>;
+    interrupted?(id: string, cause: IntentCause, acceptance?: ExecutionAcceptance): Promise<void>;
     // (undocumented)
     onRecord?(record: PlanRecord): void;
     read(id: string, context?: ReaderRequestContext): Promise<PlanRecord>;

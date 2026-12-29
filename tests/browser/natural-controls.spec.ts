@@ -641,9 +641,11 @@ for (const prefix of ["ant", "custom"])
     expect(
       await page.evaluate(() => matchMedia("(pointer: coarse)").matches),
     ).toBe(true);
-    await page
-      .getByRole("textbox", { name: "Drawer date", exact: true })
-      .click();
+    const input = page.getByRole("textbox", {
+      name: "Drawer date",
+      exact: true,
+    });
+    await input.click();
     const popup = dialog.locator(`.${prefix}-picker-dropdown`);
     await expect(popup).toBeVisible();
     const sheet = page.locator(
@@ -666,7 +668,8 @@ for (const prefix of ["ant", "custom"])
     });
     expect.soft(actualTransition).toBe(vendorTransition);
 
-    await page.keyboard.press("Tab");
+    // ArrowLeft switches to keyboard input without closing the popup like Tab does.
+    await input.press("ArrowLeft");
     await next.focus();
     await expect(next).toBeFocused();
     const ring = await compareStyles(next, [

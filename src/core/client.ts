@@ -2856,7 +2856,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     void done.then(resolve, reject).finally(() => {
       if (reading?.done !== done) return;
       reading = undefined;
-      if (trailing?.scope === scope) drainInvalidated();
+      drainInvalidated();
     });
     let current = read;
     for (;;) {
@@ -2996,7 +2996,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           !scope.aborted &&
           !isDisposed() &&
           token === readGeneration &&
-          baseRead === appliedRead &&
           state.history?.loading
         )
           update({ history: { ...state.history, loading: false } });

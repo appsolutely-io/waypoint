@@ -108,7 +108,7 @@ The two core budgets use gzip reference limits chosen for retained input and rec
 | lazy reply controls      |       2.0 KB | Independent recovery and host-activity controls retain their focus handoffs in the optional reply chunk.                                |
 | lazy message actions     |       2200 B | Host-selected regeneration shares message actions and their scoped recovery guard.                                                      |
 | antd skin                |       3950 B | Owned controls and an accessible drawer close button retain the stock control layout.                                                   |
-| testing                  |     103300 B | The scripted host and React test fixtures include reply recovery, reconciliation and the expanded presentation contracts.               |
+| testing                  |     103500 B | The scripted host and React test fixtures include reply recovery, reconciliation and the expanded presentation contracts.               |
 | lazy conversation pages  |       2.4 KB | Optional body/index reconciliation loads only for hosts with `readPage`.                                                                |
 | lazy reply messages      |        700 B | Reply-control text loads with the optional reply UI.                                                                                    |
 | lazy block messages      |       1250 B | Plan and form text loads with the optional blocks.                                                                                      |

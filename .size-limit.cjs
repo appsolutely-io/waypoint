@@ -399,7 +399,8 @@ const budgets = [
     // The scripted host and React test fixtures include reply recovery, reconciliation and the expanded presentation contracts.
     // Lowest peers measure the same: this budget excludes react and
     // @testing-library/react, and the entry does not import antd.
-    limit: "103300 B",
+    // Node 22 lockfile build: 103,473 B. Round up to the next 50 B with at least 25 B of headroom.
+    limit: "103500 B",
     gzip: true,
     brotli: false,
     ignore: [

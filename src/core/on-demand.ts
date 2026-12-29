@@ -237,6 +237,9 @@ export function createOnDemand(context: OnDemandContext) {
       ]);
       const clientReplyId = replyReplay.get(key) ?? context.readId();
       replyReplay.set(key, clientReplyId);
+      const retireReplay = () => {
+        if (replyReplay.get(key) === clientReplyId) replyReplay.delete(key);
+      };
       const input: ReplyRecoveryInput = {
         conversationId: state.conversationId,
         messageId: request.messageId,
@@ -267,8 +270,8 @@ export function createOnDemand(context: OnDemandContext) {
           () => scope.aborted,
         );
         if (result && result.accepted === false) {
+          retireReplay();
           if (scope.aborted) return "not-sent";
-          replyReplay.delete(key);
           report(asProblem(result.problem, clientReplyId));
           return "refused";
         }
@@ -276,6 +279,7 @@ export function createOnDemand(context: OnDemandContext) {
           retireVersions(
             JSON.stringify([input.conversationId, input.messageId]),
           );
+        if (request.episode === undefined) retireReplay();
         if (scope.aborted) {
           await context.refresh(input.conversationId, undefined, true);
           return "not-sent";
@@ -285,10 +289,9 @@ export function createOnDemand(context: OnDemandContext) {
         await context.refresh(input.conversationId, undefined, scope.aborted);
         if (
           !scope.aborted &&
-          (request.episode === undefined ||
-            context.state().conversation?.replyFailure?.id !== request.episode)
+          context.state().conversation?.replyFailure?.id !== request.episode
         )
-          replyReplay.delete(key);
+          retireReplay();
         return "accepted";
       } catch (error) {
         if (scope.aborted) return "not-sent";

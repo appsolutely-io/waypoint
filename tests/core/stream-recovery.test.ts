@@ -610,6 +610,40 @@ it.each(["loaded", "unavailable", "silent subscription"])(
   },
 );
 
+it.each([false, true])(
+  "preserves a Retry throw after disposal (callback: %s)",
+  async (callsListener) => {
+    const fault = new Error("subscribe failed after disposal");
+    const h = throwingStream({
+      subscribe(attempt, listener) {
+        if (attempt !== 2) return;
+        h.client.dispose();
+        if (callsListener) listener({ type: "status", status: "open" });
+        throw fault;
+      },
+      read(id, at) {
+        if (at > 0) throw new ConversationReadError(id, 503);
+      },
+    });
+    try {
+      await h.client.ready;
+      h.listeners[0]!({ type: "status", status: "reconnecting" });
+      await h.time.advance(8000);
+      expect(h.snapshot().streamUnavailable).toBe(true);
+
+      const retry = vi.fn(() => h.client.refresh());
+      expect(retry, "Retry throws synchronously after disposal").toThrow(fault);
+      expect(retry.mock.results[0]?.value).toBe(fault);
+      expect(h.reads, "Retry starts no read after disposal").toEqual([
+        0,
+        ...PROBES,
+      ]);
+    } finally {
+      h.dispose();
+    }
+  },
+);
+
 it.each([401, 404])(
   "stops bound probes for classified HTTP %i after a loaded reply",
   async (status) => {

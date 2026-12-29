@@ -3426,7 +3426,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   const connect = (
     continued?: StreamBinding,
-    onEarlyThrow?: true | ((error: unknown) => never),
+    onEarlyThrow?: (error: unknown) => void,
   ): Promise<void> | void => {
     close();
     // Frames buffered by an earlier connection belong to it; they are dropped
@@ -3536,19 +3536,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         ),
       );
     } catch (error) {
-      if (
-        callbackEntered ||
-        bound === undefined ||
-        (!continued && !onEarlyThrow)
-      )
-        throw error;
+      if (callbackEntered || bound === undefined) throw error;
+      if (!continued && !onEarlyThrow) throw error;
       if (current === stream && !connection.signal.aborted) {
         if (continued) return failBoundStream(current, connection);
         connection.abort();
         current.awaitingLoad = true;
       }
-      if (typeof onEarlyThrow === "function") onEarlyThrow(error);
-      return;
+      return onEarlyThrow?.(error);
     }
     if (connection.signal.aborted) unsubscribe();
   };
@@ -4868,7 +4863,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     refresh: () => {
       // An explicit refresh is the Retry of a stream that gave up.
       if (stream?.gaveUp && negotiated && !isDisposed())
-        connect(undefined, true);
+        connect(undefined, (error) => {
+          if (isDisposed()) throw error;
+        });
       return negotiated && bindingStalled && !isDisposed()
         ? retryBinding()
         : !negotiated && !isDisposed()
@@ -6175,7 +6172,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       });
       await hydration;
       if (isDisposed()) return undefined;
-      connect(undefined, true);
+      connect(undefined, () => {});
       // A synchronous stream notification may have disposed the client.
       if (isDisposed()) return undefined;
     }

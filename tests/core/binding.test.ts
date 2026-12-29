@@ -847,7 +847,14 @@ describe("agreement review regressions", () => {
       ...config(),
       transport: host.transport,
       plans: {
-        read: async () => steppedPlan(),
+        read: async () => ({
+          ...steppedPlan(),
+          outcomes: effects.map((stepId) => ({
+            stepId,
+            status: 200,
+            attributed: true,
+          })),
+        }),
         request: async (_request, context) => {
           effects.push(context.stepId);
         },

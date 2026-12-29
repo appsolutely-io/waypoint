@@ -9,7 +9,7 @@ const budgets = [
     // Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard, which also counts the
     // attachments' lazy upload chunk — the upload of a message's files, and the settle it leaves on the conversation it started in
     // when that conversation moves on — and the reply steps a host runs.
-    // Chosen ceiling for the retained-input and recovery behavior.
+    // Reference limit for the retained-input and recovery behavior.
     limit: "39.4 KB",
     gzip: true,
     brotli: false,
@@ -36,7 +36,7 @@ const budgets = [
     // at a time. The protected plan gate compares a same-revision record by content, and an answered retry of a lost
     // confirmation clears its own in-doubt problem.
     // A Stop the host definitely refused settles against its own press, and its freeze ends at the read that catches up.
-    // Chosen ceiling for synchronous input ownership and reply state.
+    // Reference limit for synchronous input ownership and reply state.
     limit: "29.7 KB",
     gzip: true,
     brotli: false,
@@ -159,9 +159,9 @@ const budgets = [
     // Reply recovery, host activity, named senders, notice rows, paged navigation and, under client-message-ids, the
     // awaited-reply feed with its placeholder retain synchronous UI behavior.
     // The words for a part that could not be loaded must load with the chat.
-    // The limit is a chosen ceiling with room for further synchronous UI, not
-    // the measurement plus 5%. Lowest peers measure the same: the entry's
-    // only peer import is react, which this budget ignores.
+    // The reference limit leaves room for further synchronous UI. Lowest
+    // peers measure the same: the entry's only peer import is react, which
+    // this budget ignores.
     limit: "65.7 KB",
     gzip: true,
     brotli: false,
@@ -222,7 +222,7 @@ const budgets = [
     // and its messages carry one text per outcome for a message's files: what the site asked to wait for, what never
     // reached it, what is gone for good, and the step after a failed read, and the Sent mark on a sent message. The
     // navigation status texts (loading, shown, could not be shown, timed out) measured 6,125 B with Node 22's zlib
-    // as CI measures it; the limit is the owner-approved ceiling above that.
+    // as CI measures it. The reference limit includes room above that measurement.
     limit: "6.5 KB",
     gzip: true,
     brotli: false,

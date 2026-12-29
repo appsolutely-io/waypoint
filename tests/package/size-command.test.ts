@@ -207,6 +207,16 @@ it("prints both types of overrun and exits 1", () => {
   expect(result.stdout).toContain("lazy | 2101 | 2000 | 101 | 5.05% | FAILED");
 });
 
+it("exits 1 when an acceptable entry follows a failed one", () => {
+  const result = runSize({
+    output: [measurement("core", 2101), measurement("lazy", 10)],
+    childStatus: 1,
+  });
+  expect(result.status, result.stderr).toBe(1);
+  expect(result.stdout).toContain("core | 2101 | 2000 | 101 | 5.05% | FAILED");
+  expect(result.stdout).toContain("lazy | 10 | 2000 | 0 | 0.00% | OK");
+});
+
 it("rejects the wrong Node major before measurement", () => {
   const result = runSize({ wrongNode: true });
   expect(result.status).not.toBe(0);
@@ -258,21 +268,30 @@ it.each([
   { output: [measurement("core", 2000)], diagnostic: "budgets do not match" },
   {
     output: [measurement("core", 2000), measurement("core", 2000)],
-    diagnostic: "Invalid or duplicate",
+    diagnostic: "Duplicate size-limit measurement for core",
   },
   {
-    output: [{ ...measurement("core", 2000), size: null }],
-    diagnostic: "Invalid or duplicate",
+    output: [measurement("core", 2000), { name: "lazy", passed: false }],
+    childStatus: 1,
+    diagnostic: "No size-limit measurement for lazy",
+  },
+  {
+    output: [measurement("core", 2000), measurement("lazy", 0)],
+    diagnostic: "No size-limit measurement for lazy",
   },
   {
     output: [{ ...measurement("core", 2000), sizeLimit: null }],
-    diagnostic: "Invalid or duplicate",
+    diagnostic: "Invalid size-limit measurement for core",
+  },
+  {
+    output: [{ size: 10, sizeLimit: 2000, passed: true }],
+    diagnostic: "A size-limit measurement has no name",
   },
   { output: [], diagnostic: "Missing size-limit measurements" },
 ])(
   "rejects incomplete or invalid measurements ($diagnostic)",
-  ({ output, diagnostic }) => {
-    const result = runSize({ output });
+  ({ diagnostic, ...options }) => {
+    const result = runSize(options);
     expect(result.status, result.stderr).toBe(3);
     expect(result.stderr).toContain(diagnostic);
   },

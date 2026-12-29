@@ -84,16 +84,16 @@ export function proposeBudgets(measurements) {
     throw new Error("Missing size-limit measurements");
   const names = new Set();
   return measurements.map((row) => {
-    if (
-      !row ||
-      typeof row.name !== "string" ||
-      row.name.length === 0 ||
-      names.has(row.name) ||
-      !isByteCount(row.size) ||
-      !isByteCount(row.sizeLimit) ||
-      row.passed !== row.size <= row.sizeLimit
-    )
-      throw new Error("Invalid or duplicate size-limit measurement");
+    if (typeof row?.name !== "string" || row.name.length === 0)
+      throw new Error("A size-limit measurement has no name");
+    if (names.has(row.name))
+      throw new Error(`Duplicate size-limit measurement for ${row.name}`);
+    if (!isByteCount(row.size) || row.size === 0)
+      throw new Error(
+        `No size-limit measurement for ${row.name}: check that its files exist and are not empty`,
+      );
+    if (!isByteCount(row.sizeLimit) || row.passed !== row.size <= row.sizeLimit)
+      throw new Error(`Invalid size-limit measurement for ${row.name}`);
     names.add(row.name);
     return {
       name: row.name,

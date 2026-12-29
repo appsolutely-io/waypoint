@@ -3706,16 +3706,53 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const bound = agreement;
     const current = viewRow(id);
     if (!current || current.attachmentsUnavailable) return;
-    // The upload settles its row on the conversation it started in. When
-    // that conversation is still the one on screen, the view follows the
-    // settled record instead of reading the row as one of unknown outcome.
-    const settledAbroad = async () => {
-      if (conversationId === state.conversationId) await persistHere();
+    const storage = config.storage;
+    const writeFailed = () => {
+      if (owner === outbox && !isDisposed())
+        report({ code: "unavailable", id: "storage-write" });
     };
     const attempt = Math.random().toString(36).slice(2);
+    const claimed = (record: Outbox) => {
+      const row = record.pending.find((row) => row.id === id);
+      return row?.open.includes(attempt) ? row : undefined;
+    };
+    const result = (failure: Problem): Operation => ({
+      kind: "finish",
+      id,
+      attempt,
+      failure,
+    });
     const finish = (failure: Problem) => {
-      recordHere({ kind: "finish", id, attempt, failure });
+      recordHere(result(failure));
       return persistHere();
+    };
+    let attemptedSend = false;
+    const settledAbroad = async (error?: unknown) => {
+      if (isDisposed()) return;
+      const cause = asProblem(error, id);
+      if (!attemptedSend || definite(cause)) {
+        const problem: Problem = definite(cause)
+          ? cause
+          : { code: "unavailable", id };
+        if (!storage) return finish(problem);
+        // The owner may have been released. An upload or a peer may also
+        // have settled the attempt since the last read, even during a CAS.
+        try {
+          await (
+            await import("./storage-commit")
+          ).commitRecord(storage, owner.key, (stored) => {
+            const latest = readOutbox(stored);
+            if (!claimed(latest)) return null;
+            return {
+              ...stored,
+              pending: applyOperation(latest, result(problem)).pending,
+            };
+          });
+        } catch {
+          writeFailed();
+        }
+      }
+      if (conversationId === state.conversationId) await persistHere();
     };
     let accepted = false;
     let preparing = true;
@@ -3743,20 +3780,19 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       await persistHere();
       const row = owner.queued.includes(claim)
         ? undefined
-        : owner.stored.pending.find((p) => p.id === id);
+        : claimed(owner.stored);
       if (owner.queued.includes(claim)) {
         // Not committed: the message stays unsent, and can be withdrawn.
         owner.queued = owner.queued.filter((operation) => operation !== claim);
-        dropEntry(id);
-        recordHere({
-          kind: "finish",
-          id,
-          attempt,
-          failure: { code: "unavailable", id },
-        });
+        if (!scope.aborted) dropEntry(id);
+        recordHere(result({ code: "unavailable", id }));
       }
       preparing = false;
-      if (isDisposed() || scope.aborted || !row?.open.includes(attempt)) return;
+      if (isDisposed() || !row) return;
+      if (scope.aborted) {
+        await settledAbroad();
+        return;
+      }
       if (state.conversationUnavailable) {
         dropEntry(id);
         await finish({ code: "unavailable", id });
@@ -3788,12 +3824,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             recordHere,
             persistHere,
             scope,
-            config.storage,
-            key(conversationId),
-            () => {
-              if (owner === outbox && !isDisposed())
-                report({ code: "unavailable", id: "storage-write" });
-            },
+            storage,
+            owner.key,
+            writeFailed,
           )
         : undefined;
       if (scope.aborted) {
@@ -3802,6 +3835,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       }
       const requested = requestReply();
       try {
+        attemptedSend = true;
         await awaitedCallback(
           TRANSPORT_SEND_CALLBACK,
           () =>
@@ -3849,14 +3883,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       else if (preparing) {
         fail(error);
         try {
-          if (!scope.aborted) {
+          if (scope.aborted) {
+            if (claimed(owner.stored)) await settledAbroad(error);
+          } else {
             // Close an unsent claim before another publication can fail.
-            owner.queued.push({
-              kind: "finish",
-              id,
-              attempt,
-              failure: { code: "unavailable", id },
-            });
+            owner.queued.push(result({ code: "unavailable", id }));
             await persistHere();
           }
         } catch (cleanup) {
@@ -3864,7 +3895,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         }
       } else {
         if (scope.aborted) {
-          await settledAbroad();
+          await settledAbroad(error);
           return;
         }
         const problem = asProblem(error, id);
@@ -3878,7 +3909,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (problem.code === "agreement-expired") void bindingRefused(bound);
       }
     } finally {
-      if (entries.find((entry) => entry.id === id)?.inFlight) dropEntry(id);
+      if (!scope.aborted && entries.find((entry) => entry.id === id)?.inFlight)
+        dropEntry(id);
       publish(() => {
         if (inFlight.delete(attempt)) derive({}, owner);
       });

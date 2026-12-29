@@ -1727,3 +1727,66 @@ it.each(
     await Promise.allSettled([first, second, writing]);
   }
 });
+
+it.each(["withdraw", "dismiss"] as const)(
+  "a failed %s after navigation releases its inactive outbox",
+  async (kind) => {
+    const records = new Map<string, string>();
+    const storage: NonNullable<ClientConfig["storage"]> = {
+      get: async (key) => records.get(key) ?? null,
+      set: async (key, value) => {
+        records.set(key, value);
+      },
+      remove: async (key) => {
+        records.delete(key);
+      },
+    };
+    const h = harness("edit", undefined, false, storage);
+    h.host.mockRejectedValue({ code: "refused", id: "send-refused" });
+    await h.client.ready;
+    await h.client.setDraft("Pending text that was deleted elsewhere");
+    expect(await h.client.send()).toBe(true);
+    await vi.waitFor(() => {
+      expect(h.client.getSnapshot().pending[0]?.failure?.code).toBe("refused");
+      expect(h.client.getSnapshot().sending).toBe(false);
+    });
+    await flush();
+    const row = h.client.getSnapshot().pending[0]!;
+    const key = JSON.stringify(["waypoint", "account-a", "conversation-a"]);
+    const gate = deferred<void>();
+    const get = storage.get;
+    let reads = 0;
+    let failing = true;
+    storage.get = async (at) => {
+      if (at === key && failing) {
+        if (++reads === 1) await gate.promise;
+        else throw new Error("Storage unavailable after navigation");
+      }
+      return get(at);
+    };
+    const leaving = h.client.switchConversation("conversation-b");
+    let removing: Promise<void> | undefined;
+    try {
+      await vi.waitFor(() => expect(reads).toBe(1));
+      removing =
+        kind === "withdraw"
+          ? h.client.withdraw(row.id)
+          : h.client.dismiss(row.id);
+      await flush();
+      gate.resolve();
+      await leaving;
+      await removing;
+      expect(reads).toBeGreaterThan(1);
+      failing = false;
+      records.delete(key);
+      await h.client.switchConversation("conversation-a");
+      expect(h.client.getSnapshot().pending).toEqual([]);
+      expect(h.client.getSnapshot().restored).toEqual([]);
+      expect(h.client.getSnapshot().draft).toBe("");
+      expect(records.get(key)?.includes(row.content) ?? false).toBe(false);
+    } finally {
+      gate.resolve();
+      await Promise.allSettled([leaving, removing]);
+    }
+  },
+);

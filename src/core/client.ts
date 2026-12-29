@@ -1841,6 +1841,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       return;
     if (outboxes.get(owner.key) === owner) outboxes.delete(owner.key);
   };
+  const unstage = (owner: OutboxState, operation: Operation) => {
+    owner.committing = owner.committing.filter((entry) => entry !== operation);
+    releaseOutbox(owner);
+  };
   const reconcileDraft = (
     read: Outbox,
     operations: Operation[],
@@ -4716,9 +4720,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         failed = true;
         throw error;
       } finally {
-        owner.committing = owner.committing.filter(
-          (queuedOp) => queuedOp !== operation,
-        );
+        unstage(owner, operation);
         try {
           if (!isDisposed())
             update({ withdrawing: state.withdrawing.filter((w) => w !== id) });
@@ -4777,9 +4779,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           update({});
         }
       } finally {
-        owner.committing = owner.committing.filter(
-          (queuedOp) => queuedOp !== operation,
-        );
+        unstage(owner, operation);
         dismissing.delete(operation);
       }
     },

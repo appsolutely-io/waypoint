@@ -5,7 +5,11 @@ import type {
   TransportEvent,
   WaypointClient,
 } from "../../src/core/client";
-import type { Conversation, ManifestEntry } from "../../src/protocol/generated";
+import type {
+  Conversation,
+  ManifestEntry,
+  PlanRecord,
+} from "../../src/protocol/generated";
 import samples from "../protocol/samples.json";
 import { config, createManualClock, flush } from "../support/client";
 
@@ -286,6 +290,215 @@ it("an edit reports false when its action chunk could not load", async () => {
   expect(await client.editMessage("user", "Keep this text")).toBe(true);
   expect(edit).toHaveBeenCalledTimes(1);
 });
+it("keeps an unsent edit's load failure private after leaving and returning", async () => {
+  const edit = vi.fn(async () => {});
+  const base = config();
+  const client = await load({
+    versions: { edit, regenerate: async () => {}, select: async () => {} },
+    transport: { ...base.transport, read: async (id) => ordinary(id) },
+  });
+  await client.ready;
+  chunk.wait = new Promise<void>((resolve) => {
+    chunk.release = resolve;
+  });
+  chunk.fail = true;
+  const { editProblems } = await import("../../src/core/client-visit");
+  const call = client.editMessage("user", "Keep this text");
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  await client.switchConversation("conversation-b");
+  await client.switchConversation(base.conversationId);
+  const problems = vi.fn();
+  const off = client.on((event) => {
+    if (event.type === "problem") problems();
+  });
+  try {
+    chunk.release?.();
+    expect(await call).toBe(false);
+    expect(edit).not.toHaveBeenCalled();
+    expect(editProblems.get(call)).toEqual({
+      code: "retryable",
+      id: "on-demand-load",
+    });
+    expect(client.getSnapshot().problem).toBeNull();
+    expect(problems).not.toHaveBeenCalled();
+
+    const currentProblem = { code: "refused", id: "current" } as const;
+    client.report(currentProblem);
+    await recoverChunk();
+    await client.readPlan();
+    expect(client.getSnapshot().problem).toEqual(currentProblem);
+  } finally {
+    off();
+  }
+});
+
+it("clears a published load failure even when a retired edit shares the load", async () => {
+  const base = config();
+  const list = vi.fn(() => []);
+  const client = await load({
+    tabs: ["recent"],
+    flowSource: {
+      list,
+      setFavourite: () => {},
+      run: async () => ({ conversationId: base.conversationId }),
+    },
+    transport: { ...base.transport, read: async (id) => ordinary(id) },
+  });
+  await client.ready;
+  chunk.wait = new Promise<void>((resolve) => {
+    chunk.release = resolve;
+  });
+  chunk.fail = true;
+  const globalLoad = client.loadFlows();
+  const edit = client.editMessage("user", "Keep this text");
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  await client.switchConversation("conversation-b");
+  chunk.release?.();
+  await globalLoad;
+  expect(await edit).toBe(false);
+  expect(client.getSnapshot().problem?.id).toBe("on-demand-load");
+
+  await recoverChunk();
+  await client.loadFlows();
+  expect(list).toHaveBeenCalledOnce();
+  expect(client.getSnapshot().problem).toBeNull();
+});
+
+it("keeps Regenerate's load failure in the visit that requested it", async () => {
+  const base = config();
+  let regenerating: Promise<void> | undefined;
+  const client = await load({
+    transport: {
+      ...base.transport,
+      read: async (id) => ordinary(id),
+      subscribe: (id) => () => {
+        if (id === base.conversationId)
+          regenerating = client.regenerate("assistant");
+      },
+    },
+  });
+  await client.ready;
+  chunk.wait = new Promise<void>((resolve) => {
+    chunk.release = resolve;
+  });
+  chunk.fail = true;
+  await client.switchConversation("conversation-b");
+  expect(regenerating).toBeDefined();
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  chunk.release?.();
+  await regenerating;
+  expect(client.getSnapshot().problem).toBeNull();
+});
+
+for (const part of ["on-demand", "version-display"] as const)
+  it.each(["stay", "switch", "return", "dispose"] as const)(
+    `keeps ${part} failure within the action visit (%s)`,
+    async (navigation) => {
+      const base = config();
+      const read = vi.fn(
+        async () => structuredClone(samples.PlanRecord) as PlanRecord,
+      );
+      const client = await load({
+        transport: { ...base.transport, read: async (id) => ordinary(id) },
+        plans: { read, request: async () => {}, heartbeat: async () => {} },
+      });
+      await client.ready;
+      let release!: () => void;
+      chunk.wait = new Promise<void>((resolve) => {
+        release = resolve;
+        chunk.release = resolve;
+      });
+      chunk.fail = part === "on-demand";
+      if (part === "version-display")
+        vi.doMock("../../src/core/version-display", async () => {
+          await chunk.wait;
+          throw new Error("display download unavailable");
+        });
+      const pending = client.readPlan("plan-a");
+      await vi.waitFor(() => expect(chunk.loads).toBe(1));
+      if (navigation !== "stay")
+        await client.switchConversation("conversation-b");
+      if (navigation === "return")
+        await client.switchConversation("conversation-a");
+      if (navigation === "dispose") client.dispose();
+      release();
+      await pending;
+      expect(read).not.toHaveBeenCalled();
+      expect(client.getSnapshot().problem?.id).toBe(
+        navigation === "stay" ? "on-demand-load" : undefined,
+      );
+      if (navigation === "dispose") return;
+      await recoverChunk();
+      vi.doMock("../../src/core/version-display", async () =>
+        vi.importActual("../../src/core/version-display"),
+      );
+      await client.readPlan("plan-a");
+      expect(read).toHaveBeenCalledOnce();
+      expect(client.getSnapshot().problem).toBeNull();
+    },
+  );
+
+it.each(["favourite", "list"] as const)(
+  "keeps a client-owned %s load failure after switching conversations",
+  async (action) => {
+    const base = config();
+    const list = vi.fn(() => []);
+    const setFavourite = vi.fn();
+    const client = await load({
+      tabs: ["recent"],
+      transport: { ...base.transport, read: async (id) => ordinary(id) },
+      flowSource: {
+        list,
+        setFavourite,
+        run: async () => ({ conversationId: "conversation-a" }),
+      },
+    });
+    await client.ready;
+    chunk.wait = new Promise<void>((resolve) => {
+      chunk.release = resolve;
+    });
+    chunk.fail = true;
+    const pending =
+      action === "favourite"
+        ? client.setFavourite("flow-a", true)
+        : client.loadFlows();
+    await vi.waitFor(() => expect(chunk.loads).toBe(1));
+    await client.switchConversation("conversation-b");
+    chunk.release?.();
+    await pending;
+    expect(setFavourite).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+    expect(client.getSnapshot().problem?.id).toBe("on-demand-load");
+  },
+);
+
+it("a shared rejected action load reports only the current invocation", async () => {
+  const base = config();
+  const client = await load({
+    transport: { ...base.transport, read: async (id) => ordinary(id) },
+  });
+  await client.ready;
+  let release!: () => void;
+  chunk.wait = new Promise<void>((resolve) => {
+    release = resolve;
+    chunk.release = resolve;
+  });
+  chunk.fail = true;
+  const old = client.readPlan("plan-a");
+  await vi.waitFor(() => expect(chunk.loads).toBe(1));
+  await client.switchConversation("conversation-b");
+  const current = client.readPlan("plan-b");
+  const problems = vi.fn();
+  const off = client.on((event) => {
+    if (event.type === "problem") problems();
+  });
+  release();
+  await Promise.all([old, current]);
+  expect(problems).toHaveBeenCalledOnce();
+  expect(client.getSnapshot().problem?.id).toBe("on-demand-load");
+  off();
+});
+
 it("a later action retries a rejected shared module after it recovers", async () => {
   const list = vi.fn(() => []);
   const client = await load({

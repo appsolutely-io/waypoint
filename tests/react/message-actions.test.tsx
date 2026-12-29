@@ -658,58 +658,87 @@ it.each(["rating", "read"] as const)(
     }
   },
 );
-it("leaves a failed rating beside the composer when an edit that joined an earlier visit's request fails", async () => {
-  const pending = heldAction();
-  const edit = vi.fn(() => pending.promise);
-  const client = await chat({
-    versions: { edit, select: async () => {}, regenerate: async () => {} },
-    feedback: async () => {
-      throw { code: "rate-limited" };
-    },
-  });
-  const submit = () => {
-    const own = within(actionsOf("u1"));
-    fireEvent.click(own.getByRole("button", { name: "Edit" }));
-    fireEvent.change(own.getByRole("textbox"), {
-      target: { value: "Submitted edit" },
-    });
-    fireEvent.submit(actionsOf("u1").querySelector("form")!);
-  };
-  try {
-    submit();
-    await waitFor(() => expect(edit).toHaveBeenCalledTimes(1));
-    for (const id of ["B", "conversation-a"])
-      await act(async () => {
-        await client.switchConversation(id);
+it.each(["open", "cancelled"] as const)(
+  "shows a joined edit refusal like a same-visit refusal with the editor %s",
+  async (editor) => {
+    const refusal = problemEnglish["chat.problem.refused"];
+    const rating = problemEnglish["chat.problem.rateLimited"];
+    const own = () => within(actionsOf("u1"));
+    const submit = () => {
+      fireEvent.click(own().getByRole("button", { name: "Edit" }));
+      fireEvent.change(own().getByRole("textbox"), {
+        target: { value: "Submitted edit" },
       });
-    fireEvent.click(
-      within(actionsOf("u1")).getByRole("button", { name: "Cancel" }),
-    );
-    submit();
-    fireEvent.click(
-      within(actionsOf("a1")).getByRole("button", { name: "Good response" }),
-    );
+      fireEvent.submit(actionsOf("u1").querySelector("form")!);
+    };
+    const cancel = () => {
+      fireEvent.click(own().getByRole("button", { name: "Cancel" }));
+      expect(own().queryByRole("textbox")).toBeNull();
+    };
     const notice = () =>
       screen
-        .queryAllByRole("alert")
-        .find((alert) => within(alert).queryByRole("button"));
-    await waitFor(() => expect(notice()).toBeDefined());
-    const shown = notice()!.textContent;
-    await act(async () => {
-      pending.reject({ code: "refused" });
-    });
-    await waitFor(() =>
-      expect(within(actionsOf("u1")).getByRole("status").textContent).toBe(
-        problemEnglish["chat.problem.inDoubt"],
-      ),
-    );
-    expect(edit).toHaveBeenCalledTimes(1);
-    expect(notice()?.textContent).toBe(shown);
-  } finally {
-    pending.resolve();
-    client.dispose();
-  }
-});
+        .getAllByRole("alert")
+        .find((alert) => alert.hasAttribute("data-announcement"));
+
+    for (const joined of [false, true]) {
+      const pending = heldAction();
+      const edit = vi.fn(() => pending.promise);
+      const diagnostic = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => {});
+      const client = await chat({
+        versions: { edit, select: async () => {}, regenerate: async () => {} },
+        feedback: async () => {
+          throw { code: "rate-limited" };
+        },
+      });
+      try {
+        submit();
+        await waitFor(() => expect(edit).toHaveBeenCalledOnce());
+        if (joined) {
+          for (const id of ["B", "conversation-a"])
+            await act(async () => {
+              await client.switchConversation(id);
+            });
+          cancel();
+          submit();
+          await act(async () => {});
+        }
+        fireEvent.click(
+          within(actionsOf("a1")).getByRole("button", {
+            name: "Good response",
+          }),
+        );
+        await waitFor(() => expect(notice()?.textContent).toContain(rating));
+        const announcement = client.getSnapshot().announcement;
+        if (editor === "cancelled") cancel();
+        await act(async () => pending.reject({ code: "refused" }));
+
+        if (editor === "open") {
+          expect(own().getByRole("status").textContent).toBe(refusal);
+          expect(own().getByRole("textbox")).toHaveProperty(
+            "value",
+            "Submitted edit",
+          );
+          expect(notice()?.textContent).toBe("");
+        } else {
+          expect(own().queryByRole("textbox")).toBeNull();
+          expect(notice()?.textContent).toContain(refusal);
+        }
+        expect(client.getSnapshot().problem?.code).toBe("refused");
+        expect(notice()?.getAttribute("data-announcement")).toBe(
+          String(announcement + 1),
+        );
+        expect(edit).toHaveBeenCalledOnce();
+      } finally {
+        pending.resolve();
+        client.dispose();
+        cleanup();
+        diagnostic.mockRestore();
+      }
+    }
+  },
+);
 it.each([
   ["u1", "u2"],
   ["u2", "u1"],

@@ -17,12 +17,18 @@ import { ANNOUNCEMENT_BATCH_MS } from "../../src/react/announcements";
 import {
   createWaypointClient,
   type TransportEvent,
+  type WaypointClient,
 } from "../../src/core/client";
 import type { Conversation, Message } from "../../src/protocol/generated";
 import { config } from "../support/client";
 import { restoreBrowserClockAfterPendingTimers } from "../support/browser-clock";
 
-afterEach(cleanup);
+const chatClients = new Set<WaypointClient>();
+afterEach(() => {
+  cleanup();
+  for (const client of chatClients) client.dispose();
+  chatClients.clear();
+});
 // Each batch waits a second before it is said.
 configure({ asyncUtilTimeout: 4000 });
 vi.setConfig({ testTimeout: 30000 });
@@ -93,6 +99,7 @@ async function chat(
       },
     },
   });
+  chatClients.add(client);
   void client.ready;
   const view = render(<WaypointChat client={client} {...skin} {...extra} />);
   const region = () =>
@@ -786,6 +793,7 @@ describe("the baseline belongs to the client as well as the conversation", () =>
           }) as Conversation,
       },
     });
+    chatClients.add(client);
     await client.ready;
     return client;
   };

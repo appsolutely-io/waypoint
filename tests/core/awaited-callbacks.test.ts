@@ -1103,6 +1103,8 @@ const UNWRAPPED_HOST_CALLS: ReadonlyArray<readonly [string, number]> = [
   ["runner.ts:halt:ports.interrupted", 1],
   ["runner.ts:read:ports.onRecord", 1],
   ["runner.ts:read:ports.read", 1],
+  ["runner.ts:observe:ports.read", 1],
+  ["runner.ts:execute:ports.onRecord", 1],
   // Internal timer users receive timerClock, whose methods already report.
   ["client.ts:connect:timerClock.clearTimeout", 1],
   ["client.ts:connect:timerClock.setTimeout", 1],
@@ -1126,6 +1128,8 @@ const UNWRAPPED_HOST_CALLS: ReadonlyArray<readonly [string, number]> = [
   ["intent.ts:retire:clock.clearTimeout", 2],
   ["runner.ts:endHeartbeat:ports.clock?.clearTimeout", 1],
   ["runner.ts:tick:ports.clock.setTimeout", 1],
+  ["runner.ts:waitForProof:clock.clearTimeout", 2],
+  ["runner.ts:waitForProof:clock.setTimeout", 2],
   // ScopeSignal is a standard cancellation primitive, not an application hook.
   ["intent.ts:onScopeEnd:live.scope.addEventListener", 1],
   ["scope.ts:createScope:parent.addEventListener", 1],

@@ -397,7 +397,7 @@ function Textarea({
 }
 // antd wraps plain text; other children must keep their separate flex items.
 function buttonChildren(children: ReactNode): ReactNode {
-  return typeof children === "string" ? (
+  return typeof children === "string" && children !== "" ? (
     <span data-wp-owned="">{children}</span>
   ) : (
     children

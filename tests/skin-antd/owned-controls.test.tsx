@@ -26,6 +26,7 @@ for (const [name, children] of [
   ],
   ["text and number", ["Send", 12]],
   ["empty", undefined],
+  ["empty string", ""],
 ] as const)
   it(`keeps antd's button child structure for ${name}`, () => {
     const view = render(

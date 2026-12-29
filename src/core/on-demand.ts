@@ -280,19 +280,18 @@ export function createOnDemand(context: OnDemandContext) {
             JSON.stringify([input.conversationId, input.messageId]),
           );
         if (request.episode === undefined) retireReplay();
-        if (scope.aborted) {
-          await context.refresh(input.conversationId, undefined, true);
-          return "not-sent";
+        const retired = scope.aborted;
+        if (!retired) {
+          hooks?.onAccepted?.();
+          asked?.();
         }
-        hooks?.onAccepted?.();
-        asked?.();
         await context.refresh(input.conversationId, undefined, scope.aborted);
         if (
           !scope.aborted &&
           context.state().conversation?.replyFailure?.id !== request.episode
         )
           retireReplay();
-        return "accepted";
+        return retired ? "not-sent" : "accepted";
       } catch (error) {
         if (scope.aborted) return "not-sent";
         report(asProblem(error, clientReplyId));

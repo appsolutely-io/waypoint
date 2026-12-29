@@ -76,7 +76,7 @@ test("antd buttons retain their flex label layout", async ({ page }) => {
   ).toBe("inline-flex");
 });
 
-test("antd fields use their themed inner border and textarea minimum", async ({
+test("antd fields retain the historical inner border and textarea minimum", async ({
   page,
 }) => {
   await open(page, "antd");
@@ -113,7 +113,7 @@ test("antd fields use their themed inner border and textarea minimum", async ({
     }, reference);
   expect(measured).toEqual({
     baseline: { border: "1px", pickerHeight: 34, textareaMinimum: "24px" },
-    actual: { border: "0px", pickerHeight: 32, textareaMinimum: "32px" },
+    actual: { border: "1px", pickerHeight: 34, textareaMinimum: "24px" },
   });
 });
 

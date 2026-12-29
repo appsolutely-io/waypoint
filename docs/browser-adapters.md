@@ -25,3 +25,9 @@ A clear in one tab cannot revoke another tab's handle that is still waiting for 
 If a shared native open never settles, the page remains without storage until reload. An operation rejected after the second transaction deadline has an unknown outcome: the text may already have been stored. The core reports failed writes as `storage-write`; do not treat a rejection as proof that no write happened.
 
 Browsers may evict IndexedDB data. Treat it as recoverable local persistence rather than the authoritative conversation record, and handle missing data and rejected operations. It is not a credential store.
+
+## Example server limits
+
+The packaged `examples/getting-started/` server is a local demonstration with no sign-in or conversation ownership checks; add both before accepting real accounts. It limits each conversation's messages and live streams. Further messages are refused; an extra page can still open, read and send, catching up on retries up to 30 seconds apart. It keeps messages and replay receipts only in one process's memory. Restarting it discards those records; production servers need durable messages and receipt outcomes, with shared authoritative state and atomic deduplication across processes.
+
+Its guards accept loopback hosts by default. `allowedHosts` adds exact host authorities without a scheme or path; `allowedOrigins` adds exact HTTP(S) origins. Neither is a wildcard or a substitute for authentication or CSRF protection. Use the Vite object proxy without `changeOrigin` to preserve the page's Host and Origin; a short string proxy changes the Host and can be refused. A browser adapter still requires same-origin requests even when the server allows another origin.

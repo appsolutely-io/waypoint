@@ -10,6 +10,10 @@ waypoint gives an application a chat window for its assistant without tying it t
 - **Testing** (`/testing`): a scripted transport, a render helper and contract suites that check a custom skin or override keeps the chat's behaviour and accessibility.
 - **Conformance kit** (`waypoint-conformance` and `runConformance`): HTTP scenarios that check a host's server against the protocol, under the `admin-host` or `app-host` profile.
 
+## Get started
+
+Follow [Get a chat running](docs/getting-started.md) to run your own server and page, then add your reply function.
+
 ## Using the package
 
 ```sh

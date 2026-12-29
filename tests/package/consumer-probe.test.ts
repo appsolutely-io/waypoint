@@ -7,10 +7,64 @@ import {
   writeFileSync,
   cpSync,
   readFileSync,
+  symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { build } from "esbuild";
+
+import { withExampleServer } from "../../scripts/consumer-example-probe.mjs";
+
+it.each(["stdin", "eval"])("imports the example lifecycle from %s", (mode) => {
+  const root = mkdtempSync(resolve(tmpdir(), "example-import-"));
+  try {
+    const script = resolve("scripts/consumer-example-probe.mjs");
+    const code = `import { pathToFileURL } from "node:url";
+      const probe = await import(pathToFileURL(process.argv[2]).href);
+      console.log(typeof probe.withExampleServer);`;
+    const args =
+      mode === "stdin"
+        ? ["--input-type=module", "-", script]
+        : ["--input-type=module", "-e", code, "reader-argument", script];
+    const result = spawnSync(process.execPath, args, {
+      cwd: root,
+      input: mode === "stdin" ? code : undefined,
+      encoding: "utf8",
+      timeout: 8000,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim()).toBe("function");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("reaps the exported launcher's child when its consumer fails", async () => {
+  const root = mkdtempSync(resolve(tmpdir(), "example-lifecycle-"));
+  const example = resolve(root, "getting-started");
+  const pidFile = resolve(root, "child.pid");
+  try {
+    cpSync("examples/getting-started", example, { recursive: true });
+    const launcher = resolve(example, "start.mjs");
+    const source = readFileSync(launcher, "utf8");
+    writeFileSync(
+      launcher,
+      `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(pidFile)}, String(process.pid));\n${source}`,
+    );
+    await expect(
+      withExampleServer(root, () => {
+        throw new Error("consumer failure");
+      }),
+    ).rejects.toThrow("consumer failure");
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    expect(() => process.kill(pid, 0)).toThrow();
+    await expect(
+      withExampleServer(root, () => {}, "getting-started/missing.mjs"),
+    ).rejects.toThrow("missing.mjs");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 // Package, DOM and CLI probes start child processes.
 const PROBE_TIMEOUT_MS = 15_000;
@@ -211,9 +265,44 @@ it.each([{}, { bin: {} }])(
   },
 );
 
+it.each(["working", "missing folder"] as const)(
+  "checks the example probe through a symlink with %s",
+  (mode) => {
+    const root = mkdtempSync(resolve(tmpdir(), "example-symlink-"));
+    try {
+      const link = resolve(root, "probe.mjs");
+      symlinkSync(resolve("scripts/consumer-example-probe.mjs"), link);
+      if (mode === "working")
+        cpSync("examples/getting-started", resolve(root, "getting-started"), {
+          recursive: true,
+        });
+      const result = spawnSync(
+        process.execPath,
+        [link, mode === "working" ? root : resolve(root, "missing-reader")],
+        { encoding: "utf8", timeout: 8000 },
+      );
+      expect(result.status, result.stderr).toBe(mode === "working" ? 0 : 1);
+      if (mode === "working")
+        expect(result.stdout).toContain("Copied example launcher passed");
+      else expect(result.stderr).toContain("missing-reader");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
 it("the consumer matrix invokes the copied example launcher probe", () => {
   const source = readFileSync("scripts/consumer.mjs", "utf8");
   expect(source).toContain('resolve("scripts/consumer-example-probe.mjs")');
+  expect(
+    /assert\.ok\(\s*exampleOutput\.split\(\/\\r\?\\n\/\)\.includes\(EXAMPLE_PROBE_SUCCESS\)/.test(
+      source,
+    ),
+  ).toBe(true);
+  expect(
+    source.includes('join(installedRoot, "examples/getting-started")'),
+  ).toBe(true);
+  expect(source.includes('resolve("examples/getting-started")')).toBe(false);
 });
 
 it.each(["working", "broken import", "no readiness"])(

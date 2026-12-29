@@ -1,4 +1,4 @@
-import { it, expect, describe } from "vitest";
+import { it, expect, describe, vi } from "vitest";
 import {
   ConversationReadError,
   createWaypointClient,
@@ -425,6 +425,66 @@ describe("startup budgets", () => {
 });
 
 describe("startup hydration", () => {
+  it("reads and reopens the stream on renewal after startup stops waiting for storage", async () => {
+    const manual = createManualClock();
+    const base = config();
+    const read = vi.fn<typeof base.transport.read>(async (id) => ({
+      ...conversation,
+      protocol: "1.1",
+      id,
+    }));
+    const get = vi
+      .fn<NonNullable<ClientConfig["storage"]>["get"]>()
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockReturnValue(null);
+    const close = vi.fn();
+    const subscribe = vi.fn<typeof base.transport.subscribe>(() => close);
+    const client = createWaypointClient({
+      ...base,
+      platform: { ...base.platform, clock: manual.clock },
+      storage: {
+        get,
+        set: () => {},
+        remove: () => {},
+      },
+      transport: {
+        ...base.transport,
+        negotiate: vi
+          .fn<typeof base.transport.negotiate>()
+          .mockResolvedValueOnce({
+            ...answer,
+            protocol: "1.1",
+            agreementId: "first",
+          })
+          .mockResolvedValueOnce({
+            ...answer,
+            protocol: "1.1",
+            agreementId: "replacement",
+          }),
+        read,
+        subscribe,
+      },
+    });
+    try {
+      await manual.advance(1000);
+      await client.ready;
+      expect(read).toHaveBeenCalledOnce();
+      expect(subscribe).toHaveBeenCalledOnce();
+      read.mockRejectedValueOnce({ code: "agreement-expired" });
+      await client.refresh();
+      expect(
+        read.mock.calls.map(([, context]) => context?.agreementId),
+      ).toEqual(["first", "first", "replacement"]);
+      expect(close).toHaveBeenCalledOnce();
+      expect(subscribe).toHaveBeenCalledTimes(2);
+      subscribe.mock.calls[1]![1]({ type: "status", status: "open" });
+      await flush();
+      expect(client.getSnapshot().status).toBe("open");
+      expect(client.getSnapshot().problem).toBeNull();
+    } finally {
+      client.dispose();
+    }
+  });
   it("negotiates in parallel with a slow storage read and bounds it to one second", async () => {
     let negotiatedBeforeStorage = false;
     let storageResolved = false;

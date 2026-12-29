@@ -91,7 +91,7 @@ The two core budgets are chosen ceilings for retained input and recovery behavio
 
 | Entry                    | Limit (gzip) | Reason                                                                                                                                  |
 | ------------------------ | -----------: | --------------------------------------------------------------------------------------------------------------------------------------- |
-| core with lazy recovery  |      39.7 KB | Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard.                                   |
+| core with lazy recovery  |      39.8 KB | Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard.                                   |
 | core                     |     30.05 KB | Synchronous reply state, recovery eligibility, frame reconciliation and cancellation ownership belong to every core consumer.           |
 | lazy intent client       |       5.0 KB | Complete reply envelope and nested-fact validation remains behind the on-demand intent entry.                                           |
 | lazy client actions      |       4300 B | Host failure observation joins scoped recovery and other optional client actions behind the on-demand entry.                            |

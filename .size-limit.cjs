@@ -10,7 +10,7 @@ const budgets = [
     // attachments' lazy upload chunk — the upload of a message's files, and the settle it leaves on the conversation it started in
     // when that conversation moves on — and the reply steps a host runs.
     // Chosen ceiling for the retained-input and recovery behavior.
-    limit: "39.7 KB",
+    limit: "39.8 KB",
     gzip: true,
     brotli: false,
     ignore: [

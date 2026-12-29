@@ -954,6 +954,76 @@ it.each(["lands", "is overtaken"] as const)(
   },
 );
 
+it("keeps the newer confirmation refusal when a stopped plan's read overlaps", async () => {
+  const cfg = config();
+  const firstSend = deferred<void>();
+  const secondSend = deferred<void>();
+  const firstRead = deferred<void>();
+  const secondRead = deferred<void>();
+  const send = vi
+    .fn<ClientConfig["transport"]["send"]>()
+    .mockImplementationOnce(async (reply) => {
+      await firstSend.promise;
+      return { id: reply.clientReplyId };
+    })
+    .mockImplementationOnce(async (reply) => {
+      await secondSend.promise;
+      return { id: reply.clientReplyId };
+    });
+  const read = vi.fn(cfg.transport.read);
+  const client = createWaypointClient({
+    ...cfg,
+    transport: { ...cfg.transport, send, read },
+  });
+  clients.push(client);
+  await client.ready;
+  await flush();
+
+  const planA = structuredClone(samples.PlanRecord) as PlanRecord;
+  planA.state = "awaiting-confirmation";
+  const planId = "plan-b";
+  const token = "token-b";
+  const planB = {
+    ...planA,
+    id: planId,
+    plan: { ...planA.plan, id: planId },
+    confirmation: { ...samples.PlanRecord.confirmation, planId, token },
+  };
+  client.setPlan(planA);
+  const older = client.confirmPlan();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+  client.stopPlan(planA.id);
+  client.setPlan(planB);
+  const newer = client.confirmPlan();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  const [reply] = send.mock.calls[1]!;
+  expect(reply).toMatchObject({ kind: "confirm", planId });
+
+  read.mockClear();
+  read
+    .mockImplementationOnce(async (...args) => {
+      await firstRead.promise;
+      return cfg.transport.read(...args);
+    })
+    .mockImplementationOnce(async (...args) => {
+      await secondRead.promise;
+      return cfg.transport.read(...args);
+    });
+  const refusal = { code: "refused", confirmation: { reason: "expired" } };
+  firstSend.reject(refusal);
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+  secondSend.reject(refusal);
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  firstRead.resolve();
+  await flush();
+  secondRead.resolve();
+  await Promise.all([older, newer]);
+
+  const { problem, confirmationRefusal } = client.getSnapshot();
+  expect(problem).toMatchObject({ ...refusal, id: reply.clientReplyId });
+  expect(confirmationRefusal).toEqual({ token, problemId: problem!.id });
+});
+
 it.each(["accepted", "refused", "read failed", "switch lands during read"])(
   "settles a direct reply while navigation waits: %s",
   async (outcome) => {

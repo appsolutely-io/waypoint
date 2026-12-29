@@ -529,8 +529,12 @@ export function createOnDemand(context: OnDemandContext) {
       );
       if (scope.aborted || context.disposed()) return;
       if (!outcome.accepted) {
-        // A superseded press may have been withdrawn before dispatch.
-        if (!outcome.problem && !input.current()) return;
+        // A reply observer can report the same ID before the press is sent.
+        if (
+          !input.current() &&
+          (!outcome.problem || context.state().problem?.id !== input.replyId)
+        )
+          return;
         context.update({
           confirmationRefusal: { token, problemId: input.replyId },
         });

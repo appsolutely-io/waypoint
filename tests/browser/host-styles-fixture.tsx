@@ -5,8 +5,9 @@ import {
   useContext,
   useState,
   type ReactNode,
+  type CSSProperties,
 } from "react";
-import { Button, ConfigProvider, Form } from "antd";
+import { Button, Checkbox, ConfigProvider, Form } from "antd";
 import { FormItemInputContext } from "antd/es/form/context";
 import {
   createWaypointClient,
@@ -187,6 +188,55 @@ function HostPickerFeedback({ children }: { children: ReactNode }): ReactNode {
     </FormItemInputContext.Provider>
   );
 }
+function StructureGallery(): ReactNode {
+  const B = antdPrimitives.button;
+  const C = antdPrimitives.checkbox!;
+  const variants: ReactNode[] = [
+    "Send",
+    12,
+    [
+      <i key="icon" data-host-canary="icon">
+        Icon
+      </i>,
+      "Send",
+    ],
+    ["Send", 12],
+    undefined,
+  ];
+  return (
+    <section data-structures="" data-wp-owned="">
+      {variants.map((children, index) => (
+        <div key={index} data-variant={index} data-wp-owned="">
+          <div data-structure="baseline" data-wp-owned="">
+            <Button style={{ "--wp-btn": 32 } as CSSProperties}>
+              {children}
+            </Button>
+          </div>
+          <div data-structure="adapter" data-wp-owned="">
+            <B>{children}</B>
+          </div>
+        </div>
+      ))}
+      <div
+        data-checkbox-baseline=""
+        style={{ display: "flex", flexDirection: "column" }}
+        data-wp-owned=""
+      >
+        <Checkbox>Accept terms</Checkbox>
+      </div>
+      <div
+        data-checkbox-adapter=""
+        style={{ display: "flex", flexDirection: "column" }}
+        data-wp-owned=""
+      >
+        <C label="Accept terms" checked={false} onChange={() => {}} />
+      </div>
+    </section>
+  );
+}
+function ReplacementButton({ children }: { children?: ReactNode }): ReactNode {
+  return <button data-host-canary="replacement">{children}</button>;
+}
 function ControlGallery(): ReactNode {
   const primitives = query.get("skin") === "antd" ? antdPrimitives : defaults;
   const B = primitives.button!;
@@ -204,13 +254,23 @@ function ControlGallery(): ReactNode {
         Gallery link
       </a>
       <select data-wp-owned="" id="gallery-select" aria-label="Gallery select">
-        <option>Choice</option>
+        <option data-wp-owned="">Choice</option>
       </select>
       <B id="gallery-unavailable" aria-disabled>
         Unavailable action
       </B>
       <T label="Gallery text" value="Draft" onChange={() => {}} />
-      <I label="Gallery input" value="Value" onChange={() => {}} />
+      {query.has("inputFeedback") ? (
+        <Form>
+          <Form.Item hasFeedback validateStatus="error">
+            <HostPickerFeedback>
+              <I label="Gallery input" value="Value" onChange={() => {}} />
+            </HostPickerFeedback>
+          </Form.Item>
+        </Form>
+      ) : (
+        <I label="Gallery input" value="Value" onChange={() => {}} />
+      )}
       <C label="Gallery checkbox" checked={false} onChange={() => {}} />
       {query.has("feedback") ? (
         <Form
@@ -244,12 +304,15 @@ const realCanaries = Object.fromEntries(
   ]),
 );
 createRoot(document.getElementById("root")!).render(
-  <ConfigProvider>
+  <ConfigProvider prefixCls={query.get("prefix") ?? undefined}>
     <div id="host" style={{ inlineSize: width }}>
       <WaypointChat
         client={client}
         {...skin}
         layout={layout}
+        {...(query.has("replacement")
+          ? { primitives: { ...antdPrimitives, button: ReplacementButton } }
+          : {})}
         colorScheme={query.has("dark") ? "dark" : "light"}
         dir={query.has("rtl") ? "rtl" : "ltr"}
         conversations={
@@ -264,6 +327,9 @@ createRoot(document.getElementById("root")!).render(
             : {}),
           ...(query.has("controls")
             ? { stepUpPrompt: () => <ControlGallery /> }
+            : {}),
+          ...(query.has("structures")
+            ? { stepUpPrompt: () => <StructureGallery /> }
             : {}),
         }}
       />

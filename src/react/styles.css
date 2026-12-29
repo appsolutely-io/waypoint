@@ -51,7 +51,8 @@
   transition: color var(--wp-motion) var(--wp-easing);
 }
 /* A visible focus ring, 3:1 against what is around it (WCAG 1.4.11). */
-.waypoint [data-wp-owned]:focus-visible {
+.waypoint [data-wp-owned]:focus-visible,
+:where(.waypoint) [data-wp-owned] > .wp-antd-dialog:focus-visible {
   outline: 2px solid var(--wp-focus-ring);
   outline-offset: 2px;
 }
@@ -200,11 +201,15 @@ input[data-wp-owned]:where(.waypoint .wp-outline [data-outline-filter] input) {
   color: var(--wp-muted);
   font-size: var(--wp-font-size-sm);
 }
-button[data-wp-owned]:where(.waypoint button:not(.ant-btn)) {
+button[data-wp-owned]:where(
+    .waypoint button:not(:is(.ant-btn, .wp-antd-button))
+  ) {
   display: inline-block;
 }
 /* antd supplies its themed textarea minimum; only native fields need this fallback. */
-textarea[data-wp-owned]:where(.waypoint textarea:not(.ant-input)) {
+textarea[data-wp-owned]:where(
+    .waypoint textarea:not(.ant-input, .wp-antd-textarea)
+  ) {
   min-block-size: 3rem;
 }
 textarea[data-wp-owned]:where(.waypoint textarea) {
@@ -237,7 +242,10 @@ input[data-wp-owned]:where(
         [type="checkbox"],
         [type="radio"],
         .ant-input,
-        .ant-picker *
+        .wp-antd-input,
+        .wp-antd-input *,
+        .ant-picker *,
+        .wp-antd-picker *
       )
   ),
 select[data-wp-owned]:where(.waypoint select) {
@@ -271,18 +279,26 @@ button[data-wp-owned]:where(.waypoint button:not(:has(~ button))) {
 }
 /* Neutral buttons are drawn from the tokens, so an unavailable one can
    look different from an available one. */
-button[data-wp-owned]:where(.waypoint button:not(.ant-btn)) {
+button[data-wp-owned]:where(
+    .waypoint button:not(:is(.ant-btn, .wp-antd-button))
+  ) {
   color: var(--wp-foreground);
   background: var(--wp-surface);
   border: 1px solid var(--wp-control-border);
   border-radius: var(--wp-radius);
   padding: var(--wp-space1) var(--wp-space2);
 }
-button[data-wp-owned]:where(.waypoint button:not(.ant-btn)) {
+button[data-wp-owned]:where(
+    .waypoint button:not(:is(.ant-btn, .wp-antd-button))
+  ) {
   transition: border-color var(--wp-motion-fast) var(--wp-easing);
 }
 button[data-wp-owned]:where(
-    .waypoint button:not(.ant-btn):hover:not(:disabled, [aria-disabled="true"])
+    .waypoint
+      button:not(:is(.ant-btn, .wp-antd-button)):hover:not(
+        :disabled,
+        [aria-disabled="true"]
+      )
   ) {
   border-color: var(--wp-accent);
 }
@@ -295,7 +311,11 @@ button[data-wp-owned]:is(:disabled, [aria-disabled="true"]):where(
 /* An unavailable action: muted (still 4.5:1), no hover change, and still
    focusable so its reason can be reached. */
 button[data-wp-owned]:where(
-    .waypoint button:not(.ant-btn):is(:disabled, [aria-disabled="true"])
+    .waypoint
+      button:not(:is(.ant-btn, .wp-antd-button)):is(
+        :disabled,
+        [aria-disabled="true"]
+      )
   ) {
   color: var(--wp-muted);
   cursor: not-allowed;
@@ -513,14 +533,14 @@ button[data-wp-owned]:where(
 /* The sheet can be as wide as the viewport: its own ring is drawn inside,
    in either skin. */
 .wp-drawer[data-wp-owned]:focus-visible:where(.waypoint *),
-.ant-drawer-content[data-wp-owned]:focus-visible:where(.waypoint *),
-:is(.wp-drawer, .ant-drawer-content)
+[data-wp-owned] > .wp-antd-dialog:focus-visible:where(.waypoint *),
+:is(.wp-drawer, .wp-antd-dialog)
   .wp-rail
   summary[data-wp-owned]:focus-visible:where(.waypoint *) {
   outline-offset: -2px;
 }
 [data-wp-owned]:where(
-  .waypoint :is(.wp-drawer, .ant-drawer-content) .wp-rail summary
+  .waypoint :is(.wp-drawer, .wp-antd-dialog) .wp-rail summary
 ) {
   margin-block: var(--wp-space1);
   padding-inline: var(--wp-space1);
@@ -591,19 +611,20 @@ input[data-wp-owned]:where(
   box-shadow: inset 0 0 0 2px var(--wp-background);
 }
 /* antd's hover state must retain the unavailable action's cursor and tone. */
-.waypoint [data-wp-owned].ant-btn[aria-disabled="true"],
-.waypoint [data-wp-owned].ant-btn[aria-disabled="true"]:hover {
+.waypoint [data-wp-owned]:is(.ant-btn, .wp-antd-button)[aria-disabled="true"],
+.waypoint
+  [data-wp-owned]:is(.ant-btn, .wp-antd-button)[aria-disabled="true"]:hover {
   color: var(--wp-muted);
   cursor: not-allowed;
 }
 /* The unavailable default action keeps its paired surface and tone under host colors. */
 .waypoint
-  [data-wp-owned].ant-btn:where(
+  [data-wp-owned]:is(.ant-btn, .wp-antd-button):where(
     .ant-btn-default,
     .ant-btn-color-default
   )[aria-disabled="true"],
 .waypoint
-  [data-wp-owned].ant-btn:where(
+  [data-wp-owned]:is(.ant-btn, .wp-antd-button):where(
     .ant-btn-default,
     .ant-btn-color-default
   )[aria-disabled="true"]:hover {
@@ -628,10 +649,15 @@ input[data-wp-owned]:where(
   }
   /* An unavailable action in the system's unavailable colour. */
   button[data-wp-owned]:where(
-      .waypoint button:not(.ant-btn):is(:disabled, [aria-disabled="true"])
+      .waypoint
+        button:not(:is(.ant-btn, .wp-antd-button)):is(
+          :disabled,
+          [aria-disabled="true"]
+        )
     ),
-  .waypoint [data-wp-owned].ant-btn[aria-disabled="true"],
-  .waypoint [data-wp-owned].ant-btn[aria-disabled="true"]:hover {
+  .waypoint [data-wp-owned]:is(.ant-btn, .wp-antd-button)[aria-disabled="true"],
+  .waypoint
+    [data-wp-owned]:is(.ant-btn, .wp-antd-button)[aria-disabled="true"]:hover {
     color: GrayText;
     border-color: GrayText;
   }
@@ -680,16 +706,17 @@ select[data-wp-owned]:where(.waypoint select),
 a[data-wp-owned]:where(.waypoint nav a),
 a[data-wp-owned]:where(.waypoint li > a),
 [data-wp-owned]:where(.waypoint .wp-check),
-[data-wp-owned]:where(.waypoint .ant-checkbox-wrapper),
-[data-wp-owned]:where(.waypoint .ant-input),
-[data-wp-owned]:where(.waypoint .ant-picker) {
+.wp-antd-checkbox:where(.waypoint label:has(> span > input[data-wp-owned])),
+[data-wp-owned]:where(.waypoint .ant-input, .waypoint .wp-antd-textarea),
+.wp-antd-input:where(.waypoint [data-wp-owned].wp-input-label > *),
+.wp-antd-picker:where(.waypoint [data-wp-owned].wp-date-label > *) {
   min-block-size: 24px;
   min-inline-size: 24px;
 }
 a[data-wp-owned]:where(.waypoint nav a),
 a[data-wp-owned]:where(.waypoint li > a),
 [data-wp-owned]:where(.waypoint .wp-check),
-[data-wp-owned]:where(.waypoint .ant-checkbox-wrapper) {
+.wp-antd-checkbox:where(.waypoint label:has(> span > input[data-wp-owned])) {
   display: inline-flex;
   align-items: center;
 }
@@ -714,20 +741,20 @@ input[data-wp-owned]:where(.waypoint input[type="checkbox"]) {
    (in px, unitless), the small and large sizes are 0.75 and 1.25 of it as
    antd derives them, and a target is never under 24px (44px for a coarse
    pointer, below). */
-[data-wp-owned]:where(.waypoint .ant-btn) {
+[data-wp-owned]:where(.waypoint :is(.ant-btn, .wp-antd-button)) {
   --wp-target: 24px;
   max-inline-size: 100%;
 }
 /* antd size variants keep their theme scale while allowing wrapped labels. */
-.waypoint [data-wp-owned].ant-btn.ant-btn-sm {
+.waypoint [data-wp-owned]:is(.ant-btn, .wp-antd-button).ant-btn-sm {
   min-block-size: max(var(--wp-target), var(--wp-btn, 0) * 0.75px);
 }
-.waypoint [data-wp-owned].ant-btn.ant-btn-lg {
+.waypoint [data-wp-owned]:is(.ant-btn, .wp-antd-button).ant-btn-lg {
   min-block-size: max(var(--wp-target), var(--wp-btn, 0) * 1.25px);
 }
 @media (pointer: coarse) {
   /* antd's textarea minimum must not shrink the coarse-pointer target. */
-  [data-wp-owned].ant-input:where(.waypoint textarea) {
+  [data-wp-owned]:is(.ant-input, .wp-antd-textarea):where(.waypoint textarea) {
     min-block-size: 44px;
   }
 
@@ -737,12 +764,13 @@ input[data-wp-owned]:where(.waypoint input[type="checkbox"]) {
   a[data-wp-owned]:where(.waypoint nav a),
   a[data-wp-owned]:where(.waypoint li > a),
   [data-wp-owned]:where(.waypoint .wp-check),
-  [data-wp-owned]:where(.waypoint .ant-checkbox-wrapper),
+  .wp-antd-checkbox:where(.waypoint label:has(> span > input[data-wp-owned])),
   input[data-wp-owned]:where(
       .waypoint input:not([type="checkbox"], [type="radio"], [type="hidden"])
     ),
-  [data-wp-owned]:where(.waypoint .ant-input),
-  [data-wp-owned]:where(.waypoint .ant-picker) {
+  [data-wp-owned]:where(.waypoint .ant-input, .waypoint .wp-antd-textarea),
+  .wp-antd-input:where(.waypoint [data-wp-owned].wp-input-label > *),
+  .wp-antd-picker:where(.waypoint [data-wp-owned].wp-date-label > *) {
     min-block-size: 44px;
     min-inline-size: 44px;
   }
@@ -766,7 +794,7 @@ input[data-wp-owned]:where(.waypoint input[type="checkbox"]) {
   }
 
   /* antd's size rules must not reduce the chat's touch target. */
-  .waypoint [data-wp-owned].ant-btn {
+  .waypoint [data-wp-owned]:is(.ant-btn, .wp-antd-button) {
     --wp-target: 44px;
   }
 }
@@ -940,24 +968,30 @@ input[data-wp-owned]:where(.waypoint input[type="checkbox"]) {
   }
 
   /* antd inserts unmarked waves inside its owned buttons and checkbox labels. */
-  [data-wp-owned]:where(button.ant-btn, label.ant-checkbox-wrapper) .ant-wave {
+  [data-wp-owned]:where(button.wp-antd-button) .ant-wave,
+  .wp-antd-checkbox:where(:has(> span > input[data-wp-owned])) .ant-wave {
     animation-duration: 0s !important;
     transition-duration: 0s !important;
   }
 }
 
 /* antd's unlayered focus rules must not replace the chat's visible ring. */
-.waypoint [data-wp-owned]:is(.ant-btn, .ant-input, .ant-picker):focus-visible,
-.waypoint [data-wp-owned].ant-picker:focus-within {
+.waypoint
+  [data-wp-owned]:is(
+    .wp-antd-button,
+    .wp-antd-input,
+    .wp-antd-textarea
+  ):focus-visible,
+.waypoint [data-wp-owned] > .wp-antd-picker:focus-within {
   outline: 2px solid var(--wp-focus-ring);
   outline-offset: 2px;
 }
 /* antd positions inline drawers absolutely; this dialog covers the viewport. */
-.waypoint [data-wp-owned].ant-drawer-inline {
+.wp-antd-drawer:where(.waypoint *):has(> [data-wp-owned]) {
   position: fixed;
 }
 /* antd's fixed control height must remain a minimum when labels wrap. */
-.waypoint [data-wp-owned].ant-btn {
+.waypoint [data-wp-owned]:is(.ant-btn, .wp-antd-button) {
   height: auto;
   min-height: max(var(--wp-target, 24px), var(--wp-btn, 0) * 1px);
   white-space: normal;

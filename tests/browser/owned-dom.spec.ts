@@ -3,7 +3,29 @@ import { test, expect, type Page } from "@playwright/test";
 async function scan(page: Page, selector: string): Promise<string[]> {
   return page.locator(selector).evaluateAll((roots) => {
     const ownedWaveControl =
-      "button.ant-btn[data-wp-owned], label.ant-checkbox-wrapper[data-wp-owned]";
+      "button.wp-antd-button[data-wp-owned], label.wp-antd-checkbox:has(> span > input[data-wp-owned])";
+    const vendorFrame = (node: Element): boolean => {
+      if (node.matches("input, textarea")) return false;
+      if (
+        node.closest(
+          ".wp-date-label[data-wp-owned] > .wp-antd-picker, .wp-input-label[data-wp-owned] > .wp-antd-input, .wp-antd-checkbox:has(> span > input[data-wp-owned])",
+        )
+      )
+        return true;
+      if (node.closest(".wp-antd-drawer:has(> [data-wp-owned])")) {
+        const dialog = node.closest(".wp-antd-dialog");
+        if (!dialog) return true;
+        const body = Array.from(dialog.querySelectorAll("div")).find(
+          (element) =>
+            /(?:^|\s)\S+-drawer-body(?:\s|$)/.test(element.className),
+        );
+        return !body || node === body || !body.contains(node);
+      }
+      return (
+        node.parentElement?.matches("button.wp-antd-button[data-wp-owned]") ===
+        true
+      );
+    };
     const vendorWave = (node: Element): boolean => {
       if (node.matches(".ant-wave")) return !!node.closest(ownedWaveControl);
       // Wave's imperative holder has no attribute channel; its shape is vendor-defined.
@@ -23,6 +45,7 @@ async function scan(page: Page, selector: string): Promise<string[]> {
         (node) =>
           !node.hasAttribute("data-wp-owned") &&
           !node.closest("[data-host-canary]") &&
+          !vendorFrame(node) &&
           !vendorWave(node),
       )
       .map(
@@ -198,29 +221,99 @@ for (const prefix of ["default", "custom"])
     expect(await scan(page, "[data-library-controls] label")).toEqual([]);
   });
 
-test("antd: an open library picker owns its vendor framing", async ({
+for (const prefix of ["ant", "custom"])
+  test(`${prefix}: picker internal selection leaves vendor framing unmarked`, async ({
+    page,
+  }) => {
+    await page.goto(
+      `/tests/browser/host-styles.html?controls=1&skin=antd&prefix=${prefix}`,
+    );
+    const input = page.getByRole("textbox", { name: "Gallery date" });
+    await input.click();
+    const popup = page.locator(`.${prefix}-picker-dropdown`);
+    await expect(popup).toBeVisible();
+    await expect(popup.locator("[data-wp-owned]")).toHaveCount(0);
+    const cell = popup
+      .locator(`.${prefix}-picker-cell-in-view .${prefix}-picker-cell-inner`)
+      .first();
+    await cell.click();
+    await expect(popup).toBeVisible();
+    await expect(input).toHaveAttribute("data-wp-owned", "");
+    await expect(popup.locator("[data-wp-owned]")).toHaveCount(0);
+    const clear = page.locator(`.wp-antd-picker .${prefix}-picker-clear`);
+    await expect(clear).toBeAttached();
+    await expect(clear).not.toHaveAttribute("data-wp-owned");
+    const before = await popup
+      .locator(`.${prefix}-picker-date-panel .${prefix}-picker-header-view`)
+      .textContent();
+    await popup
+      .getByRole("button", { name: "Next month (PageDown)", exact: true })
+      .click();
+    await expect(
+      popup.locator(
+        `.${prefix}-picker-date-panel .${prefix}-picker-header-view`,
+      ),
+    ).not.toHaveText(before!);
+    expect(await scan(page, "[data-library-controls]")).toEqual([]);
+    await input.evaluate((node) => node.removeAttribute("data-wp-owned"));
+    expect(await scan(page, "[data-library-controls]")).toContainEqual(
+      expect.stringMatching(/^INPUT\./),
+    );
+  });
+
+for (const prefix of ["ant", "custom"])
+  test(`${prefix}: drawer and feedback ownership boundaries detect marker mutations`, async ({
+    page,
+  }) => {
+    await page.goto(
+      `/tests/browser/host-styles.html?controls=1&skin=antd&prefix=${prefix}&inputFeedback=1&canaries=1`,
+    );
+    const field = page.getByRole("textbox", { name: "Gallery input" });
+    await expect(field).toBeVisible();
+    await expect(
+      page.locator(`.${prefix}-input-affix-wrapper.wp-antd-input`),
+    ).toBeVisible();
+    expect(await scan(page, "[data-library-controls] label")).toEqual([]);
+    await checkCanaries(page);
+    await field.evaluate((node) => node.removeAttribute("data-wp-owned"));
+    expect(await scan(page, "[data-library-controls] label")).toContainEqual(
+      expect.stringMatching(/^INPUT\./),
+    );
+    await field.evaluate((node) => node.setAttribute("data-wp-owned", ""));
+    await page
+      .getByRole("button", { name: "Open drawer", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Style drawer" });
+    await expect(dialog).toBeVisible();
+    expect(
+      await page
+        .locator(".wp-antd-drawer")
+        .evaluate((node) => getComputedStyle(node).position),
+    ).toBe("fixed");
+    expect(await scan(page, ".wp-antd-drawer")).toEqual([]);
+    const reporter = dialog.locator("span[hidden][data-wp-owned]");
+    await expect(reporter).toHaveCount(1);
+    await reporter.evaluate((node) => node.removeAttribute("data-wp-owned"));
+    expect(await scan(page, ".wp-antd-drawer")).toContainEqual(
+      expect.stringMatching(/^SPAN\./),
+    );
+  });
+test("a host replacement remains unmarked and adding ownership is detected", async ({
   page,
 }) => {
   await page.goto(
-    "/tests/browser/host-styles.html?layout=panel&height=auto&width=768&controls=1&skin=antd",
+    "/tests/browser/host-styles.html?skin=antd&replacement=1&canaries=1",
   );
-  await page.getByRole("textbox", { name: "Gallery date" }).click();
-  await expect(page.locator(".ant-picker-dropdown")).toBeVisible();
-  expect(await scan(page, ".ant-picker-dropdown")).toEqual([]);
-  const heading = page.locator(
-    ".ant-picker-date-panel .ant-picker-header-view",
-  );
-  const before = await heading.textContent();
-  await page
-    .getByRole("button", { name: "Next month (PageDown)", exact: true })
-    .click();
-  await expect(heading).not.toHaveText(before!);
-  expect(await scan(page, ".ant-picker-dropdown")).toEqual([]);
-  await page
-    .locator(".ant-picker-dropdown button")
+  const replacements = page.locator('[data-host-canary="replacement"]');
+  expect(await replacements.count()).toBeGreaterThan(0);
+  expect(
+    await replacements.evaluateAll((nodes) =>
+      nodes.some((node) => node.hasAttribute("data-wp-owned")),
+    ),
+  ).toBe(false);
+  await checkCanaries(page);
+  await replacements
     .first()
-    .evaluate((node) => node.removeAttribute("data-wp-owned"));
-  expect(await scan(page, ".ant-picker-dropdown")).toContainEqual(
-    expect.stringMatching(/^BUTTON\./),
-  );
+    .evaluate((node) => node.setAttribute("data-wp-owned", ""));
+  await expect(checkCanaries(page)).rejects.toThrow();
 });

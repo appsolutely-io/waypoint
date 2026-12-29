@@ -1,0 +1,109 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it } from "vitest";
+import { cleanup, render } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
+import { Button, Checkbox, ConfigProvider, Form } from "antd";
+import type { ReactNode } from "react";
+import { antdPrimitives, antdSkin } from "../../src/skin-antd/index";
+
+afterEach(cleanup);
+const OwnedButton = antdPrimitives.button;
+const OwnedCheckbox = antdPrimitives.checkbox!;
+const OwnedInput = antdPrimitives.input;
+const OwnedDate = antdPrimitives.datePicker;
+
+for (const [name, children] of [
+  ["string", "Send"],
+  ["number", 12],
+  [
+    "icon and text",
+    [
+      <i key="icon" data-host-icon="">
+        Icon
+      </i>,
+      "Send",
+    ],
+  ],
+  ["text and number", ["Send", 12]],
+  ["empty", undefined],
+] as const)
+  it(`keeps antd's button child structure for ${name}`, () => {
+    const view = render(
+      <>
+        <div data-baseline="">
+          <Button>{children}</Button>
+        </div>
+        <div data-adapter="">
+          <OwnedButton>{children}</OwnedButton>
+        </div>
+      </>,
+    );
+    const read = (selector: string) =>
+      Array.from(view.container.querySelector(selector)!.children, (child) => ({
+        tag: child.tagName,
+        text: child.textContent,
+      }));
+    expect(read("[data-adapter] button")).toEqual(
+      read("[data-baseline] button"),
+    );
+    expect(
+      view.container
+        .querySelector("[data-host-icon]")
+        ?.hasAttribute("data-wp-owned") ?? false,
+    ).toBe(false);
+  });
+
+it("marks the field adornment's plain label", () => {
+  const Adornment = antdSkin.parts.fieldAdornment;
+  const view = render(<Adornment label="Generate" />);
+  expect(
+    view.container
+      .querySelector("button > span")
+      ?.hasAttribute("data-wp-owned"),
+  ).toBe(true);
+});
+
+it("keeps the checkbox label as the flex column child without an adapter wrapper", () => {
+  const view = render(
+    <>
+      <div data-baseline="">
+        <Checkbox>Accept</Checkbox>
+      </div>
+      <div data-adapter="">
+        <OwnedCheckbox label="Accept" checked={false} onChange={() => {}} />
+      </div>
+    </>,
+  );
+  expect(
+    view.container.querySelector("[data-adapter]")?.firstElementChild?.tagName,
+  ).toBe("LABEL");
+  expect(view.container.querySelectorAll("[data-adapter] span")).toHaveLength(
+    view.container.querySelectorAll("[data-baseline] span").length,
+  );
+});
+
+for (const prefix of [undefined, "custom"])
+  it(`server and client markup keep the same ownership boundaries, prefix=${prefix ?? "default"}`, () => {
+    const controls = (children?: ReactNode) => (
+      <ConfigProvider prefixCls={prefix}>
+        <OwnedCheckbox label="Accept" checked={false} onChange={() => {}} />
+        <OwnedDate label="Date" value="" onChange={() => {}} />
+        <Form>
+          <Form.Item hasFeedback validateStatus="error">
+            <OwnedInput label="Title" value="" onChange={() => {}} />
+          </Form.Item>
+        </Form>
+        {children}
+      </ConfigProvider>
+    );
+    const html = renderToString(controls());
+    const server = document.createElement("div");
+    server.innerHTML = html;
+    const view = render(controls());
+    const read = (root: Element) =>
+      Array.from(
+        root.querySelectorAll("[data-wp-owned]"),
+        (node) => `${node.tagName}:${node.getAttribute("aria-label") ?? ""}`,
+      );
+    expect(read(view.container)).toEqual(read(server));
+  });

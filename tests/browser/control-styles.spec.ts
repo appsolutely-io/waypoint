@@ -126,7 +126,11 @@ test.describe("coarse antd controls", () => {
       "[data-library-controls] .ant-picker",
     ]) {
       const control = page.locator(selector);
-      await expect(control).toHaveAttribute("data-wp-owned", "");
+      await expect(
+        page.locator(
+          `${selector}[data-wp-owned], ${selector} input[data-wp-owned]`,
+        ),
+      ).toHaveCount(1);
       expect(
         await control.evaluate((element) =>
           parseFloat(getComputedStyle(element).minHeight),

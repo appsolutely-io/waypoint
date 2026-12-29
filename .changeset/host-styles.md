@@ -8,4 +8,6 @@ What changes: native control properties share element-plus-attribute specificity
 
 What to do: give host containers and controls their own CSS classes, or use stock primitives. Narrow broad application selectors to classes used only on host elements. Importing the unlayered stylesheet later does not defeat a more specific selector. The ownership marker is internal and is not a host styling opt-in.
 
+Preserve antd's button child structure and checkbox label geometry. Mark controls through their JSX props and select necessary vendor framing from stable adapter boundaries, without runtime descendant walks; host feedback and replacement renderers stay unmarked. The adapter boundaries also work with a custom antd class prefix.
+
 The antd date field's inner input border changes from 1px to 0 and its stock fine-pointer picker height from 34px to 32px. The antd textarea retains its themed minimum, 32px with the default theme instead of 24px; coarse-pointer controls retain their 44px minimum. Move custom inner-input boundary or size rules to the `.ant-picker` wrapper or antd theme tokens; custom primitives provide their own styling. Native radio and checkbox options keep the margins of the browser, including host input-margin overrides. Existing panel, page, floating and sheet layout rules retain their dimensions and scrolling behavior.

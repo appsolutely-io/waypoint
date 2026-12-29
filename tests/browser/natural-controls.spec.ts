@@ -132,3 +132,64 @@ for (const skin of ["neutral", "antd"])
           expect(values.actual).toEqual(values.baseline);
         }
       });
+
+test("button children and checkbox flex boxes retain master geometry", async ({
+  page,
+}) => {
+  await page.goto("/tests/browser/host-styles.html?skin=antd&structures=1");
+  await expect(page.locator("[data-structures]")).toBeVisible();
+  await page.addStyleTag({
+    content:
+      "*, *::before, *::after { transition: none !important; animation: none !important; }",
+  });
+  await page.evaluate(() => document.fonts.ready);
+  const measured = await page
+    .locator("[data-structures]")
+    .evaluate((root, reference) => {
+      const measure = (node: Element) => {
+        const box = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        return {
+          width: box.width,
+          height: box.height,
+          gap: style.columnGap,
+          children: Array.from(node.childNodes).map((child) => {
+            const range = document.createRange();
+            range.selectNode(child);
+            const rect = range.getBoundingClientRect();
+            return { width: rect.width, left: rect.left - box.left };
+          }),
+        };
+      };
+      const actual = Array.from(
+        root.querySelectorAll('[data-structure="adapter"] button'),
+        measure,
+      );
+      const checkbox = measure(
+        root.querySelector("[data-checkbox-adapter] > label")!,
+      );
+      const sheet = document.querySelector<HTMLStyleElement>(
+        'style[data-vite-dev-id$="/src/react/styles.css"]',
+      )!;
+      const current = sheet.textContent;
+      try {
+        sheet.textContent = reference;
+        return {
+          actual,
+          checkbox,
+          baseline: Array.from(
+            root.querySelectorAll('[data-structure="baseline"] button'),
+            measure,
+          ),
+          baselineCheckbox: measure(
+            root.querySelector("[data-checkbox-baseline] > label")!,
+          ),
+        };
+      } finally {
+        sheet.textContent = current;
+      }
+    }, reference);
+  expect(measured.actual).toHaveLength(5);
+  expect(measured.actual).toEqual(measured.baseline);
+  expect(measured.checkbox).toEqual(measured.baselineCheckbox);
+});

@@ -1111,7 +1111,103 @@ it.each([
   expect(run.time.pending()).toBe(0);
 });
 
-it.each(["replacement", "budget", "user Stop"] as const)(
+it.each([
+  ["before the next step", false, false],
+  ["before the next step", false, true],
+  ["after step-up", true, false],
+  ["after step-up", true, true],
+] as const)(
+  "halts on another execution %s (step-up: %s, proof: %s)",
+  async (_when, stepUp, proof) => {
+    const acceptance = samples.ExecutionAcceptance;
+    const record = plan();
+    if (record.plan.kind !== "immediate" || record.plan.stage !== "final")
+      throw new Error("expected an immediate final plan");
+    record.plan.steps.push({
+      ...record.plan.steps[0]!,
+      id: "step-b",
+      stepUp,
+    });
+    record.recovery = samples.RecoveryView as NonNullable<
+      PlanRecord["recovery"]
+    >;
+    const replacement = {
+      ...(proof ? hasProof(record, "step-b") : record),
+      recovery: { ...record.recovery, executionId: "execution-elsewhere" },
+    };
+    const writes: string[] = [];
+    const observations: unknown[] = [];
+    let reads = 0;
+    const runner = createPlanRunner({
+      read: async () => {
+        if (++reads === (stepUp ? 5 : 4)) return replacement;
+        return writes.length ? hasProof(record, writes.at(-1)) : record;
+      },
+      onRecord: (seen) => {
+        if (seen === replacement) observations.push(seen);
+      },
+      heartbeat: async () => {},
+      stepUp: async () => "ephemeral",
+      request: async (_request, context) => {
+        writes.push(context.stepId);
+      },
+      interrupted: async (id, cause, target) => {
+        observations.push([id, cause, target]);
+      },
+    });
+    await runner.run(record.id, record.plan.digest!, acceptance);
+    expect(writes).toEqual(["step-a"]);
+    expect(observations).toEqual([
+      replacement,
+      [record.id, "plan-changed", acceptance],
+    ]);
+  },
+);
+
+it.each(["accepted", "observed"] as const)(
+  "continues when the %s execution ID is missing before a write",
+  async (missing) => {
+    const record = plan();
+    const recovery = samples.RecoveryView as NonNullable<
+      PlanRecord["recovery"]
+    >;
+    const acceptance =
+      missing === "accepted" ? undefined : samples.ExecutionAcceptance;
+    if (acceptance) record.recovery = recovery;
+    const beforeWrite = {
+      ...record,
+      recovery: missing === "observed" ? undefined : recovery,
+    };
+    const writes: string[] = [];
+    const interruptions: string[] = [];
+    let reads = 0;
+    const runner = createPlanRunner({
+      read: async () => {
+        if (++reads === 1) return record;
+        return writes.length ? hasProof(record) : beforeWrite;
+      },
+      heartbeat: async () => {},
+      request: async (_request, context) => {
+        writes.push(context.stepId);
+      },
+      interrupted: async (_id, cause) => {
+        interruptions.push(cause);
+      },
+    });
+    await runner.run(record.id, "plan-digest", acceptance);
+    expect(writes).toEqual(["step-a"]);
+    expect(interruptions).toEqual([]);
+  },
+);
+
+it.each([
+  "replacement during wait",
+  "replacement with unreadable state during wait",
+  "replacement on first read without proof",
+  "replacement on first read with proof",
+  "budget",
+  "user Stop",
+] as const)(
   "reports an accepted proof wait ending by %s without a duplicate interruption",
   async (ending) => {
     const acceptance = structuredClone(samples.ExecutionAcceptance);
@@ -1122,10 +1218,19 @@ it.each(["replacement", "budget", "user Stop"] as const)(
     const run = proofRun({
       acceptance,
       twoSteps: true,
-      readAfterWrite: (read, record) =>
-        read > 1 && ending === "replacement"
-          ? { ...record, recovery: replacement }
-          : record,
+      readAfterWrite: (read, record) => {
+        if (!ending.startsWith("replacement")) return record;
+        if (read !== (ending.endsWith("during wait") ? 2 : 1)) return record;
+        return {
+          ...(ending === "replacement on first read with proof"
+            ? hasProof(record)
+            : record),
+          ...(ending === "replacement with unreadable state during wait"
+            ? { state: undefined as never }
+            : {}),
+          recovery: replacement,
+        };
+      },
     });
     try {
       await run.beganRequest.promise;
@@ -1139,7 +1244,7 @@ it.each(["replacement", "budget", "user Stop"] as const)(
           : [
               [
                 acceptance.planId,
-                ending === "replacement"
+                ending.startsWith("replacement")
                   ? "plan-changed"
                   : "attribution-missing",
                 acceptance,

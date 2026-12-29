@@ -239,8 +239,8 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
           if (seen instanceof PlanReadRefused) throw seen;
           if (
             seen &&
-            typeof seen.state === "string" &&
-            (seen.state !== "running" || differentExecution(seen))
+            (differentExecution(seen) ||
+              (typeof seen.state === "string" && seen.state !== "running"))
           )
             return seen;
         }
@@ -329,6 +329,7 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
         if (invocation.signal.aborted) return;
         if (heartbeatFailed) return halt("renewal-refused");
         if (stoppedPlans.has(id)) return halt();
+        if (differentExecution(record)) return halt("plan-changed");
         if (record.state !== "running") return;
         if (
           record.outcomes.some(
@@ -382,6 +383,10 @@ export function createPlanRunner(ports: RunnerPorts): PlanRunner {
           if (heartbeatFailed) return halt("renewal-refused");
           if (stoppedPlans.has(id)) return halt();
           record = await guardedRead();
+          if (invocation.signal.aborted) return;
+          if (stoppedPlans.has(id))
+            return halt(heartbeatFailed ? "renewal-refused" : undefined);
+          if (differentExecution(record)) return halt("plan-changed");
           if (record.state !== "running") return;
           if (
             record.plan.kind !== "immediate" ||

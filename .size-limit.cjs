@@ -399,11 +399,9 @@ const budgets = [
     name: "testing",
     path: "dist/testing/index.js",
     // The scripted host and React test fixtures include reply recovery, reconciliation and the expanded presentation contracts.
-    // Node 22 lockfile install when the limit last changed: 97,899 B; add
-    // 5% and round up to 100 B. Lowest peers measure the same: the entry's
-    // peer imports are react and @testing-library/react, which this budget
-    // ignores, and it does not import antd.
-    limit: "102.8 KB",
+    // Node 22 lockfile build: 102,802 B. Leave at least 25 B and round
+    // the budget up to a multiple of 50 B. React peers are excluded.
+    limit: "102850 B",
     gzip: true,
     brotli: false,
     ignore: [
@@ -491,8 +489,9 @@ module.exports = withSharedChunks(budgets, {
     {
       name: "lazy value formatting",
       source: "src/react/value.tsx",
-      // 383 B measured.
-      limit: "394 B",
+      // Node 22 lockfile build: 401 B. Leave at least 25 B and round
+      // the budget up to a multiple of 50 B.
+      limit: "450 B",
       gzip: true,
       brotli: false,
       ignore: ["react", "react-dom", "./chunk-*"],

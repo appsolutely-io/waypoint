@@ -1203,6 +1203,7 @@ function planObservations(protectedPlan: boolean, twoSteps = false) {
   const write = vi.fn(async () => {});
   const callback = vi.fn<(record: PlanRecord) => void>();
   const undo = vi.fn(async () => end("undone", 5));
+  const resume = vi.fn(async () => running);
   const heartbeat = vi.fn(async () => {});
   const stepUp = vi.fn(async (): Promise<string | null> => "test-code");
   const intent = vi.fn(
@@ -1234,6 +1235,7 @@ function planObservations(protectedPlan: boolean, twoSteps = false) {
       request: write,
       onRecord: callback,
       retryUndo: undo,
+      resume,
       heartbeat,
       stepUp,
       intent,
@@ -1268,6 +1270,7 @@ function planObservations(protectedPlan: boolean, twoSteps = false) {
     write,
     callback,
     undo,
+    resume,
     heartbeat,
     stepUp,
     intent,
@@ -1279,6 +1282,274 @@ function planObservations(protectedPlan: boolean, twoSteps = false) {
       Array.from({ length: protectedPlan ? 1 : 2 }, () => notice(running)),
   };
 }
+
+function pausedPlanProof(h: ReturnType<typeof planObservations>) {
+  const stepStarted = deferred<void>();
+  const stepAnswer = deferred<void>();
+  const proofStarted = deferred<void>();
+  const proof = deferred<PlanRecord>();
+  h.write.mockImplementationOnce(() => {
+    stepStarted.resolve();
+    return stepAnswer.promise;
+  });
+  const run = h.confirm();
+  const open = async (poll = false) => {
+    h.read.mockImplementationOnce(() => {
+      proofStarted.resolve();
+      return proof.promise;
+    });
+    if (poll) await h.time.advance(500);
+    else stepAnswer.resolve();
+    await proofStarted.promise;
+  };
+  return { run, open, proof, stepAnswer, stepStarted: stepStarted.promise };
+}
+
+it.each([
+  {
+    order: "own read first",
+    protectedPlan: true,
+    poll: false,
+    end: "completed",
+  },
+  { order: "silent poll", protectedPlan: true, poll: true, end: "completed" },
+  { order: "Resume", protectedPlan: true, poll: true, end: "completed" },
+  { order: "own read first", protectedPlan: true, poll: false, end: "undone" },
+  {
+    order: "own read first",
+    protectedPlan: false,
+    poll: false,
+    end: "completed",
+  },
+  { order: "silent poll", protectedPlan: false, poll: true, end: "completed" },
+  { order: "Resume", protectedPlan: false, poll: true, end: "completed" },
+] as const)(
+  "displays the end after $order ($end, recovery=$protectedPlan)",
+  async ({ order, protectedPlan, poll, end }) => {
+    const h = planObservations(protectedPlan);
+    const proof = pausedPlanProof(h);
+    const result = h.end(end, 5);
+    if (end === "undone") result.recovery!.phase = "completed";
+    const running = structuredClone(h.running);
+    if (running.recovery) running.recovery.revision++;
+    try {
+      await proof.stepStarted;
+      if (poll) {
+        proof.stepAnswer.resolve();
+        await flush(32);
+      }
+      const ownStarted = deferred<void>();
+      const ownAnswer = deferred<PlanRecord>();
+      let reader: Promise<void>;
+      if (order === "Resume") {
+        await proof.open(poll);
+        h.resume.mockImplementationOnce(() => {
+          ownStarted.resolve();
+          return ownAnswer.promise;
+        });
+        reader = h.client.resumePlan();
+        await ownStarted.promise;
+        ownAnswer.resolve(running);
+        await flush(32);
+      } else {
+        h.read.mockImplementationOnce(() => {
+          ownStarted.resolve();
+          return ownAnswer.promise;
+        });
+        reader = h.client.readPlan(running.id);
+        await ownStarted.promise;
+        await proof.open(poll);
+        ownAnswer.resolve(running);
+        await reader;
+      }
+      expect(h.client.getSnapshot().plan).toEqual(running);
+      proof.proof.resolve(result);
+      await proof.run;
+      await reader;
+      expect(h.client.getSnapshot().plan, "display after proof").toEqual(
+        protectedPlan ? result : running,
+      );
+      expect(h.reports()).toEqual([
+        ...h.runningReports(),
+        ...(poll && !protectedPlan ? [h.notice(running)] : []),
+        h.notice(result),
+      ]);
+      expect(h.read).toHaveBeenCalledTimes(
+        3 + Number(poll) + Number(order !== "Resume"),
+      );
+      expect(h.write).toHaveBeenCalledOnce();
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it.each(["read", "push", "resume", "undone"] as const)(
+  "preserves the legacy record shown through %s after Undo starts",
+  async (writer) => {
+    const h = planObservations(false);
+    const proof = pausedPlanProof(h);
+    const result = h.end();
+    const visible: PlanRecord = {
+      ...result,
+      state: writer === "undone" ? "undone" : "running",
+    };
+    try {
+      await proof.stepStarted;
+      await proof.open();
+      let resume: Promise<void> | undefined;
+      if (writer === "push") h.client.setPlan(visible);
+      else if (writer === "resume") {
+        h.resume.mockResolvedValueOnce(visible);
+        resume = h.client.resumePlan();
+        await flush(32);
+      } else {
+        h.read.mockResolvedValueOnce(visible);
+        await h.client.readPlan(visible.id);
+      }
+      expect(h.client.getSnapshot().plan).toEqual(visible);
+      proof.proof.resolve(result);
+      await proof.run;
+      await resume;
+      expect(h.client.getSnapshot().plan, "display after proof").toEqual(
+        visible,
+      );
+      expect(h.reports()).toEqual([...h.runningReports(), h.notice(result)]);
+      expect(h.client.getSnapshot().problem).toBeNull();
+      expect(h.write).toHaveBeenCalledOnce();
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it("lets newer proof supersede a pending Undo response", async () => {
+  const h = planObservations(true);
+  const proof = pausedPlanProof(h);
+  const result = h.end("completed", 5);
+  const undoAnswer = deferred<PlanRecord>();
+  const undoStarted = deferred<void>();
+  h.undo.mockImplementationOnce(() => {
+    undoStarted.resolve();
+    return undoAnswer.promise;
+  });
+  try {
+    await proof.stepStarted;
+    await proof.open();
+    h.client.setPlan({
+      ...h.running,
+      recovery: { ...h.running.recovery!, revision: 4 },
+    });
+    const undo = h.client.retryUndo();
+    await undoStarted.promise;
+    proof.proof.resolve(result);
+    await proof.run;
+    expect(h.client.getSnapshot().plan, "display after proof").toEqual(result);
+    undoAnswer.resolve(h.end("undone", 6));
+    await undo;
+    expect(
+      h.client.getSnapshot().plan,
+      "display after superseded Undo",
+    ).toEqual(result);
+    expect(h.reports()).toEqual([...h.runningReports(), h.notice(result)]);
+  } finally {
+    h.client.dispose();
+  }
+});
+
+it.each([
+  "other plan",
+  "other digest",
+  "other displayed execution",
+  "other result execution",
+  "older result",
+  "non-running display",
+  "non-terminal result",
+  "pending latest read",
+  "retired visit",
+  "stopped run",
+] as const)("preserves the display after supersession by %s", async (order) => {
+  const h = planObservations(true);
+  const proof = pausedPlanProof(h);
+  const result = h.end(
+    order === "non-terminal result" ? "needs-attention" : "completed",
+    5,
+  );
+  const running = structuredClone(h.running);
+  running.recovery!.revision++;
+  let visible = running;
+  if (order === "other plan") {
+    visible = {
+      ...running,
+      id: h.other.id,
+      plan: { ...running.plan, id: h.other.id },
+    };
+  }
+  if (order === "other digest") visible.plan.digest = "different-digest";
+  if (order === "other displayed execution")
+    visible.recovery!.executionId = "plan-a.e2";
+  if (order === "other result execution")
+    result.recovery!.executionId = visible.recovery!.executionId = "plan-a.e2";
+  if (order === "older result") visible.recovery!.revision = 6;
+  if (order === "non-running display") visible = h.end("needs-attention");
+  try {
+    await proof.stepStarted;
+    await proof.open();
+    h.client.setPlan(visible);
+    expect(h.client.getSnapshot().plan).toEqual(visible);
+    const nextAnswer = deferred<PlanRecord>();
+    let nextRead: Promise<void> | undefined;
+    if (order === "pending latest read") {
+      const nextStarted = deferred<void>();
+      h.read.mockImplementationOnce(() => {
+        nextStarted.resolve();
+        return nextAnswer.promise;
+      });
+      nextRead = h.client.readPlan(h.other.id);
+      await nextStarted.promise;
+    }
+    if (order === "retired visit")
+      await h.client.switchConversation("conversation-b");
+    const stopAnswer = deferred<PlanIntentReply>();
+    if (order === "stopped run") {
+      const stopStarted = deferred<void>();
+      h.intent.mockImplementationOnce(() => {
+        stopStarted.resolve();
+        return stopAnswer.promise;
+      });
+      h.client.stopPlan(visible.id);
+      await stopStarted.promise;
+    }
+    proof.proof.resolve(result);
+    if (order === "older result") {
+      await flush(32);
+      await h.time.advance(5000);
+    }
+    await proof.run;
+    expect(h.client.getSnapshot().plan ?? null, "display after proof").toEqual(
+      order === "retired visit" ? null : visible,
+    );
+    if (nextRead) {
+      nextAnswer.resolve(h.other);
+      await nextRead;
+      expect(h.client.getSnapshot().plan, "latest reader publishes").toEqual(
+        h.other,
+      );
+    }
+    const reportsResult = ![
+      "retired visit",
+      "other result execution",
+      "older result",
+    ].includes(order);
+    expect(h.reports()).toEqual([
+      ...h.runningReports(),
+      ...(reportsResult ? [h.notice(result)] : []),
+    ]);
+    expect(h.write).toHaveBeenCalledOnce();
+  } finally {
+    h.client.dispose();
+  }
+});
 
 const planWriters = [
   "ordinary",

@@ -16,7 +16,7 @@ import type { PlanRecord } from "../../src/protocol/generated";
 import { WaypointChat } from "../../src/react/index";
 import { english } from "../../src/react/i18n";
 import samples from "../protocol/samples.json";
-import { config } from "../support/client";
+import { config, deferred } from "../support/client";
 
 const clients: WaypointClient[] = [];
 afterEach(async () => {
@@ -51,6 +51,85 @@ it("shows one reload alongside a plan notice when the conversation becomes unava
   );
   expect(alert().textContent).toContain(english["chat.planBusy"]);
   expect(reloadButtons()).toHaveLength(1);
+});
+
+it("shows the protected completion after a newer running read settles", async () => {
+  const base = config();
+  const offer = structuredClone(samples.PlanRecord) as PlanRecord;
+  offer.state = "awaiting-confirmation";
+  offer.recovery = {
+    ...samples.RecoveryView,
+    revision: offer.confirmation!.revision,
+    phase: "initial-review",
+  };
+  delete offer.recovery.executionId;
+  const running: PlanRecord = {
+    ...offer,
+    state: "running",
+    recovery: { ...samples.RecoveryView },
+  };
+  delete running.confirmation;
+  const completed: PlanRecord = {
+    ...running,
+    state: "completed",
+    outcomes: [{ stepId: "step-a", attributed: true, status: 200 }],
+    recovery: { ...samples.RecoveryView, revision: 5, phase: "completed" },
+  };
+  const result = deferred<PlanRecord>();
+  const readingProof = deferred<void>();
+  const read = vi
+    .fn(async () => running)
+    .mockResolvedValueOnce(running)
+    .mockResolvedValueOnce(running)
+    .mockImplementationOnce(() => {
+      readingProof.resolve();
+      return result.promise;
+    });
+  const client = createWaypointClient({
+    ...base,
+    transport: {
+      ...base.transport,
+      negotiate: async () => ({
+        protocol: "1.0",
+        capabilities: ["plans", "plan-recovery"],
+      }),
+      send: async (reply) => ({
+        id: reply.clientReplyId,
+        acceptance: samples.ExecutionAcceptance,
+      }),
+    },
+    plans: {
+      read,
+      request: async () => {},
+      heartbeat: async () => {},
+      intent: async () => {
+        throw new Error("Unexpected intent");
+      },
+    },
+  });
+  clients.push(client);
+  await client.ready;
+  client.setPlan(offer);
+  const run = client.confirmPlan();
+  await readingProof.promise;
+  read.mockResolvedValueOnce({
+    ...running,
+    recovery: { ...samples.RecoveryView, revision: 4 },
+  });
+  await client.readPlan(running.id);
+  const view = render(<WaypointChat client={client} />);
+  const panel = within(view.getByRole("complementary"));
+  expect(
+    await panel.findByRole("heading", { name: /the plan is running now/i }),
+  ).toBeDefined();
+  await act(async () => {
+    result.resolve(completed);
+    await run;
+  });
+  expect(
+    panel.queryByRole("heading", { name: "Completed" }),
+    "panel after proof",
+  ).not.toBeNull();
 });
 
 for (const [code, id, english, chinese] of [

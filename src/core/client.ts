@@ -4138,13 +4138,24 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               )
             )
               return;
-            if (
-              accepted.recovery &&
-              (!accepted.recovery.executionId ||
-                run.acceptance?.executionId !== accepted.recovery.executionId ||
-                accepted.recovery.revision <= (run.reportedRevision ?? -1))
-            )
-              return;
+            if (accepted.recovery) {
+              const { executionId, revision } = accepted.recovery;
+              if (!executionId || run.acceptance?.executionId !== executionId)
+                return;
+              const shown = state.plan;
+              if (
+                (accepted.state === "completed" ||
+                  accepted.state === "undone") &&
+                shown?.state === "running" &&
+                shown.id === accepted.id &&
+                shown.plan.digest === accepted.plan.digest &&
+                shown.recovery?.executionId === executionId &&
+                !stoppedPlans.has(gateKey(id)) &&
+                ![...pendingPlanReads.values()].includes(true)
+              )
+                adoptPlan(accepted);
+              if (revision <= (run.reportedRevision ?? -1)) return;
+            }
             observed = JSON.parse(JSON.stringify(accepted)) as PlanRecord;
           }
           if (observed.recovery)

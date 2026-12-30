@@ -100,13 +100,12 @@ export async function runPlanSuite(
             receivedStatus: result.status,
           });
         const record = result.body as PlanRecord;
-        const expectedDigest = expectedDigests.get(id);
         if (
-          expectedDigest &&
+          expectedDigests.has(id) &&
           record?.plan?.kind === "immediate" &&
           record.plan.stage === "final" &&
           EXECUTION_STATES.includes(record.state) &&
-          record.plan.digest !== expectedDigest
+          record.plan.digest !== expectedDigests.get(id)
         ) {
           expectedDigests.delete(id);
           if (!failures.includes(name)) failures.push(name);

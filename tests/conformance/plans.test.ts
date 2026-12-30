@@ -116,6 +116,7 @@ it.each([
   ["refuse", "plan-a", "completion observation", "missing"],
   ["run", "undo-a", "write readback", "changed"],
   ["run", "undo-a", "write readback", "missing"],
+  ["run", "undo-a", "ready", "empty undo digest"],
 ] as const)(
   "checks %s digest on %s %s: %s",
   async (scenario, target, point, response) => {
@@ -177,6 +178,15 @@ it.each([
             },
           };
         if (!accepted || record.plan.stage !== "final") return answer;
+        if (response === "empty undo digest") {
+          injected++;
+          return injected === 1
+            ? {
+                ...answer,
+                body: { ...record, plan: { ...record.plan, digest: "" } },
+              }
+            : { ...answer, body: { ...record, state: "completed" } };
+        }
         if (wrote) readbacks++;
         const index =
           response === "revised then completed"
@@ -249,7 +259,8 @@ it.each([
       expect(injected).toBe(
         response === "unreadable and refused" ||
           response === "revised then completed" ||
-          response === "both plans changed"
+          response === "both plans changed" ||
+          response === "empty undo digest"
           ? 2
           : 1,
       );
@@ -282,7 +293,8 @@ it.each([
         expected.push(`${name}: step refusal unknown`);
       expect(result.failures).toEqual(expected);
       expect(result.passed).toBe(passes);
-      if (point === "ready") expect(wrote).toBe(true);
+      if (point === "ready")
+        expect(wrote).toBe(response !== "empty undo digest");
       if (response === "both plans changed") expect(undoWrites).toBe(1);
     } finally {
       await host.close();

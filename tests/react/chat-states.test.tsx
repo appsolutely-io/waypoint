@@ -533,7 +533,7 @@ describe("the local controls of a gone conversation", () => {
     expect(withdraw.disabled).toBe(false);
     fireEvent.click(withdraw);
     const restored = await screen.findByRole("region", {
-      name: "Withdrawn messages",
+      name: "Restored text",
     });
     expect(within(restored).getByText("Queued text")).toBeTruthy();
     const edit = within(restored).getByRole("button", {

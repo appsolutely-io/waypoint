@@ -2,7 +2,7 @@
 
 This release supports protected immediate plans under `plan-recovery-v1`: proposal, initial-review, forward-active, readback, completed, cancelled, left-known, left-unconfirmed and left-reopened. Recovery is an additional contract on the existing wire `state`; `canTransition(from, to)` remains a legacy wire-edge helper, including `running` → `undoing`, and is never authorization to execute or a recovery-profile validator.
 
-For a plan without `recovery`, if another plan read returns `running` while the client reads the last step's result, the panel can stay on Running until the next read. Send a `plan.final` frame or publish the updated plan when the run ends, or provide `recovery` so the client can identify the newer result.
+For a plan without `recovery`, if another plan read returns `running` while the client reads the last step's result, the panel can stay on Running until the next read. Send a `plan.final` frame or publish the updated plan when the run ends, or provide `recovery` so the client can identify the newer result. Even with `recovery`, if a newer plan read is still pending, the panel waits for a read or update that returns the result.
 
 ## Negotiation and reads
 

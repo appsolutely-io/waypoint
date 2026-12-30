@@ -109,18 +109,21 @@ describe.each([
     expect(document.activeElement).toBe(document.body);
   });
 
-  it.each([false, true])(
+  it.each(["none", "blank", "Connection lost"])(
     "skips a zero-height transcript on replacement (conversation problem: %s)",
-    async (hasProblem) => {
+    async (problem) => {
       const { client } = await open();
       const messages = transcript();
       const alert = screen.getByRole("alert");
-      if (hasProblem) alert.textContent = "Connection lost";
+      if (problem === "blank") alert.append(document.createElement("span"));
+      else if (problem !== "none") alert.textContent = problem;
       Object.defineProperty(messages, "checkVisibility", { value: () => true });
       expect(messages.getBoundingClientRect().height).toBe(0);
       act(() => client.setPlan(awaiting("second")));
       await apply("second");
-      expect(document.activeElement).toBe(hasProblem ? alert : document.body);
+      expect(document.activeElement).toBe(
+        problem === "Connection lost" ? alert : document.body,
+      );
     },
   );
 

@@ -2958,7 +2958,7 @@ function ChatBody({
       if (removed.isConnected || recoveryRoot.current?.isConnected) return [];
       const target = chatFocus.value.transcript();
       // The live region stays mounted even when there is no problem to read.
-      if (target === conversationAlert.current && !target?.hasChildNodes())
+      if (target === conversationAlert.current && !target?.textContent)
         return [];
       return [target];
     },

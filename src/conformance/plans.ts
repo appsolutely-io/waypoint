@@ -23,6 +23,16 @@ import { createConformanceRun, type ConformanceRun } from "./run-context";
 
 const NOT_RUNNING_AFTER_CONFIRMATION = "not running after confirmation";
 const UNREADABLE_PLAN = "unreadable plan record";
+const EXECUTION_STATES: readonly PlanRecord["state"][] = [
+  "running",
+  "undoing",
+  "completed",
+  "submitted",
+  "undone",
+  "needs-attention",
+];
+const failsForward = (cause: string | undefined): boolean =>
+  cause === "renewal-refused" || cause === "attribution-missing";
 
 function containsAfter(body: unknown): boolean {
   // Without a body nothing was seen; the read counts as unreadable.
@@ -69,6 +79,11 @@ export async function runPlanSuite(
   for (const [mode, name] of Object.entries(PLAN_SCENARIOS)) {
     scenarios.push(name);
     let interrupted: string | undefined;
+    const expectedDigests = new Map<string, string>();
+    const digestFailure = (id: string, digest: string | undefined) => {
+      if (!failures.includes(name)) failures.push(name);
+      failures.push(`${name}: ${id} digest ${digest ? "changed" : "missing"}`);
+    };
     try {
       await request("/__conformance/script", {
         method: "POST",
@@ -89,6 +104,16 @@ export async function runPlanSuite(
             receivedStatus: result.status,
           });
         const record = result.body as PlanRecord;
+        if (
+          expectedDigests.has(id) &&
+          record?.plan?.kind === "immediate" &&
+          record.plan.stage === "final" &&
+          EXECUTION_STATES.includes(record.state) &&
+          record.plan.digest !== expectedDigests.get(id)
+        ) {
+          expectedDigests.delete(id);
+          digestFailure(id, record.plan.digest);
+        }
         if (record?.plan) observed.add(id);
         if (
           id === "plan-a" &&
@@ -159,9 +184,8 @@ export async function runPlanSuite(
       });
       const final = await available("plan-a");
       if (!final) throw new Error("Unreadable final");
-      const plan = final.plan as ImmediatePlan;
-      if (plan.stage !== "final" || !plan.digest)
-        throw new Error("Missing final");
+      const { stage, digest } = final.plan as ImmediatePlan;
+      if (stage !== "final" || !digest) throw new Error("Missing final");
       // The host issues the confirmation the user approves; only its
       // single-use token confirms.
       const token = final.confirmation?.token;
@@ -171,7 +195,7 @@ export async function runPlanSuite(
           kind: "confirm",
           clientReplyId: context.id(`${clientReplyId}-${mode}`),
           planId: "plan-a",
-          digest: plan.digest,
+          digest,
           ...extra,
         });
       const itemUnchanged = async (): Promise<boolean> => {
@@ -211,6 +235,7 @@ export async function runPlanSuite(
         ).status !== 200
       )
         throw new Error("Confirmation refused");
+      expectedDigests.set("plan-a", digest);
       const reused = await requestRefusal(
         () => confirmWith("confirm-b", { confirmationToken: token }),
         context,
@@ -274,12 +299,8 @@ export async function runPlanSuite(
       try {
         const ready = await beforeRun("plan-a");
         const ran = running(ready);
-        if (ran) await runner.run("plan-a", plan.digest);
-        if (
-          interrupted === "renewal-refused" ||
-          interrupted === "attribution-missing"
-        )
-          throw new Error(interrupted);
+        if (ran) await runner.run("plan-a", digest);
+        if (failsForward(interrupted)) throw new Error(interrupted);
         if (!ran && mode === "refuse")
           throw new Error(NOT_RUNNING_AFTER_CONFIRMATION);
         if (mode === "refuse" && unknownStep) {
@@ -321,8 +342,12 @@ export async function runPlanSuite(
           await once("/plans/plan-a/stop", {});
           interrupted = undefined;
           const undo = await beforeRun("undo-a");
-          if (running(undo))
-            await runner.run("undo-a", (undo!.plan as ImmediatePlan).digest);
+          if (running(undo)) {
+            const digest = (undo!.plan as ImmediatePlan).digest;
+            if (digest) expectedDigests.set("undo-a", digest);
+            else digestFailure("undo-a", digest);
+            await runner.run("undo-a", digest);
+          }
           if (interrupted === "renewal-refused") throw new Error(interrupted);
           const restored = originalCleanItem
             ? await readAvailable(
@@ -344,13 +369,8 @@ export async function runPlanSuite(
         runner.dispose();
       }
     } catch (error) {
-      failures.push(name);
-      if (
-        interrupted &&
-        (mode === "run" ||
-          interrupted === "renewal-refused" ||
-          interrupted === "attribution-missing")
-      )
+      if (!failures.includes(name)) failures.push(name);
+      if (interrupted && (mode === "run" || failsForward(interrupted)))
         failures.push(`${name}: ${interrupted}`);
       else if (
         error instanceof Error &&
@@ -360,6 +380,9 @@ export async function runPlanSuite(
       )
         failures.push(`${name}: ${error.message}`);
       noteRefusedId(error, failures);
+    } finally {
+      // A proof read can settle after the scenario has ended.
+      expectedDigests.clear();
     }
   }
   return {

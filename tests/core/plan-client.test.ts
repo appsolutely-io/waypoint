@@ -239,8 +239,7 @@ it.each([false, true])(
         return now();
       };
       h.accept(0);
-      if (protectedPlans) await expect(second).rejects.toBe(error);
-      else await second;
+      await expect(second).rejects.toBe(error);
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(diagnostic).toHaveBeenCalledWith(
         "Waypoint platform.clock.now failed",
@@ -255,6 +254,51 @@ it.each([false, true])(
     } finally {
       process.off("unhandledRejection", onUnhandled);
       diagnostic.mockRestore();
+      h.client.dispose();
+    }
+  },
+);
+
+it.each([false, true])(
+  "settles an accepted Confirm silently when disposed at a collision (protected: %s)",
+  async (protectedPlans) => {
+    const h = await confirmationClient(protectedPlans);
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const planB = h.offer("plan-b");
+      const second = h.client.confirmPlan();
+      await flush();
+      h.offer("plan-a");
+      const first = h.client.confirmPlan();
+      await flush();
+      h.accept(1);
+      await flush();
+      expect(h.writes).toEqual(["plan-a"]);
+      h.client.report({ code: "plan-changed", id: planB.id });
+      h.problemIds.length = 0;
+      const planReads = h.readPlan.mock.calls.length;
+      let disposed = false;
+      h.client.subscribe(() => {
+        if (h.client.getSnapshot().problem === null) {
+          disposed = true;
+          h.client.dispose();
+        }
+      });
+      h.accept(0);
+      await expect(second).resolves.toBeUndefined();
+      expect(disposed).toBe(true);
+      h.step.resolve();
+      await first;
+      await flush(1);
+      expect(h.readPlan).toHaveBeenCalledTimes(planReads);
+      expect(h.writes).toEqual(["plan-a"]);
+      expect(h.client.getSnapshot().problem).toBeNull();
+      expect(h.problemIds).toEqual([]);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
       h.client.dispose();
     }
   },

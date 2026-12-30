@@ -4090,10 +4090,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     scope: ScopeSignal,
     handoff: RunHandoff | undefined,
   ): Promise<void> | undefined => {
-    if (!scope.aborted && handoff?.outcome === "other-active") {
+    if (handoff?.outcome === "other-active") {
       // Publishing can throw; observe the known collision before reporting it.
       const settled = handoff.promise.catch(() => undefined);
-      report({ ...planBusy });
+      if (!scope.aborted) report({ ...planBusy });
       return settled;
     }
     if (
@@ -4137,12 +4137,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           await settleConfirmedHandoff(confirmation, handoff);
         } else await runner?.run(id, confirmedDigest);
       } catch (error) {
+        // The collision was handled before publishing its notice.
+        if (handoff?.outcome === "other-active") throw error;
         // A binding refusal belongs to the binding owner, not the plan.
-        if (
-          handoff?.outcome !== "other-active" &&
-          !scope.aborted &&
-          !isAgreementRefusal(error)
-        )
+        if (!scope.aborted && !isAgreementRefusal(error))
           report({ code: "invalid-plan", id });
       }
     }
@@ -4269,11 +4267,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             return settleConfirmedHandoff(scope, handoff)?.catch(
               (error: unknown) => {
                 // A refused read was already reported by the gate.
-                if (
-                  handoff?.outcome !== "other-active" &&
-                  !scope.aborted &&
-                  !(error instanceof PlanReadRefused)
-                )
+                if (!scope.aborted && !(error instanceof PlanReadRefused))
                   report({ code: "unavailable", id: planId });
               },
             );

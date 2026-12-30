@@ -382,6 +382,8 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.problem.inDoubt": "无法确认刚才的结果。请先查看当前状态，再重试。",
   "chat.problem.replaced": "已有更新的版本。请刷新查看。",
   "chat.problem.needsAttention": "此计划需要您处理。请查看它的状态。",
+  "chat.problem.stepUncertain":
+    "某项计划的一个步骤请求失败，此窗口已停止那次执行。即使计划显示该步骤失败或没有显示结果，该步骤仍可能已生效。",
   "chat.problem.answered": "此问题已被回答。",
   "chat.reply.stopRefused": "未能停止您刚才请求停止的回复。",
   "chat.problem.details": "详情",

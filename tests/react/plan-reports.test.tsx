@@ -6,6 +6,7 @@ import {
   renderHook,
   cleanup,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { usePlanView } from "../../src/hooks/index";
 import { WaypointChat } from "../../src/react/index";
@@ -13,6 +14,109 @@ import { createWaypointClient } from "../../src/core/client";
 import { config, createManualClock } from "../support/client";
 import samples from "../protocol/samples.json";
 import type { PlanRecord } from "../../src/protocol/generated";
+
+it.each([
+  [
+    "en",
+    "A step request for a plan failed, and this window stopped that run. The step may have taken effect, even if the plan shows it as failed or shows no result.",
+  ],
+  [
+    "zh-Hans",
+    "某项计划的一个步骤请求失败，此窗口已停止那次执行。即使计划显示该步骤失败或没有显示结果，该步骤仍可能已生效。",
+  ],
+] as const)(
+  "renders the warning without a recovery button (%s)",
+  async (locale, sentence) => {
+    const record = structuredClone(samples.PlanRecord) as PlanRecord;
+    delete record.confirmation;
+    const client = createWaypointClient(
+      config({
+        plans: {
+          read: async () => record,
+          heartbeat: async () => {},
+          request: async () => {
+            throw new Error("step request failed");
+          },
+        },
+      }),
+    );
+    const diagnostics = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await client.ready;
+      await client.runPlan(record.id, samples.PlanRecord.plan.digest);
+      const view = render(<WaypointChat client={client} locale={locale} />);
+      const alert = view.container.querySelector<HTMLElement>(
+        'main [role="alert"]',
+      )!;
+      expect(alert.textContent).toBe(sentence);
+      expect(within(alert).queryByRole("button")).toBeNull();
+      const problemText = vi.fn(
+        (
+          problem: NonNullable<
+            ReturnType<typeof client.getSnapshot>["problem"]
+          >,
+        ) =>
+          problem.code === "needs-attention" && problem.id === "plan-read"
+            ? { text: sentence }
+            : undefined,
+      );
+      view.rerender(
+        <WaypointChat
+          client={client}
+          locale={locale}
+          problemText={problemText}
+        />,
+      );
+      expect(problemText).toHaveBeenCalledWith(
+        { code: "needs-attention", id: "plan-read" },
+        { answeredElsewhere: false },
+      );
+      expect(alert.textContent).toBe(sentence);
+      expect(within(alert).queryByRole("button")).toBeNull();
+    } finally {
+      cleanup();
+      client.dispose();
+      diagnostics.mockRestore();
+    }
+  },
+);
+
+it.each(["unavailable", "rate-limited"] as const)(
+  "still renders Retry for a failed plan read (%s)",
+  async (code) => {
+    const client = createWaypointClient(
+      config({
+        plans: {
+          read: async () => {
+            if (code === "rate-limited") throw { code, retryAfter: 5 };
+            throw new Error("plan read failed");
+          },
+          heartbeat: async () => {},
+          request: async () => {},
+        },
+      }),
+    );
+    const diagnostics = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await client.ready;
+      await client.readPlan("plan-a");
+      expect(client.getSnapshot().problem).toMatchObject({
+        code,
+        id: "plan-read",
+      });
+      const view = render(<WaypointChat client={client} />);
+      const alert = view.container.querySelector<HTMLElement>(
+        'main [role="alert"]',
+      )!;
+      expect(within(alert).getByRole("button", { name: "Retry" })).toBeTruthy();
+    } finally {
+      cleanup();
+      client.dispose();
+      diagnostics.mockRestore();
+    }
+  },
+);
+
 it("a changed plan explains the refusal and offers fresh confirmation", async () => {
   const client = createWaypointClient(config());
   await client.ready;

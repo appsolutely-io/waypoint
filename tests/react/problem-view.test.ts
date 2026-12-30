@@ -59,6 +59,33 @@ it.each([
   },
 );
 
+it("uses the exact code and id for the warning about a failed step request", () => {
+  const warning = { code: "needs-attention", id: "plan-read" } as const;
+  expect(problemView(warning, { answeredElsewhere: true })).toEqual({
+    key: "chat.problem.stepUncertain",
+    ...warning,
+  });
+  expect(problemView({ ...warning, id: "plan-a" }).key).toBe(
+    "chat.problem.needsAttention",
+  );
+  expect(problemAction(warning)).toBeUndefined();
+});
+
+it.each(["unavailable", "rate-limited"] as const)(
+  "offers Retry when reading a plan reports %s",
+  (code) => {
+    const problem = { code, id: "plan-read" };
+    expect(problemView(problem)).toEqual({
+      key:
+        code === "unavailable"
+          ? "chat.problem.unavailable"
+          : "chat.problem.rateLimited",
+      action: "retry",
+      ...problem,
+    });
+  },
+);
+
 it("explains unsupported concurrent storage independently of a problem", () => {
   expect(
     createFormatter("en", en)("chat.problem.storageConcurrency"),

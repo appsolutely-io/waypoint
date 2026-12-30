@@ -11,7 +11,7 @@ import type {
 import type { Problem } from "../protocol/generated";
 import type { MessageKey } from "./i18n";
 import { definiteStopRefusal, stopRefusedId } from "../core/stop-refusal";
-import { isPlanNotice, planBusy } from "../core/plan-notice";
+import { isPlanNotice, planBusy, stepUncertain } from "../core/plan-notice";
 
 // The client's default words for each problem code (a host's
 // `problemText` replaces them).
@@ -111,6 +111,12 @@ export function problemView(
   problem: Problem,
   options: { answeredElsewhere?: boolean } = {},
 ): ProblemView {
+  if (problem.code === stepUncertain.code && problem.id === stepUncertain.id)
+    return {
+      key: "chat.problem.stepUncertain",
+      code: problem.code,
+      id: problem.id,
+    };
   // A read that failed for now names the conversation, not the site; one
   // that found the conversation gone keeps its own text.
   const readFailed =

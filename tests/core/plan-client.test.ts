@@ -1,12 +1,15 @@
-import { it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import {
+  createMemoryStorage,
   createWaypointClient,
+  type WaypointClient,
   type ClientConfig,
   type ReplyDelivery,
   type TransportEvent,
 } from "../../src/core/client";
 import { config, createManualClock, deferred, flush } from "../support/client";
 import { protectedHost, until } from "../support/protected";
+import { problemAction } from "../../src/react/problem-view";
 import samples from "../protocol/samples.json";
 import type {
   IntentRequest,
@@ -3321,6 +3324,754 @@ it("a replacement agreement reads the new execution without stopping it for a re
     h.client.dispose();
     diagnostics.mockRestore();
   }
+});
+
+const warning: Problem = { code: "needs-attention", id: "plan-read" };
+
+describe("a failed legacy step request", () => {
+  const clients: WaypointClient[] = [];
+  const lost = new Error("connection lost");
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    for (const client of clients.splice(0)) client.dispose();
+    vi.restoreAllMocks();
+  });
+
+  async function legacyClient() {
+    const base = config();
+    const manual = createManualClock(100);
+    const offer = structuredClone(samples.PlanRecord) as PlanRecord;
+    offer.state = "awaiting-confirmation";
+    const running = { ...offer, state: "running" } as PlanRecord;
+    delete running.confirmation;
+    const other = structuredClone(offer);
+    other.id = other.plan.id = other.confirmation!.planId = "plan-b";
+    const readPlan = vi.fn(async (_id: string) => running);
+    const request = vi.fn(async () => {});
+    const heartbeat = vi.fn(async () => {});
+    const stepUp = vi.fn(async (): Promise<string | null> => "code");
+    const onRecord = vi.fn<(record: PlanRecord) => void>();
+    const negotiate = vi.fn<typeof base.transport.negotiate>(async () => ({
+      protocol: "1.0",
+      capabilities: ["plans"],
+      agreementId: "agreement",
+    }));
+    const read = vi.fn(base.transport.read);
+    const send = vi.fn(base.transport.send);
+    const edit = vi.fn(async () => {});
+    const memory = createMemoryStorage();
+    const get = vi.fn(memory.get);
+    const client = createWaypointClient({
+      ...base,
+      platform: { ...base.platform, clock: manual.clock },
+      storage: { ...memory, get },
+      versions: { edit, select: async () => {}, regenerate: async () => {} },
+      transport: { ...base.transport, negotiate, read, send },
+      plans: { read: readPlan, request, heartbeat, stepUp, onRecord },
+    });
+    clients.push(client);
+    const problems: (Problem | null)[] = [];
+    client.on((event) => {
+      if (event.type === "problem") {
+        const problem = client.getSnapshot().problem;
+        expect(event.problemId).toBe(problem?.id);
+        problems.push(problem);
+      }
+    });
+    await client.ready;
+    const start = async () => {
+      const entered = deferred<void>();
+      const step = deferred<void>();
+      request.mockImplementationOnce(() => {
+        entered.resolve();
+        return step.promise;
+      });
+      client.setPlan(offer);
+      const done = client.confirmPlan();
+      await entered.promise;
+      return { done, step };
+    };
+    return {
+      client,
+      offer,
+      other,
+      running,
+      digest: samples.PlanRecord.plan.digest,
+      readPlan,
+      read,
+      send,
+      edit,
+      get,
+      negotiate,
+      request,
+      heartbeat,
+      stepUp,
+      onRecord,
+      problems,
+      start,
+      manual,
+    };
+  }
+
+  it.each(["lost", "running", "join", "stop", "hidden"] as const)(
+    "reports the step warning once before settlement (%s)",
+    async (order) => {
+      const h = await legacyClient();
+      const { done, step } = await h.start();
+      const entered = deferred<void>();
+      const readBack = deferred<PlanRecord>();
+      h.readPlan.mockImplementationOnce(() => {
+        entered.resolve();
+        return readBack.promise;
+      });
+      const join =
+        order === "join" ? h.client.runPlan(h.running.id, h.digest) : undefined;
+      if (order === "stop") h.client.stopPlan(h.running.id);
+      step.reject(lost);
+      await entered.promise;
+      expect(h.problems).toEqual([]);
+      let settled = false;
+      void done.then(() => {
+        settled = true;
+      });
+      await h.manual.advance(5000);
+      expect(settled).toBe(false);
+      expect(h.problems).toEqual([]);
+      if (order === "hidden") h.client.setPlan(h.other);
+      if (order === "lost") readBack.reject(lost);
+      else readBack.resolve(h.running);
+      await Promise.all([done, join]);
+      expect(h.client.getSnapshot().plan?.id).toBe(
+        order === "hidden" ? h.other.id : h.running.id,
+      );
+      expect(h.readPlan).toHaveBeenCalledTimes(3);
+      expect(h.request).toHaveBeenCalledOnce();
+      expect(h.send).toHaveBeenCalledOnce();
+      expect(h.client.getSnapshot().problem).toEqual(warning);
+      expect(h.problems).toEqual([warning]);
+    },
+  );
+
+  it("reports a hidden plan's completion without a step warning when the host callback throws", async () => {
+    const h = await legacyClient();
+    const { done, step } = await h.start();
+    const entered = deferred<void>();
+    const readBack = deferred<PlanRecord>();
+    h.readPlan.mockImplementationOnce(() => {
+      entered.resolve();
+      return readBack.promise;
+    });
+    step.reject(lost);
+    await entered.promise;
+    h.client.setPlan(h.other);
+    h.onRecord.mockClear();
+    const failure = new Error("host record failure");
+    h.onRecord.mockImplementationOnce(() => {
+      throw failure;
+    });
+    const diagnostic = vi.spyOn(console, "error").mockReturnValue(undefined);
+    readBack.resolve({ ...h.running, state: "completed" });
+    await done;
+    expect(h.onRecord.mock.calls).toMatchObject([
+      [{ id: h.running.id, state: "completed" }],
+    ]);
+    expect(diagnostic).toHaveBeenCalledWith(
+      "Waypoint plans.onRecord failed",
+      failure,
+    );
+    expect(h.client.getSnapshot()).toMatchObject({
+      plan: { id: h.other.id, state: "awaiting-confirmation" },
+      problem: null,
+    });
+    expect(h.problems).toEqual([]);
+  });
+
+  const attributed412 = { stepId: "step-a", status: 412, attributed: true };
+  it.each([
+    ["old 412", attributed412],
+    ["unattributed 412", { ...attributed412, attributed: false }],
+    ["new 200", { ...attributed412, status: 200 }],
+    ["new 412", attributed412],
+  ] as const)(
+    "warns regardless of a running plan's %s result",
+    async (name, outcome) => {
+      const h = await legacyClient();
+      if (name === "old 412") h.running.outcomes = [outcome];
+      const { done, step } = await h.start();
+      h.readPlan.mockResolvedValueOnce({ ...h.running, outcomes: [outcome] });
+      step.reject(lost);
+      await done;
+      expect(h.client.getSnapshot().plan?.outcomes).toEqual([outcome]);
+      expect(h.request).toHaveBeenCalledOnce();
+      expect(h.problems).toEqual([warning]);
+    },
+  );
+
+  const states = [
+    "proposed",
+    "awaiting-confirmation",
+    "running",
+    "undoing",
+    "completed",
+    "submitted",
+    "undone",
+    "needs-attention",
+    "cancelled",
+  ] as const satisfies readonly PlanRecord["state"][];
+  it.each(
+    states.flatMap((state) =>
+      (["lost", "running", "callback switches then throws"] as const).map(
+        (answer) => ({ state, answer }),
+      ),
+    ),
+  )(
+    "uses the gated answer and current display ($state / $answer)",
+    async ({ state, answer }) => {
+      const h = await legacyClient();
+      const shown = {
+        ...(state === "awaiting-confirmation" ? h.offer : h.running),
+        state,
+      };
+      const { done, step } = await h.start();
+      if (answer === "callback switches then throws") {
+        h.readPlan.mockResolvedValueOnce(shown);
+        h.onRecord.mockImplementationOnce(() => {
+          h.client.setPlan(h.other);
+          throw lost;
+        });
+      } else {
+        h.readPlan.mockImplementationOnce(async () => {
+          h.client.setPlan(shown);
+          if (answer === "lost") throw lost;
+          return h.running;
+        });
+      }
+      step.reject(lost);
+      await done;
+      expect(h.client.getSnapshot().plan).toMatchObject(
+        answer === "callback switches then throws"
+          ? { id: h.other.id }
+          : { id: shown.id, state },
+      );
+      const eligible =
+        answer === "callback switches then throws"
+          ? state === "running"
+          : state !== "completed";
+      expect(h.problems).toEqual(eligible ? [warning] : []);
+    },
+  );
+
+  it.each([
+    { code: "sign-in", id: "sign-in" },
+    { code: "in-doubt", id: "old-reply" },
+  ] as const)(
+    "retains an existing $code / $id Problem without another event",
+    async (problem) => {
+      const h = await legacyClient();
+      const { done, step } = await h.start();
+      h.client.report(problem);
+      h.readPlan.mockRejectedValueOnce(lost);
+      step.reject(lost);
+      await done;
+      expect(h.client.getSnapshot().problem).toBe(problem);
+      expect(h.problems).toEqual([problem]);
+    },
+  );
+
+  it.each([
+    "stop alone",
+    "missing proof",
+    "failed heartbeat",
+    "renewal refused",
+    "empty step-up",
+    "throwing step-up",
+  ] as const)("does not produce the step warning for %s", async (source) => {
+    const h = await legacyClient();
+    if (source === "failed heartbeat") h.heartbeat.mockRejectedValueOnce(lost);
+    if (source === "empty step-up" || source === "throwing step-up") {
+      if (
+        h.running.plan.kind !== "immediate" ||
+        h.running.plan.stage !== "final"
+      )
+        throw new Error("Expected a final immediate plan");
+      h.running.plan.steps[0]!.stepUp = true;
+      if (source === "empty step-up") h.stepUp.mockResolvedValueOnce(null);
+      else h.stepUp.mockRejectedValueOnce(lost);
+    }
+    if (
+      source === "stop alone" ||
+      source === "missing proof" ||
+      source === "renewal refused"
+    ) {
+      const { done, step } = await h.start();
+      if (source === "stop alone") h.client.stopPlan(h.running.id);
+      if (source === "renewal refused") {
+        h.heartbeat.mockRejectedValueOnce(lost);
+        await h.manual.advance(10000);
+      }
+      step.resolve();
+      await h.manual.advance(5000);
+      await done;
+      expect(h.request).toHaveBeenCalledOnce();
+    } else {
+      await h.client.runPlan(h.running.id, h.digest);
+      expect(h.request).not.toHaveBeenCalled();
+    }
+    if (source === "throwing step-up")
+      expect(h.problems).toEqual([{ code: "invalid-plan", id: h.running.id }]);
+    else expect(h.problems).toEqual([]);
+  });
+
+  it.each([
+    "gate refusal",
+    "read-only recovery",
+    "dispose",
+    "leave",
+    "expired agreement",
+  ] as const)(
+    "suppresses reporting when the halt read-back meets %s",
+    async (source) => {
+      const h = await legacyClient();
+      const { done, step } = await h.start();
+      const entered = deferred<void>();
+      const readBack = deferred<PlanRecord>();
+      h.readPlan.mockImplementationOnce(() => {
+        entered.resolve();
+        return readBack.promise;
+      });
+      step.reject(lost);
+      await entered.promise;
+      if (source === "dispose") h.client.dispose();
+      if (source === "leave")
+        await h.client.switchConversation("conversation-b");
+      if (source === "expired agreement") {
+        h.negotiate.mockResolvedValueOnce({
+          protocol: "1.0",
+          capabilities: ["plans"],
+          agreementId: "fresh",
+        });
+        readBack.reject({ code: "agreement-expired" });
+      } else if (source === "gate refusal" || source === "read-only recovery") {
+        readBack.resolve({
+          ...h.running,
+          recovery: {
+            ...samples.RecoveryView,
+            conversationId:
+              source === "gate refusal" ? "conversation-b" : "conversation-a",
+          },
+        });
+      } else readBack.reject(lost);
+      await done;
+      expect(h.problems).toEqual(
+        source === "gate refusal"
+          ? [{ code: "invalid-plan", id: h.running.id }]
+          : [],
+      );
+    },
+  );
+
+  it.each(["form-fill", "adopted recovery", "other completed"] as const)(
+    "checks the current conversation and plan after a lost read-back (%s)",
+    async (change) => {
+      const h = await legacyClient();
+      const { done, step } = await h.start();
+      const entered = deferred<void>();
+      const back = deferred<PlanRecord>();
+      h.readPlan.mockImplementationOnce(() => {
+        entered.resolve();
+        return back.promise;
+      });
+      step.reject(lost);
+      await entered.promise;
+      if (change === "form-fill") {
+        h.read.mockResolvedValueOnce({
+          ...h.client.getSnapshot().conversation!,
+          mode: "form-fill",
+        });
+        await h.client.refresh();
+        expect(h.client.getSnapshot().conversation?.mode).toBe("form-fill");
+      } else if (change === "adopted recovery") {
+        h.client.setPlan({
+          ...h.running,
+          recovery: {
+            ...samples.RecoveryView,
+            conversationId: "conversation-a",
+          },
+        });
+        expect(h.client.getSnapshot().plan?.recovery).toBeDefined();
+      } else {
+        h.client.setPlan({ ...h.other, state: "completed" });
+        expect(h.client.getSnapshot().plan?.id).toBe(h.other.id);
+      }
+      back.reject(lost);
+      await done;
+      expect(h.problems).toEqual(change === "other completed" ? [warning] : []);
+    },
+  );
+
+  it("does not warn on a running recovery answer for a different plan", async () => {
+    const h = await confirmationClient();
+    clients.push(h.client);
+    h.offer("plan-a");
+    const done = h.client.confirmPlan();
+    await flush();
+    h.accept(0);
+    await flush();
+    expect(h.writes).toEqual(["plan-a"]);
+    const other = h.offer("plan-b");
+    const record: PlanRecord = {
+      ...other,
+      state: "running",
+      recovery: { ...samples.RecoveryView, conversationId: "conversation-a" },
+    };
+    delete record.confirmation;
+    h.readPlan.mockResolvedValueOnce(record);
+    h.step.reject(lost);
+    await done;
+    expect(h.client.getSnapshot().plan).toEqual(record);
+    expect(h.problemIds).toEqual([]);
+  });
+
+  it.each(["without a recovery record", "protected"] as const)(
+    "does not warn about an accepted run %s",
+    async (kind) => {
+      if (kind === "protected") {
+        const h = interruptionClient();
+        clients.push(h.client);
+        await h.ready;
+        const done = h.client.confirmPlan();
+        await h.entered.promise;
+        h.step.reject(lost);
+        await done;
+        expect(h.intents).toEqual([
+          expect.objectContaining({ cause: "step-failed" }),
+        ]);
+        expect(h.client.getSnapshot().problem).toBeNull();
+      } else {
+        const h = await legacyClient();
+        h.send.mockImplementationOnce(async (reply) => ({
+          id: reply.clientReplyId,
+          acceptance: samples.ExecutionAcceptance,
+        }));
+        const { done, step } = await h.start();
+        h.readPlan.mockRejectedValueOnce(lost);
+        step.reject(lost);
+        await done;
+        expect(h.problems).toEqual([]);
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "keeps the real busy notice when the open step fails (Stop: %s)",
+    async (stop) => {
+      const h = await confirmationClient();
+      clients.push(h.client);
+      h.offer("plan-a");
+      const first = h.client.confirmPlan();
+      await flush();
+      h.accept(0);
+      await flush();
+      expect(h.writes).toEqual(["plan-a"]);
+      if (stop) h.client.stopPlan("plan-a");
+      h.offer("plan-b");
+      const second = h.client.confirmPlan();
+      await flush();
+      h.accept(1);
+      await second;
+      expect(h.client.getSnapshot().problem).toEqual(planBusy);
+      h.readPlan.mockRejectedValueOnce(lost);
+      h.step.reject(lost);
+      await first;
+      expect(h.client.getSnapshot().problem).toEqual(planBusy);
+      expect(h.problemIds).toEqual([planBusy.id]);
+      expect(h.writes).toEqual(["plan-a"]);
+    },
+  );
+
+  it.each(["conversation read", "confirmation refusal", "observer"] as const)(
+    "keeps a Problem from a %s while a step fails",
+    async (source) => {
+      const h = await legacyClient();
+      const { done, step } = await h.start();
+      if (source === "conversation read") {
+        h.read.mockRejectedValueOnce(lost);
+        await h.client.refresh();
+      } else if (source === "confirmation refusal") {
+        h.client.setPlan(h.other);
+        h.send.mockRejectedValueOnce({
+          code: "refused",
+          confirmation: { reason: "stale" },
+        });
+        await h.client.confirmPlan();
+      } else {
+        h.onRecord.mockImplementationOnce(() => {
+          h.client.report({ code: "sign-in", id: "observer" });
+          throw lost;
+        });
+      }
+      if (source !== "observer") h.readPlan.mockRejectedValueOnce(lost);
+      step.reject(lost);
+      await done;
+      const problem = h.client.getSnapshot().problem;
+      if (source === "conversation read") {
+        expect(problem?.id).toBe("conversation-read");
+        expect(problemAction(problem!)).toBe("retry");
+      } else if (source === "confirmation refusal") {
+        expect(problem).toMatchObject({
+          code: "refused",
+          confirmation: { reason: "stale" },
+        });
+      } else expect(problem).toEqual({ code: "sign-in", id: "observer" });
+      expect(h.problems).toEqual([problem]);
+    },
+  );
+
+  it("retains the stopped-here notice when another plan's step fails", async () => {
+    const h = await legacyClient();
+    h.send.mockImplementation(async (reply) => ({
+      id: reply.clientReplyId,
+      acceptance: samples.ExecutionAcceptance,
+    }));
+    const { done, step } = await h.start();
+    step.reject(lost);
+    await done;
+    expect(h.problems).toEqual([]);
+    h.client.setPlan({
+      ...h.offer,
+      confirmation: { ...h.offer.confirmation!, token: "second-offer" },
+    });
+    await h.client.confirmPlan();
+    expect(h.client.getSnapshot().problem).toEqual(planStoppedHere);
+
+    const other: PlanRecord = { ...h.other, state: "running" };
+    delete other.confirmation;
+    h.readPlan
+      .mockResolvedValueOnce(other)
+      .mockResolvedValueOnce(other)
+      .mockRejectedValueOnce(lost);
+    h.request.mockRejectedValueOnce(lost);
+    await h.client.runPlan(other.id, h.digest);
+    expect(h.request).toHaveBeenCalledTimes(2);
+    expect(h.client.getSnapshot().problem).toEqual(planStoppedHere);
+    expect(h.problems).toEqual([planStoppedHere]);
+  });
+
+  const unrelated: Problem = { ...warning, id: "another-step" };
+  it.each([
+    [warning, planStoppedHere],
+    [unrelated, unrelated],
+  ] as const)(
+    "only replaces the exact step warning on a stopped-here Confirm (%s)",
+    async (problem, expected) => {
+      const h = await legacyClient();
+      h.send.mockImplementationOnce(async (reply) => ({
+        id: reply.clientReplyId,
+        acceptance: samples.ExecutionAcceptance,
+      }));
+      const { done, step } = await h.start();
+      step.reject(lost);
+      await done;
+      expect(h.problems).toEqual([]);
+
+      const other: PlanRecord = { ...h.other, state: "running" };
+      delete other.confirmation;
+      h.client.setPlan(h.other);
+      h.readPlan.mockResolvedValue(other);
+      h.request.mockRejectedValueOnce(lost);
+      await h.client.confirmPlan();
+      expect(h.client.getSnapshot().problem).toEqual(warning);
+      if (problem !== warning) h.client.report(problem);
+
+      h.client.setPlan({
+        ...h.offer,
+        confirmation: { ...h.offer.confirmation!, token: "second-offer" },
+      });
+      await h.client.confirmPlan();
+      expect(h.send).toHaveBeenCalledTimes(3);
+      expect(h.request).toHaveBeenCalledTimes(2);
+      expect(h.client.getSnapshot().problem).toEqual(expected);
+      expect(h.problems).toEqual([warning, expected]);
+    },
+  );
+
+  it("lets a later busy notice replace the warning", async () => {
+    const h = await legacyClient();
+    const { done, step } = await h.start();
+    step.reject(lost);
+    await done;
+    const earlier = h.client.getSnapshot().problem;
+    const entered = deferred<void>();
+    const readBack = deferred<PlanRecord>();
+    h.readPlan.mockImplementationOnce(() => {
+      entered.resolve();
+      return readBack.promise;
+    });
+    const run = h.client.runPlan(h.running.id, h.digest);
+    await entered.promise;
+    h.client.setPlan(h.other);
+    try {
+      await h.client.confirmPlan();
+      expect(h.client.getSnapshot().problem).toEqual(planBusy);
+    } finally {
+      readBack.resolve({ ...h.running, state: "completed" });
+      await run;
+    }
+    expect(earlier).toEqual(warning);
+    expect(h.problems).toEqual([warning, planBusy]);
+  });
+
+  it.each([
+    "completion",
+    "another run",
+    "another confirmation",
+    "accepted edit",
+    "accepted message",
+    "exit",
+    "reload",
+  ] as const)(
+    "keeps the step warning for its documented lifetime (%s)",
+    async (next) => {
+      const h = await legacyClient();
+      const { done, step } = await h.start();
+      if (next === "another confirmation")
+        h.readPlan.mockImplementationOnce(async () => {
+          h.client.setPlan(h.offer);
+          throw lost;
+        });
+      step.reject(lost);
+      await done;
+      const earlier = h.client.getSnapshot().problem;
+      const completed: PlanRecord = {
+        ...h.running,
+        state: "completed",
+        outcomes: [{ ...attributed412, status: 200 }],
+      };
+      if (next === "completion") h.client.setPlan(completed);
+      if (next === "another run" || next === "another confirmation") {
+        h.readPlan
+          .mockResolvedValueOnce(h.running)
+          .mockResolvedValueOnce(h.running)
+          .mockResolvedValueOnce(completed);
+        if (next === "another confirmation") await h.client.confirmPlan();
+        else await h.client.runPlan(h.running.id, h.digest);
+        expect(h.request).toHaveBeenCalledTimes(2);
+        expect(h.client.getSnapshot().plan?.state).toBe("completed");
+      }
+      if (next === "accepted edit") {
+        const conversation = h.client.getSnapshot().conversation!;
+        const message = {
+          id: "user",
+          role: "user" as const,
+          content: "Original text",
+          blocks: [],
+          createdAt: 0,
+        };
+        h.read.mockResolvedValue({ ...conversation, messages: [message] });
+        await h.client.refresh();
+        expect(await h.client.editMessage(message.id, "Edited text")).toBe(
+          true,
+        );
+        expect(h.edit).toHaveBeenCalledOnce();
+      }
+      if (next === "accepted message") {
+        await h.client.setDraft("A new question");
+        expect(await h.client.send()).toBe(true);
+        await until(() => !h.client.getSnapshot().sending);
+        expect(h.send.mock.calls.at(-1)?.[0]).toMatchObject({
+          kind: "message",
+        });
+      }
+      if (next === "exit") {
+        await h.client.switchConversation("conversation-b");
+        await h.client.switchConversation("conversation-a");
+        expect(h.client.getSnapshot().plan).toBeNull();
+      }
+      if (next === "reload") {
+        await h.client.refresh();
+        expect(h.client.getSnapshot().problem).toBe(earlier);
+        h.read.mockRejectedValueOnce(lost);
+        await h.client.refresh();
+        expect(h.client.getSnapshot().problem).toEqual({
+          code: "unavailable",
+          id: "conversation-read",
+        });
+        await h.client.refresh();
+        expect(h.client.getSnapshot().problem).toBeNull();
+      } else {
+        expect(h.client.getSnapshot().problem).toEqual(
+          next === "accepted message" || next === "exit" ? null : warning,
+        );
+      }
+      expect(earlier).toEqual(warning);
+      expect(h.problems).toEqual(
+        next === "reload"
+          ? [warning, { code: "unavailable", id: "conversation-read" }]
+          : [warning],
+      );
+    },
+  );
+
+  it.each(
+    ["read", "storage"].flatMap((source) =>
+      [false, true].map((warned) => ({ source, warned })),
+    ),
+  )(
+    "handles background $source failure after an earlier reply (warning: $warned)",
+    async ({ source, warned }) => {
+      const h = await legacyClient();
+      const sent = deferred<void>();
+      const answer = deferred<ReplyDelivery>();
+      h.send.mockImplementationOnce(() => {
+        sent.resolve();
+        return answer.promise;
+      });
+      const id = "earlier-answer";
+      const previous = h.client.reply({
+        kind: "action",
+        clientReplyId: id,
+        blockId: "card",
+        actionId: "apply",
+      });
+      await sent.promise;
+      await h.client.switchConversation("conversation-b");
+      await h.client.switchConversation("conversation-a");
+      if (warned) {
+        const { done, step } = await h.start();
+        step.reject(lost);
+        await done;
+      }
+      const failure = deferred<void>();
+      if (source === "read")
+        h.read.mockImplementationOnce(async () => {
+          failure.resolve();
+          throw lost;
+        });
+      else
+        h.get.mockImplementationOnce(async () => {
+          failure.resolve();
+          throw lost;
+        });
+      answer.resolve({ id });
+      await previous;
+      await failure.promise;
+      await flush();
+      const problem = h.client.getSnapshot().problem;
+      expect(problem).toEqual(
+        warned
+          ? warning
+          : {
+              code: "unavailable",
+              id: source === "read" ? "conversation-read" : "storage-write",
+            },
+      );
+      expect(problemAction(problem!)).toBe(warned ? undefined : "retry");
+      expect(h.problems).toEqual([problem]);
+    },
+  );
 });
 
 it("a run without an acceptance retains automatic Stop for an adopted protected record", async () => {

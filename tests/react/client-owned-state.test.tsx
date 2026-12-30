@@ -8,6 +8,7 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { WaypointChat } from "../../src/react/index";
 import { defaults, type ButtonProps } from "../../src/react/ui";
 import {
+  ConversationReadError,
   createWaypointClient,
   type ClientConfig,
   type WaypointClient,
@@ -127,6 +128,80 @@ function held<T>() {
   const promise = new Promise<T>((resolve) => (end = resolve));
   return { promise, end };
 }
+const reloadLabel = "Reload conversation";
+async function missingChat() {
+  const missing = (id: string) =>
+    Promise.reject(new ConversationReadError(id, 404));
+  const read = vi.fn(missing);
+  const client = await make({ read });
+  return {
+    client,
+    read,
+    hold() {
+      const pending = held<void>();
+      read.mockImplementationOnce(async (id) => {
+        await pending.promise;
+        return missing(id);
+      });
+      return pending.end;
+    },
+  };
+}
+
+it.each(["conversation-b", "conversation-a"])(
+  "Reload belongs to the visit when switching to %s",
+  async (destination) => {
+    const { client, read, hold } = await missingChat();
+    await show(client);
+    const priorPress = kept.get(reloadLabel)!;
+    const endOld = hold();
+    try {
+      await press(reloadLabel);
+      expect(button(reloadLabel)?.getAttribute("aria-busy")).toBe("true");
+      await step(() => client.switchConversation(destination));
+      expect(client.getSnapshot().conversationId).toBe(destination);
+      const reload = await shown(reloadLabel);
+      expect(reload.getAttribute("aria-busy")).toBeNull();
+      expect(reload.getAttribute("aria-disabled")).toBeNull();
+      read.mockClear();
+      const endNew = hold();
+      try {
+        await press(reloadLabel);
+        await press(reloadLabel);
+        await step(priorPress);
+        expect(read).toHaveBeenCalledOnce();
+        await step(() => endOld());
+        expect(button(reloadLabel)?.getAttribute("aria-busy")).toBe("true");
+      } finally {
+        await step(() => endNew());
+      }
+      expect(button(reloadLabel)?.getAttribute("aria-busy")).toBeNull();
+    } finally {
+      await step(() => endOld());
+    }
+  },
+);
+
+it("returning to the same client's visit keeps its Reload reserved", async () => {
+  const { client, read, hold } = await missingChat();
+  const other = await make();
+  const replace = await show(client);
+  const end = hold();
+  try {
+    read.mockClear();
+    await press(reloadLabel);
+    await replace(other);
+    expect(button(reloadLabel)).toBeUndefined();
+    await replace(client);
+    expect(button(reloadLabel)?.getAttribute("aria-busy")).toBe("true");
+    await press(reloadLabel);
+    expect(read).toHaveBeenCalledOnce();
+  } finally {
+    await step(() => end());
+  }
+  expect(button(reloadLabel)?.getAttribute("aria-busy")).toBeNull();
+});
+
 const alerts = () =>
   [...document.querySelectorAll('[role="alert"]')]
     .map((element) => element.textContent)

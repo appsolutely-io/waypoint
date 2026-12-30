@@ -5864,6 +5864,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     }
     update({
       conversationId: id,
+      pendingRestoration,
       conversation: null,
       history: undefined,
       status: "unsubscribed",

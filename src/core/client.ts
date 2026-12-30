@@ -5596,7 +5596,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           undoMessage = () => {
             if (!current()) return;
             const at = prepared ? entries.indexOf(prepared) : -1;
-            if (prepared && at < 0) return;
             if (at >= 0) {
               entries.splice(at, 1);
               if (

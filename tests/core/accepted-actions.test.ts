@@ -1036,7 +1036,9 @@ it.each(["stopped", "still open"] as const)(
         confirmationRefusal,
       );
       client.report({ code: "retryable", id: "another-problem" });
-      expect(client.getSnapshot().confirmationRefusal).toBeUndefined();
+      expect(client.getSnapshot().confirmationRefusal).toEqual(
+        confirmationRefusal,
+      );
     }
   },
 );

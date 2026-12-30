@@ -164,7 +164,7 @@ for (const skin of ["default", "antd"] as const)
     },
   );
 
-async function refusedConfirmation() {
+async function refusedConfirmation(failRead = false) {
   const { WaypointChat, createWaypointClient } = await load();
   const base = config();
   const readStarted = deferred<void>();
@@ -183,6 +183,7 @@ async function refusedConfirmation() {
         if (refused) {
           readStarted.resolve();
           await readReply.promise;
+          if (failRead) throw { code: "unavailable" };
         }
         return base.transport.read(...args);
       },
@@ -245,6 +246,17 @@ it("a refused confirmation immediately says why it was refused", async () => {
   } finally {
     await endRead();
   }
+});
+
+it("a repeated refusal shows its reason again after the conversation read fails", async () => {
+  const { client, tell, endRead, statuses } = await refusedConfirmation(true);
+  const problem = client.getSnapshot().problem!;
+  await endRead();
+  expect(client.getSnapshot().problem?.code).toBe("unavailable");
+  expect(statuses()).not.toContain("The site refused this request.");
+  await tell(structuredClone(problem));
+  expect(client.getSnapshot().problem).toEqual(problem);
+  expect(statuses()).toContain("The site refused this request.");
 });
 
 it("a refused confirmation keeps its reason when the stream repeats the problem", async () => {

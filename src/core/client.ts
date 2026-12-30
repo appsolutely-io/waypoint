@@ -500,9 +500,8 @@ export interface ClientSnapshot {
   /** The stream gave up after its bounded reopen attempts; `refresh()` retries. */
   streamUnavailable: boolean;
   /**
-   * The confirmation attempt whose refusal is the current problem: its token
-   * and the id of that problem. Absent once that problem is gone or a problem
-   * with another id is shown.
+   * The latest refused confirmation attempt. Its refusal belongs to the
+   * current problem only when problemId matches that problem's id.
    */
   confirmationRefusal?: { token: string; problemId: string };
   /** Queued messages whose withdrawal is waiting for its commit. */
@@ -1200,11 +1199,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         },
       };
     }
-    if (
-      "problem" in patch &&
-      patch.problem?.id !== state.confirmationRefusal?.problemId
-    )
-      patch = { confirmationRefusal: undefined, ...patch };
     state = { ...state, ...patch };
     if (refusal && refusal.problem !== state.problem) refusal = undefined;
     state = {

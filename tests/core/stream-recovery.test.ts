@@ -410,14 +410,22 @@ it.each(["without a load", "with a late load"])(
 
 describe("stream recovery while agreement renewal is stalled", () => {
   async function start() {
+    // The client takes a throw here for a failed subscription, so only record.
+    const liveAtSubscribe: number[] = [];
     const h = harness({
       duringSubscribe() {
         h.control.read = "ok";
-        expect(live(), "overlapping subscriptions").toHaveLength(1);
+        liveAtSubscribe.push(live().length);
       },
     });
     const live = () => h.subscriptions.filter((s) => !s.closed);
-    onTestFinished(() => h.client.dispose());
+    onTestFinished(() => {
+      h.client.dispose();
+      expect(
+        liveAtSubscribe.filter((count) => count !== 1),
+        "overlapping subscriptions",
+      ).toEqual([]);
+    });
     await h.start();
     h.status("open");
     await flush();

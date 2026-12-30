@@ -604,7 +604,7 @@ export function createOnDemand(context: OnDemandContext) {
           record.recovery?.executionId &&
           adopted.recovery?.executionId === record.recovery.executionId
         ) {
-          client.setPlan(record);
+          if (!context.readOnly(plan.id)) client.setPlan(record);
           return;
         }
         const digest = context.confirmedDigest(plan.id);

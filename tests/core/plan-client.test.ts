@@ -1158,7 +1158,14 @@ it.each([
     }
   },
 );
-function planObservations(protectedPlan: boolean, twoSteps = false) {
+function planObservations(
+  protectedPlan: boolean,
+  twoSteps = false,
+  negotiate: ClientConfig["transport"]["negotiate"] = async () => ({
+    protocol: "1.0",
+    capabilities: ["plans", "plan-recovery", "form-fill"],
+  }),
+) {
   const time = createManualClock(100);
   const sample = structuredClone(samples.PlanRecord) as PlanRecord;
   const acceptance = structuredClone(samples.ExecutionAcceptance);
@@ -1224,10 +1231,7 @@ function planObservations(protectedPlan: boolean, twoSteps = false) {
     platform: { ...base.platform, clock: time.clock },
     transport: {
       ...base.transport,
-      negotiate: async () => ({
-        protocol: "1.0",
-        capabilities: ["plans", "plan-recovery", "form-fill"],
-      }),
+      negotiate,
       read: load,
       send,
       subscribe: (_id, listener) => {
@@ -1507,6 +1511,49 @@ it.each([
     }
   },
 );
+
+it("keeps a completed plan read-only when Resume answers before the new agreement's read", async () => {
+  let recovery = true;
+  let agreement = 0;
+  const h = planObservations(true, false, async () => ({
+    protocol: "1.0",
+    capabilities: recovery ? ["plans", "plan-recovery"] : ["plans"],
+    agreementId: `agreement-${++agreement}`,
+  }));
+  const result = h.end("completed", 5);
+  const fresh = deferred<PlanRecord>();
+  try {
+    await h.client.ready;
+    h.client.setPlan(h.running);
+    const { answer, resumed } = await pendingResume(h);
+    h.client.setPlan(result);
+    for (const enabled of [false, true]) {
+      recovery = enabled;
+      const before = h.read.mock.calls.length;
+      h.read
+        .mockRejectedValueOnce({ code: "agreement-expired" })
+        .mockReturnValueOnce(
+          recovery ? fresh.promise : Promise.resolve(result),
+        );
+      await h.client.readPlan();
+      await until(() => h.read.mock.calls.length === before + 2);
+      expect(
+        h.client.getSnapshot().capabilities.includes("plan-recovery"),
+      ).toBe(recovery);
+      expect(h.client.getSnapshot().planReadOnly).toBe(true);
+    }
+    expect(h.client.getSnapshot().plan).toEqual(result);
+    answer.resolve(result);
+    await resumed;
+    expect(h.client.getSnapshot().planReadOnly).toBe(true);
+    expect(h.client.getSnapshot().problem).toBeNull();
+    fresh.resolve(result);
+    await until(() => !h.client.getSnapshot().planReadOnly);
+    expect(h.client.getSnapshot().problem).toBeNull();
+  } finally {
+    h.client.dispose();
+  }
+});
 
 it.each([
   "undone",

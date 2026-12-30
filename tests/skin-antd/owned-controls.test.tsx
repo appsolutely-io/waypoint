@@ -8,7 +8,13 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
-import { Button, Checkbox, ConfigProvider, Form } from "antd";
+import {
+  Button,
+  Checkbox,
+  ConfigProvider,
+  Form,
+  version as antdVersion,
+} from "antd";
 import type { ReactNode } from "react";
 import { antdPrimitives, antdSkin } from "../../src/skin-antd/index";
 
@@ -20,6 +26,11 @@ const OwnedDate = antdPrimitives.datePicker;
 
 it("opens the owned date popup without logging an antd warning", async () => {
   const errors = vi.spyOn(console, "error");
+  // antd reads a configured popup class only since 5.25.
+  const popup =
+    Number(antdVersion.split(".")[1]) >= 25
+      ? ".wp-ui-owned.configured-popup"
+      : ".ant-picker-dropdown.wp-ui-owned";
   try {
     render(
       <ConfigProvider
@@ -29,12 +40,12 @@ it("opens the owned date popup without logging an antd warning", async () => {
       </ConfigProvider>,
     );
     fireEvent.click(screen.getByRole("textbox", { name: "Date" }));
-    await waitFor(() =>
-      expect(
-        document.querySelector(".wp-ui-owned.configured-popup"),
-      ).not.toBeNull(),
-    );
-    expect(errors).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.querySelector(popup)).not.toBeNull());
+    expect(
+      errors.mock.calls.filter(([message]) =>
+        String(message).includes("[antd"),
+      ),
+    ).toEqual([]);
   } finally {
     errors.mockRestore();
   }

@@ -3817,14 +3817,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         });
         // An outcome waits for this binding's own first read to settle.
         await binding.settling;
-        // A newer renegotiation owns recovery; the one that created this
-        // binding does not.
+        // A newer renegotiation owns recovery. Neither the one that created
+        // this binding nor a stalled agreement cancels its recovery.
         if (
           signal.aborted ||
           binding !== stream ||
           bound !== agreement ||
-          (rebinding !== undefined && rebinding !== binding.createdBy) ||
-          bindingStall
+          (rebinding !== undefined && rebinding !== binding.createdBy)
         )
           return;
         if (result.kind === "loaded") {
@@ -6002,7 +6001,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           // A refused Stop's freeze waits for a read fetched after the
           // refusal. When no renewal is negotiating to issue one (the binding
           // was already replaced, or its renewal has read already), this
-          // reads once; a stalled binding reads only on an explicit refresh.
+          // reads once. This refusal adds no read while the binding is stalled.
           if (
             holds &&
             current() &&

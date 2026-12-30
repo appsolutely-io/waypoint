@@ -2,8 +2,8 @@ import { REFUSED } from "../support/reply-stop-constants";
 // A pressed Stop refused with `agreement-expired`: the binding owner renews
 // the agreement the Stop was sent under, and the refused Stop's freeze ends at
 // the first read fetched after the refusal. When no renewal is left to issue
-// that read, the refusal reads once itself; a stalled binding reads only on
-// an explicit refresh. Stop is never sent again.
+// that read, the refusal reads once itself. This refusal adds no read while
+// the binding is stalled. Stop is never sent again.
 import { describe, it, expect, vi } from "vitest";
 import { ConversationReadError } from "../../src/core/client";
 import {

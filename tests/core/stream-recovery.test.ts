@@ -976,6 +976,70 @@ const exhaust = async (h: ReturnType<typeof harness>): Promise<void> => {
   await flush();
 };
 
+it.each([false, true])(
+  "reads the switched conversation only while active (disposed: %s)",
+  async (dispose) => {
+    const nextId = "conversation-b";
+    const h = harness({
+      duringSubscribe: (id) => {
+        if (dispose && id === nextId) h.client.dispose();
+      },
+    });
+    try {
+      await h.start();
+      const readsBefore = h.readIds.length;
+      const result = await h.client.switchConversation(nextId);
+      expect(h.last().closed).toBe(dispose);
+      expect(
+        h.readIds.slice(readsBefore),
+        "switch reads only while active",
+      ).toEqual(dispose ? [] : [nextId]);
+      expect(result).toMatchObject({
+        kind: dispose ? "superseded" : "loaded",
+        conversationId: nextId,
+      });
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it.each(["startup", "probe reopen", "stream Retry"] as const)(
+  "dispatches no read after disposal inside %s subscribe",
+  async (entry) => {
+    let readsAtDisposal: number | undefined;
+    const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+    const h = harness({
+      duringSubscribe: (_id, _subscription, index) => {
+        if (index !== (entry === "startup" ? 0 : 1)) return;
+        readsAtDisposal = h.reads.length;
+        h.client.dispose();
+      },
+    });
+    try {
+      await h.start();
+      if (entry === "probe reopen") {
+        h.status("reconnecting");
+        await h.manual.advance(DELAYS[0]!);
+      } else if (entry === "stream Retry") {
+        h.control.read = "network";
+        await exhaust(h);
+        expect(h.client.getSnapshot().streamUnavailable).toBe(true);
+        await h.client.refresh();
+      }
+      expect(readsAtDisposal).toBeDefined();
+      expect(h.last().closed).toBe(true);
+      expect(
+        h.reads,
+        "recovery dispatches no read after disposal",
+      ).toHaveLength(readsAtDisposal!);
+    } finally {
+      h.client.dispose();
+      diagnostic.mockRestore();
+    }
+  },
+);
+
 it("observes a recovery probe rejection during failure reporting", async () => {
   const h = harness();
   const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});

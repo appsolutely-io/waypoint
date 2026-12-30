@@ -2594,6 +2594,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     selectedMessageIds?: ReadonlySet<string>,
     backgroundFailure?: BackgroundReadFailure,
   ): Promise<ConversationReadResult> => {
+    if (isDisposed())
+      return { kind: "superseded", conversationId: state.conversationId };
     if (streamStopped)
       return { kind: "unavailable", conversationId: state.conversationId };
     const token = ++readGeneration;

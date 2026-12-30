@@ -2950,6 +2950,12 @@ function ChatBody({
     undefined,
     shownIn,
   );
+  // A held Enter must not reach the draft or another plan's actions.
+  const planHandoff = useHandoff(
+    (removed) => (removed.isConnected ? [] : [transcript.current]),
+    // A later render may show an unrelated plan. Never queue a return to it.
+    () => true,
+  );
   // F6: the message, outline link or Back to latest that had focus, so its
   // removal can hand focus on within the same shown conversation; under
   // client-message-ids also the placeholder, and a message not read back
@@ -3692,6 +3698,11 @@ function ChatBody({
         key={chatFocus.value.owner() + plan.id}
         aria-label={t("chat.plan")}
         data-plan=""
+        onFocusCapture={(event) => {
+          const target = deepTarget(event.nativeEvent) as Element;
+          // A drawer restores focus after this commit. Its return takes precedence.
+          if (!target.closest(MODAL_SELECTOR)) planHandoff({ target });
+        }}
       >
         <PlanDiagram
           record={plan}

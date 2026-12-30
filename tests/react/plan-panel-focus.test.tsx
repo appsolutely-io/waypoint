@@ -1,0 +1,310 @@
+// @vitest-environment jsdom
+import { StrictMode } from "react";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import {
+  createWaypointClient,
+  type WaypointClient,
+} from "../../src/core/client";
+import { WaypointChat } from "../../src/react/index";
+import { recoveryEnglish } from "../../src/react/recovery-messages";
+import { antdPrimitives } from "../../src/skin-antd/index";
+import { config } from "../support/client";
+import { presentationRecord } from "../support/plan-presentation";
+import { acceptedReadback, protectedHost, until } from "../support/protected";
+
+const clients: WaypointClient[] = [];
+afterEach(() => {
+  cleanup();
+  for (const client of clients.splice(0)) client.dispose();
+});
+
+function awaiting(id: string) {
+  const record = presentationRecord();
+  record.id = record.plan.id = record.confirmation!.planId = id;
+  record.confirmation!.token = `review-${id}`;
+  record.confirmation!.actionLabel = `Apply ${id}`;
+  return record;
+}
+const composer = () =>
+  screen.getByLabelText("Message", { selector: "textarea" });
+const transcript = () =>
+  screen.getByLabelText("Messages", { selector: '[role="region"]' });
+const focus = (element: HTMLElement) => {
+  act(() => element.focus());
+  expect(document.activeElement).toBe(element);
+};
+const apply = (id = "first") =>
+  waitFor(() => {
+    const button = document.querySelector<HTMLButtonElement>(
+      '[data-confirmation] [data-action="confirm"]',
+    );
+    if (!button) throw new Error("Waiting for the confirmation control");
+    expect(button.textContent).toBe(`Apply ${id}`);
+    return button;
+  });
+
+describe.each([
+  ["neutral", {}],
+  ["antd", { primitives: antdPrimitives }],
+] as const)("focus in the plan panel (%s)", (name, skin) => {
+  async function open(options = config(), mode = "usable", strict = false) {
+    const client = createWaypointClient(options);
+    clients.push(client);
+    await client.ready;
+    const chat = (owner: WaypointClient) => (
+      <WaypointChat
+        client={owner}
+        {...skin}
+        slots={
+          mode === "usable"
+            ? undefined
+            : {
+                composer: ({ children }) =>
+                  mode === "absent" ? null : (
+                    <fieldset
+                      hidden={mode === "hidden"}
+                      disabled={mode === "disabled"}
+                    >
+                      {children}
+                    </fieldset>
+                  ),
+              }
+        }
+      />
+    );
+    client.setPlan(awaiting("first"));
+    const view = render(chat(client), {
+      wrapper: strict ? StrictMode : undefined,
+    });
+    const confirm = await apply();
+    expect(document.activeElement).toBe(document.body);
+    focus(confirm);
+    return {
+      client,
+      confirm,
+      replace: (next: WaypointClient) => view.rerender(chat(next)),
+    };
+  }
+
+  it("leaves focus alone when the transcript cannot take it", async () => {
+    const { client } = await open();
+    const messages = transcript();
+    messages.hidden = true;
+    act(() => client.setPlan(awaiting("second")));
+    await apply("second");
+    expect(document.activeElement).toBe(document.body);
+    messages.hidden = false;
+    act(() => client.setPlan(awaiting("third")));
+    await apply("third");
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it.each(["usable", "absent", "disabled", "hidden"])(
+    "a different plan hands focus to this chat with composer %s",
+    async (mode) => {
+      const { client } = await open(
+        config(),
+        mode,
+        mode === "usable" && name === "neutral",
+      );
+      act(() => client.setPlan(awaiting("second")));
+      await apply("second");
+      expect(document.activeElement).toBe(transcript());
+    },
+  );
+
+  it("a read that clears the plan in the same conversation uses the transcript", async () => {
+    const { client } = await open();
+    await act(async () => {
+      await client.switchConversation(client.getSnapshot().conversationId);
+    });
+    expect(document.querySelector("[data-plan]")).toBeNull();
+    expect(document.activeElement).toBe(transcript());
+  });
+
+  it("a pressed confirmation that gives way to Stop uses the transcript", async () => {
+    const base = config();
+    const record = awaiting("first");
+    const { confirm } = await open({
+      ...base,
+      plans: {
+        read: async () => ({ ...record, state: "running" }),
+        heartbeat: async () => {},
+        request: async () => {},
+      },
+    });
+    fireEvent.click(confirm);
+    await screen.findByText("Stop", { selector: "button, button span" });
+    expect(confirm.isConnected).toBe(false);
+    expect(document.activeElement).toBe(transcript());
+  });
+
+  it("Stop stays focused until the run ends", async () => {
+    const { client } = await open();
+    const running = { ...awaiting("first"), state: "running" as const };
+    act(() => client.setPlan(running));
+    const stop = await screen.findByRole("button", { name: "Stop" });
+    focus(stop);
+    fireEvent.click(stop);
+    expect(document.activeElement).toBe(stop);
+    act(() => client.setPlan({ ...running, state: "completed" }));
+    expect(stop.isConnected).toBe(false);
+    expect(document.activeElement).toBe(transcript());
+  });
+
+  it.each(["first", "second"])(
+    "an expanded review removed by plan %s uses the heading only within its own plan",
+    async (id) => {
+      const { client } = await open();
+      const long = awaiting("first");
+      long.confirmation!.items = Array.from({ length: 12 }, (_, index) => ({
+        label: `Edit ${index}`,
+        after: "new",
+      }));
+      act(() => client.setPlan(long));
+      const toggle = document.querySelector<HTMLButtonElement>(
+        "[data-confirmation] [aria-expanded]",
+      )!;
+      focus(toggle);
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      act(() => client.setPlan(awaiting(id)));
+      await apply(id);
+      expect(toggle.isConnected).toBe(false);
+      expect(document.activeElement).toBe(
+        id === "first"
+          ? document.querySelector("[data-confirmation] h3")
+          : transcript(),
+      );
+    },
+  );
+
+  it.each(["conversation", "client"])(
+    "a different %s keeps the replacement handoff",
+    async (kind) => {
+      const { client, replace } = await open();
+      if (kind === "conversation") {
+        await act(async () => {
+          await client.switchConversation("another");
+        });
+      } else {
+        const next = createWaypointClient(config());
+        clients.push(next);
+        await act(() => next.ready);
+        next.setPlan(awaiting("second"));
+        replace(next);
+      }
+      expect(document.activeElement).toBe(composer());
+    },
+  );
+
+  it("a disabled control still in the plan keeps its place", async () => {
+    const { client, confirm } = await open();
+    confirm.disabled = true;
+    act(() => client.setPlan(awaiting("first")));
+    expect(confirm.isConnected).toBe(true);
+    expect(document.activeElement).toBe(confirm);
+  });
+
+  it("does not reclaim focus after a deliberate blur", async () => {
+    const { client, confirm } = await open();
+    await act(async () => {
+      confirm.blur();
+      await Promise.resolve();
+    });
+    expect(document.activeElement).toBe(document.body);
+    act(() => client.setPlan(awaiting("second")));
+    await apply("second");
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("a new confirmation keeps Apply and a missing record uses the heading", async () => {
+    const { client, confirm: earlier } = await open();
+    const changed = awaiting("first");
+    changed.confirmation!.token = "different";
+    act(() => client.setPlan(changed));
+    expect(document.activeElement).toBe(earlier);
+    act(() => client.setPlan({ ...changed, confirmation: undefined }));
+    expect(document.activeElement).toBe(
+      document.querySelector("[data-confirmation] h3"),
+    );
+  });
+
+  it("a replacement leaves a host control and another chat alone", async () => {
+    const { client } = await open();
+    const own = transcript();
+    const other = createWaypointClient(config());
+    clients.push(other);
+    await act(() => other.ready);
+    const host = render(
+      <>
+        <button>Outside</button>
+        <WaypointChat client={other} {...skin} />
+      </>,
+    );
+    const outside = screen.getByRole("button", { name: "Outside" });
+    focus(outside);
+    act(() => client.setPlan(awaiting("second")));
+    expect(document.activeElement).toBe(outside);
+    const message = within(host.container).getByRole("textbox", {
+      name: "Message",
+    });
+    focus(message);
+    act(() => client.setPlan(awaiting("third")));
+    expect(document.activeElement).toBe(message);
+    focus(await apply("third"));
+    act(() => client.setPlan(awaiting("fourth")));
+    expect(document.activeElement).toBe(own);
+  });
+
+  it("leaves the former drawer's return to the transcript intact", async () => {
+    const host = await protectedHost();
+    try {
+      const record = await acceptedReadback(host);
+      const client = await host.open();
+      clients.push(client);
+      client.setPlan(record);
+      await until(() => !("disabled" in client.keepChangesReview()));
+      render(<WaypointChat client={client} {...skin} />);
+      const keep = (
+        await screen.findByText(recoveryEnglish["chat.recovery.keepChanges"], {
+          selector: "button, button span",
+        })
+      ).closest("button")!;
+      const openReview = async () => {
+        focus(keep);
+        fireEvent.click(keep);
+        return waitFor(() => {
+          const cancel = screen
+            .getByText("Cancel", {
+              selector: '[role="dialog"] button, [role="dialog"] button span',
+            })
+            .closest("button")!;
+          focus(cancel);
+          return cancel;
+        });
+      };
+      const cancel = await openReview();
+      fireEvent.click(cancel);
+      await waitFor(() => expect(document.activeElement).toBe(keep));
+      await openReview();
+      const next = awaiting("second");
+      next.confirmation!.conversationId = host.conversation;
+      await act(() => client.setPlan(next));
+      await apply("second");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(transcript());
+    } finally {
+      await host.close();
+    }
+  });
+});

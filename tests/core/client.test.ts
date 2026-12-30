@@ -1717,6 +1717,43 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
     f.fail(false);
   }
   describe("keeping displaced input", () => {
+    it("keeps only the restored Edit made during the send check when a peer replaces the draft", async () => {
+      const f = await fixture(false, {
+        draft: "F1b",
+        restored: "R",
+        extraRestored: [{ id: "second", content: "Q" }],
+      });
+      try {
+        f.fail(true);
+        await f.client.editRestored("restored");
+        const approve = f.checking();
+        const sending = f.client.send();
+        try {
+          await flush();
+          await f.client.editRestored("second");
+        } finally {
+          approve();
+        }
+        expect(await sending).toBe(true);
+        const pending = f.client.getSnapshot().pending;
+        expect(pending.map((item) => item.content)).toEqual(["F1b\n\nR"]);
+
+        await f.client.switchConversation("other");
+        await f.other.setDraft("F2");
+        f.fail(false);
+        await f.client.switchConversation("conversation-a");
+
+        const snapshot = f.client.getSnapshot();
+        expect(snapshot.draft).toBe("F2");
+        expect(
+          snapshot.restored.map((item) => item.content),
+          "only the Edit made during the check adds a restored item",
+        ).toEqual(["R", "Q", "Q"]);
+      } finally {
+        f.end();
+      }
+    });
+
     it("does not restore a saved Edit when its replay fails and a peer replaces the draft", async () => {
       const f = await fixture(false, { more: 1 });
       try {

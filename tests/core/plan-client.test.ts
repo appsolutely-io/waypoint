@@ -1455,6 +1455,7 @@ it.each([
   { source: "runner", reply: "same result" },
   { source: "runner", reply: "older running" },
   { source: "runner", reply: "undone" },
+  { source: "runner", reply: "same result with another plan shown" },
   { source: "plan.final", reply: "same result" },
 ] as const)(
   "ignores a pending Resume returning $reply after completion by $source",
@@ -1490,12 +1491,15 @@ it.each([
         await until(() => h.client.getSnapshot().plan?.state === "completed");
       }
       expect(h.client.getSnapshot().plan).toEqual(result);
+      const visible =
+        reply === "same result with another plan shown" ? h.other : result;
+      if (visible === h.other) h.client.setPlan(visible);
       const events: string[] = [];
       h.client.on((event) => events.push(event.type));
       answer.resolve(reply === "older running" ? running : result);
       await resumed;
       expect(h.client.getSnapshot().problem).toBeNull();
-      expect(h.client.getSnapshot().plan).toEqual(result);
+      expect(h.client.getSnapshot().plan).toEqual(visible);
       expect(events).toEqual([]);
       expect(h.write).toHaveBeenCalledTimes(proof ? 1 : 0);
     } finally {
@@ -1505,15 +1509,51 @@ it.each([
 );
 
 it.each([
-  "newer revision",
+  "undone",
+  "running",
+  "conflicting state",
+  "other generation",
+] as const)(
+  "checks a pending Resume returning %s against the completed record",
+  async (order) => {
+    const h = planObservations(true);
+    const result = h.end("completed", 5);
+    result.recovery!.phase = "completed";
+    try {
+      await h.client.ready;
+      h.client.setPlan(h.running);
+      const { answer, resumed } = await pendingResume(h);
+      h.client.setPlan(result);
+      expect(h.client.getSnapshot().plan).toEqual(result);
+      const reply = structuredClone(order === "running" ? h.running : result);
+      const newer = order === "undone" || order === "running";
+      if (newer) reply.recovery!.revision = 6;
+      if (order === "undone" || order === "conflicting state")
+        reply.state = "undone";
+      if (order === "other generation") reply.recovery!.generation += "-other";
+      answer.resolve(reply);
+      await resumed;
+      expect(h.client.getSnapshot().plan).toEqual(newer ? reply : result);
+      expect(h.client.getSnapshot().problem).toEqual(
+        newer ? null : { code: "invalid-plan", id: result.id },
+      );
+      expect(h.write).not.toHaveBeenCalled();
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it.each([
   "other execution",
   "changed digest",
   "Stop",
+  "protected Stop",
 ] as const)(
   "keeps the confirmation check for a pending Resume after %s",
   async (order) => {
     const protectedPlan =
-      order === "newer revision" || order === "other execution";
+      order === "protected Stop" || order === "other execution";
     const h = planObservations(protectedPlan);
     try {
       if (protectedPlan) {
@@ -1530,21 +1570,21 @@ it.each([
       }
       const { answer, resumed } = await pendingResume(h);
       const reply = structuredClone(h.running);
-      if (order === "Stop") h.client.stopPlan(reply.id);
+      if (order === "Stop" || order === "protected Stop")
+        h.client.stopPlan(reply.id);
       else if (order === "changed digest") {
         if (reply.plan.kind !== "immediate" || reply.plan.stage !== "final")
           throw new Error("expected a final immediate plan");
         reply.plan.digest = "revised-digest";
       } else {
         h.client.setPlan(h.end());
-        if (order === "newer revision") reply.recovery!.revision = 5;
-        else reply.recovery!.executionId = "plan-a.e2";
+        reply.recovery!.executionId = "plan-a.e2";
       }
       answer.resolve(reply);
       await resumed;
       expect(h.client.getSnapshot().problem?.code).toBe("plan-changed");
       expect(h.write).not.toHaveBeenCalled();
-      if (order === "newer revision" || order === "changed digest")
+      if (order === "changed digest")
         expect(h.client.getSnapshot().plan?.state).toBe(
           "awaiting-confirmation",
         );
@@ -1580,7 +1620,7 @@ it("reports completion once when onRecord stops the run and reads back the same 
   }
 });
 
-it("lets newer proof supersede a pending Undo response", async () => {
+it("preserves a pending Undo response when newer proof arrives", async () => {
   const h = planObservations(true);
   const proof = pausedPlanProof(h);
   const result = h.end("completed", 5);
@@ -1593,21 +1633,20 @@ it("lets newer proof supersede a pending Undo response", async () => {
   try {
     await proof.stepStarted;
     await proof.open();
-    h.client.setPlan({
-      ...h.running,
-      recovery: { ...h.running.recovery!, revision: 4 },
-    });
+    const running = structuredClone(h.running);
+    running.recovery!.revision++;
+    h.client.setPlan(running);
     const undo = h.client.retryUndo();
     await undoStarted.promise;
     proof.proof.resolve(result);
     await proof.run;
-    expect(h.client.getSnapshot().plan, "display after proof").toEqual(result);
-    undoAnswer.resolve(h.end("undone", 6));
+    const duringUndo = h.client.getSnapshot().plan;
+    const undone = h.end("undone", 6);
+    undone.recovery!.phase = "completed";
+    undoAnswer.resolve(undone);
     await undo;
-    expect(
-      h.client.getSnapshot().plan,
-      "display after superseded Undo",
-    ).toEqual(result);
+    expect(h.client.getSnapshot().plan, "display after Undo").toEqual(undone);
+    expect(duringUndo).toEqual(running);
     expect(h.reports()).toEqual([...h.runningReports(), h.notice(result)]);
   } finally {
     h.client.dispose();

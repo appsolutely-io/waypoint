@@ -17,7 +17,12 @@ import type {
 import { asProblem } from "./problem";
 import { DEFAULT_FLOW_TABS, flowTabId } from "./flow-tabs";
 import { flowValues, jsonData, reviewedText, takeFlow } from "./flows";
-import type { ExecutionAcceptance, Flow, Problem } from "../protocol/generated";
+import type {
+  ExecutionAcceptance,
+  Flow,
+  PlanRecord,
+  Problem,
+} from "../protocol/generated";
 import type { Scope, ScopeSignal } from "./scope";
 import {
   conversationTail,
@@ -116,6 +121,7 @@ export interface OnDemandContext {
   refusedPending(planId: string): boolean;
   // A plan shown but not controllable here: nothing is sent for it.
   readOnly(planId: string): boolean;
+  adoptedRecord(planId: string): PlanRecord | undefined;
   confirmedDigest(planId: string): string | undefined;
   finishPlanRead(read: Scope): boolean;
   // Reads a plan's record for the scope and shows it unless superseded.
@@ -592,15 +598,15 @@ export function createOnDemand(context: OnDemandContext) {
           return;
         }
         // Completion clears the confirmation while Resume may still be in flight.
-        const shown = context.state().plan;
+        const adopted = context.adoptedRecord(plan.id);
         if (
-          shown?.id === record.id &&
-          (shown.state === "completed" || shown.state === "undone") &&
+          (adopted?.state === "completed" || adopted?.state === "undone") &&
           record.recovery?.executionId &&
-          shown.recovery?.executionId === record.recovery.executionId &&
-          shown.recovery.revision >= record.recovery.revision
-        )
+          adopted.recovery?.executionId === record.recovery.executionId
+        ) {
+          client.setPlan(record);
           return;
+        }
         const digest = context.confirmedDigest(plan.id);
         if (!digest || record.plan.digest !== digest) {
           client.setPlan({ ...record, state: "awaiting-confirmation" });

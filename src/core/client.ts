@@ -4150,7 +4150,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
                 shown.id === accepted.id &&
                 shown.recovery?.executionId === executionId &&
                 !stoppedPlans.has(gateKey(id)) &&
-                ![...pendingPlanReads.values()].includes(true)
+                !pendingPlanReads.size
               )
                 adoptPlan(accepted);
               if (revision <= (run.reportedRevision ?? -1)) return;
@@ -4345,6 +4345,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           },
           refusedPending,
           readOnly: (id) => readOnly(adoptedRecord(id)),
+          adoptedRecord,
           confirmedDigest: (id) => confirmedDigests.get(gateKey(id)),
           finishPlanRead,
           showPlan,

@@ -347,6 +347,68 @@ it("keeps a lost retry and a separate refusal distinct across visits without sto
   expect(posts).toHaveLength(3);
 });
 
+it("restores a late refusal and displaced input together before the opening read returns", async () => {
+  const storage = createMemoryStorage();
+  const { start, open, posts } = session(storage);
+  const { client, id, answer } = await start();
+  const failed = new Error("unsaved draft");
+  vi.spyOn(storage, "compareAndSet")
+    .mockRejectedValueOnce(failed)
+    .mockRejectedValueOnce(failed);
+  const mine = "  Unsent\ninput  ";
+  await client.setDraft(mine);
+  await client.switchConversation(away);
+  await client.setDraft("other conversation");
+  const peer = await open();
+  await peer.setDraft("peer draft");
+
+  const { get } = storage;
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  storage.get = async (at) => {
+    const saved = await get(at);
+    if (at === key) {
+      storage.get = get;
+      entered.resolve();
+      await release.promise;
+    }
+    return saved;
+  };
+  const recovered = {
+    draft: "peer draft",
+    restored: [{ content: mine }],
+    pending: [{ id, failure: { code: "refused", id } }],
+  };
+  const returning = client.switchConversation(home);
+  try {
+    await entered.promise;
+    answer.reject(refusal);
+    await drain();
+    expect(client.getSnapshot()).toMatchObject({
+      ...recovered,
+      conversationId: home,
+      pendingRestoration: { ids: [id] },
+    });
+  } finally {
+    release.resolve();
+    await returning;
+  }
+  await client.switchConversation(away);
+  expect(client.getSnapshot()).toMatchObject({
+    draft: "other conversation",
+    restored: [],
+    pending: [],
+  });
+  await client.switchConversation(home);
+  expect(client.getSnapshot()).toMatchObject(recovered);
+  await client.setDraft("next draft");
+  expect((await open()).getSnapshot()).toMatchObject({
+    ...recovered,
+    draft: "next draft",
+  });
+  expect(posts).toHaveLength(1);
+});
+
 it("rebuilds the refusal on a draft committed by a peer during compareAndSet", async () => {
   const storage = createMemoryStorage();
   const { start, open } = session(storage);

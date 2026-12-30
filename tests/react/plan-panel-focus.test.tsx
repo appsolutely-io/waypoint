@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
+import type { PlanIntentReply } from "../../src/protocol/generated";
 import {
   act,
   cleanup,
@@ -108,6 +109,21 @@ describe.each([
     expect(document.activeElement).toBe(document.body);
   });
 
+  it.each([false, true])(
+    "skips a zero-height transcript on replacement (conversation problem: %s)",
+    async (hasProblem) => {
+      const { client } = await open();
+      const messages = transcript();
+      const alert = screen.getByRole("alert");
+      if (hasProblem) alert.textContent = "Connection lost";
+      Object.defineProperty(messages, "checkVisibility", { value: () => true });
+      expect(messages.getBoundingClientRect().height).toBe(0);
+      act(() => client.setPlan(awaiting("second")));
+      await apply("second");
+      expect(document.activeElement).toBe(hasProblem ? alert : document.body);
+    },
+  );
+
   it.each(["usable", "absent", "disabled", "hidden"])(
     "a different plan hands focus to this chat with composer %s",
     async (mode) => {
@@ -207,13 +223,24 @@ describe.each([
     },
   );
 
-  it("a disabled control still in the plan keeps its place", async () => {
-    const { client, confirm } = await open();
-    confirm.disabled = true;
-    act(() => client.setPlan(awaiting("first")));
-    expect(confirm.isConnected).toBe(true);
-    expect(document.activeElement).toBe(confirm);
-  });
+  it.each([true, false])(
+    "keeps a disabled control until removal (re-enabled: %s)",
+    async (enable) => {
+      const { client, confirm } = await open();
+      confirm.disabled = true;
+      act(() => client.setPlan(awaiting("first")));
+      expect(confirm.isConnected).toBe(true);
+      expect(document.activeElement).toBe(confirm);
+      if (enable) {
+        confirm.disabled = false;
+        act(() => client.setPlan(awaiting("first")));
+        expect(document.activeElement).toBe(confirm);
+      }
+      act(() => client.setPlan(awaiting("second")));
+      await apply("second");
+      expect(document.activeElement).toBe(transcript());
+    },
+  );
 
   it("does not reclaim focus after a deliberate blur", async () => {
     const { client, confirm } = await open();
@@ -265,6 +292,84 @@ describe.each([
     act(() => client.setPlan(awaiting("fourth")));
     expect(document.activeElement).toBe(own);
   });
+
+  async function focusLeave() {
+    const leave = (
+      await screen.findByText(recoveryEnglish["chat.recovery.leave"], {
+        selector: "button, button span",
+      })
+    ).closest("button")!;
+    focus(leave);
+    return leave;
+  }
+
+  it("lets the recovery panel restore its heading after a status check", async () => {
+    const host = await protectedHost();
+    try {
+      const record = await acceptedReadback(host);
+      let offline = true;
+      const client = await host.open({
+        intent: async (request) => {
+          if (offline) throw new Error("offline");
+          return (
+            await host.post(`/plans/${request.planId}/safety-control`, request)
+          ).body as PlanIntentReply;
+        },
+      });
+      clients.push(client);
+      client.setPlan(record);
+      render(<WaypointChat client={client} {...skin} />);
+      fireEvent.click(await focusLeave());
+      const status = await waitFor(() => {
+        const button = document.querySelector(
+          '[data-plan] [data-action="status"]',
+        );
+        expect(document.activeElement).toBe(button);
+        return button!;
+      });
+      offline = false;
+      fireEvent.click(status);
+      await waitFor(() => expect(status.isConnected).toBe(false));
+      expect(document.activeElement).toBe(
+        document.querySelector("[data-plan] h3[id$='-recovery']"),
+      );
+    } finally {
+      await host.close();
+    }
+  });
+
+  it.each(["before", "after"])(
+    "replacing the panel %s Leave succeeds only moves focus if Leave still owns it",
+    async (when) => {
+      const host = await protectedHost();
+      try {
+        const record = await acceptedReadback(host);
+        const client = await host.open();
+        clients.push(client);
+        client.setPlan(record);
+        render(<WaypointChat client={client} {...skin} />);
+        const leave = await focusLeave();
+        if (when === "after") {
+          fireEvent.click(leave);
+          await screen.findByText(recoveryEnglish["chat.recovery.leftKnown"], {
+            selector: "h3",
+          });
+          expect(leave.isConnected).toBe(false);
+          expect(document.activeElement).toBe(document.body);
+        }
+        const next = awaiting("second");
+        next.confirmation!.conversationId = host.conversation;
+        act(() => client.setPlan(next));
+        await apply("second");
+        expect(leave.isConnected).toBe(false);
+        expect(document.activeElement).toBe(
+          when === "after" ? document.body : transcript(),
+        );
+      } finally {
+        await host.close();
+      }
+    },
+  );
 
   it("leaves the former drawer's return to the transcript intact", async () => {
     const host = await protectedHost();

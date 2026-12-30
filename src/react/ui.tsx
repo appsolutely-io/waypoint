@@ -2951,10 +2951,18 @@ function ChatBody({
     shownIn,
   );
   // A held Enter must not reach the draft or another plan's actions.
+  const recoveryRoot = useRef<Element | null>(null);
   const planHandoff = useHandoff(
-    (removed) => (removed.isConnected ? [] : [transcript.current]),
-    // A later render may show an unrelated plan. Never queue a return to it.
-    () => true,
+    // Recovery owns its controls across commits while the panel remains mounted.
+    (removed) => {
+      if (removed.isConnected || recoveryRoot.current?.isConnected) return [];
+      const target = chatFocus.value.transcript();
+      // The live region stays mounted even when there is no problem to read.
+      if (target === conversationAlert.current && !target?.hasChildNodes())
+        return [];
+      return [target];
+    },
+    (removed) => !removed.isConnected,
   );
   // F6: the message, outline link or Back to latest that had focus, so its
   // removal can hand focus on within the same shown conversation; under
@@ -3701,7 +3709,10 @@ function ChatBody({
         onFocusCapture={(event) => {
           const target = deepTarget(event.nativeEvent) as Element;
           // A drawer restores focus after this commit. Its return takes precedence.
-          if (!target.closest(MODAL_SELECTOR)) planHandoff({ target });
+          if (!target.closest(MODAL_SELECTOR)) {
+            recoveryRoot.current = event.target.closest("[data-recovery]");
+            planHandoff({ target });
+          }
         }}
       >
         <PlanDiagram

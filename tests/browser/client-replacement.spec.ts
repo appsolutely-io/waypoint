@@ -648,6 +648,31 @@ for (const kind of ["dialog", "portal", "drawer"]) {
     ).toBeFocused();
   });
 }
+test("a plan replacement skips a zero-height transcript", async ({ page }) => {
+  const left = await open(page, "confirmation");
+  const messages = left.getByRole("region", { name: "Messages", exact: true });
+  await messages.evaluate((element) => {
+    element.style.cssText =
+      "height: 0 !important; min-height: 0; max-height: 0; padding: 0; border: 0; overflow: hidden";
+  });
+  const apply = left.getByRole("button", {
+    name: "Apply updates",
+    exact: true,
+  });
+  await apply.focus();
+  await expect(apply).toBeFocused();
+  expect(
+    await messages.evaluate(
+      (element) => element.getBoundingClientRect().height,
+    ),
+  ).toBe(0);
+  await page.evaluate(() => window.replacementFixture.replacePlan());
+  await expect(
+    left.getByRole("button", { name: "Apply replacement" }),
+  ).toBeEnabled();
+  await expect(page.locator("body")).toBeFocused();
+});
+
 for (const send of ["Enter", "Mod+Enter"]) {
   for (const held of [false, true]) {
     test(`${held ? "held" : "repeated"} Enter across a plan replacement preserves the draft with ${send} to send`, async ({

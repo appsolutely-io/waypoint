@@ -14,7 +14,7 @@ import {
   ChunkFailure,
   Part,
 } from "./ui-parts";
-import { MODAL_SELECTOR } from "./dialog-selectors";
+import { DIALOG_SELECTOR, MODAL_SELECTOR } from "./dialog-selectors";
 import type { ConfirmationRecord, Step } from "../protocol/generated";
 import { ConversationRail } from "./conversation-rail";
 import type {
@@ -2983,6 +2983,20 @@ function ChatBody({
     undefined,
     shownIn,
   );
+  // A held Enter must not reach the draft or another plan's actions.
+  const recoveryRoot = useRef<Element | null>(null);
+  const planHandoff = useHandoff(
+    // Recovery owns its controls across commits while the panel remains mounted.
+    (removed) => {
+      if (removed.isConnected || recoveryRoot.current?.isConnected) return [];
+      const target = chatFocus.value.transcript();
+      // The live region stays mounted even when there is no problem to read.
+      if (target === conversationAlert.current && !target?.textContent?.trim())
+        return [];
+      return [target];
+    },
+    (removed) => !removed.isConnected,
+  );
   // F6: the message, outline link or Back to latest that had focus, so its
   // removal can hand focus on within the same shown conversation; under
   // client-message-ids also the placeholder, and a message not read back
@@ -3737,6 +3751,18 @@ function ChatBody({
         key={chatFocus.value.owner() + plan.id}
         aria-label={t("chat.plan")}
         data-plan=""
+        onFocusCapture={(event) => {
+          const target = deepTarget(event.nativeEvent) as Element;
+          // A drawer restores focus after this commit. Its return takes precedence.
+          // A host's dialog around the whole chat is not such a drawer.
+          const dialog = target.closest(
+            `${DIALOG_SELECTOR}, ${MODAL_SELECTOR}`,
+          );
+          if (!dialog || dialog.contains(event.currentTarget)) {
+            recoveryRoot.current = event.target.closest("[data-recovery]");
+            planHandoff({ target });
+          }
+        }}
       >
         <PlanDiagram
           record={plan}

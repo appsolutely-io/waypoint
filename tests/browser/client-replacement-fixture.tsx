@@ -41,6 +41,7 @@ const skin: Partial<typeof antdSkin> =
   new URLSearchParams(location.search).get("skin") === "antd" ? antdSkin : {};
 let cardAnswered = false;
 let cardAnswers = 0;
+const intents: string[] = [];
 let selectedVersion = 2;
 const versionSelections: number[] = [];
 let releaseNavigation: (() => void) | undefined;
@@ -177,6 +178,7 @@ function make(label: string, held = false, failed = false) {
         };
       },
       send: async (reply) => {
+        intents.push(reply.kind === "confirm" ? reply.planId : reply.kind);
         if (kind === "card-focus") {
           cardAnswered = true;
           cardAnswers++;
@@ -359,6 +361,11 @@ function App() {
         <WaypointChat
           {...skin}
           client={client}
+          shortcuts={
+            new URLSearchParams(location.search).has("modSend")
+              ? { send: "Mod+Enter" }
+              : undefined
+          }
           primitives={
             kind === "outline-throws"
               ? { input: OutlineInput }
@@ -433,6 +440,8 @@ declare global {
       atomicVisit(): void;
       revisit(): Promise<unknown>;
       switchConversation(): Promise<unknown>;
+      replacePlan(): void;
+      planKeys(): { draft: string; intents: string[] };
       removeConfirmation(): void;
       handoff(state: "removed" | "target" | "unmounted"): void;
       pending(): number;
@@ -490,6 +499,14 @@ window.replacementFixture = {
   },
   revisit: () => first.switchConversation("same"),
   switchConversation: () => first.switchConversation("another"),
+  planKeys: () => ({ draft: first.getSnapshot().draft, intents }),
+  replacePlan() {
+    const next = structuredClone(confirmation);
+    next.id = next.plan.id = next.confirmation!.planId = "another-plan";
+    next.confirmation!.token = "another-review";
+    next.confirmation!.actionLabel = "Apply replacement";
+    first.setPlan(next);
+  },
   removeConfirmation: () =>
     first.setPlan({ ...confirmation, confirmation: undefined }),
   handoff: (state) =>

@@ -235,8 +235,11 @@ async function open(
   kind = "",
   skin = "neutral",
   composer = "usable",
+  send = "Enter",
 ) {
-  await page.goto(path + "?" + new URLSearchParams({ kind, skin, composer }));
+  const params = new URLSearchParams({ kind, skin, composer });
+  if (send === "Mod+Enter") params.set("modSend", "");
+  await page.goto(path + "?" + params);
   const left = page.getByTestId("left");
   await expect(
     kind === "drawer"
@@ -645,6 +648,64 @@ for (const kind of ["dialog", "portal", "drawer"]) {
     ).toBeFocused();
   });
 }
+test("a plan replacement skips a zero-height transcript", async ({ page }) => {
+  const left = await open(page, "confirmation");
+  const messages = left.getByRole("region", { name: "Messages", exact: true });
+  await messages.evaluate((element) => {
+    element.style.cssText =
+      "height: 0 !important; min-height: 0; max-height: 0; padding: 0; border: 0; overflow: hidden";
+  });
+  const apply = left.getByRole("button", {
+    name: "Apply updates",
+    exact: true,
+  });
+  await apply.focus();
+  await expect(apply).toBeFocused();
+  expect(
+    await messages.evaluate(
+      (element) => element.getBoundingClientRect().height,
+    ),
+  ).toBe(0);
+  await page.evaluate(() => window.replacementFixture.replacePlan());
+  await expect(
+    left.getByRole("button", { name: "Apply replacement" }),
+  ).toBeEnabled();
+  await expect(page.locator("body")).toBeFocused();
+});
+
+for (const send of ["Enter", "Mod+Enter"]) {
+  for (const held of [false, true]) {
+    test(`${held ? "held" : "repeated"} Enter across a plan replacement preserves the draft with ${send} to send`, async ({
+      page,
+    }) => {
+      const left = await open(page, "confirmation", "neutral", "usable", send);
+      const input = left.getByRole("textbox", { name: "Message", exact: true });
+      const draft = "Keep my draft";
+      await input.fill(draft);
+      const state = () =>
+        page.evaluate(() => window.replacementFixture.planKeys());
+      const accepted = { draft, intents: ["open-record"] };
+      await left
+        .getByRole("button", { name: "Apply updates", exact: true })
+        .focus();
+      await page.keyboard.down("Enter");
+      if (!held) await page.keyboard.up("Enter");
+      await expect.poll(state).toEqual(accepted);
+      await page.evaluate(() => window.replacementFixture.replacePlan());
+      await expect(
+        left.getByRole("button", { name: "Apply replacement" }),
+      ).toBeEnabled();
+      await page.keyboard.down("Enter");
+      await page.keyboard.up("Enter");
+      await expect(
+        left.getByRole("region", { name: "Messages", exact: true }),
+      ).toBeFocused();
+      await expect(input).toHaveValue(draft);
+      expect(await state()).toEqual(accepted);
+    });
+  }
+}
+
 test("ordinary confirmation removal keeps its heading handoff", async ({
   page,
 }) => {

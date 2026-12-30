@@ -527,19 +527,7 @@ export function createOnDemand(context: OnDemandContext) {
         input.canSend,
       );
       if (scope.aborted || context.disposed()) return;
-      if (!outcome.accepted) {
-        // A reply observer can report the same ID before the press is sent.
-        if (
-          !input.current() &&
-          (!outcome.problem || context.state().problem?.id !== input.replyId)
-        )
-          return;
-        context.update({
-          confirmationRefusal: { token, problemId: input.replyId },
-        });
-        return;
-      }
-      if (!input.current()) return;
+      if (!outcome.accepted || !input.current()) return;
       if (input.refused(acceptance)) {
         if (!input.stale()) report({ code: "in-doubt", id: input.replyId });
         return;

@@ -1200,6 +1200,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         },
       };
     }
+    if ("problem" in patch && patch.problem !== state.problem)
+      patch = { confirmationRefusal: undefined, ...patch };
     state = { ...state, ...patch };
     if (refusal && refusal.problem !== state.problem) refusal = undefined;
     state = {
@@ -1438,8 +1440,17 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       }
     }
   };
-  const publishProblem = (problem: Problem) => {
-    update({ problem, announcement: state.announcement + 1 });
+  const publishProblem = (problem: Problem, confirmationToken?: string) => {
+    update({
+      problem,
+      announcement: state.announcement + 1,
+      ...(confirmationToken !== undefined && {
+        confirmationRefusal: {
+          token: confirmationToken,
+          problemId: problem.id,
+        },
+      }),
+    });
     emit({ type: "problem", problemId: problem.id });
   };
   const report = (problem: Problem) => publishProblem(problem);
@@ -5701,7 +5712,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           definiteStopRefusal(problem.code)
         )
           holds = settleRefused(reply.messageId, pressed, problem);
-        else if (current()) report(problem);
+        else if (current())
+          publishProblem(
+            problem,
+            owner && reply.kind === "confirm"
+              ? reply.confirmationToken
+              : undefined,
+          );
         // Whatever the failure, the host may hold this reply or another one
         // for the same card: the read that follows shows what it holds. On
         // an agreement refusal the binding owner renegotiates and reads.

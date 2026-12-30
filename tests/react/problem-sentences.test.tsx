@@ -10,7 +10,7 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import type { PlanRecord } from "../../src/protocol/generated";
 import samples from "../protocol/samples.json";
-import { config, flush } from "../support/client";
+import { config, deferred, flush } from "../support/client";
 import type { WaypointClient } from "../../src/core/client";
 
 const RETRYABLE = "Something went wrong for a moment. Try again.";
@@ -167,11 +167,22 @@ for (const skin of ["default", "antd"] as const)
 it("a refused confirmation immediately says why it was refused", async () => {
   const { WaypointChat, createWaypointClient } = await load();
   const base = config();
+  const readStarted = deferred<void>();
+  const readReply = deferred<void>();
+  let refused = false;
   const client = createWaypointClient({
     ...base,
     transport: {
       ...base.transport,
+      read: async (...args) => {
+        if (refused) {
+          readStarted.resolve();
+          await readReply.promise;
+        }
+        return base.transport.read(...args);
+      },
       send: async () => {
+        refused = true;
         throw { code: "refused", id: "r", confirmation: { reason: "missing" } };
       },
     },
@@ -195,12 +206,20 @@ it("a refused confirmation immediately says why it was refused", async () => {
     expect(button).not.toBeNull();
     return button!;
   });
-  act(() => confirm.click());
-  await waitFor(() =>
-    expect(client.getSnapshot().confirmationRefusal).toBeTruthy(),
-  );
-  const statuses = [
-    ...document.querySelectorAll('[data-confirmation] [role="status"]'),
-  ].map((element) => element.textContent);
-  expect(statuses).toContain("The site refused this request.");
+  try {
+    await act(async () => {
+      confirm.click();
+      await readStarted.promise;
+    });
+    expect(client.getSnapshot().problem?.confirmation?.reason).toBe("missing");
+    const statuses = [
+      ...document.querySelectorAll('[data-confirmation] [role="status"]'),
+    ].map((element) => element.textContent);
+    expect(statuses).toContain("The site refused this request.");
+  } finally {
+    await act(async () => {
+      readReply.resolve();
+      await flush();
+    });
+  }
 });

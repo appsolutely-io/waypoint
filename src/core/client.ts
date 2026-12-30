@@ -4120,13 +4120,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             !readScopes.get(record)?.aborted && adoptPlan(record);
           let observed = record;
           if (!didAdopt) {
-            if (
-              run.signal.aborted ||
-              restricted() ||
-              record.id !== id ||
-              readOnly(record)
-            )
-              return;
+            if (run.signal.aborted || restricted() || record.id !== id) return;
             const gate = recoveryGate(record);
             if (gate === "error") return;
             const accepted = gate === "ignore" ? adoptedRecord(id) : record;

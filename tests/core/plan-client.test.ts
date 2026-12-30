@@ -1838,10 +1838,43 @@ it.each([false, true])(
   },
 );
 
-it.each(["other content", "read-only", "newer completion"] as const)(
-  "checks a hidden result against a record that arrives just before its callback (%s)",
+it("does not report a hidden cancellation without an execution id to a legacy run", async () => {
+  const h = planObservations(false);
+  const cancelled = h.end("cancelled");
+  cancelled.recovery = {
+    ...samples.RecoveryView,
+    revision: 4,
+    phase: "cancelled",
+  };
+  delete cancelled.recovery.executionId;
+  h.read
+    .mockResolvedValueOnce(h.running)
+    .mockResolvedValueOnce(h.running)
+    .mockImplementationOnce(async () => {
+      h.client.setPlan(h.other);
+      return cancelled;
+    });
+  try {
+    await h.confirm();
+    expect(h.read).toHaveBeenCalledTimes(3);
+    expect(h.write).toHaveBeenCalledOnce();
+    expect(h.client.getSnapshot().plan?.id).toBe(h.other.id);
+    expect(h.reports(), "callback sequence").toEqual(h.runningReports());
+  } finally {
+    h.client.dispose();
+  }
+});
+
+const arrivals = [
+  "other content",
+  "read-only",
+  "newer completion",
+  "dispose on conflict",
+] as const;
+it.each(arrivals)(
+  "checks a result against a record that arrives just before its callback (%s)",
   async (arrival) => {
-    // Holds the read after the step, with B displayed when it answers.
+    // Keep A visible for a conflict during adoption. B would abort the read.
     const holdResult = async () => {
       const h = planObservations(true);
       const pending = deferred<PlanRecord>();
@@ -1855,7 +1888,7 @@ it.each(["other content", "read-only", "newer completion"] as const)(
         });
       const run = h.confirm();
       await readStarted.promise;
-      h.client.setPlan(h.other);
+      if (arrival !== "dispose on conflict") h.client.setPlan(h.other);
       return { ...h, run, pending };
     };
     const control = await holdResult();
@@ -1877,15 +1910,26 @@ it.each(["other content", "read-only", "newer completion"] as const)(
       ]);
 
       const stored =
-        arrival === "other content"
+        arrival === "other content" || arrival === "dispose on conflict"
           ? h.end("needs-attention")
           : h.end("completed", 5);
       if (arrival === "read-only") stored.recovery!.profile = "unknown-profile";
+      if (arrival === "dispose on conflict") {
+        h.client.on((event) => {
+          if (event.type === "problem" && event.problemId === h.running.id) {
+            // The newer record clears the conflict at the second gate.
+            h.client.setPlan(h.end("completed", 5));
+            h.client.dispose();
+          }
+        });
+      }
       h.pending.resolve(h.end());
       for (let turn = 1; turn < turns; turn++) await Promise.resolve();
       h.client.setPlan(stored);
-      h.other.recovery!.revision++;
-      h.client.setPlan(h.other);
+      if (arrival !== "dispose on conflict") {
+        h.other.recovery!.revision++;
+        h.client.setPlan(h.other);
+      }
       expect(h.reports()).toEqual(h.runningReports());
       await h.run;
 
@@ -1893,7 +1937,9 @@ it.each(["other content", "read-only", "newer completion"] as const)(
       expect(h.write).toHaveBeenCalledOnce();
       // A read refused at the gate would have stopped the run.
       expect(h.intent).not.toHaveBeenCalled();
-      expect(h.client.getSnapshot().plan?.id).toBe(h.other.id);
+      if (arrival === "dispose on conflict")
+        expect(h.client.getSnapshot().plan).toEqual(h.end("completed", 5));
+      else expect(h.client.getSnapshot().plan?.id).toBe(h.other.id);
       expect(h.reports(), "callback sequence").toEqual([
         ...h.runningReports(),
         ...(arrival === "newer completion" ? [h.notice(stored)] : []),

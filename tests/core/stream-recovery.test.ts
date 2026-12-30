@@ -707,10 +707,8 @@ it("negotiates on Refresh when the renewed subscription overflows during install
         frame: {
           protocol: "1.0",
           type: "tool.call",
-          messageId: "message-1",
-          name: "lookup",
-          callId: "call-1",
           sequence,
+          call: { id: "call-1", operation: "lookup", method: "GET", path: "/" },
         },
       });
   });

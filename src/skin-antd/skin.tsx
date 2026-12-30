@@ -33,8 +33,9 @@ import type { ResolvedTheme, Theme } from "../tokens/index";
 import { production } from "../react/production";
 import { useDrawerCloseLabel } from "../react/provider-context";
 
-const buttonClass = "wp-antd-button";
-const drawerClass = "wp-antd-drawer";
+const fieldClass = "wp-field-owned";
+const buttonClass = "wp-button-owned";
+const drawerClass = "wp-drawer-owned";
 
 function pixels(value: string, fallback: number): number {
   const parsed = parseFloat(value);
@@ -389,7 +390,7 @@ function Textarea({
   );
   return (
     <Input.TextArea
-      className="wp-antd-textarea"
+      className="wp-textarea-owned"
       data-wp-owned=""
       disabled={disabled}
       value={value}
@@ -435,7 +436,7 @@ function SkinButton({
     </Button>
   );
 }
-const datePopupClass = "wp-antd-date-popup";
+const datePopupClass = "wp-calendar-owned";
 // antd 5.25 introduced the semantic popup slot and deprecated popupClassName.
 const datePopupProps =
   Number(antdVersion.split(".")[1]) >= 25
@@ -452,10 +453,10 @@ function SkinDatePicker({
   required,
 }: InputProps): ReactNode {
   return (
-    <label data-wp-owned="" className="wp-date-label">
+    <label data-wp-owned="" className={fieldClass}>
       {label}
       <DatePicker
-        className="wp-antd-picker"
+        className="wp-picker-owned"
         {...datePopupProps}
         showTime
         disabled={disabled}
@@ -486,10 +487,10 @@ export const antdPrimitives: PrimitiveComponents = {
     describedBy,
     required,
   }) => (
-    <label data-wp-owned="" className="wp-input-label">
+    <label data-wp-owned="" className={fieldClass}>
       {label}
       <Input
-        className="wp-antd-input"
+        className="wp-input-owned"
         data-wp-owned=""
         type={type}
         disabled={disabled}
@@ -527,7 +528,7 @@ export const antdPrimitives: PrimitiveComponents = {
     describedBy,
   }: CheckboxProps) => (
     <Checkbox
-      className="wp-antd-checkbox"
+      className="wp-checkbox-owned"
       data-wp-owned=""
       checked={checked}
       disabled={disabled}
@@ -557,7 +558,7 @@ function AntdDrawer({
     <Drawer
       data-wp-owned=""
       rootClassName={drawerClass}
-      className="wp-antd-dialog"
+      className="wp-dialog-owned"
       open
       // A falsey title would hide the header and its close control.
       title={<>{label}</>}

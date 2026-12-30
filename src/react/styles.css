@@ -13,26 +13,27 @@
   padding: var(--wp-space);
   box-shadow: var(--wp-shadow);
 }
-/* antd forwards data attributes to inputs. Include its own framing, stopping
-   before host feedback in picker suffixes and host content in drawer bodies. */
+/* Field labels contain the whole control, including validation feedback.
+   Drawer bodies and adjacent portals can contain host elements. */
 .waypoint
   *:where(
     [data-wp-owned],
-    .wp-antd-checkbox,
-    :is(.wp-antd-checkbox, .wp-antd-date-popup) *,
-    .wp-antd-picker,
-    :is(.wp-antd-picker, .wp-antd-drawer) > *,
-    .wp-antd-picker > * > span,
-    .wp-antd-date-popup,
-    .wp-antd-drawer,
-    .wp-antd-dialog,
-    .wp-antd-dialog > :first-child,
-    .wp-antd-dialog > [class*="-drawer-header"]:first-child + *,
-    :is(.wp-antd-dialog, .wp-antd-dialog > [class$="-drawer-wrapper-body"])
+    :is(
+      .wp-checkbox-owned,
+      .wp-calendar-owned,
+      .wp-drawer-owned,
+      .wp-dialog-owned
+    ),
+    :is(.wp-field-owned[data-wp-owned], .wp-checkbox-owned, .wp-calendar-owned)
+      *,
+    .wp-drawer-owned > *,
+    .wp-dialog-owned > :first-child,
+    .wp-dialog-owned > [class*="-drawer-header"]:first-child + *,
+    :is(.wp-dialog-owned, .wp-dialog-owned > [class$="-drawer-wrapper-body"])
       > [class*="-drawer-header"]:first-child
       *,
-    .wp-antd-dialog > [class$="-drawer-wrapper-body"] > :nth-child(-n + 2),
-    button.wp-antd-button[data-wp-owned]
+    .wp-dialog-owned > [class$="-drawer-wrapper-body"] > :nth-child(-n + 2),
+    button.wp-button-owned[data-wp-owned]
       > div[style*="position: absolute"]
       > div:is([class$="-wave"], [class*="-wave "])
   ) {
@@ -75,8 +76,8 @@
 .waypoint
   :focus-visible:where(
     [data-wp-owned],
-    .wp-antd-date-popup *,
-    .wp-antd-dialog
+    .wp-calendar-owned *,
+    .wp-dialog-owned
   ) {
   outline: 2px solid var(--wp-focus-ring);
   outline-offset: 2px;
@@ -272,19 +273,19 @@
 .waypoint [role="tab"][aria-selected="true"]:where([data-wp-owned]) {
   box-shadow: inset 0 -3px 0 var(--wp-accent);
 }
-.waypoint button:where([data-wp-owned], .wp-antd-date-popup *),
+.waypoint button:where([data-wp-owned], .wp-calendar-owned *),
 .waypoint input:where([data-wp-owned]) {
   font: inherit;
 }
-.waypoint button:where([data-wp-owned], .wp-antd-date-popup *) {
+.waypoint button:where([data-wp-owned], .wp-calendar-owned *) {
   cursor: pointer;
   margin-inline-end: var(--wp-space);
 }
 /* The space is between buttons: the last one in a group ends at the
    group's edge, so a group aligned to the end lines up with what is above. */
-.waypoint button:last-child:where([data-wp-owned], .wp-antd-date-popup *),
+.waypoint button:last-child:where([data-wp-owned], .wp-calendar-owned *),
 .waypoint
-  button:not(:has(~ button)):where([data-wp-owned], .wp-antd-date-popup *) {
+  button:not(:has(~ button)):where([data-wp-owned], .wp-calendar-owned *) {
   margin-inline-end: 0;
 }
 /* An empty status after a group's buttons (it says Copied, or Loading)
@@ -295,20 +296,20 @@
 }
 /* Neutral buttons are drawn from the tokens, so an unavailable one can
    look different from an available one. */
-.waypoint button:not(.ant-btn):where([data-wp-owned], .wp-antd-date-popup *) {
+.waypoint button:not(.ant-btn):where([data-wp-owned], .wp-calendar-owned *) {
   color: var(--wp-foreground);
   background: var(--wp-surface);
   border: 1px solid var(--wp-control-border);
   border-radius: var(--wp-radius);
   padding: var(--wp-space1) var(--wp-space2);
 }
-.waypoint button:not(.ant-btn):where([data-wp-owned], .wp-antd-date-popup *) {
+.waypoint button:not(.ant-btn):where([data-wp-owned], .wp-calendar-owned *) {
   transition: border-color var(--wp-motion-fast) var(--wp-easing);
 }
 .waypoint
   button:not(.ant-btn):hover:not(:disabled, [aria-disabled="true"]):where(
     [data-wp-owned],
-    .wp-antd-date-popup *
+    .wp-calendar-owned *
   ) {
   border-color: var(--wp-accent);
 }
@@ -317,17 +318,17 @@
 .waypoint
   button:not(.ant-btn):is(:disabled, [aria-disabled="true"]):where(
     [data-wp-owned],
-    .wp-antd-date-popup *
+    .wp-calendar-owned *
   ),
 .waypoint
   .ant-btn.ant-btn[aria-disabled="true"]:where(
     [data-wp-owned],
-    .wp-antd-date-popup *
+    .wp-calendar-owned *
   ),
 .waypoint
   .ant-btn.ant-btn[aria-disabled="true"]:hover:where(
     [data-wp-owned],
-    .wp-antd-date-popup *
+    .wp-calendar-owned *
   ) {
   color: var(--wp-muted);
   cursor: not-allowed;
@@ -344,7 +345,7 @@
 .waypoint .wp-rail ul ul:where([data-wp-owned]) {
   padding-inline-start: var(--wp-space);
 }
-.waypoint a:where([data-wp-owned], .wp-antd-date-popup *) {
+.waypoint a:where([data-wp-owned], .wp-calendar-owned *) {
   color: var(--wp-accent);
 }
 .waypoint [role="alert"]:where([data-wp-owned]) {
@@ -503,8 +504,8 @@
   gap: var(--wp-space1) var(--wp-space);
 }
 /* Table columns stay apart at any font size. */
-.waypoint table th:where([data-wp-owned], .wp-antd-date-popup *),
-.waypoint table td:where([data-wp-owned], .wp-antd-date-popup *) {
+.waypoint table th:where([data-wp-owned], .wp-calendar-owned *),
+.waypoint table td:where([data-wp-owned], .wp-calendar-owned *) {
   padding-inline: var(--wp-space1);
 }
 /* The toggle and the title share the top row; a long title wraps. */
@@ -543,7 +544,7 @@
 /* The sheet can be as wide as the viewport: its own ring is drawn inside,
    in either skin. */
 .waypoint .wp-drawer:focus-visible:where([data-wp-owned]),
-.waypoint .wp-antd-dialog:focus-visible,
+.waypoint .ant-drawer-content:focus-visible:where(.wp-dialog-owned),
 .waypoint
   :is(.wp-drawer, .ant-drawer-content)
   .wp-rail
@@ -575,9 +576,8 @@
   min-block-size: 0;
   overflow-y: auto;
 }
-/* antd's drawer renders in place; over the viewport like the neutral one,
-   so its height is the viewport's and its body scrolls. */
-.waypoint .wp-antd-drawer {
+/* Only the stock inline drawer uses the viewport as on the neutral skin. */
+.waypoint .ant-drawer-inline:where(.wp-drawer-owned) {
   position: fixed;
 }
 .waypoint [data-tool-steps]:where([data-wp-owned]),
@@ -650,12 +650,12 @@
   .waypoint
     button:not(.ant-btn):is(:disabled, [aria-disabled="true"]):where(
       [data-wp-owned],
-      .wp-antd-date-popup *
+      .wp-calendar-owned *
     ),
   .waypoint
     .ant-btn.ant-btn[aria-disabled="true"]:where(
       [data-wp-owned],
-      .wp-antd-date-popup *
+      .wp-calendar-owned *
     ) {
     color: GrayText;
     border-color: GrayText;
@@ -701,23 +701,23 @@
 }
 /* Every control is a target of at least 24 by 24 px (WCAG 2.5.8), and 44
    by 44 on a coarse pointer; inline links in message text are exempt. */
-.waypoint button:where([data-wp-owned], .wp-antd-date-popup *),
+.waypoint button:where([data-wp-owned], .wp-calendar-owned *),
 .waypoint select:where([data-wp-owned]),
 .waypoint summary:where([data-wp-owned]),
 .waypoint nav a:where([data-wp-owned]),
-.waypoint li > a:where([data-wp-owned], .wp-antd-date-popup *),
+.waypoint li > a:where([data-wp-owned], .wp-calendar-owned *),
 .waypoint .wp-check:where([data-wp-owned]),
-.waypoint .ant-checkbox-wrapper:where(.wp-antd-checkbox),
-.waypoint .ant-btn:where([data-wp-owned], .wp-antd-date-popup *),
+.waypoint .ant-checkbox-wrapper:where(.wp-checkbox-owned),
+.waypoint .ant-btn:where([data-wp-owned], .wp-calendar-owned *),
 .waypoint .ant-input:where([data-wp-owned]),
-.waypoint .ant-picker:where(.wp-antd-picker) {
+.waypoint .ant-picker:where(.wp-picker-owned) {
   min-block-size: 24px;
   min-inline-size: 24px;
 }
 .waypoint nav a:where([data-wp-owned]),
-.waypoint li > a:where([data-wp-owned], .wp-antd-date-popup *),
+.waypoint li > a:where([data-wp-owned], .wp-calendar-owned *),
 .waypoint .wp-check:where([data-wp-owned]),
-.waypoint .ant-checkbox-wrapper:where(.wp-antd-checkbox) {
+.waypoint .ant-checkbox-wrapper:where(.wp-checkbox-owned) {
   display: inline-flex;
   align-items: center;
 }
@@ -734,38 +734,38 @@
    (in px, unitless), the small and large sizes are 0.75 and 1.25 of it as
    antd derives them, and a target is never under 24px (44px for a coarse
    pointer, below). */
-.waypoint .ant-btn:where([data-wp-owned], .wp-antd-date-popup *) {
+.waypoint .ant-btn:where([data-wp-owned], .wp-calendar-owned *) {
   --wp-target: 24px;
   max-inline-size: 100%;
   block-size: auto;
   min-block-size: max(var(--wp-target), var(--wp-btn, 0) * 1px);
   white-space: normal;
 }
-.waypoint .ant-btn-sm:where([data-wp-owned], .wp-antd-date-popup *) {
+.waypoint .ant-btn-sm:where([data-wp-owned], .wp-calendar-owned *) {
   min-block-size: max(var(--wp-target), var(--wp-btn, 0) * 0.75px);
 }
-.waypoint .ant-btn-lg:where([data-wp-owned], .wp-antd-date-popup *) {
+.waypoint .ant-btn-lg:where([data-wp-owned], .wp-calendar-owned *) {
   min-block-size: max(var(--wp-target), var(--wp-btn, 0) * 1.25px);
 }
 @media (pointer: coarse) {
-  .waypoint button:where([data-wp-owned], .wp-antd-date-popup *),
+  .waypoint button:where([data-wp-owned], .wp-calendar-owned *),
   .waypoint select:where([data-wp-owned]),
   .waypoint summary:where([data-wp-owned]),
   .waypoint nav a:where([data-wp-owned]),
-  .waypoint li > a:where([data-wp-owned], .wp-antd-date-popup *),
+  .waypoint li > a:where([data-wp-owned], .wp-calendar-owned *),
   .waypoint .wp-check:where([data-wp-owned]),
-  .waypoint .ant-checkbox-wrapper:where(.wp-antd-checkbox),
-  .waypoint .ant-btn:where([data-wp-owned], .wp-antd-date-popup *),
+  .waypoint .ant-checkbox-wrapper:where(.wp-checkbox-owned),
+  .waypoint .ant-btn:where([data-wp-owned], .wp-calendar-owned *),
   .waypoint
     input:not([type="checkbox"], [type="radio"], [type="hidden"]):where(
       [data-wp-owned]
     ),
   .waypoint .ant-input:where([data-wp-owned]),
-  .waypoint .ant-picker:where(.wp-antd-picker) {
+  .waypoint .ant-picker:where(.wp-picker-owned) {
     min-block-size: 44px;
     min-inline-size: 44px;
   }
-  .waypoint .ant-btn:where([data-wp-owned], .wp-antd-date-popup *) {
+  .waypoint .ant-btn:where([data-wp-owned], .wp-calendar-owned *) {
     --wp-target: 44px;
   }
   /* A touch screen has no key to show; the button still names it. */
@@ -948,63 +948,78 @@
   .waypoint
     *:where(
       [data-wp-owned],
-      .wp-antd-checkbox,
-      :is(.wp-antd-checkbox, .wp-antd-date-popup) *,
-      .wp-antd-picker,
-      :is(.wp-antd-picker, .wp-antd-drawer) > *,
-      .wp-antd-picker > * > span,
-      .wp-antd-date-popup,
-      .wp-antd-drawer,
-      .wp-antd-dialog,
-      .wp-antd-dialog > :first-child,
-      .wp-antd-dialog > [class*="-drawer-header"]:first-child + *,
-      :is(.wp-antd-dialog, .wp-antd-dialog > [class$="-drawer-wrapper-body"])
+      :is(
+        .wp-checkbox-owned,
+        .wp-calendar-owned,
+        .wp-drawer-owned,
+        .wp-dialog-owned
+      ),
+      :is(
+          .wp-field-owned[data-wp-owned],
+          .wp-checkbox-owned,
+          .wp-calendar-owned
+        )
+        *,
+      .wp-drawer-owned > *,
+      .wp-dialog-owned > :first-child,
+      .wp-dialog-owned > [class*="-drawer-header"]:first-child + *,
+      :is(.wp-dialog-owned, .wp-dialog-owned > [class$="-drawer-wrapper-body"])
         > [class*="-drawer-header"]:first-child
         *,
-      .wp-antd-dialog > [class$="-drawer-wrapper-body"] > :nth-child(-n + 2),
-      button.wp-antd-button[data-wp-owned]
+      .wp-dialog-owned > [class$="-drawer-wrapper-body"] > :nth-child(-n + 2),
+      button.wp-button-owned[data-wp-owned]
         > div[style*="position: absolute"]
         > div:is([class$="-wave"], [class*="-wave "])
     ),
   .waypoint
     *:where(
       [data-wp-owned],
-      .wp-antd-checkbox,
-      :is(.wp-antd-checkbox, .wp-antd-date-popup) *,
-      .wp-antd-picker,
-      :is(.wp-antd-picker, .wp-antd-drawer) > *,
-      .wp-antd-picker > * > span,
-      .wp-antd-date-popup,
-      .wp-antd-drawer,
-      .wp-antd-dialog,
-      .wp-antd-dialog > :first-child,
-      .wp-antd-dialog > [class*="-drawer-header"]:first-child + *,
-      :is(.wp-antd-dialog, .wp-antd-dialog > [class$="-drawer-wrapper-body"])
+      :is(
+        .wp-checkbox-owned,
+        .wp-calendar-owned,
+        .wp-drawer-owned,
+        .wp-dialog-owned
+      ),
+      :is(
+          .wp-field-owned[data-wp-owned],
+          .wp-checkbox-owned,
+          .wp-calendar-owned
+        )
+        *,
+      .wp-drawer-owned > *,
+      .wp-dialog-owned > :first-child,
+      .wp-dialog-owned > [class*="-drawer-header"]:first-child + *,
+      :is(.wp-dialog-owned, .wp-dialog-owned > [class$="-drawer-wrapper-body"])
         > [class*="-drawer-header"]:first-child
         *,
-      .wp-antd-dialog > [class$="-drawer-wrapper-body"] > :nth-child(-n + 2),
-      button.wp-antd-button[data-wp-owned]
+      .wp-dialog-owned > [class$="-drawer-wrapper-body"] > :nth-child(-n + 2),
+      button.wp-button-owned[data-wp-owned]
         > div[style*="position: absolute"]
         > div:is([class$="-wave"], [class*="-wave "])
     )::before,
   .waypoint
     *:where(
       [data-wp-owned],
-      .wp-antd-checkbox,
-      :is(.wp-antd-checkbox, .wp-antd-date-popup) *,
-      .wp-antd-picker,
-      :is(.wp-antd-picker, .wp-antd-drawer) > *,
-      .wp-antd-picker > * > span,
-      .wp-antd-date-popup,
-      .wp-antd-drawer,
-      .wp-antd-dialog,
-      .wp-antd-dialog > :first-child,
-      .wp-antd-dialog > [class*="-drawer-header"]:first-child + *,
-      :is(.wp-antd-dialog, .wp-antd-dialog > [class$="-drawer-wrapper-body"])
+      :is(
+        .wp-checkbox-owned,
+        .wp-calendar-owned,
+        .wp-drawer-owned,
+        .wp-dialog-owned
+      ),
+      :is(
+          .wp-field-owned[data-wp-owned],
+          .wp-checkbox-owned,
+          .wp-calendar-owned
+        )
+        *,
+      .wp-drawer-owned > *,
+      .wp-dialog-owned > :first-child,
+      .wp-dialog-owned > [class*="-drawer-header"]:first-child + *,
+      :is(.wp-dialog-owned, .wp-dialog-owned > [class$="-drawer-wrapper-body"])
         > [class*="-drawer-header"]:first-child
         *,
-      .wp-antd-dialog > [class$="-drawer-wrapper-body"] > :nth-child(-n + 2),
-      button.wp-antd-button[data-wp-owned]
+      .wp-dialog-owned > [class$="-drawer-wrapper-body"] > :nth-child(-n + 2),
+      button.wp-button-owned[data-wp-owned]
         > div[style*="position: absolute"]
         > div:is([class$="-wave"], [class*="-wave "])
     )::after {

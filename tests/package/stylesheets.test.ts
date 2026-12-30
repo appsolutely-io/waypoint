@@ -64,34 +64,30 @@ function rules(file: string): CSSRule[] {
   return Array.from(sheet.cssRules);
 }
 
-// antd forwards attributes to inputs, not to their frames. Stop at the
-// picker suffix (custom feedback) and drawer body (host children and portals).
+// The label text is a string. antd can insert feedback and icons at any depth.
 const frames = [
-  ".wp-antd-checkbox",
-  ":is(.wp-antd-checkbox, .wp-antd-date-popup) *",
-  ".wp-antd-picker",
-  ":is(.wp-antd-picker, .wp-antd-drawer) > *",
-  ".wp-antd-picker > * > span",
-  ".wp-antd-date-popup",
-  ".wp-antd-drawer",
-  ".wp-antd-dialog",
-  ".wp-antd-dialog > :first-child",
-  '.wp-antd-dialog > [class*="-drawer-header"]:first-child + *',
-  ':is(.wp-antd-dialog, .wp-antd-dialog > [class$="-drawer-wrapper-body"]) > [class*="-drawer-header"]:first-child *',
-  '.wp-antd-dialog > [class$="-drawer-wrapper-body"] > :nth-child(-n + 2)',
+  ":is(.wp-checkbox-owned, .wp-calendar-owned, .wp-drawer-owned, .wp-dialog-owned)",
+  ":is(.wp-field-owned[data-wp-owned], .wp-checkbox-owned, .wp-calendar-owned) *",
+  // Include the mask and panel framing but stop at the body and its portals.
+  ".wp-drawer-owned > *",
+  ".wp-dialog-owned > :first-child",
+  '.wp-dialog-owned > [class*="-drawer-header"]:first-child + *',
+  ':is(.wp-dialog-owned, .wp-dialog-owned > [class$="-drawer-wrapper-body"]) > [class*="-drawer-header"]:first-child *',
+  '.wp-dialog-owned > [class$="-drawer-wrapper-body"] > :nth-child(-n + 2)',
   // The click effect is mounted in an imperative holder inside the button.
-  'button.wp-antd-button[data-wp-owned] > div[style*="position: absolute"] > div:is([class$="-wave"], [class*="-wave "])',
+  'button.wp-button-owned[data-wp-owned] > div[style*="position: absolute"] > div:is([class$="-wave"], [class*="-wave "])',
 ];
 function owned(selector: string): string {
-  // The inline drawer and dialog cannot forward a marker on every peer.
+  // Drawer peers can omit data attributes. Keep the original prefix conditions.
   if (selector === ".waypoint .ant-drawer-inline")
-    return ".waypoint .wp-antd-drawer";
+    return selector + ":where(.wp-drawer-owned)";
   if (selector === ".waypoint .ant-drawer-content:focus-visible")
-    return ".waypoint .wp-antd-dialog:focus-visible";
+    return selector + ":where(.wp-dialog-owned)";
+  // antd forwards the marker to the input instead of the outer control.
   if (selector === ".waypoint .ant-checkbox-wrapper")
-    return selector + ":where(.wp-antd-checkbox)";
+    return selector + ":where(.wp-checkbox-owned)";
   if (selector === ".waypoint .ant-picker")
-    return selector + ":where(.wp-antd-picker)";
+    return selector + ":where(.wp-picker-owned)";
   const subjects = ["[data-wp-owned]"];
   if (selector === ".waypoint *" || selector.startsWith(".waypoint ::"))
     subjects.push(...frames);
@@ -101,9 +97,9 @@ function owned(selector: string): string {
       selector,
     )
   ) {
-    subjects.push(".wp-antd-date-popup *");
+    subjects.push(".wp-calendar-owned *");
     if (selector === ".waypoint :focus-visible")
-      subjects.push(".wp-antd-dialog");
+      subjects.push(".wp-dialog-owned");
   }
   return selector.replace(/(?=::|$)/, `:where(${subjects.join(", ")})`);
 }

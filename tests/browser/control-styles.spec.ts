@@ -139,7 +139,7 @@ test("reduced motion covers vendor waves inside owned checkbox labels", async ({
   expect(durations).toEqual({ animation: "0s", transition: "0s" });
 });
 
-for (const prefix of ["ant", "custom"])
+for (const prefix of ["ant", "custom", "wp-antd"])
   test(`reduced motion with ${prefix} primitives alone stops vendor effects but leaves drawer content alone`, async ({
     page,
   }) => {
@@ -158,16 +158,16 @@ for (const prefix of ["ant", "custom"])
     await dialog
       .getByRole("textbox", { name: "Drawer date", exact: true })
       .click();
-    await expect(dialog.locator(".wp-antd-date-popup")).toBeVisible();
+    await expect(dialog.locator(".wp-calendar-owned")).toBeVisible();
     await expect(host).toHaveCSS("transition-duration", "2s");
     for (const selector of [
-      `.wp-antd-checkbox .${prefix}-checkbox-inner`,
-      ".wp-antd-picker",
-      `.wp-antd-picker .${prefix}-picker-suffix`,
-      `.wp-antd-drawer > .${prefix}-drawer-mask`,
-      ".wp-antd-date-popup",
-      `.wp-antd-date-popup .${prefix}-picker-panel-container`,
-      `.wp-antd-date-popup .${prefix}-picker-header-next-btn`,
+      `.wp-checkbox-owned .${prefix}-checkbox-inner`,
+      ".wp-picker-owned",
+      `.wp-picker-owned .${prefix}-picker-suffix`,
+      `.wp-drawer-owned > .${prefix}-drawer-mask`,
+      ".wp-calendar-owned",
+      `.wp-calendar-owned .${prefix}-picker-panel-container`,
+      `.wp-calendar-owned .${prefix}-picker-header-next-btn`,
     ]) {
       const target = page.locator(selector).first();
       const durations = await target.evaluate((node) => {

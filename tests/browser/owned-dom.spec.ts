@@ -3,17 +3,17 @@ import { test, expect, type Page } from "@playwright/test";
 async function scan(page: Page, selector: string): Promise<string[]> {
   return page.locator(selector).evaluateAll((roots) => {
     const ownedWaveControl =
-      "button.wp-antd-button[data-wp-owned], label.wp-antd-checkbox:has(> span > input[data-wp-owned])";
+      "button.wp-button-owned[data-wp-owned], label.wp-checkbox-owned:has(> span > input[data-wp-owned])";
     const vendorFrame = (node: Element): boolean => {
       if (node.matches("input, textarea")) return false;
       if (
         node.closest(
-          ".wp-date-label[data-wp-owned] > .wp-antd-picker, .wp-input-label[data-wp-owned] > .wp-antd-input, .wp-antd-checkbox:has(> span > input[data-wp-owned])",
+          ".wp-field-owned[data-wp-owned] > .wp-picker-owned, .wp-field-owned[data-wp-owned] > .wp-input-owned, .wp-checkbox-owned:has(> span > input[data-wp-owned])",
         )
       )
         return true;
-      if (node.closest(".wp-antd-drawer:has(> [data-wp-owned])")) {
-        const dialog = node.closest(".wp-antd-dialog");
+      if (node.closest(".wp-drawer-owned:has(> [data-wp-owned])")) {
+        const dialog = node.closest(".wp-dialog-owned");
         if (!dialog) return true;
         const body = Array.from(dialog.querySelectorAll("div")).find(
           (element) =>
@@ -22,7 +22,7 @@ async function scan(page: Page, selector: string): Promise<string[]> {
         return !body || node === body || !body.contains(node);
       }
       return (
-        node.parentElement?.matches("button.wp-antd-button[data-wp-owned]") ===
+        node.parentElement?.matches("button.wp-button-owned[data-wp-owned]") ===
         true
       );
     };
@@ -202,13 +202,13 @@ for (const skin of ["neutral", "antd"])
   });
 
 for (const prefix of ["default", "custom"])
-  test(`antd: host picker feedback stays unowned with ${prefix} form prefix`, async ({
+  test(`antd: picker feedback receives no ownership attribute with ${prefix} form prefix`, async ({
     page,
   }) => {
     await page.goto(
       `/tests/browser/host-styles.html?layout=panel&height=auto&width=768&controls=1&skin=antd&canaries=1&feedback=${prefix}`,
     );
-    const feedback = page.locator('[data-host-canary="picker-feedback"]');
+    const feedback = page.locator("[data-form-feedback]");
     await expect(feedback).toBeVisible();
     expect(
       await feedback.evaluate((root) =>
@@ -240,7 +240,7 @@ for (const prefix of ["ant", "custom"])
     await expect(popup).toBeVisible();
     await expect(input).toHaveAttribute("data-wp-owned", "");
     await expect(popup.locator("[data-wp-owned]")).toHaveCount(0);
-    const clear = page.locator(`.wp-antd-picker .${prefix}-picker-clear`);
+    const clear = page.locator(`.wp-picker-owned .${prefix}-picker-clear`);
     await expect(clear).toBeAttached();
     await expect(clear).not.toHaveAttribute("data-wp-owned");
     const before = await popup
@@ -271,7 +271,7 @@ for (const prefix of ["ant", "custom"])
     const field = page.getByRole("textbox", { name: "Gallery input" });
     await expect(field).toBeVisible();
     await expect(
-      page.locator(`.${prefix}-input-affix-wrapper.wp-antd-input`),
+      page.locator(`.${prefix}-input-affix-wrapper.wp-input-owned`),
     ).toBeVisible();
     expect(await scan(page, "[data-library-controls] label")).toEqual([]);
     await checkCanaries(page);
@@ -287,18 +287,18 @@ for (const prefix of ["ant", "custom"])
     await expect(dialog).toBeVisible();
     expect(
       await page
-        .locator(".wp-antd-drawer")
+        .locator(".wp-drawer-owned")
         .evaluate((node) => getComputedStyle(node).position),
-    ).toBe("fixed");
-    await expect(page.locator(".wp-antd-drawer")).toHaveAttribute(
+    ).toBe(prefix === "ant" ? "fixed" : "absolute");
+    await expect(page.locator(".wp-drawer-owned")).toHaveAttribute(
       "data-wp-modal-root",
       "",
     );
-    expect(await scan(page, ".wp-antd-drawer")).toEqual([]);
+    expect(await scan(page, ".wp-drawer-owned")).toEqual([]);
     const reporter = dialog.locator("span[hidden][data-wp-owned]");
     await expect(reporter).toHaveCount(1);
     await reporter.evaluate((node) => node.removeAttribute("data-wp-owned"));
-    expect(await scan(page, ".wp-antd-drawer")).toContainEqual(
+    expect(await scan(page, ".wp-drawer-owned")).toContainEqual(
       expect.stringMatching(/^SPAN\./),
     );
   });

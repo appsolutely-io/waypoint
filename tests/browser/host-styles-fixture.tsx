@@ -123,6 +123,7 @@ function DrawerLauncher() {
             title="Nested drawer"
           >
             Nested content
+            {query.has("hostPicker") && <DatePicker aria-label="Nested date" />}
           </HostDrawer>
         </Drawer>
       ) : open && query.has("popup") ? (
@@ -226,10 +227,7 @@ function HostPickerFeedback({ children }: { children: ReactNode }): ReactNode {
         feedbackIcon: cloneElement(
           framing,
           {},
-          <span
-            data-host-canary="picker-feedback"
-            className="waypoint ant-picker-input"
-          >
+          <span data-form-feedback="" className="waypoint ant-picker-input">
             Host feedback
             <button className="ant-picker-suffix">Host feedback action</button>
           </span>,

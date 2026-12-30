@@ -9,9 +9,11 @@ export const reference = readFileSync(
 export async function compareStyles(
   target: Locator,
   properties: readonly string[],
+  baseline = reference,
 ) {
+  // Freeze interpolation without erasing the duration being measured.
   await target.page().addStyleTag({
-    content: "*, *::before, *::after { transition: none !important; }",
+    content: "*, *::before, *::after { transition-property: none !important; }",
   });
   return target.evaluate(
     (node, { reference, properties }) => {
@@ -33,6 +35,6 @@ export async function compareStyles(
         sheet.textContent = current;
       }
     },
-    { reference, properties },
+    { reference: baseline, properties },
   );
 }

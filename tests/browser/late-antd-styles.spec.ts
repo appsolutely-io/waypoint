@@ -105,13 +105,13 @@ for (const state of [
     const readFields = () =>
       gallery.evaluate((root) => ({
         inputDisplay: getComputedStyle(
-          root.querySelector("input.wp-antd-input")!,
+          root.querySelector("input.wp-input-owned")!,
         ).display,
         checkboxAlignment: getComputedStyle(
-          root.querySelector("label.wp-antd-checkbox")!,
+          root.querySelector("label.wp-checkbox-owned")!,
         ).alignItems,
         textareaMinimum: getComputedStyle(
-          root.querySelector("textarea.wp-antd-textarea")!,
+          root.querySelector("textarea.wp-textarea-owned")!,
         ).minBlockSize,
       }));
     await page.addStyleTag({

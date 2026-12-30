@@ -577,7 +577,7 @@ test("antd date field and textarea retain base inner border, height and minimum"
   await expect(date).toBeVisible();
   for (const target of [
     date,
-    page.locator(".wp-antd-picker"),
+    page.locator(".wp-picker-owned"),
     page.getByRole("textbox", { name: "Gallery text", exact: true }),
   ]) {
     const values = await compareStyles(target, [
@@ -597,7 +597,9 @@ for (const feedback of [false, true])
     await page.goto(
       `/tests/browser/host-styles.html?skin=antd&controls=1${feedback ? "&inputFeedback=stock" : ""}`,
     );
-    const input = page.locator("[data-library-controls] .wp-input-label input");
+    const input = page.locator(
+      "[data-library-controls] .wp-field-owned input.ant-input",
+    );
     await expect(input).toBeVisible();
     const properties = ["border-top-color", "border-top-width", "height"];
     await input.hover();
@@ -607,6 +609,88 @@ for (const feedback of [false, true])
     const focused = await compareStyles(input, properties);
     expect(focused.actual).toEqual(focused.baseline);
   });
+
+for (const prefix of ["custom", "wp-antd"]) {
+  test(`${prefix}: drawer and picker preserve stock styles without styling host controls`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(
+      `/tests/browser/host-styles.html?skin=antd&controls=1&directDrawer=1&hostPicker=1&primitives=1&prefix=${prefix}`,
+    );
+    await page
+      .getByRole("button", { name: "Open drawer", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Direct drawer" });
+    const nested = page.getByRole("dialog", { name: "Nested drawer" });
+    await expect(nested).toBeVisible();
+    const drawers = page.locator(`.${prefix}-drawer-inline`);
+    await expect(drawers).toHaveCount(2);
+    const position = await compareStyles(drawers.first(), ["position"]);
+    expect.soft(position.actual).toEqual(position.baseline);
+    await page.keyboard.press("Tab");
+    await dialog.focus();
+    await expect(dialog).toBeFocused();
+    const ring = await compareStyles(dialog, ["outline-offset"]);
+    expect.soft(ring.actual).toEqual(ring.baseline);
+    const ownPicker = page.locator(`.wp-field-owned .${prefix}-picker`);
+    const hostPicker = nested.locator(`.${prefix}-picker`);
+    for (const picker of [ownPicker, hostPicker])
+      await picker.evaluate((node: HTMLElement) => {
+        node.style.transitionDuration = "2s";
+      });
+    const motion = await compareStyles(ownPicker, ["transition-duration"]);
+    expect.soft(motion.actual).toEqual(motion.baseline);
+    const hostMotion = await compareStyles(
+      hostPicker,
+      ["transition-duration"],
+      "",
+    );
+    expect(hostMotion.baseline["transition-duration"]).toBe("2s");
+    expect.soft(hostMotion.actual).toEqual(hostMotion.baseline);
+    const hostPosition = await compareStyles(drawers.last(), ["position"], "");
+    expect.soft(hostPosition.actual).toEqual(hostPosition.baseline);
+  });
+}
+
+test("reduced motion reaches the affix and validation icon of a form input", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(
+    "/tests/browser/host-styles.html?skin=antd&controls=1&primitives=1&inputFeedback=stock",
+  );
+  const label = page.locator(
+    "[data-library-controls] .wp-field-owned:has(.ant-input-affix-wrapper)",
+  );
+  await label.locator("input").focus();
+  for (const selector of [
+    ".ant-input-affix-wrapper",
+    ".ant-form-item-feedback-icon",
+  ]) {
+    const target = label.locator(selector);
+    await expect(target).toBeVisible();
+    const motion = await compareStyles(target, [
+      "transition-duration",
+      "animation-duration",
+    ]);
+    expect.soft(motion.actual, selector).toEqual(motion.baseline);
+  }
+});
+
+test("the calendar icon retains the chat box model under a host reset", async ({
+  page,
+}) => {
+  await page.goto("/tests/browser/host-styles.html?skin=antd&controls=1");
+  await page.addStyleTag({ content: "* { box-sizing: content-box }" });
+  const icon = page.locator(".wp-field-owned .anticon-calendar");
+  await expect(icon).toBeVisible();
+  for (const target of [icon, icon.locator("svg")]) {
+    const sizing = await compareStyles(target, ["box-sizing"]);
+    expect(sizing.baseline["box-sizing"]).toBe("border-box");
+    expect.soft(sizing.actual).toEqual(sizing.baseline);
+  }
+});
 
 test("old antd drawer without forwarded data attributes covers the viewport and keeps inset focus", async ({
   page,
@@ -621,20 +705,20 @@ test("old antd drawer without forwarded data attributes covers the viewport and 
   await dialog.evaluate((node) =>
     node.parentElement!.removeAttribute("data-wp-owned"),
   );
-  await expect(page.locator(".wp-antd-drawer > [data-wp-owned]")).toHaveCount(
+  await expect(page.locator(".wp-drawer-owned > [data-wp-owned]")).toHaveCount(
     0,
   );
   expect(
     await page
-      .locator(".wp-antd-drawer")
+      .locator(".wp-drawer-owned")
       .evaluate((node) => getComputedStyle(node).position),
   ).toBe("fixed");
-  await expect(page.locator(".wp-antd-drawer .ant-drawer-mask")).toHaveCSS(
+  await expect(page.locator(".wp-drawer-owned .ant-drawer-mask")).toHaveCSS(
     "position",
     "absolute",
   );
   const mask = await page
-    .locator(".wp-antd-drawer .ant-drawer-mask")
+    .locator(".wp-drawer-owned .ant-drawer-mask")
     .boundingBox();
   expect(mask).toEqual({ x: 0, y: 0, width: 900, height: 700 });
   await page.keyboard.press("Tab");
@@ -710,7 +794,7 @@ for (const [prefix, scheme] of [
     );
     await addLegacyFocusReset(
       sheet,
-      ":where(.wp-antd-date-popup button):focus-visible",
+      ":where(.wp-calendar-owned button):focus-visible",
     );
     // ArrowLeft switches to keyboard input without closing the popup like Tab does.
     await input.press("ArrowLeft");
@@ -766,7 +850,7 @@ for (const [prefix, scheme] of [
       .click();
     const hostPopup = dialog.locator(".host-date-popup");
     await expect(hostPopup).toBeVisible();
-    await expect(hostPopup).not.toHaveClass(/wp-antd-date-popup/);
+    await expect(hostPopup).not.toHaveClass(/wp-calendar-owned/);
     const button = hostPopup
       .locator(`.${prefix}-picker-header-next-btn`)
       .first();

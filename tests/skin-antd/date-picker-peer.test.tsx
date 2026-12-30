@@ -25,7 +25,7 @@ it.each([
       );
       expect(DatePicker).toHaveBeenCalledTimes(1);
       const { classNames, popupClassName } = DatePicker.mock.calls[0]![0];
-      const popupClass = "wp-antd-date-popup";
+      const popupClass = "wp-calendar-owned";
       expect(classNames).toEqual(
         semantic ? { popup: { root: popupClass } } : undefined,
       );

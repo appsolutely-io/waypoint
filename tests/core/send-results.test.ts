@@ -399,6 +399,40 @@ function holdRead(storage: StoragePort) {
   return { entered, release };
 }
 
+it("closes an unsent claim when publishing it throws after the visit ends", async () => {
+  const storage = createMemoryStorage();
+  const { clock } = createManualClock();
+  const { open, posts } = session(storage, {
+    platform: { ...base.platform, clock },
+  });
+  const client = await open();
+  await client.setDraft(text);
+  const { entered, release } = holdRead(storage);
+  const reopening = client.switchConversation(home);
+  await entered.promise;
+  expect(await client.send()).toBe(true);
+  const { id } = client.getSnapshot().pending[0]!;
+  const failPublication = vi.fn((): never => {
+    throw new Error("clock failed");
+  });
+  const cas = storage.compareAndSet!;
+  vi.spyOn(storage, "compareAndSet").mockImplementationOnce(async (...args) => {
+    const committed = await cas(...args);
+    if (committed)
+      vi.spyOn(clock, "now").mockImplementationOnce(failPublication);
+    return committed;
+  });
+  release.resolve();
+  await reopening;
+  await drain();
+  expect(failPublication).toHaveBeenCalledOnce();
+  expect(posts).toHaveLength(0);
+  expect((await stored(storage)).pending).toMatchObject([
+    { id, open: [], failure: { code: "unavailable", id } },
+  ]);
+  await edit(await open(), id, "unavailable");
+});
+
 for (const rewrite of [false, true])
   for (const action of ["edit", "retry"]) {
     it(`finishes a claim committed after departure without posting (${action}, rewrite=${rewrite})`, async () => {

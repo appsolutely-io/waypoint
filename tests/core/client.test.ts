@@ -1521,6 +1521,16 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
         return saved;
       },
     );
+    const read = vi.fn(async (at: string) => {
+      if (at === key) {
+        await wait();
+        if (nextReadFails) {
+          nextReadFails = false;
+          throw new Error("Synthetic storage read failure");
+        }
+      }
+      return memory.get(at);
+    });
     const attachments: AttachmentPort = {
       upload: async (_data, { fileName }) => ({ id: fileName }),
     };
@@ -1529,16 +1539,7 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
       attachments,
       storage: {
         remove: memory.remove,
-        get: async (at) => {
-          if (at === key) {
-            await wait();
-            if (nextReadFails) {
-              nextReadFails = false;
-              throw new Error("Synthetic storage read failure");
-            }
-          }
-          return memory.get(at);
-        },
+        get: read,
         set: async (at, value) => {
           await write(at, null, value);
         },
@@ -1604,6 +1605,7 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
       other,
       sent,
       peerSend,
+      read,
       write,
       sourceIds: new Set(client.getSnapshot().restored.map((item) => item.id)),
       failNextRead: () => {
@@ -1715,6 +1717,107 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
     f.fail(false);
   }
   describe("keeping displaced input", () => {
+    it("does not retry storage on a same-conversation switch with only a pending copy", async () => {
+      const f = await fixture(false);
+      try {
+        f.read.mockClear();
+        await f.client.switchConversation("conversation-a");
+        const ordinaryReads = f.read.mock.calls.slice();
+        expect(ordinaryReads).toEqual([[key], [key]]);
+
+        await displace(f, "Mine");
+        await f.client.switchConversation("conversation-a");
+        expect(kept(f).map((item) => item.content)).toEqual(["Mine"]);
+        const before = await f.saved();
+        f.read.mockClear();
+        f.write.mockClear();
+
+        await f.client.switchConversation("conversation-a");
+
+        expect(
+          f.read.mock.calls,
+          "a pending copy adds no storage read",
+        ).toEqual(ordinaryReads);
+        expect(f.write).not.toHaveBeenCalled();
+        expect(await f.saved()).toEqual(before);
+        expect(kept(f).map((item) => item.content)).toEqual(["Mine"]);
+      } finally {
+        f.end();
+      }
+    });
+
+    it("does not save a displaced copy when disposed during a write", async () => {
+      const f = await fixture(false, { more: 2 });
+      try {
+        await displace(f, "Mine");
+        const read = f.hold(true);
+        const reply = f.holdWrite(true);
+        const returning = f.client.switchConversation("conversation-a");
+        let firstDiscard: Promise<void> | undefined;
+        let secondDiscard: Promise<void> | undefined;
+        try {
+          await read.entered;
+          firstDiscard = f.client.discardRestored("more-0");
+          await reply.entered;
+          expect(await f.saved()).toMatchObject({
+            draft: "Foreign",
+            restored: [
+              expect.objectContaining({ id: "restored" }),
+              expect.objectContaining({ id: "more-1" }),
+            ],
+          });
+          secondDiscard = f.client.discardRestored("more-1");
+          f.client.dispose();
+        } finally {
+          reply.release();
+          read.release();
+          await Promise.all([returning, firstDiscard, secondDiscard]);
+        }
+        expect(
+          (await f.reload()).restored.map((item) => item.id),
+          "the queued Discard lands without a new copy",
+        ).toEqual(["restored"]);
+      } finally {
+        f.end();
+      }
+    });
+
+    it.each(["stored item", "queued Discard"])(
+      "allocates the next copy ID when the first belongs to a %s",
+      async (collision) => {
+        const firstId = "keep-i-1";
+        const secondId = "keep-i-2";
+        const stored = { id: firstId, content: "Already saved" };
+        const inStorage = collision === "stored item";
+        const random = vi.spyOn(Math, "random").mockReturnValueOnce(0.5);
+        const f = await fixture(false, {
+          extraRestored: inStorage ? [stored] : [],
+        }).finally(() => random.mockRestore());
+        try {
+          f.fail(true);
+          await f.client.setDraft("Mine");
+          if (!inStorage) await f.client.discardRestored(firstId);
+          await f.client.switchConversation("other");
+          await f.other.setDraft("Foreign");
+          f.fail(false);
+          await f.client.switchConversation("conversation-a");
+          expect(f.client.getSnapshot().draft).toBe("Foreign");
+          expect(kept(f), "the colliding ID is skipped").toEqual([
+            expect.objectContaining({ id: secondId, content: "Mine" }),
+          ]);
+
+          await f.client.setDraft("Next");
+          expect((await f.reload()).restored).toEqual([
+            expect.objectContaining({ id: "restored" }),
+            ...(inStorage ? [expect.objectContaining(stored)] : []),
+            expect.objectContaining({ id: secondId, content: "Mine" }),
+          ]);
+        } finally {
+          f.end();
+        }
+      },
+    );
+
     for (const port of ["CAS", "set"]) {
       const setOnly = port === "set";
       it(`publishes the winner and exact unsaved input together, then saves on an ordinary write (${port})`, async () => {

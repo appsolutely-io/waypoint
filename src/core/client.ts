@@ -2187,12 +2187,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               next = ordinary.reduce(applyOperation, read);
               const dropsWrite = () => next === read && read !== owner.stored;
               if (ordinary.length !== reconciled.length) {
-                // An action on a pending item needs the item even when the
-                // action alone would have no effect on the stored record.
+                // A replayed Edit can leave the ordinary record unchanged and
+                // still need the full fold to save another pending copy.
                 const usesKeep = ordinary.some(
                   (operation) =>
-                    (operation.kind === "edit-restored" ||
-                      operation.kind === "discard") &&
+                    operation.kind === "edit-restored" &&
                     reconciled.some(
                       (entry) =>
                         entry.kind === "keep" && entry.item.id === operation.id,
@@ -5907,9 +5906,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           hasRead: retained.hasRead,
           revision: retained.stored.draftRevision,
           writer: retained.stored.draftWriter,
-          operations: new Set(
-            retained.queued.filter((operation) => operation.kind !== "keep"),
-          ),
+          operations: new Set(retained.queued),
         };
       releaseOutbox(previous);
     }

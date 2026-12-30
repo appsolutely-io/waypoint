@@ -8,7 +8,7 @@ async function scan(page: Page, selector: string): Promise<string[]> {
       if (node.matches("input, textarea")) return false;
       if (
         node.closest(
-          ".wp-field-owned[data-wp-owned] > .wp-picker-owned, .wp-field-owned[data-wp-owned] > .wp-input-owned, .wp-checkbox-owned:has(> span > input[data-wp-owned])",
+          ".wp-ui-owned[data-wp-owned] > .wp-picker-owned, .wp-ui-owned[data-wp-owned] > :has(input[data-wp-owned]), .wp-checkbox-owned:has(> span > input[data-wp-owned])",
         )
       )
         return true;
@@ -271,7 +271,7 @@ for (const prefix of ["ant", "custom"])
     const field = page.getByRole("textbox", { name: "Gallery input" });
     await expect(field).toBeVisible();
     await expect(
-      page.locator(`.${prefix}-input-affix-wrapper.wp-input-owned`),
+      page.locator(`.wp-ui-owned > .${prefix}-input-affix-wrapper`),
     ).toBeVisible();
     expect(await scan(page, "[data-library-controls] label")).toEqual([]);
     await checkCanaries(page);

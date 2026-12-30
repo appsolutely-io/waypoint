@@ -15,7 +15,9 @@ import {
   DatePicker,
   Drawer as HostDrawer,
   Form,
+  Input,
 } from "antd";
+import dayjs from "dayjs";
 import { FormItemInputContext } from "antd/es/form/context";
 import {
   createWaypointClient,
@@ -287,6 +289,12 @@ function StructureGallery(): ReactNode {
 function ReplacementButton({ onPress, ...props }: ButtonProps): ReactNode {
   return <button {...props} onClick={onPress} data-host-canary="replacement" />;
 }
+const clearable = query.has("clear");
+const clearOptions =
+  query.get("clear") === "custom"
+    ? { allowClear: { clearIcon: <span data-clear-icon="">Clear</span> } }
+    : { allowClear: true };
+
 function ControlGallery(): ReactNode {
   const primitives = query.get("skin") === "antd" ? antdPrimitives : defaults;
   const B = primitives.button!;
@@ -311,6 +319,13 @@ function ControlGallery(): ReactNode {
       <B id="gallery-unavailable" aria-disabled>
         Unavailable action
       </B>
+      {clearable && (
+        <div data-host-canary="fields">
+          <Input defaultValue="Value" />
+          <DatePicker defaultValue={dayjs()} />
+          <Input.TextArea defaultValue="Draft" />
+        </div>
+      )}
       <T label="Gallery text" value="Draft" onChange={() => {}} />
       {query.has("inputFeedback") ? (
         <Form>
@@ -342,7 +357,11 @@ function ControlGallery(): ReactNode {
           </Form.Item>
         </Form>
       ) : (
-        <D label="Gallery date" value="" onChange={() => {}} />
+        <D
+          label="Gallery date"
+          value={clearable ? "2024-05-14T15:30:00Z" : ""}
+          onChange={() => {}}
+        />
       )}
       <DrawerLauncher />
     </section>
@@ -369,6 +388,7 @@ createRoot(document.getElementById("root")!).render(
         ? controlSize
         : undefined
     }
+    {...(clearable ? { input: clearOptions, textArea: clearOptions } : {})}
     componentDisabled={query.has("disabledControls") || undefined}
   >
     <div id="host" style={{ inlineSize: width }}>

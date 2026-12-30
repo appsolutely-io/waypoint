@@ -64,10 +64,11 @@ function rules(file: string): CSSRule[] {
   return Array.from(sheet.cssRules);
 }
 
-// The label text is a string. antd can insert feedback and icons at any depth.
+// Control content includes icons supplied by the surrounding form or provider.
+const interior = ".wp-ui-owned *";
 const frames = [
-  ":is(.wp-checkbox-owned, .wp-calendar-owned, .wp-drawer-owned, .wp-dialog-owned)",
-  ":is(.wp-field-owned[data-wp-owned], .wp-checkbox-owned, .wp-calendar-owned) *",
+  ":is(.wp-ui-owned, .wp-drawer-owned, .wp-dialog-owned)",
+  interior,
   // Include the mask and panel framing but stop at the body and its portals.
   ".wp-drawer-owned > *",
   ".wp-dialog-owned > :first-child",
@@ -91,13 +92,13 @@ function owned(selector: string): string {
   const subjects = ["[data-wp-owned]"];
   if (selector === ".waypoint *" || selector.startsWith(".waypoint ::"))
     subjects.push(...frames);
-  // The stock calendar builds its own buttons, links and table cells.
+  // Native controls, clear actions and the calendar's links and cells.
   else if (
-    /^\.waypoint (button|\.ant-btn|a$|li > a$|table t[hd]$|:focus-visible$)/.test(
+    /^\.waypoint (button|\.ant-btn|a$|li > a$|table t[hd]$|:focus-visible$|textarea$|input\b|label > input\b|\.ant-input$)/.test(
       selector,
     )
   ) {
-    subjects.push(".wp-calendar-owned *");
+    subjects.push(interior);
     if (selector === ".waypoint :focus-visible")
       subjects.push(".wp-dialog-owned");
   }

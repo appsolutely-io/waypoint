@@ -33,7 +33,7 @@ import type { ResolvedTheme, Theme } from "../tokens/index";
 import { production } from "../react/production";
 import { useDrawerCloseLabel } from "../react/provider-context";
 
-const fieldClass = "wp-field-owned";
+const controlClass = "wp-ui-owned";
 const buttonClass = "wp-button-owned";
 const drawerClass = "wp-drawer-owned";
 
@@ -390,7 +390,7 @@ function Textarea({
   );
   return (
     <Input.TextArea
-      className="wp-textarea-owned"
+      className={controlClass}
       data-wp-owned=""
       disabled={disabled}
       value={value}
@@ -436,12 +436,11 @@ function SkinButton({
     </Button>
   );
 }
-const datePopupClass = "wp-calendar-owned";
 // antd 5.25 introduced the semantic popup slot and deprecated popupClassName.
 const datePopupProps =
   Number(antdVersion.split(".")[1]) >= 25
-    ? { classNames: { popup: { root: datePopupClass } } }
-    : { popupClassName: datePopupClass };
+    ? { classNames: { popup: { root: controlClass } } }
+    : { popupClassName: controlClass };
 
 function SkinDatePicker({
   value,
@@ -453,7 +452,7 @@ function SkinDatePicker({
   required,
 }: InputProps): ReactNode {
   return (
-    <label data-wp-owned="" className={fieldClass}>
+    <label data-wp-owned="" className={controlClass}>
       {label}
       <DatePicker
         className="wp-picker-owned"
@@ -487,10 +486,9 @@ export const antdPrimitives: PrimitiveComponents = {
     describedBy,
     required,
   }) => (
-    <label data-wp-owned="" className={fieldClass}>
+    <label data-wp-owned="" className={controlClass}>
       {label}
       <Input
-        className="wp-input-owned"
         data-wp-owned=""
         type={type}
         disabled={disabled}
@@ -528,7 +526,7 @@ export const antdPrimitives: PrimitiveComponents = {
     describedBy,
   }: CheckboxProps) => (
     <Checkbox
-      className="wp-checkbox-owned"
+      className={`${controlClass} wp-checkbox-owned`}
       data-wp-owned=""
       checked={checked}
       disabled={disabled}

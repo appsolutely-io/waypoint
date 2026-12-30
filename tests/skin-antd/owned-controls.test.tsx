@@ -31,7 +31,7 @@ it("opens the owned date popup without logging an antd warning", async () => {
     fireEvent.click(screen.getByRole("textbox", { name: "Date" }));
     await waitFor(() =>
       expect(
-        document.querySelector(".wp-calendar-owned.configured-popup"),
+        document.querySelector(".wp-ui-owned.configured-popup"),
       ).not.toBeNull(),
     );
     expect(errors).not.toHaveBeenCalled();

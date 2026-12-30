@@ -158,16 +158,17 @@ for (const prefix of ["ant", "custom", "wp-antd"])
     await dialog
       .getByRole("textbox", { name: "Drawer date", exact: true })
       .click();
-    await expect(dialog.locator(".wp-calendar-owned")).toBeVisible();
+    const popup = `.wp-ui-owned.${prefix}-picker-dropdown`;
+    await expect(dialog.locator(popup)).toBeVisible();
     await expect(host).toHaveCSS("transition-duration", "2s");
     for (const selector of [
       `.wp-checkbox-owned .${prefix}-checkbox-inner`,
       ".wp-picker-owned",
       `.wp-picker-owned .${prefix}-picker-suffix`,
       `.wp-drawer-owned > .${prefix}-drawer-mask`,
-      ".wp-calendar-owned",
-      `.wp-calendar-owned .${prefix}-picker-panel-container`,
-      `.wp-calendar-owned .${prefix}-picker-header-next-btn`,
+      popup,
+      `.wp-ui-owned .${prefix}-picker-panel-container`,
+      `.wp-ui-owned .${prefix}-picker-header-next-btn`,
     ]) {
       const target = page.locator(selector).first();
       const durations = await target.evaluate((node) => {

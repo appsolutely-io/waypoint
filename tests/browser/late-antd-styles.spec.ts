@@ -105,13 +105,13 @@ for (const state of [
     const readFields = () =>
       gallery.evaluate((root) => ({
         inputDisplay: getComputedStyle(
-          root.querySelector("input.wp-input-owned")!,
+          root.querySelector('label > input:not([type="checkbox"])')!,
         ).display,
         checkboxAlignment: getComputedStyle(
           root.querySelector("label.wp-checkbox-owned")!,
         ).alignItems,
         textareaMinimum: getComputedStyle(
-          root.querySelector("textarea.wp-textarea-owned")!,
+          root.querySelector('textarea[aria-label="Gallery text"]')!,
         ).minBlockSize,
       }));
     await page.addStyleTag({

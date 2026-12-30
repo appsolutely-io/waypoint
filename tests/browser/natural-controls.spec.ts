@@ -598,7 +598,7 @@ for (const feedback of [false, true])
       `/tests/browser/host-styles.html?skin=antd&controls=1${feedback ? "&inputFeedback=stock" : ""}`,
     );
     const input = page.locator(
-      "[data-library-controls] .wp-field-owned input.ant-input",
+      "[data-library-controls] .wp-ui-owned input.ant-input",
     );
     await expect(input).toBeVisible();
     const properties = ["border-top-color", "border-top-width", "height"];
@@ -633,7 +633,7 @@ for (const prefix of ["custom", "wp-antd"]) {
     await expect(dialog).toBeFocused();
     const ring = await compareStyles(dialog, ["outline-offset"]);
     expect.soft(ring.actual).toEqual(ring.baseline);
-    const ownPicker = page.locator(`.wp-field-owned .${prefix}-picker`);
+    const ownPicker = page.locator(`.wp-ui-owned .${prefix}-picker`);
     const hostPicker = nested.locator(`.${prefix}-picker`);
     for (const picker of [ownPicker, hostPicker])
       await picker.evaluate((node: HTMLElement) => {
@@ -653,6 +653,112 @@ for (const prefix of ["custom", "wp-antd"]) {
   });
 }
 
+async function controlDifferences(gallery: Locator) {
+  return gallery.evaluate((root, reference) => {
+    const sheet = document.querySelector<HTMLStyleElement>(
+      'style[data-vite-dev-id$="/src/react/styles.css"]',
+    )!;
+    const current = sheet.textContent;
+    const properties = [
+      "box-sizing",
+      "min-height",
+      "min-width",
+      "padding-top",
+      "padding-right",
+      "padding-bottom",
+      "padding-left",
+      "color",
+      "background-color",
+      "border-top-color",
+      "outline",
+      "outline-offset",
+      "transition-duration",
+      "animation-duration",
+    ];
+    const host = root.querySelector('[data-host-canary="fields"]')!;
+    const controls = Array.from(root.children).filter(
+      (node) =>
+        node !== host &&
+        node.querySelector('input:not([type="checkbox"]), textarea'),
+    );
+    if (controls.length !== 3)
+      throw new Error(`Expected three controls, got ${controls.length}`);
+    const changes: string[] = [];
+    function compare(scope: string, roots: Element[], css: string) {
+      const nodes = roots.flatMap((node) => [
+        node,
+        ...node.querySelectorAll("*"),
+      ]);
+      const read = () =>
+        nodes.map((node) => {
+          const style = getComputedStyle(node);
+          return properties.map((name) => style.getPropertyValue(name));
+        });
+      const actual = read();
+      try {
+        sheet.textContent = css;
+        read().forEach((values, i) =>
+          values.forEach((value, j) => {
+            const received = actual[i]![j];
+            if (received !== value)
+              changes.push(
+                `${scope} ${nodes[i]!.tagName}.${nodes[i]!.getAttribute("class")} ${properties[j]} ${received} vs ${value}`,
+              );
+          }),
+        );
+      } finally {
+        sheet.textContent = current;
+      }
+    }
+    compare("control", controls, reference);
+    compare("host", [host], "");
+    return changes;
+  }, reference);
+}
+
+for (const prefix of ["ant", "custom"])
+  for (const clear of ["default", "custom"])
+    test(`${prefix}: populated controls with ${clear} clear icons match the base and leave host fields alone`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.goto(
+        `/tests/browser/host-styles.html?skin=antd&controls=1&prefix=${prefix}&clear=${clear}`,
+      );
+      const gallery = page.locator("[data-library-controls]");
+      const host = gallery.locator('[data-host-canary="fields"]');
+      await expect(host).toBeVisible();
+      await expect(
+        gallery.locator(`button.${prefix}-input-clear-icon`),
+      ).toHaveCount(4);
+      await expect(gallery.locator(`.${prefix}-picker-clear`)).toHaveCount(2);
+      if (clear === "custom")
+        await expect(gallery.locator("[data-clear-icon]")).toHaveCount(4);
+      await page.addStyleTag({
+        content:
+          "* { box-sizing: content-box; transition-property: none !important } [data-library-controls] { color: navy }",
+      });
+      const clearButton = gallery.locator(
+        `label button.${prefix}-input-clear-icon`,
+      );
+      await page.keyboard.press("Tab");
+      await clearButton.focus();
+      await expect(clearButton).toBeFocused();
+      for (const coarse of [false, true]) {
+        if (coarse) {
+          const session = await page.context().newCDPSession(page);
+          await session.send("Emulation.setTouchEmulationEnabled", {
+            enabled: true,
+          });
+        }
+        expect(
+          await page.evaluate(() => matchMedia("(pointer: coarse)").matches),
+        ).toBe(coarse);
+        const differences = await controlDifferences(gallery);
+        expect.soft(differences, `coarse pointer: ${coarse}`).toEqual([]);
+      }
+    });
+
 test("reduced motion reaches the affix and validation icon of a form input", async ({
   page,
 }) => {
@@ -661,7 +767,7 @@ test("reduced motion reaches the affix and validation icon of a form input", asy
     "/tests/browser/host-styles.html?skin=antd&controls=1&primitives=1&inputFeedback=stock",
   );
   const label = page.locator(
-    "[data-library-controls] .wp-field-owned:has(.ant-input-affix-wrapper)",
+    "[data-library-controls] .wp-ui-owned:has(.ant-input-affix-wrapper)",
   );
   await label.locator("input").focus();
   for (const selector of [
@@ -683,7 +789,7 @@ test("the calendar icon retains the chat box model under a host reset", async ({
 }) => {
   await page.goto("/tests/browser/host-styles.html?skin=antd&controls=1");
   await page.addStyleTag({ content: "* { box-sizing: content-box }" });
-  const icon = page.locator(".wp-field-owned .anticon-calendar");
+  const icon = page.locator(".wp-ui-owned .anticon-calendar");
   await expect(icon).toBeVisible();
   for (const target of [icon, icon.locator("svg")]) {
     const sizing = await compareStyles(target, ["box-sizing"]);
@@ -794,7 +900,7 @@ for (const [prefix, scheme] of [
     );
     await addLegacyFocusReset(
       sheet,
-      ":where(.wp-calendar-owned button):focus-visible",
+      ":where(.wp-ui-owned button):focus-visible",
     );
     // ArrowLeft switches to keyboard input without closing the popup like Tab does.
     await input.press("ArrowLeft");
@@ -850,7 +956,7 @@ for (const [prefix, scheme] of [
       .click();
     const hostPopup = dialog.locator(".host-date-popup");
     await expect(hostPopup).toBeVisible();
-    await expect(hostPopup).not.toHaveClass(/wp-calendar-owned/);
+    await expect(hostPopup).not.toHaveClass(/wp-ui-owned/);
     const button = hostPopup
       .locator(`.${prefix}-picker-header-next-btn`)
       .first();

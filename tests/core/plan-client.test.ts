@@ -1932,6 +1932,36 @@ describe("a plan end behind a pending read", () => {
     }
   });
 
+  it("logs a host error raised while showing the held end", async () => {
+    const h = planObservations(true);
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    const readClock = h.time.clock.now;
+    try {
+      const { finish, read } = await start(h);
+      const pending = await read();
+      await finish();
+      const hostError = new Error("clock unavailable");
+      h.time.clock.now = () => {
+        if (h.client.getSnapshot().plan?.state === "completed") throw hostError;
+        return readClock();
+      };
+      pending.reject(new Error("offline"));
+      await pending.done;
+      await flush();
+      expect(h.client.getSnapshot().plan).toEqual(h.end("completed", 5));
+      expect(consoleError).toHaveBeenCalledWith(
+        "Waypoint client.read failed",
+        hostError,
+      );
+    } finally {
+      h.time.clock.now = readClock;
+      h.client.dispose();
+      consoleError.mockRestore();
+    }
+  });
+
   it("discards the held end while a replacement agreement is still pending", async () => {
     const renewal = deferred<never>();
     const negotiate = vi.fn(async () => ({

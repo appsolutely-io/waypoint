@@ -1099,9 +1099,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const finishPlanRead = (read: Scope) => {
     const live = !read.signal.aborted;
     if (pendingPlanReads.delete(read) && heldEnd)
-      queueMicrotask(() => {
-        if (heldEnd && !pendingPlanReads.size) adoptPlan(heldEnd);
-      });
+      automaticRead(
+        Promise.resolve().then(() => {
+          if (heldEnd && !pendingPlanReads.size) adoptPlan(heldEnd);
+        }),
+        conversationScope.signal,
+      );
     read.end();
     return live;
   };

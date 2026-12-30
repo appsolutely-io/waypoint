@@ -36,6 +36,7 @@ import type {
 } from "../../src/protocol/generated";
 import samples from "../protocol/samples.json";
 import { config, createManualClock } from "../support/client";
+import { atRevision } from "../support/host-plans";
 import { protectedHost, until } from "../support/protected";
 import { outsideTargets } from "../support/chat-focus";
 import { deepActiveElement } from "../../src/react/focus";
@@ -636,6 +637,59 @@ describe.each(skins)("problem text and startup (%s)", (_, skin) => {
 
 const status = () =>
   region()!.querySelector("[role=status]")!.textContent ?? "";
+
+it("reopening a held plan shows its confirmation with the same focus and announcement as a newer record", async () => {
+  const base = config();
+  const a = awaiting({ heading: "Review the first plan" });
+  a.recovery = {
+    ...samples.RecoveryView,
+    phase: "initial-review",
+    revision: a.confirmation!.revision,
+  };
+  const b = awaiting({ planId: "plan-b", heading: "Review the other plan" });
+  b.id = "plan-b";
+  const open = async (answer: PlanRecord) => {
+    const client = createWaypointClient({
+      ...base,
+      plans: {
+        read: async () => answer,
+        heartbeat: async () => {},
+        request: async () => {},
+        intent: () => Promise.reject(new Error("unexpected intent")),
+      },
+      transport: {
+        ...base.transport,
+        negotiate: async () => ({
+          protocol: "1.0",
+          capabilities: ["plans", "plan-recovery"],
+        }),
+      },
+    });
+    await client.ready;
+    client.setPlan(a);
+    const view = render(<WaypointChat client={client} />);
+    try {
+      await screen.findByText(a.confirmation!.heading);
+      await act(() => client.setPlan(b));
+      expect(screen.queryByText(a.confirmation!.heading)).toBeNull();
+      const composer = screen.getByRole("textbox", { name: "Message" });
+      composer.focus();
+      await act(() => client.readPlan(a.id));
+      expect(
+        screen.queryByText(a.confirmation!.heading),
+        "showed the reopened plan in the panel",
+      ).not.toBeNull();
+      expect(document.activeElement).toBe(composer);
+      return status();
+    } finally {
+      view.unmount();
+      client.dispose();
+    }
+  };
+  const adoptedAnnouncement = await open(atRevision(a, 7));
+  expect(await open(a)).toBe(adoptedAnnouncement);
+});
+
 const refusal = (reason: string) => ({
   code: "refused",
   id: "r",

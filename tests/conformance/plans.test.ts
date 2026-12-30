@@ -7,7 +7,10 @@ import type { PlanRecord } from "../../src/protocol/generated";
 import { createFixtureServer } from "../../fixtures/server/index";
 import { runPlanConformance, runPlanSuite } from "../../src/conformance/plans";
 import { createConformanceRun } from "../../src/conformance/run-context";
-import { runConformance } from "../../src/conformance/index";
+import {
+  runConformance,
+  runPlanConformance as runPublicPlanConformance,
+} from "../../src/conformance/index";
 import type { HttpRequest } from "../../src/conformance/index";
 import { runFormFillConformance } from "../../src/conformance/form-fill";
 import {
@@ -89,6 +92,262 @@ it("runs planning values, digest confirmation, refusal and undo over HTTP", asyn
     await host.close();
   }
 });
+
+it("keeps the returned result unchanged when late Undo proof changes the digest", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  const real = sameOriginRequest(host.url);
+  const time = useProofClock();
+  const firstRead = deferred<void>();
+  const held = deferred<void>();
+  const late = deferred<void>();
+  let written = false;
+  let reads = 0;
+  try {
+    const suite = runPublicPlanConformance(async (path, init, options) => {
+      const answer = await real(path, init, options);
+      if (init?.headers?.["waypoint-step"] === "undo-a.0") written = true;
+      if (!written || path !== "/plans/undo-a") return answer;
+      const record = answer.body as PlanRecord;
+      const body = { ...record, state: "running", outcomes: [] };
+      if (++reads === 1) {
+        firstRead.resolve();
+        return { ...answer, body };
+      }
+      if (reads === 2) {
+        held.resolve();
+        await late.promise;
+        return {
+          ...answer,
+          body: { ...body, plan: { ...record.plan, digest: "revised-undo" } },
+        };
+      }
+      return { ...answer, body };
+    });
+    await firstRead.promise;
+    await time.advance(500);
+    await held.promise;
+    await time.advance(4500);
+    const result = await suite;
+    expect(result).toMatchObject({ passed: true, failures: [] });
+    late.resolve();
+    await time.advance(0);
+    expect(result).toMatchObject({ passed: true, failures: [] });
+  } finally {
+    time.restore();
+    await host.close();
+  }
+});
+
+it.each([
+  ["run", "plan-a", "ready", "changed"],
+  ["run", "plan-a", "write readback", "changed"],
+  ["run", "plan-a", "completion observation", "missing"],
+  ["run", "plan-a", "completion observation", "revised then completed"],
+  ["run", "plan-a", "write readback", "partial"],
+  ["run", "plan-a", "write readback", "non-immediate"],
+  ["run", "plan-a", "ready", "unreadable and refused"],
+  ["run", "plan-a", "ready", "awaiting confirmation"],
+  ["run", "plan-a", "ready", "draft"],
+  ["run", "plan-a", "write readback", "proposed"],
+  ["run", "plan-a", "write readback", "cancelled"],
+  ["run", "plan-a", "completion observation", "undoing"],
+  ["run", "plan-a", "completion observation", "submitted"],
+  ["run", "plan-a", "completion observation", "undone"],
+  ["run", "plan-a", "write readback", "no proof"],
+  ["run", "plan-a", "write readback", "undo renewal refused"],
+  ["run", "plan-a", "write readback", "both plans changed"],
+  ["refuse", "plan-a", "ready", "unknown step"],
+  ["refuse", "plan-a", "write readback", "changed"],
+  ["refuse", "plan-a", "completion observation", "missing"],
+  ["run", "undo-a", "write readback", "changed"],
+  ["run", "undo-a", "write readback", "missing"],
+  ["run", "undo-a", "ready", "empty undo digest"],
+  ["run", "undo-a", "ready", "missing undo digest"],
+] as const)(
+  "checks %s digest on %s %s: %s",
+  async (scenario, target, point, response) => {
+    const host = await createFixtureServer({ testMode: true });
+    const real = sameOriginRequest(host.url);
+    let selected = false;
+    let accepted = false;
+    let wrote = false;
+    let readbacks = 0;
+    let injected = 0;
+    let confirmationAcceptances = 0;
+    let undoWrites = 0;
+    const undoDigestAbsent = response.endsWith("undo digest");
+    const states: PlanRecord["state"][] = [];
+    try {
+      const result = await runPublicPlanConformance(async (path, init) => {
+        const sent = init?.body ? JSON.parse(init.body) : undefined;
+        if (sent?.planScenario) selected = sent.planScenario === scenario;
+        const answer = await real(path, init);
+        if (!selected) return answer;
+        if (sent?.kind === "confirm" && answer.status === 200) {
+          accepted = true;
+          confirmationAcceptances++;
+        }
+        const step = init?.headers?.["waypoint-step"];
+        if (step === `${target}.0`) {
+          wrote = true;
+          if (response === "unknown step") return { status: 401, body: null };
+        }
+        if (step === "undo-a.0") undoWrites++;
+        if (
+          response === "undo renewal refused" &&
+          path === "/plans/undo-a/heartbeat"
+        )
+          return { status: 403, body: null };
+        if ((init?.method ?? "GET") !== "GET") return answer;
+        if (
+          response === "both plans changed" &&
+          undoWrites &&
+          path === "/plans/undo-a"
+        ) {
+          const record = answer.body as PlanRecord;
+          return {
+            ...answer,
+            body: {
+              ...record,
+              plan: { ...record.plan, digest: "revised-undo" },
+            },
+          };
+        }
+        if (path !== `/plans/${target}`) return answer;
+        const record = answer.body as PlanRecord | null;
+        if (record?.plan?.kind !== "immediate") return answer;
+        if (!accepted && record.plan.stage === "draft")
+          return {
+            ...answer,
+            body: {
+              ...record,
+              plan: { ...record.plan, digest: "draft-digest" },
+            },
+          };
+        if (!accepted || record.plan.stage !== "final") return answer;
+        if (undoDigestAbsent) {
+          injected++;
+          const digest = response === "empty undo digest" ? "" : undefined;
+          return injected === 1
+            ? {
+                ...answer,
+                body: { ...record, plan: { ...record.plan, digest } },
+              }
+            : { ...answer, body: { ...record, state: "completed" } };
+        }
+        if (wrote) readbacks++;
+        const index =
+          response === "revised then completed"
+            ? 1
+            : point === "completion observation"
+              ? 2
+              : 1;
+        if (point === "ready" ? wrote : readbacks < index) return answer;
+        if (response === "unreadable and refused") {
+          if (injected === 0) {
+            injected++;
+            return { status: 200, body: null };
+          }
+          if (injected === 1) {
+            injected++;
+            return {
+              status: 401,
+              body: {
+                ...record,
+                plan: { ...record.plan, digest: "revised-digest" },
+              },
+            };
+          }
+          return answer;
+        }
+        if (
+          injected >=
+          (response === "revised then completed" ||
+          response === "both plans changed"
+            ? 2
+            : 1)
+        )
+          return answer;
+        let state = record.state;
+        switch (response) {
+          case "awaiting confirmation":
+            state = "awaiting-confirmation";
+            break;
+          case "revised then completed":
+            if (!injected) state = "awaiting-confirmation";
+            break;
+          case "proposed":
+          case "cancelled":
+          case "undoing":
+          case "submitted":
+          case "undone":
+            state = response;
+            break;
+          case "no proof":
+            state = "needs-attention";
+        }
+        states.push(state);
+        injected++;
+        if (response === "partial")
+          return { ...answer, body: { state, outcomes: record.outcomes } };
+        const { digest, ...rest } = record.plan;
+        const plan =
+          response === "missing"
+            ? rest
+            : {
+                ...rest,
+                digest: `${digest}-revised`,
+                kind: response === "non-immediate" ? "timed" : rest.kind,
+                stage: response === "draft" ? "draft" : rest.stage,
+              };
+        const outcomes = response === "no proof" ? [] : record.outcomes;
+        return { ...answer, body: { ...record, state, plan, outcomes } };
+      });
+      expect(confirmationAcceptances).toBe(1);
+      expect(injected).toBe(
+        response === "unreadable and refused" ||
+          response === "revised then completed" ||
+          response === "both plans changed" ||
+          undoDigestAbsent
+          ? 2
+          : 1,
+      );
+      if (response === "revised then completed")
+        expect(states).toEqual(["awaiting-confirmation", "completed"]);
+      if (response === "draft") expect(states).toEqual(["running"]);
+      const passes = [
+        "partial",
+        "non-immediate",
+        "unreadable and refused",
+        "awaiting confirmation",
+        "draft",
+        "proposed",
+        "cancelled",
+      ].includes(response);
+      const name = `plan ${scenario}`;
+      const expected = passes
+        ? []
+        : [
+            name,
+            `${name}: ${target} digest ${response === "missing" || undoDigestAbsent ? "missing" : "changed"}`,
+          ];
+      if (response === "no proof")
+        expected.push(`${name}: attribution-missing`);
+      if (response === "undo renewal refused")
+        expected.push(`${name}: renewal-refused`);
+      if (response === "both plans changed")
+        expected.push(`${name}: undo-a digest changed`);
+      if (response === "unknown step")
+        expected.push(`${name}: step refusal unknown`);
+      expect(result.failures).toEqual(expected);
+      expect(result.passed).toBe(passes);
+      if (point === "ready") expect(wrote).toBe(!undoDigestAbsent);
+      if (response === "both plans changed") expect(undoWrites).toBe(1);
+    } finally {
+      await host.close();
+    }
+  },
+);
 
 for (const fault of [
   "completed",
@@ -1586,6 +1845,7 @@ it.each([
   "terminal undo",
   "missing undo",
   "host completed",
+  "protected host completed",
 ] as const)(
   "judges successful plan writes with %s proof visibility",
   async (visibility) => {
@@ -1602,6 +1862,32 @@ it.each([
     let written = false;
     let forwardWrites = 0;
     let hostWrites = 0;
+    let conversationId = "";
+    let protectedReads = 0;
+    const hostCompletes = visibility.endsWith("host completed");
+    const completedRead = (value: PlanRecord): PlanRecord => {
+      if (visibility !== "protected host completed") return value;
+      protectedReads++;
+      return {
+        ...value,
+        recovery: {
+          profile: "plan-recovery-v1",
+          phase: "completed",
+          generation: "example-generation",
+          round: 0,
+          revision: 1,
+          conversationId,
+          slots: {
+            stop: 0,
+            "cancel-initial": 0,
+            "cancel-review": 0,
+            leave: 0,
+            keep: 0,
+          },
+          versions: { evidence: 0, winner: 0, decisionResolution: 0 },
+        },
+      };
+    };
     let reads = 0;
     let renewals = 0;
     let record: PlanRecord | undefined;
@@ -1661,20 +1947,23 @@ it.each([
             return { status: 200, body: record };
           }
           const answer = await real(path, init, options);
+          if (forward && path === "/conversations")
+            conversationId = (answer.body as { id: string }).id;
           if (
             forward &&
             patch &&
             canonical === (undo ? "undo-a.0" : "plan-a.0")
           )
             written = true;
-          if (
-            forward &&
-            visibility === "host completed" &&
-            path === planPath &&
-            !hostWrites
-          ) {
+          if (forward && hostCompletes && path === planPath) {
             const value = answer.body as PlanRecord;
-            if (value.state === "running" && value.plan.kind === "immediate") {
+            if (value.state === "completed")
+              return { ...answer, body: completedRead(value) };
+            if (
+              !hostWrites &&
+              value.state === "running" &&
+              value.plan.kind === "immediate"
+            ) {
               const step = value.plan.steps[0]!.request!;
               const applied = await real(
                 step.path,
@@ -1694,7 +1983,10 @@ it.each([
               const completed = await real(path, init, options);
               return {
                 ...completed,
-                body: { ...(completed.body as PlanRecord), outcomes: [] },
+                body: completedRead({
+                  ...(completed.body as PlanRecord),
+                  outcomes: [],
+                }),
               };
             }
           }
@@ -1749,10 +2041,12 @@ it.each([
       }
       if (visibility === "terminal forward") expect(reads).toBe(3);
       if (visibility === "terminal undo") expect(reads).toBe(2);
-      if (visibility === "host completed") expect(hostWrites).toBe(1);
-      expect(forwardWrites).toBe(visibility === "host completed" ? 0 : 1);
+      if (hostCompletes) expect(hostWrites).toBe(1);
+      if (visibility === "protected host completed")
+        expect(protectedReads).toBe(2);
+      expect(forwardWrites).toBe(hostCompletes ? 0 : 1);
       expect(renewals).toBe(
-        visibility === "host completed"
+        hostCompletes
           ? 1
           : visibility === "missing" || visibility === "retired"
             ? 1

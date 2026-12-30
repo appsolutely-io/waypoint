@@ -119,7 +119,7 @@ export interface OnDemandContext {
   confirmedDigest(planId: string): string | undefined;
   finishPlanRead(read: Scope): boolean;
   // Reads a plan's record for the scope and shows it unless superseded.
-  showPlan(planId: string, scope: ScopeSignal): Promise<void>;
+  showPlan(planId: string, scope: ScopeSignal, openId?: string): Promise<void>;
   switchTo(
     id: string,
     owners: readonly ScopeSignal[],
@@ -810,7 +810,11 @@ export function createOnDemand(context: OnDemandContext) {
       await client.loadFlows().catch(() => {});
     },
     // Reads the plan's record from the host again and shows its facts.
-    async readPlan(scope: ScopeSignal, planId?: string): Promise<void> {
+    async readPlan(
+      scope: ScopeSignal,
+      planId?: string,
+      openId?: string,
+    ): Promise<void> {
       await context.ready;
       if (
         !planId ||
@@ -820,7 +824,7 @@ export function createOnDemand(context: OnDemandContext) {
         scope.aborted
       )
         return;
-      await context.showPlan(planId, scope);
+      await context.showPlan(planId, scope, openId);
     },
   };
 }

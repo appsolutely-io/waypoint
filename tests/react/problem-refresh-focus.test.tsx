@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ConfigProvider } from "antd";
 import { afterEach, expect, it, vi } from "vitest";
@@ -32,7 +39,9 @@ it.each([
   ["default", "blurred"],
   ["default", "interrupted"],
   ["default", "host-action"],
+  ["default", "host-reload"],
   ["default", "host-button"],
+  ["default", "role-button"],
   ["default", "disabled"],
   ["default", "success"],
 ] as const)("Refresh focus (%s / %s)", async (skin, destination) => {
@@ -64,6 +73,17 @@ it.each([
   const button = ({ children, onPress, ...attributes }: ButtonProps) => {
     if (hidesRetry && children === "Retry") return null;
     if (destination === "host-button") delete attributes["data-action"];
+    if (destination === "role-button")
+      return (
+        <span
+          role="button"
+          tabIndex={0}
+          onKeyDown={(event) => event.key === "Enter" && onPress?.()}
+          {...attributes}
+        >
+          {children}
+        </span>
+      );
     return (
       <button
         type="button"
@@ -75,7 +95,9 @@ it.each([
       </button>
     );
   };
-  const customAlert = destination === "host-action";
+  const customAlert =
+    destination === "host-action" || destination === "host-reload";
+  const discard = vi.fn();
   const hostAction = "Read conversation again";
   const sentence = "This conversation could not be loaded.";
   render(
@@ -86,6 +108,7 @@ it.each([
         {...skinProps}
         {...((hidesRetry ||
           destination === "host-button" ||
+          destination === "role-button" ||
           destination === "disabled") && {
           primitives: { button },
         })}
@@ -97,9 +120,14 @@ it.each([
                     ? "Conversation changed."
                     : sentence,
                 action: (
-                  <button type="button" onClick={() => void client.refresh()}>
-                    {hostAction}
-                  </button>
+                  <>
+                    <button type="button" onClick={discard}>
+                      Discard draft
+                    </button>
+                    <button type="button" onClick={() => void client.refresh()}>
+                      {hostAction}
+                    </button>
+                  </>
                 ),
               })
             : undefined
@@ -147,7 +175,7 @@ it.each([
         read.resolve(
           await base.transport.read(client.getSnapshot().conversationId),
         );
-      else if (destination === "reload")
+      else if (destination === "reload" || destination === "host-reload")
         read.reject(
           new ConversationReadError(client.getSnapshot().conversationId, 404),
         );
@@ -160,7 +188,7 @@ it.each([
       return;
     }
     expect(refresh.isConnected).toBe(false);
-    if (destination === "reload") {
+    if (destination === "reload" || destination === "host-reload") {
       expect(document.activeElement).toBe(
         within(alert()).getByRole("button", { name: "Reload conversation" }),
       );
@@ -172,12 +200,12 @@ it.each([
       destination === "retry" ||
       destination === "interrupted" ||
       destination === "host-button" ||
-      customAlert ||
+      destination === "role-button" ||
       startsWithPlan
-        ? within(alert()).getByRole("button", {
-            name: customAlert ? hostAction : "Retry",
-          })
+        ? within(alert()).getByRole("button", { name: "Retry" })
         : {
+            "host-action": () =>
+              screen.getByRole("textbox", { name: "Message" }),
             composer: () => screen.getByRole("textbox", { name: "Message" }),
             transcript: () => screen.getByRole("region", { name: "Messages" }),
             outside: () => outside,
@@ -185,6 +213,7 @@ it.each([
             disabled: () => screen.getByRole("textbox", { name: "Message" }),
           }[destination]();
     expect(document.activeElement).toBe(expected);
+    expect(discard).not.toHaveBeenCalled();
   } finally {
     observer.disconnect();
   }
@@ -212,7 +241,7 @@ it("focuses the next Retry when negotiation fails again", async () => {
 });
 
 it.each(["sign-in", "rate-limited"] as const)(
-  "uses its own composer when the %s alert has no usable recovery button",
+  "stays in its own chat when a %s problem replaces the button",
   async (code) => {
     const first = createWaypointClient(config());
     const second = createWaypointClient(
@@ -245,15 +274,12 @@ it.each(["sign-in", "rate-limited"] as const)(
     act(() => second.report({ code, id: "session", retryAfter: 60_000 }));
     expect(original.isConnected).toBe(false);
     expect(sibling.isConnected).toBe(true);
-    if (code === "sign-in") expect(ownAlert.queryByRole("button")).toBeNull();
-    else
-      expect(
-        ownAlert
-          .getByRole("button", { name: "Retry" })
-          .getAttribute("aria-disabled"),
-      ).toBe("true");
+    const waiting = ownAlert.queryByRole("button", { name: "Retry" });
+    expect(waiting?.getAttribute("aria-disabled")).toBe(
+      code === "sign-in" ? undefined : "true",
+    );
     expect(document.activeElement).toBe(
-      secondChat.getByRole("textbox", { name: "Message" }),
+      waiting ?? secondChat.getByRole("textbox", { name: "Message" }),
     );
   },
 );
@@ -278,4 +304,118 @@ it("does not hand the alert's focus to a replacement client", async () => {
   expect(original.isConnected).toBe(false);
   expect(within(alert()).getByRole("button", { name: "Retry" })).toBeTruthy();
   expect(document.activeElement).toBe(document.body);
+});
+
+it("never hands focus to another action of the same host text", async () => {
+  const client = createWaypointClient(config());
+  clients.push(client);
+  await client.ready;
+  client.report({ code: "unavailable", id: "first" });
+  render(
+    <WaypointChat
+      client={client}
+      problemText={() => ({
+        text: "Something went wrong.",
+        action: (
+          <>
+            <button type="button">Discard draft</button>
+            <button type="button">Try again</button>
+          </>
+        ),
+      })}
+    />,
+  );
+  const again = within(alert()).getByRole("button", { name: "Try again" });
+  again.focus();
+  expect(fireEvent.keyDown(again, { key: "Enter", repeat: true })).toBe(true);
+  act(() => client.report({ code: "unavailable", id: "second" }));
+  expect(again.isConnected).toBe(false);
+  expect(document.activeElement).toBe(
+    screen.getByRole("textbox", { name: "Message" }),
+  );
+});
+
+const unavailable = async () => {
+  const base = config();
+  const read = vi.fn(base.transport.read);
+  const client = createWaypointClient({
+    ...base,
+    transport: { ...base.transport, read },
+  });
+  clients.push(client);
+  await client.ready;
+  read.mockRejectedValueOnce(
+    new ConversationReadError(client.getSnapshot().conversationId, 404),
+  );
+  await client.refresh();
+  expect(client.getSnapshot().conversationUnavailable).toBe(true);
+  return client;
+};
+
+it.each([
+  ["default", {}],
+  ["antd", antdSkin],
+] as const)(
+  "hands focus to the composer once Reload conversation succeeds (%s)",
+  async (_skin, skinProps) => {
+    const client = await unavailable();
+    render(
+      <ConfigProvider theme={{ token: { colorBorder: "#767676" } }}>
+        <WaypointChat client={client} {...skinProps} />
+      </ConfigProvider>,
+    );
+    const reload = within(alert()).getByRole("button", {
+      name: "Reload conversation",
+    });
+    reload.focus();
+    await userEvent.setup().keyboard("{Enter}");
+    await act(flush);
+    expect(client.getSnapshot().conversationUnavailable).toBe(false);
+    expect(reload.isConnected).toBe(false);
+    expect(document.activeElement).toBe(
+      screen.getByRole("textbox", { name: "Message" }),
+    );
+  },
+);
+
+it("passes over an own button that cannot take focus", async () => {
+  const client = await unavailable();
+  client.report({ code: "replaced", id: "notice" });
+  render(
+    <WaypointChat
+      client={client}
+      primitives={{
+        button: ({ children, onPress, ...attributes }: ButtonProps) => (
+          <button
+            type="button"
+            onClick={onPress}
+            {...attributes}
+            disabled={children === "Reload conversation"}
+          >
+            {children}
+          </button>
+        ),
+      }}
+    />,
+  );
+  const refresh = within(alert()).getByRole("button", { name: "Refresh" });
+  refresh.focus();
+  act(() => client.report({ code: "unavailable", id: "stream" }));
+  expect(refresh.isConnected).toBe(false);
+  expect(document.activeElement).toBe(
+    within(alert()).getByRole("button", { name: "Retry" }),
+  );
+});
+
+it("ignores only a held Enter key on the alert's own button", async () => {
+  const client = createWaypointClient(config());
+  clients.push(client);
+  await client.ready;
+  client.report({ code: "unavailable", id: "notice" });
+  render(<WaypointChat client={client} />);
+  const retry = within(alert()).getByRole("button", { name: "Retry" });
+  // `false`: the browser does not press the button for this event.
+  expect(fireEvent.keyDown(retry, { key: "Enter", repeat: true })).toBe(false);
+  expect(fireEvent.keyDown(retry, { key: "Enter" })).toBe(true);
+  expect(fireEvent.keyDown(retry, { key: "Tab", repeat: true })).toBe(true);
 });

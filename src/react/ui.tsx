@@ -3626,6 +3626,9 @@ function ChatBody({
     messageProblem || (shownProblem && editProblem === shownProblem)
       ? undefined
       : shownProblem;
+  // Only a host's text brings an action, and it can do anything: focus is
+  // never handed to a button beside it.
+  const hostAction = !!conversationProblem && !!problem?.action;
   const problemFocus = useRef<{ element: Element; owner: string } | null>(null);
   useLayoutEffect(() => {
     const was = problemFocus.current;
@@ -3636,9 +3639,10 @@ function ChatBody({
       removed: was.element,
       stillCurrent: () => chatFocus.value.owner() === was.owner,
     };
-    const replacement = conversationAlert.current?.querySelector<HTMLElement>(
-      ':is(button, [role="button"]):not([aria-disabled="true"]:not([aria-busy="true"]))',
-    );
+    const buttons = hostAction
+      ? undefined
+      : conversationAlert.current?.querySelectorAll('button, [role="button"]');
+    const replacement = Array.from(buttons ?? []).find(focusable);
     if (focusFor(chatFocus.value, replacement, guard)) return;
     focusFor(chatFocus.value, chatFocus.value.composer(), {
       ...guard,
@@ -4895,6 +4899,11 @@ function ChatBody({
                   element: event.target,
                   owner: chatFocus.value.owner(),
                 };
+              }}
+              onKeyDown={(event) => {
+                // A key held through a failed read must not read again.
+                if (!hostAction && event.key === "Enter" && event.repeat)
+                  event.preventDefault();
               }}
             >
               {state.conversationUnavailable && (

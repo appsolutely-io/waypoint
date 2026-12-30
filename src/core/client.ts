@@ -712,7 +712,10 @@ export interface WaypointClient {
   keepChanges(review: KeepChangesReviewResult): Promise<void>;
   resumePlan(): Promise<void>;
   retryUndo(): Promise<void>;
-  /** Reads the plan's record from the host again and shows it. */
+  /**
+   * Every host call to `readPlan(id)` with an id opens that plan, so polling
+   * another plan this way brings it to the front on each live, valid answer.
+   */
   readPlan(id?: string): Promise<void>;
   /**
    * Loads every flow tab's list; a newer call supersedes this one, which
@@ -4219,7 +4222,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       }
     });
   // Every plan record, from any source, is adopted only through the gate.
-  const adoptPlan = (plan: PlanRecord): boolean => {
+  const adoptPlan = (plan: PlanRecord, openId?: string): boolean => {
     if (restricted()) return false;
     const gate = recoveryGate(plan);
     if (gate === "error") {
@@ -4233,7 +4236,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         plan.recovery?.revision === adopted.get(gateKey(plan.id))?.revision) &&
       staleControl.delete(plan.id);
     if (gate === "ignore") {
-      if (freed) update({});
+      const held =
+        openId === plan.id && state.plan?.id !== plan.id
+          ? adopted.get(gateKey(plan.id))
+          : undefined;
+      if (held) update({ plan: JSON.parse(held.bytes) as PlanRecord });
+      else if (freed) update({});
       return false;
     }
     remember(plan);
@@ -5073,9 +5081,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         () => finishPlanRead(read),
       );
     },
-    readPlan(id = state.plan?.id) {
+    readPlan(id) {
       const scope = conversationScope.signal;
-      return later((actions) => actions.readPlan(scope, id));
+      const target = id === undefined ? state.plan?.id : id;
+      return later((actions) => actions.readPlan(scope, target, id));
     },
     setPlan(plan) {
       adoptPlan(plan);
@@ -5821,11 +5830,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     id === undefined ? undefined : { agreementId: id };
   // Reads a plan's record for the scope that asked and shows it, unless a
   // newer read or the end of that scope superseded it.
-  const showPlan = (id: string, scope: ScopeSignal) => {
+  const showPlan = (id: string, scope: ScopeSignal, openId?: string) => {
     const read = beginPlanRead(true, scope);
     return planRead(id, scope).then(
       (record) => {
-        if (finishPlanRead(read)) adoptPlan(record);
+        if (finishPlanRead(read)) adoptPlan(record, openId);
       },
       (error: unknown) => {
         if (finishPlanRead(read) && !isAgreementRefusal(error))

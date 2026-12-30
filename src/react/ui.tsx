@@ -3643,11 +3643,16 @@ function ChatBody({
       was.unavailable === state.conversationUnavailable
     )
       return;
-    focusFor(chatFocus.value, chatFocus.value.composer(), {
+    const composer =
+      conversationProblem || state.conversationUnavailable
+        ? null
+        : chatFocus.value.composer();
+    const fallback = chatFocus.value.transcript();
+    focusFor(chatFocus.value, composer, {
       owner: was.owner,
       removed: was.element,
       stillCurrent: () => chatFocus.value.owner() === was.owner,
-      fallback: chatFocus.value.transcript(),
+      fallback: fallback === conversationAlert.current ? null : fallback,
     });
   });
   const confirmEntry = planView?.actions.find(

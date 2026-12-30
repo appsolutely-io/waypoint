@@ -28,6 +28,7 @@ it.each([
   ["default", "plan-busy"],
   ["default", "plan-stopped"],
   ["default", "transcript"],
+  ["default", "inert"],
   ["default", "outside"],
   ["default", "blurred"],
   ["default", "interrupted"],
@@ -112,6 +113,10 @@ it.each([
   });
   observer.observe(alert(), { childList: true });
   try {
+    if (destination === "inert")
+      screen
+        .getByRole("region", { name: "Messages" })
+        .setAttribute("inert", "");
     refresh.focus();
     await userEvent.setup().keyboard("{Enter}");
     if (!customAlert) expect(refresh.getAttribute("aria-busy")).toBe("true");
@@ -127,7 +132,7 @@ it.each([
       expect(refresh.isConnected).toBe(false);
       expect(interim.getAttribute("aria-busy")).toBe("true");
       expect(document.activeElement).toBe(
-        screen.getByRole("textbox", { name: "Message" }),
+        screen.getByRole("region", { name: "Messages" }),
       );
     }
     await act(async () => {
@@ -164,11 +169,9 @@ it.each([
     const expected =
       destination === "outside"
         ? outside
-        : destination === "blurred"
+        : destination === "blurred" || destination === "inert"
           ? document.body
-          : unavailable || destination === "transcript"
-            ? screen.getByRole("region", { name: "Messages" })
-            : screen.getByRole("textbox", { name: "Message" });
+          : screen.getByRole("region", { name: "Messages" });
     expect(document.activeElement).toBe(expected);
     expect(discard).not.toHaveBeenCalled();
   } finally {
@@ -176,7 +179,94 @@ it.each([
   }
 });
 
-it("returns to the composer when negotiation fails again", async () => {
+async function failedRefresh() {
+  const base = config();
+  const read = vi.fn(base.transport.read);
+  const send = vi.fn(base.transport.send);
+  const client = createWaypointClient({
+    ...base,
+    transport: { ...base.transport, read, send },
+  });
+  clients.push(client);
+  await client.ready;
+  read.mockRejectedValueOnce(new Error("offline"));
+  await client.refresh();
+  return { client, read, send };
+}
+
+it.each([
+  ["Enter", "held"],
+  ["Enter", "pressed again"],
+  ["Mod+Enter", "held"],
+  ["Mod+Enter", "pressed again"],
+  ["Space", "held"],
+] as const)(
+  "preserves the draft after a failed Retry (%s / %s)",
+  async (key, gesture) => {
+    const { client, read, send } = await failedRefresh();
+    const draft = "Draft";
+    await client.setDraft(draft);
+    read.mockRejectedValueOnce(new Error("offline"));
+    const space = key === "Space";
+    render(
+      <WaypointChat
+        client={client}
+        shortcuts={key === "Mod+Enter" ? { send: key } : undefined}
+        problemText={
+          space
+            ? () => ({
+                text: "Offline",
+                action: (
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(event) => {
+                      if (event.key === " ") void client.refresh();
+                    }}
+                  >
+                    Retry
+                  </span>
+                ),
+              })
+            : undefined
+        }
+      />,
+    );
+    const retry = within(alert()).getByRole("button", { name: "Retry" });
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message",
+    });
+    const before = read.mock.calls.length;
+    const user = userEvent.setup();
+    retry.focus();
+    const code = space ? "Space" : "Enter";
+    await user.keyboard(gesture === "held" ? `[${code}>2/]` : "{Enter}{Enter}");
+    await act(flush);
+    expect(retry.isConnected).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    expect(field.value).toBe(draft);
+    expect(read).toHaveBeenCalledTimes(before + 1);
+    expect(document.activeElement).toBe(
+      screen.getByRole("region", { name: "Messages" }),
+    );
+  },
+);
+
+it("returns to the composer when Retry clears a failed refresh", async () => {
+  const { client } = await failedRefresh();
+  render(<WaypointChat client={client} />);
+  const retry = within(alert()).getByRole("button", { name: "Retry" });
+  retry.focus();
+  await userEvent.setup().keyboard("{Enter}");
+  await act(flush);
+  expect(client.getSnapshot().problem).toBeNull();
+  expect(retry.isConnected).toBe(false);
+  expect(document.activeElement).toBe(
+    screen.getByRole("textbox", { name: "Message" }),
+  );
+});
+
+it("focuses the transcript when negotiation fails again", async () => {
   const base = config();
   const negotiate = vi.fn(async () => {
     throw new Error("offline");
@@ -196,7 +286,7 @@ it("returns to the composer when negotiation fails again", async () => {
   expect(original.isConnected).toBe(false);
   expect(retry()).toBeTruthy();
   expect(document.activeElement).toBe(
-    screen.getByRole("textbox", { name: "Message" }),
+    screen.getByRole("region", { name: "Messages" }),
   );
 });
 
@@ -239,7 +329,7 @@ it.each(["sign-in", "rate-limited"] as const)(
       code === "sign-in" ? undefined : "true",
     );
     expect(document.activeElement).toBe(
-      secondChat.getByRole("textbox", { name: "Message" }),
+      secondChat.getByRole("region", { name: "Messages" }),
     );
   },
 );

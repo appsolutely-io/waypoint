@@ -17,7 +17,10 @@ import {
   usePlanView,
   type BlockAnswer,
 } from "../../src/hooks/index";
-import { createWaypointClient } from "../../src/core/client";
+import {
+  ConversationReadError,
+  createWaypointClient,
+} from "../../src/core/client";
 import type { WaypointClient } from "../../src/core/client";
 import type { Message, PlanRecord } from "../../src/protocol/generated";
 import samples from "../protocol/samples.json";
@@ -28,7 +31,7 @@ import {
   WaypointProvider,
   type ButtonProps,
 } from "../../src/react/ui";
-import { config } from "../support/client";
+import { config, createManualClock, deferred, flush } from "../support/client";
 afterEach(cleanup);
 // The chat's parts load on demand: the first test waits for them.
 vi.setConfig({ testTimeout: 30_000 });
@@ -496,6 +499,77 @@ it("a Keep sheet's proceed kept from A keeps nothing after B replaced A", async 
     second.dispose();
   }
 });
+
+it.each(["loaded", "unavailable"])(
+  "clears stream Retry busy state when a throwing subscription is followed by a %s read",
+  async (kind) => {
+    const time = createManualClock();
+    const read = deferred<void>();
+    const base = config();
+    const fault = new Error("subscription unavailable");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    let subscriptions = 0;
+    const client = createWaypointClient({
+      ...base,
+      platform: { ...base.platform, clock: time.clock },
+      transport: {
+        ...base.transport,
+        negotiate: async () => ({
+          protocol: "1.0",
+          capabilities: [],
+          agreementId: "agreement",
+        }),
+        subscribe(_id, listener) {
+          if (++subscriptions === 2) throw fault;
+          listener({ type: "status", status: "reconnecting" });
+          return () => {};
+        },
+        async read(id) {
+          const at = time.clock.now();
+          if (at >= 8000) await read.promise;
+          if (at > 0 && (at < 8000 || kind === "unavailable"))
+            throw new ConversationReadError(id, 503);
+          return { id, protocol: "1.0", title: `at-${at}`, messages: [] };
+        },
+      },
+    });
+    try {
+      await client.ready;
+      await time.advance(8000);
+      expect(client.getSnapshot().streamUnavailable).toBe(true);
+      const run = vi.fn(() => client.refresh());
+      const { result } = renderHook(() => useRefresh(run), {
+        wrapper: ({ children }) => (
+          <WaypointProvider client={client}>{children}</WaypointProvider>
+        ),
+      });
+      let thrown = false;
+      act(() => {
+        try {
+          result.current.press();
+        } catch (error) {
+          expect(error).toBe(fault);
+          thrown = true;
+        }
+      });
+      expect(
+        thrown,
+        "Retry returns its read instead of throwing during press",
+      ).toBe(false);
+      expect(result.current.busy).toBe(true);
+      await act(async () => {
+        read.resolve();
+        await flush();
+      });
+      expect(result.current.busy).toBe(false);
+      await expect(run.mock.results[0]?.value).resolves.toMatchObject({ kind });
+    } finally {
+      read.resolve();
+      client.dispose();
+      log.mockRestore();
+    }
+  },
+);
 
 it("a refresh belongs to its client: B is not busy with A's, and A's kept press is retired", async () => {
   const first = await chatClient(messages);

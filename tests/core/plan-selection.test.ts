@@ -193,6 +193,24 @@ describe("opening a previously seen protected plan", () => {
     );
   });
 
+  it("keeps edits to the displayed copy out of the held record", async () => {
+    const h = await setup();
+    const a = record("running");
+    const b = record("completed", B);
+    h.client.setPlan(a);
+    h.client.setPlan(b);
+    await h.open(a);
+    const shown = h.display();
+    expect(shown).toEqual(a);
+    shown!.recovery!.phase = "readback";
+    h.client.setPlan(atRevision(b, 7));
+    await h.open(a);
+    expect(h.display(), "reopening restores the unedited held record").toEqual(
+      a,
+    );
+    expect(h.client.getSnapshot().problem).toBeNull();
+  });
+
   it.each(["identical", "older"] as const)(
     "fills an empty panel on a new visit with a %s answer",
     async (answer) => {
@@ -499,6 +517,31 @@ describe("reads outside the reopen case", () => {
       type: "plan.state",
       planId: A,
     });
+  });
+
+  it("refreshes the plan shown at the call without reopening it after another plan appears", async () => {
+    const h = await setup();
+    const a = record("completed");
+    const b = record("completed", B);
+    h.client.setPlan(a);
+    h.client.setPlan(b);
+    const pending = deferred<PlanRecord>();
+    const started = deferred<void>();
+    h.read.mockImplementationOnce(() => {
+      started.resolve();
+      return pending.promise;
+    });
+    const refresh = h.client.readPlan();
+    const newer = atRevision(a, 7);
+    h.client.setPlan(newer);
+    await started.promise;
+    expect(h.read.mock.calls.map(([id]) => id)).toEqual([B]);
+    pending.resolve(b);
+    await refresh;
+    expect(
+      h.display(),
+      "an id-less refresh must not reopen its target",
+    ).toEqual(newer);
   });
 
   it.each([

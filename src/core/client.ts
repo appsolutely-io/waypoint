@@ -4121,7 +4121,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           let observed = record;
           if (!didAdopt) {
             if (
-              scope.aborted ||
               run.signal.aborted ||
               restricted() ||
               record.id !== id ||
@@ -4139,12 +4138,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               )
             )
               return;
-            const acceptance = run.acceptance;
             if (
               accepted.recovery &&
               (!accepted.recovery.executionId ||
-                acceptance?.planId !== id ||
-                acceptance.executionId !== accepted.recovery.executionId ||
+                run.acceptance?.executionId !== accepted.recovery.executionId ||
                 accepted.recovery.revision <= (run.reportedRevision ?? -1))
             )
               return;

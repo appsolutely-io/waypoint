@@ -1212,6 +1212,7 @@ function planObservations(protectedPlan: boolean, twoSteps = false) {
     }),
   );
   const base = config();
+  const load = vi.fn(base.transport.read);
   const send = vi.fn<typeof base.transport.send>(async (reply) => ({
     id: reply.clientReplyId,
     ...(protectedPlan && reply.kind === "confirm" && { acceptance }),
@@ -1223,8 +1224,9 @@ function planObservations(protectedPlan: boolean, twoSteps = false) {
       ...base.transport,
       negotiate: async () => ({
         protocol: "1.0",
-        capabilities: ["plans", "plan-recovery"],
+        capabilities: ["plans", "plan-recovery", "form-fill"],
       }),
+      read: load,
       send,
     },
     plans: {
@@ -1261,6 +1263,7 @@ function planObservations(protectedPlan: boolean, twoSteps = false) {
     other,
     end,
     acceptance,
+    load,
     read,
     write,
     callback,
@@ -1764,6 +1767,171 @@ it.each([
       expect(h.client.getSnapshot().problem).toMatchObject({
         code: "invalid-plan",
       });
+  } finally {
+    h.client.dispose();
+  }
+});
+
+it.each(
+  [false, true].flatMap((protectedPlan) =>
+    (["running", "proposed"] as const).map((state) => ({
+      protectedPlan,
+      state,
+    })),
+  ),
+)(
+  "adds no callback for a hidden $state record (recovery=$protectedPlan)",
+  async ({ protectedPlan, state }) => {
+    const h = planObservations(protectedPlan);
+    const hidden: PlanRecord = { ...h.end(state), outcomes: [] };
+    const completed = h.end("completed", 5);
+    h.read
+      .mockResolvedValueOnce(h.running)
+      .mockImplementationOnce(async () => {
+        h.client.setPlan(h.other);
+        return hidden;
+      })
+      .mockResolvedValueOnce(completed);
+    try {
+      await h.confirm();
+      const continues = state === "running";
+      expect(h.read).toHaveBeenCalledTimes(continues ? 3 : 2);
+      expect(h.write).toHaveBeenCalledTimes(continues ? 1 : 0);
+      expect(h.intent).not.toHaveBeenCalled();
+      expect(h.client.getSnapshot().plan?.id).toBe(
+        continues ? completed.id : h.other.id,
+      );
+      expect(h.reports(), "callback sequence").toEqual([
+        h.notice(h.running),
+        ...(continues ? [h.notice(completed)] : []),
+      ]);
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it.each([false, true])(
+  "adds no callback once a refresh turns the conversation to form-fill (recovery=%s)",
+  async (protectedPlan) => {
+    const h = planObservations(protectedPlan);
+    h.read
+      .mockResolvedValueOnce(h.running)
+      .mockResolvedValueOnce(h.running)
+      .mockImplementationOnce(async () => {
+        const conversation =
+          await h.load.getMockImplementation()!("conversation-a");
+        h.load.mockResolvedValue({ ...conversation, mode: "form-fill" });
+        await h.client.refresh();
+        return h.end();
+      });
+    try {
+      await h.confirm();
+      expect(h.client.getSnapshot().conversation?.mode).toBe("form-fill");
+      expect(h.read).toHaveBeenCalledTimes(3);
+      expect(h.write).toHaveBeenCalledOnce();
+      expect(h.intent).not.toHaveBeenCalled();
+      expect(h.reports(), "callback sequence").toEqual(h.runningReports());
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it.each(["other content", "read-only", "newer completion"] as const)(
+  "checks a hidden result against a record that arrives just before its callback (%s)",
+  async (arrival) => {
+    // Holds the read after the step, with B displayed when it answers.
+    const holdResult = async () => {
+      const h = planObservations(true);
+      const pending = deferred<PlanRecord>();
+      const readStarted = deferred<void>();
+      h.read
+        .mockResolvedValueOnce(h.running)
+        .mockResolvedValueOnce(h.running)
+        .mockImplementationOnce(() => {
+          readStarted.resolve();
+          return pending.promise;
+        });
+      const run = h.confirm();
+      await readStarted.promise;
+      h.client.setPlan(h.other);
+      return { ...h, run, pending };
+    };
+    const control = await holdResult();
+    const h = await holdResult();
+    try {
+      // The control gives the last turn before the runner's callback, which
+      // is after the read itself passed the gate.
+      const before = control.callback.mock.calls.length;
+      let turns = 0;
+      control.pending.resolve(control.end());
+      while (control.callback.mock.calls.length === before && turns < 100) {
+        await Promise.resolve();
+        turns++;
+      }
+      await control.run;
+      expect(control.reports()).toEqual([
+        ...control.runningReports(),
+        control.notice(control.end()),
+      ]);
+
+      const stored =
+        arrival === "other content"
+          ? h.end("needs-attention")
+          : h.end("completed", 5);
+      if (arrival === "read-only") stored.recovery!.profile = "unknown-profile";
+      h.pending.resolve(h.end());
+      for (let turn = 1; turn < turns; turn++) await Promise.resolve();
+      h.client.setPlan(stored);
+      h.other.recovery!.revision++;
+      h.client.setPlan(h.other);
+      expect(h.reports()).toEqual(h.runningReports());
+      await h.run;
+
+      expect(h.read).toHaveBeenCalledTimes(3);
+      expect(h.write).toHaveBeenCalledOnce();
+      // A read refused at the gate would have stopped the run.
+      expect(h.intent).not.toHaveBeenCalled();
+      expect(h.client.getSnapshot().plan?.id).toBe(h.other.id);
+      expect(h.reports(), "callback sequence").toEqual([
+        ...h.runningReports(),
+        ...(arrival === "newer completion" ? [h.notice(stored)] : []),
+      ]);
+    } finally {
+      control.client.dispose();
+      h.client.dispose();
+    }
+  },
+);
+
+it("does not repeat a hidden result after an older record is adopted", async () => {
+  const h = planObservations(true, true);
+  const undone = h.end("undone", 7);
+  undone.outcomes.push({ ...undone.outcomes[0]!, stepId: "step-b" });
+  const running = h.end("running", 5);
+  const hiddenUndone = async () => {
+    h.other.recovery!.revision++;
+    h.client.setPlan(h.other);
+    return undone;
+  };
+  h.read
+    .mockResolvedValueOnce(h.running)
+    .mockResolvedValueOnce(h.running)
+    .mockImplementationOnce(hiddenUndone)
+    .mockResolvedValueOnce(running)
+    .mockImplementationOnce(hiddenUndone);
+  try {
+    await h.confirm();
+    expect(h.read).toHaveBeenCalledTimes(5);
+    expect(h.write).toHaveBeenCalledTimes(2);
+    expect(h.intent).not.toHaveBeenCalled();
+    expect(h.client.getSnapshot().plan?.id).toBe(h.other.id);
+    expect(h.reports(), "callback sequence").toEqual([
+      ...h.runningReports(),
+      h.notice(undone),
+      h.notice(running),
+    ]);
   } finally {
     h.client.dispose();
   }

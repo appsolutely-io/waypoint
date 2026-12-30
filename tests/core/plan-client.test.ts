@@ -3455,6 +3455,40 @@ describe("a failed legacy step request", () => {
     },
   );
 
+  it("reports a hidden plan's completion without a step warning when the host callback throws", async () => {
+    const h = await legacyClient();
+    const { done, step } = await h.start();
+    const entered = deferred<void>();
+    const readBack = deferred<PlanRecord>();
+    h.readPlan.mockImplementationOnce(() => {
+      entered.resolve();
+      return readBack.promise;
+    });
+    step.reject(lost);
+    await entered.promise;
+    h.client.setPlan(h.other);
+    h.onRecord.mockClear();
+    const failure = new Error("host record failure");
+    h.onRecord.mockImplementationOnce(() => {
+      throw failure;
+    });
+    const diagnostic = vi.spyOn(console, "error").mockReturnValue(undefined);
+    readBack.resolve({ ...h.running, state: "completed" });
+    await done;
+    expect(h.onRecord.mock.calls).toMatchObject([
+      [{ id: h.running.id, state: "completed" }],
+    ]);
+    expect(diagnostic).toHaveBeenCalledWith(
+      "Waypoint plans.onRecord failed",
+      failure,
+    );
+    expect(h.client.getSnapshot()).toMatchObject({
+      plan: { id: h.other.id, state: "awaiting-confirmation" },
+      problem: null,
+    });
+    expect(h.problems).toEqual([]);
+  });
+
   const attributed412 = { stepId: "step-a", status: 412, attributed: true };
   it.each([
     ["old 412", attributed412],

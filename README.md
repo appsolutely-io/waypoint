@@ -150,7 +150,7 @@ Import `@appsolutely-io/waypoint/styles.css` once. Its unlayered rules target on
 
 Ordinary CSS inheritance still applies, including fonts, colors and custom properties. Host antd controls also inherit the skin's `ConfigProvider` theme and motion settings. The animation names `wp-writing` and `wp-fade-in` are global.
 
-A host popup inside a chat drawer mounts in that drawer. When a host uses `antdPrimitives.drawer` without `closeLabel`, the close button moves to the end of the header and uses the chat's close label.
+A host antd popup triggered inside the chat’s antd drawer mounts there if it uses the default container. When a host uses `antdPrimitives.drawer` without `closeLabel`, the close button moves to the end of the header and uses the chat's close label.
 
 Hosts may explicitly opt into a CSS layer with the standard [`@import ... layer()` syntax](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/@import). With Tailwind 4, declare the complete layer order before any imports or other layers:
 

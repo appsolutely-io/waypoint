@@ -2,4 +2,4 @@
 "@appsolutely-io/waypoint": patch
 ---
 
-When a focused alert control disappears, hand focus to the alert's own Refresh, Retry or Reload conversation button, otherwise to the composer or transcript.
+When the conversation alert replaces or removes a focused control, hand focus to the composer or, if it cannot take focus, the transcript, even if the problem persists.

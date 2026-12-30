@@ -3647,7 +3647,7 @@ function ChatBody({
       owner: was.owner,
       removed: was.element,
       stillCurrent: () => chatFocus.value.owner() === was.owner,
-      fallback: conversationProblem ? null : chatFocus.value.transcript(),
+      fallback: chatFocus.value.transcript(),
     });
   });
   const confirmEntry = planView?.actions.find(

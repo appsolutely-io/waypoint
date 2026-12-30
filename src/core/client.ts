@@ -6001,7 +6001,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           // A refused Stop's freeze waits for a read fetched after the
           // refusal. When no renewal is negotiating to issue one (the binding
           // was already replaced, or its renewal has read already), this
-          // reads once; a stalled binding reads only on an explicit refresh.
+          // reads once. This refusal adds no read while the binding is stalled.
           if (
             holds &&
             current() &&

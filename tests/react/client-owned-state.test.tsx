@@ -148,6 +148,16 @@ async function missingChat() {
   };
 }
 
+function withoutVisit(client: WaypointClient): WaypointClient {
+  const snapshot = () => ({
+    ...client.getSnapshot(),
+    pendingRestoration: undefined,
+  });
+  let visible = snapshot();
+  client.subscribe(() => (visible = snapshot()));
+  return { ...client, getSnapshot: () => visible };
+}
+
 it.each([
   ["conversation-b", "with visit"],
   ["conversation-a", "with visit"],
@@ -156,17 +166,7 @@ it.each([
   "Reload belongs to the visit when switching to %s (%s)",
   async (destination, mode) => {
     const { client, read, hold } = await missingChat();
-    if (mode === "without visit") {
-      const snapshot = () => ({
-        ...client.getSnapshot(),
-        pendingRestoration: undefined,
-      });
-      let visible = snapshot();
-      client.subscribe(() => (visible = snapshot()));
-      await show({ ...client, getSnapshot: () => visible });
-    } else {
-      await show(client);
-    }
+    await show(mode === "without visit" ? withoutVisit(client) : client);
     const priorPress = kept.get(reloadLabel)!;
     const endOld = hold();
     try {
@@ -184,7 +184,18 @@ it.each([
         await press(reloadLabel);
         await step(priorPress);
         expect(read).toHaveBeenCalledOnce();
+        if (mode === "without visit") {
+          await step(() => client.switchConversation("conversation-a"));
+          expect(button(reloadLabel)?.getAttribute("aria-busy")).toBe("true");
+          read.mockClear();
+          await press(reloadLabel);
+          expect(read).not.toHaveBeenCalled();
+        }
         await step(() => endOld());
+        if (mode === "without visit") {
+          expect(button(reloadLabel)?.getAttribute("aria-busy")).toBeNull();
+          await step(() => client.switchConversation(destination));
+        }
         expect(button(reloadLabel)?.getAttribute("aria-busy")).toBe("true");
       } finally {
         await step(() => endNew());
@@ -195,6 +206,32 @@ it.each([
     }
   },
 );
+
+it("ending Reload in B keeps A busy without a visit number", async () => {
+  const { client, read, hold } = await missingChat();
+  await show(withoutVisit(client));
+  const endA = hold();
+  try {
+    await press(reloadLabel);
+    await step(() => client.switchConversation("conversation-b"));
+    const endB = hold();
+    try {
+      await press(reloadLabel);
+      expect(button(reloadLabel)?.getAttribute("aria-busy")).toBe("true");
+    } finally {
+      await step(() => endB());
+    }
+    expect(button(reloadLabel)?.getAttribute("aria-busy")).toBeNull();
+    await step(() => client.switchConversation("conversation-a"));
+    read.mockClear();
+    await press(reloadLabel);
+    expect(read).not.toHaveBeenCalled();
+    expect(button(reloadLabel)?.getAttribute("aria-busy")).toBe("true");
+  } finally {
+    await step(() => endA());
+  }
+  expect(button(reloadLabel)?.getAttribute("aria-busy")).toBeNull();
+});
 
 it("returning to the same client's visit keeps its Reload reserved", async () => {
   const { client, read, hold } = await missingChat();

@@ -59,23 +59,23 @@ export function useRefresh(run: () => Promise<unknown>) {
   const visit = useWaypointSelector(refreshVisit, Object.is, client);
   // Keep the reservation if the same client and visit are shown again.
   const [running] = useState(
-    () => new WeakMap<WaypointClient, number | string>(),
+    () => new WeakMap<WaypointClient, Set<number | string>>(),
   );
   const [, settle] = useState(0);
   const sameVisit = () => refreshVisit(client.getSnapshot()) === visit;
-  const done = () => {
-    if (running.get(client) !== visit) return;
-    running.delete(client);
-    if (sameVisit()) settle((count) => count + 1);
-  };
   const press = () => {
-    if (running.get(client) === visit || isReplaced(period) || !sameVisit())
-      return;
-    running.set(client, visit);
+    const visits = running.get(client) ?? new Set<number | string>();
+    if (visits.has(visit) || isReplaced(period) || !sameVisit()) return;
+    visits.add(visit);
+    running.set(client, visits);
     settle((count) => count + 1);
+    const done = () => {
+      visits.delete(visit);
+      if (sameVisit()) settle((count) => count + 1);
+    };
     void run().then(done, done);
   };
-  return { busy: running.get(client) === visit, press };
+  return { busy: running.get(client)?.has(visit) ?? false, press };
 }
 
 /**

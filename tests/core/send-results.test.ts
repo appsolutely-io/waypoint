@@ -238,6 +238,44 @@ for (const outcome of ["accepted", "dismissed"]) {
   });
 }
 
+for (const outcome of ["refusal", "acceptance"])
+  for (const place of [home, away])
+    for (const queued of [false, true]) {
+      it(`keeps the new ${queued ? "message" : "draft"} without storage after a dismissed send's ${outcome} in ${place}`, async () => {
+        const { start, posts } = session();
+        const { client, id, answer } = await start();
+        await client.switchConversation(away);
+        await client.switchConversation(home);
+        await client.dismiss(id);
+        await client.switchConversation(away);
+        await client.switchConversation(home);
+        const content = "new input";
+        await client.setDraft(content);
+        if (queued) {
+          expect(await client.send()).toBe(true);
+          await drain();
+          expect(posts).toHaveLength(2);
+        }
+        if (place === away) await client.switchConversation(away);
+        if (outcome === "refusal") answer.reject(refusal);
+        else answer.resolve({ id });
+        await drain();
+        if (place === away) await client.switchConversation(home);
+        expect(client.getSnapshot()).toMatchObject({
+          draft: queued ? "" : content,
+          pending: queued
+            ? [
+                {
+                  id: posts[1]!.id,
+                  content,
+                  failure: place === away ? { code: "in-doubt" } : null,
+                },
+              ]
+            : [],
+        });
+      });
+    }
+
 for (const peer of [false, true])
   for (const order of ["old first", "retry first", "lost retry"]) {
     it(`settles only the matching attempt with a same-id retry (${order}, peer=${peer})`, async () => {

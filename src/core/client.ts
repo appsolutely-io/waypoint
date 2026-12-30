@@ -2093,7 +2093,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         );
         if (includeDraft) owner.carriedDraft = undefined;
         owner.hasRead = true;
-        const shown = outboxes.get(owner.key);
+        // Without storage, revisions belong to one owner and restart on release.
+        const shown = port && outboxes.get(owner.key);
         if (
           shown &&
           shown !== owner &&

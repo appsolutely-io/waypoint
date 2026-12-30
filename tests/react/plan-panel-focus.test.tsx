@@ -109,7 +109,7 @@ describe.each([
     expect(document.activeElement).toBe(document.body);
   });
 
-  it.each(["none", "blank", "Connection lost"])(
+  it.each(["none", "blank", "  ", "Connection lost"])(
     "skips a zero-height transcript on replacement (conversation problem: %s)",
     async (problem) => {
       const { client } = await open();
@@ -126,6 +126,18 @@ describe.each([
       );
     },
   );
+
+  it("hands focus on inside a host's modal around the chat", async () => {
+    const { client, confirm } = await open();
+    const host = confirm.closest("body > div")!;
+    host.setAttribute("role", "dialog");
+    host.setAttribute("aria-modal", "true");
+    act(() => client.setPlan(awaiting("second")));
+    focus(await apply("second"));
+    act(() => client.setPlan(awaiting("third")));
+    await apply("third");
+    expect(document.activeElement).toBe(transcript());
+  });
 
   it.each(["usable", "absent", "disabled", "hidden"])(
     "a different plan hands focus to this chat with composer %s",

@@ -2958,7 +2958,7 @@ function ChatBody({
       if (removed.isConnected || recoveryRoot.current?.isConnected) return [];
       const target = chatFocus.value.transcript();
       // The live region stays mounted even when there is no problem to read.
-      if (target === conversationAlert.current && !target?.textContent)
+      if (target === conversationAlert.current && !target?.textContent?.trim())
         return [];
       return [target];
     },
@@ -3709,7 +3709,9 @@ function ChatBody({
         onFocusCapture={(event) => {
           const target = deepTarget(event.nativeEvent) as Element;
           // A drawer restores focus after this commit. Its return takes precedence.
-          if (!target.closest(MODAL_SELECTOR)) {
+          // A host's modal around the whole chat is not such a drawer.
+          const modal = target.closest(MODAL_SELECTOR);
+          if (!modal || modal.contains(event.currentTarget)) {
             recoveryRoot.current = event.target.closest("[data-recovery]");
             planHandoff({ target });
           }

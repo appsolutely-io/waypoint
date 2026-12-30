@@ -172,6 +172,11 @@ function ownValues(values: Record<string, unknown>): Record<string, unknown> {
 }
 export function createOnDemand(context: OnDemandContext) {
   const { config, client, report } = context;
+  const refuseReadOnly = (id: string) => {
+    if (!context.readOnly(id)) return false;
+    report({ code: "refused", id });
+    return true;
+  };
   const versionAttempts = new Map<
     string,
     {
@@ -556,10 +561,7 @@ export function createOnDemand(context: OnDemandContext) {
         return;
       }
       if (context.refusedPending(plan.id)) return;
-      if (context.readOnly(plan.id)) {
-        report({ code: "refused", id: plan.id });
-        return;
-      }
+      if (refuseReadOnly(plan.id)) return;
       try {
         const record = await context.awaited(
           "plans.resume",
@@ -595,6 +597,7 @@ export function createOnDemand(context: OnDemandContext) {
           if (!context.readOnly(plan.id)) client.setPlan(record);
           return;
         }
+        if (refuseReadOnly(plan.id)) return;
         const digest = context.confirmedDigest(plan.id);
         if (!digest || record.plan.digest !== digest) {
           client.setPlan({ ...record, state: "awaiting-confirmation" });
@@ -626,17 +629,15 @@ export function createOnDemand(context: OnDemandContext) {
         !config.plans?.retryUndo
       )
         return;
-      if (context.readOnly(planId)) {
-        report({ code: "refused", id: planId });
-        return;
-      }
+      if (refuseReadOnly(planId)) return;
       const record = await context.awaited(
         "plans.retryUndo",
         () => config.plans!.retryUndo!(planId),
         () => read.signal.aborted,
       );
-      if (context.finishPlanRead(read) && !scope.aborted)
-        client.setPlan(record);
+      if (!context.finishPlanRead(read) || scope.aborted) return;
+      if (refuseReadOnly(planId)) return;
+      client.setPlan(record);
     },
     // Runs a flow under the run scope its press created: a newer run,
     // dispose or leaving its conversation retires it before it dispatches

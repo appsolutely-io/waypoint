@@ -1533,7 +1533,7 @@ it("reports a changed plan when Resume and the completed plan name no execution"
   }
 });
 
-it("keeps a completed plan read-only when Resume answers before the new agreement's read", async () => {
+function renewingPlan() {
   let recovery = true;
   let agreement = 0;
   const h = planObservations(true, false, async () => ({
@@ -1541,21 +1541,14 @@ it("keeps a completed plan read-only when Resume answers before the new agreemen
     capabilities: recovery ? ["plans", "plan-recovery"] : ["plans"],
     agreementId: `agreement-${++agreement}`,
   }));
-  const result = h.end("completed", 5);
   const fresh = deferred<PlanRecord>();
-  try {
-    await h.client.ready;
-    h.client.setPlan(h.running);
-    const { answer, resumed } = await pendingResume(h);
-    h.client.setPlan(result);
+  const renew = async (shown: PlanRecord) => {
     for (const enabled of [false, true]) {
       recovery = enabled;
       const before = h.read.mock.calls.length;
       h.read
         .mockRejectedValueOnce({ code: "agreement-expired" })
-        .mockReturnValueOnce(
-          recovery ? fresh.promise : Promise.resolve(result),
-        );
+        .mockReturnValueOnce(recovery ? fresh.promise : Promise.resolve(shown));
       await h.client.readPlan();
       await until(() => h.read.mock.calls.length === before + 2);
       expect(
@@ -1563,7 +1556,21 @@ it("keeps a completed plan read-only when Resume answers before the new agreemen
       ).toBe(recovery);
       expect(h.client.getSnapshot().planReadOnly).toBe(true);
     }
-    expect(h.client.getSnapshot().plan).toEqual(result);
+    expect(h.client.getSnapshot().plan).toEqual(shown);
+  };
+  return { ...h, fresh, renew };
+}
+
+it("keeps a completed plan read-only when Resume answers before the new agreement's read", async () => {
+  const h = renewingPlan();
+  const result = h.end("completed", 5);
+  const { fresh } = h;
+  try {
+    await h.client.ready;
+    h.client.setPlan(h.running);
+    const { answer, resumed } = await pendingResume(h);
+    h.client.setPlan(result);
+    await h.renew(result);
     answer.resolve(result);
     await resumed;
     expect(h.client.getSnapshot().planReadOnly).toBe(true);
@@ -1574,6 +1581,71 @@ it("keeps a completed plan read-only when Resume answers before the new agreemen
   } finally {
     h.client.dispose();
   }
+});
+
+describe.each(["Undo", "Resume"] as const)("late %s reply", (action) => {
+  it.each([
+    ["pending", "same"],
+    ["pending", "newer"],
+    ["failed", "same"],
+    ["failed", "newer"],
+    ["accepted", "newer"],
+  ] as const)("renewal read %s, reply revision %s", async (read, reply) => {
+    const h = renewingPlan();
+    const undo = action === "Undo";
+    const shown = undo ? h.end("completed", 5) : h.running;
+    const answer = deferred<PlanRecord>();
+    const adapter = undo ? h.undo : h.resume;
+    adapter.mockReturnValueOnce(answer.promise);
+    try {
+      await h.client.ready;
+      h.client.setPlan(shown);
+      const pending = undo ? h.client.retryUndo() : h.client.resumePlan();
+      await until(() => adapter.mock.calls.length === 1);
+      await h.renew(shown);
+      if (read === "failed") {
+        h.fresh.reject(new Error("offline"));
+        await flush(32);
+      } else if (read === "accepted") {
+        h.fresh.resolve(shown);
+        await until(() => !h.client.getSnapshot().planReadOnly);
+      }
+      const result = structuredClone(shown);
+      if (reply === "newer") {
+        result.recovery!.revision++;
+        if (undo) result.state = "undone";
+      }
+      answer.resolve(result);
+      await pending;
+      const snapshot = h.client.getSnapshot();
+      expect(h.write).not.toHaveBeenCalled();
+      expect(h.send).not.toHaveBeenCalled();
+      expect(snapshot.planReadOnly).toBe(read !== "accepted");
+      if (read !== "accepted") {
+        expect(snapshot.plan).toEqual(shown);
+        expect(snapshot.problem).toEqual({ code: "refused", id: shown.id });
+      } else if (undo) {
+        expect(snapshot.plan).toEqual(result);
+        expect(snapshot.problem).toBeNull();
+      } else {
+        expect(snapshot.plan).toEqual({
+          ...result,
+          state: "awaiting-confirmation",
+        });
+        expect(snapshot.problem).toEqual({
+          code: "plan-changed",
+          id: shown.id,
+        });
+      }
+      if (read === "pending") {
+        h.fresh.resolve(shown);
+        await until(() => !h.client.getSnapshot().planReadOnly);
+        expect(h.client.getSnapshot().plan).toEqual(shown);
+      }
+    } finally {
+      h.client.dispose();
+    }
+  });
 });
 
 it.each([

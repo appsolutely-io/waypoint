@@ -1512,6 +1512,24 @@ it.each([
   },
 );
 
+it("reports a changed plan when Resume and the completed plan name no execution", async () => {
+  const h = planObservations(true);
+  const result = h.end("completed", 5);
+  delete result.recovery!.executionId;
+  try {
+    await h.client.ready;
+    h.client.setPlan(h.running);
+    const { answer, resumed } = await pendingResume(h);
+    h.client.setPlan(result);
+    expect(h.client.getSnapshot().plan).toEqual(result);
+    answer.resolve(result);
+    await resumed;
+    expect(h.client.getSnapshot().problem?.code).toBe("plan-changed");
+  } finally {
+    h.client.dispose();
+  }
+});
+
 it("keeps a completed plan read-only when Resume answers before the new agreement's read", async () => {
   let recovery = true;
   let agreement = 0;

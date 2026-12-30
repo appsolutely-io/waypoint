@@ -171,6 +171,7 @@ import {
   type ChunkLoad,
 } from "./chunks";
 import {
+  isConversationReadProblem,
   pendingProblem,
   visibleProblem,
   replyRowView,
@@ -1188,6 +1189,9 @@ export const partNames: readonly PartName[] = [
   "recoveryActions",
   "writingIndicator",
 ];
+const problemReadAction = "status";
+const conversationReloadAction = "reload";
+
 /** The one action of a default problem text. */
 function ProblemAction({
   problem,
@@ -1217,7 +1221,7 @@ function ProblemAction({
   return (
     <ActionButton
       action={{
-        id: "status",
+        id: problemReadAction,
         labelKey: action === "retry" ? "chat.retry" : "chat.problem.refresh",
         available: !waiting && !refresh.busy,
         busy: refresh.busy,
@@ -3623,11 +3627,27 @@ function ChatBody({
     const was = problemFocus.current;
     if (!was || was.element.isConnected) return;
     problemFocus.current = null;
-    if (conversationProblem) return;
-    focusFor(chatFocus.value, chatFocus.value.composer(), {
+    const readAction = `[data-action="${problemReadAction}"]`;
+    const failedRead =
+      isConversationReadProblem(state.problem) &&
+      !provider.problemText &&
+      was.element.matches(readAction);
+    if (conversationProblem && !failedRead) return;
+    const guard = {
       owner: was.owner,
       removed: was.element,
       stillCurrent: () => chatFocus.value.owner() === was.owner,
+    };
+    if (failedRead) {
+      const replacement = conversationAlert.current?.querySelector<HTMLElement>(
+        state.conversationUnavailable
+          ? `[data-action="${conversationReloadAction}"]`
+          : readAction,
+      );
+      if (focusFor(chatFocus.value, replacement, guard)) return;
+    }
+    focusFor(chatFocus.value, chatFocus.value.composer(), {
+      ...guard,
       fallback: chatFocus.value.transcript(),
     });
   });
@@ -4879,6 +4899,7 @@ function ChatBody({
                 <span>
                   {t("chat.conversationUnavailable")}
                   <B
+                    data-action={conversationReloadAction}
                     onPress={reload.press}
                     aria-busy={reload.busy || undefined}
                     aria-disabled={reload.busy || undefined}

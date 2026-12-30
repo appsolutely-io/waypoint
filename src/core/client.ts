@@ -3817,14 +3817,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         });
         // An outcome waits for this binding's own first read to settle.
         await binding.settling;
-        // A newer renegotiation owns recovery; the one that created this
-        // binding does not.
+        // A newer renegotiation owns recovery. Neither the one that created
+        // this binding nor a stalled agreement cancels its recovery.
         if (
           signal.aborted ||
           binding !== stream ||
           bound !== agreement ||
-          (rebinding !== undefined && rebinding !== binding.createdBy) ||
-          bindingStall
+          (rebinding !== undefined && rebinding !== binding.createdBy)
         )
           return;
         if (result.kind === "loaded") {

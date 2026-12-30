@@ -109,6 +109,10 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.cancel": "取消",
   "chat.stop": "停止",
   "chat.planChanged": "计划已更改，请重新确认。",
+  "chat.planBusy":
+    "确认已被接受，但当时此窗口还有另一项计划的工作尚未处理完，因此没有开始执行你确认的计划。请查看该计划目前的状态。",
+  "chat.planStoppedHere":
+    "确认已发送。此窗口此前已停止处理你确认的计划，因此这次没有执行该计划。请查看计划的当前状态，或请求新计划。",
   "chat.stopped": "计划已停止。请创建新计划以继续。",
   "chat.scheduleUnavailable": "此聊天不支持排期。",
   "chat.start": "开始时间",

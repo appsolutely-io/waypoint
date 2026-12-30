@@ -4,8 +4,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   createWaypointClient,
   createMemoryStorage,
+  ConversationReadError,
   type ClientConfig,
   type TransportEvent,
+  type TransportPort,
   type WaypointClient,
 } from "../../src/core/client";
 import type {
@@ -56,6 +58,368 @@ it("keeps an adapter's own startup failure outside publication completion", asyn
     "Waypoint transport.subscribe failed",
     original,
   );
+});
+
+function publicationStream(
+  transport: Partial<TransportPort>,
+  clock = createManualClock(),
+  storage?: ClientConfig["storage"],
+) {
+  const base = config();
+  const client = createWaypointClient({
+    ...base,
+    platform: { ...base.platform, clock: clock.clock },
+    storage,
+    transport: {
+      ...base.transport,
+      negotiate: async () => ({
+        protocol: "1.0",
+        capabilities: [],
+        agreementId: "agreement",
+      }),
+      ...transport,
+    },
+  });
+  clients.push(client);
+  return { client, clock, snapshot: () => client.getSnapshot() };
+}
+
+it.each(["error", "undefined", "missing"])(
+  "starts the switch read before delivering a %s subscription failure",
+  async (mode) => {
+    const fault =
+      mode === "undefined"
+        ? undefined
+        : new Error("destination subscription unavailable");
+    const order: string[] = [];
+    const read = deferred<void>();
+    let subscriptions = 0;
+    const h = publicationStream({
+      subscribe(id) {
+        order.push(`subscribe:${id}`);
+        if (++subscriptions === 2) throw fault;
+        return () => {};
+      },
+      async read(id) {
+        order.push(`read:${id}`);
+        if (id === "conversation-b" && subscriptions === 2) {
+          await read.promise;
+          if (mode === "missing") throw new ConversationReadError(id, 404);
+        }
+        return { id, protocol: "1.0", title: id, messages: [] };
+      },
+    });
+    await h.client.ready;
+    try {
+      const switched = h.client
+        .switchConversation("conversation-b")
+        .catch((error: unknown) => {
+          order.push("reject");
+          throw error;
+        });
+      await expect(switched).rejects.toBe(fault);
+      expect(order, "destination read starts before switch rejection").toEqual([
+        "subscribe:conversation-a",
+        "read:conversation-a",
+        "subscribe:conversation-b",
+        "read:conversation-b",
+        "reject",
+      ]);
+      expect(h.snapshot().status).toBe("unsubscribed");
+      expect(h.clock.pending()).toBe(0);
+      read.resolve();
+      await flush();
+      if (mode === "missing") {
+        expect(h.snapshot()).toMatchObject({
+          status: "unsubscribed",
+          conversationUnavailable: true,
+        });
+        expect(h.clock.pending()).toBe(0);
+      } else {
+        expect(h.snapshot()).toMatchObject({
+          status: "reconnecting",
+          conversation: { id: "conversation-b" },
+        });
+        await h.clock.advance(250);
+        expect(order.slice(-2)).toEqual([
+          "read:conversation-b",
+          "subscribe:conversation-b",
+        ]);
+      }
+    } finally {
+      read.resolve();
+    }
+  },
+);
+
+it.each(["refresh", "switch again", "dispose"])(
+  "honors a %s inside a throwing subscription",
+  async (action) => {
+    const fault = new Error("destination subscription unavailable");
+    const reads: string[] = [];
+    let subscriptions = 0;
+    let nested: Promise<unknown> | undefined;
+    const h = publicationStream({
+      subscribe() {
+        if (++subscriptions === 2) {
+          if (action === "refresh") nested = h.client.refresh();
+          else if (action === "switch again")
+            nested = h.client.switchConversation("conversation-c");
+          else h.client.dispose();
+          throw fault;
+        }
+        return () => {};
+      },
+      async read(id) {
+        reads.push(id);
+        return { id, protocol: "1.0", title: id, messages: [] };
+      },
+    });
+    await h.client.ready;
+    await expect(h.client.switchConversation("conversation-b")).rejects.toBe(
+      fault,
+    );
+    await nested;
+    await flush();
+    const expected = {
+      refresh: ["conversation-a", "conversation-b", "conversation-b"],
+      "switch again": ["conversation-a", "conversation-b", "conversation-c"],
+      dispose: ["conversation-a"],
+    }[action];
+    expect(reads, "live destination receives its ordinary read").toEqual(
+      expected,
+    );
+    await h.clock.advance(250);
+    if (action === "refresh") {
+      expect(h.snapshot().status).toBe("reconnecting");
+      expect(reads).toEqual([...expected!, "conversation-b"]);
+      expect(subscriptions).toBe(3);
+    } else {
+      expect(reads).toEqual(expected);
+      expect(h.clock.pending()).toBe(0);
+    }
+  },
+);
+
+it("hands off a load that started before the throwing binding existed", async () => {
+  const storage = deferred<null>();
+  const early = deferred<void>();
+  const clock = createManualClock();
+  const reads: number[] = [];
+  let subscriptions = 0;
+  const h = publicationStream(
+    {
+      subscribe() {
+        if (++subscriptions === 1) throw new Error("subscription unavailable");
+        return () => {};
+      },
+      async read(id) {
+        const attempt = reads.push(clock.clock.now());
+        if (attempt === 1) await early.promise;
+        if (attempt === 2) throw new ConversationReadError(id, 503);
+        return { id, protocol: "1.0", title: `read-${attempt}`, messages: [] };
+      },
+    },
+    clock,
+    { ...createMemoryStorage(), get: () => storage.promise },
+  );
+  try {
+    await clock.advance(50);
+    const refresh = h.client.refresh();
+    await clock.advance(50);
+    storage.resolve(null);
+    await h.client.ready;
+    await clock.advance(200);
+    early.resolve();
+    await refresh;
+    expect(
+      h.snapshot(),
+      "early read publishes into the current binding",
+    ).toMatchObject({
+      status: "reconnecting",
+      conversation: { title: "read-1" },
+      problem: null,
+    });
+    expect(reads).toEqual([50, 100]);
+    await clock.advance(249);
+    expect(subscriptions).toBe(1);
+    await clock.advance(1);
+    expect(reads).toEqual([50, 100, 550]);
+    expect(subscriptions).toBe(2);
+  } finally {
+    storage.resolve(null);
+    early.resolve();
+  }
+});
+
+it.each(["continue", "refresh", "return to the same conversation", "dispose"])(
+  "checks binding ownership after a load listener chooses to %s",
+  async (action) => {
+    const clock = createManualClock();
+    const held = deferred<null>();
+    let storageReads = 0;
+    let subscriptions = 0;
+    let reads = 0;
+    const storage = createMemoryStorage();
+    const restart = vi.fn();
+    let nested: Promise<unknown> | undefined;
+    const h = publicationStream(
+      {
+        subscribe() {
+          if (++subscriptions === 1)
+            throw new Error("subscription unavailable");
+          return () => {};
+        },
+        async read(id) {
+          return {
+            id,
+            protocol: "1.0",
+            title: `read-${++reads}`,
+            messages: [],
+          };
+        },
+      },
+      clock,
+      {
+        ...storage,
+        get() {
+          return ++storageReads === 1 ? Promise.resolve(null) : held.promise;
+        },
+      },
+    );
+    h.client.on((event) => {
+      if (event.type === "transport.status") restart();
+    });
+    h.client.subscribe(() => {
+      if (
+        h.snapshot().conversation?.title !== "read-1" ||
+        h.snapshot().status !== "unsubscribed" ||
+        nested
+      )
+        return;
+      if (action === "refresh") nested = h.client.refresh();
+      else if (action === "return to the same conversation")
+        nested = h.client.switchConversation("conversation-a");
+      else if (action === "dispose") h.client.dispose();
+    });
+    try {
+      await clock.advance(0);
+      expect(
+        h.snapshot().conversation?.title,
+        "load publishes while persistence is held",
+      ).toBe(action === "refresh" ? "read-2" : "read-1");
+      expect(restart).toHaveBeenCalledTimes(action === "dispose" ? 0 : 1);
+      if (action === "dispose") {
+        expect(h.client.signal?.aborted).toBe(true);
+        expect(clock.pending()).toBe(0);
+      } else if (action === "return to the same conversation") {
+        held.resolve(null);
+        await nested;
+        await clock.advance(250);
+        expect(h.snapshot().status).toBe("unsubscribed");
+        expect(restart).toHaveBeenCalledOnce();
+        expect(subscriptions).toBe(2);
+        expect(reads).toBe(2);
+      } else {
+        await clock.advance(250);
+        expect(reads).toBe(action === "refresh" ? 3 : 2);
+        expect(subscriptions).toBe(1);
+        expect(restart).toHaveBeenCalledOnce();
+      }
+    } finally {
+      held.resolve(null);
+    }
+  },
+);
+
+it("hands off an older page before waiting for persistence", async () => {
+  const clock = createManualClock();
+  const held = deferred<null>();
+  let holdStorage = false;
+  let subscriptions = 0;
+  const latest: number[] = [];
+  const observed: string[] = [];
+  const outline = ["first", "last"].map((id) => ({
+    id,
+    role: "user" as const,
+    text: id,
+    revision: "1",
+  }));
+  const h = publicationStream(
+    {
+      subscribe(_id, listener) {
+        if (++subscriptions === 2) throw new Error("subscription unavailable");
+        if (subscriptions === 1)
+          listener({ type: "status", status: "reconnecting" });
+        return () => {};
+      },
+      async readPage(id, input) {
+        const at = clock.clock.now();
+        const older = input.cursor !== undefined;
+        if (!older) latest.push(at);
+        if (!older && at > 0 && at <= 8000)
+          throw new ConversationReadError(id, 503);
+        const messageId = older ? "first" : "last";
+        return {
+          conversation: {
+            id,
+            protocol: "1.0",
+            title: "Chat",
+            messages: [
+              {
+                id: messageId,
+                role: "user",
+                content: messageId,
+                blocks: [],
+                createdAt: 1,
+              },
+            ],
+          },
+          outline,
+          snapshotId: "snapshot",
+          olderCursor: older ? null : "older",
+          heldClientMessageIds: [],
+        };
+      },
+    },
+    clock,
+    {
+      ...createMemoryStorage(),
+      get() {
+        return holdStorage ? held.promise : Promise.resolve(null);
+      },
+    },
+  );
+  try {
+    await h.client.ready;
+    await clock.advance(8000);
+    expect(h.snapshot().streamUnavailable).toBe(true);
+    const retry = async () => h.client.refresh();
+    await expect(
+      retry(),
+      "Retry makes a read before the older page",
+    ).resolves.toMatchObject({ kind: "unavailable" });
+    expect(h.snapshot().problem?.id).toBe("conversation-read");
+    h.client.subscribe(() => {
+      const state = h.snapshot();
+      if (state.conversation?.messages.length === 2)
+        observed.push(`${state.status}:${state.problem?.id ?? "clear"}`);
+    });
+    holdStorage = true;
+    const older = h.client.loadOlder();
+    await clock.advance(0);
+    expect(observed).toContain("unavailable:clear");
+    expect(h.snapshot().status).toBe("reconnecting");
+    await clock.advance(249);
+    expect(latest.at(-1)).toBe(8000);
+    await clock.advance(1);
+    expect(latest.at(-1)).toBe(8250);
+    expect(subscriptions).toBe(2);
+    held.resolve(null);
+    await expect(older).resolves.toBe(true);
+  } finally {
+    held.resolve(null);
+  }
 });
 
 function harness(
@@ -1279,6 +1643,16 @@ for (const reporting of ["normal", "clock-error", "disposed"] as const)
       await h.clock.advance(250);
       await vi.waitFor(() => expect(subscribe).toHaveBeenCalledOnce());
       await flush();
+      if (reporting !== "disposed") {
+        expect(
+          h.client.getSnapshot().status,
+          "held recovery continues after the first reopen throws",
+        ).toBe("reconnecting");
+        await h.clock.advance(7499);
+        expect(h.client.getSnapshot().status).toBe("reconnecting");
+        await h.clock.advance(1);
+        expect(subscribe).toHaveBeenCalledTimes(5);
+      }
       if (reporting === "disposed") {
         expect(h.client.signal?.aborted).toBe(true);
         expect(h.client.getSnapshot().problem?.id).not.toBe("stream");

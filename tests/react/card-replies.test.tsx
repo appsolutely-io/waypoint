@@ -11,6 +11,7 @@ import {
 import { WaypointChat } from "../../src/react/index";
 import { createWaypointClient } from "../../src/core/client";
 import { cardReplyId } from "../../src/react/block-reply";
+import { english } from "../../src/react/i18n";
 import { antdPrimitives } from "../../src/skin-antd/index";
 import { config } from "../support/client";
 import { createCardHost } from "../support/card-host";
@@ -594,6 +595,38 @@ it("an answer refused because the card was answered elsewhere never announces th
   here.dispose();
   elsewhere.dispose();
 });
+it("keeps a busy notice that arrives during the read after a refused card answer", async () => {
+  const read = heldRead();
+  const host = createCardHost({ hold: read.hold });
+  const here = host.client();
+  const elsewhere = host.client();
+  const problemText = vi.fn(() => undefined);
+  const busy = { code: "refused", id: "active-plan" } as const;
+  try {
+    await Promise.all([here.ready, elsewhere.ready]);
+    await elsewhere.replyOutcome(answerElsewhere("accept"));
+    render(<WaypointChat client={here} problemText={problemText} />);
+    const decline = await screen.findByRole("button", { name: "Decline" });
+    read.next();
+    fireEvent.click(decline);
+    await read.held;
+    await act(async () => {
+      here.report(busy);
+      read.release();
+    });
+    expect(screen.getByText("Answered")).toBeTruthy();
+    const alert = document.querySelector('main [role="alert"]')!;
+    expect(alert.textContent).toBe(english["chat.planBusy"]);
+    expect(problemText).toHaveBeenLastCalledWith(busy, {
+      answeredElsewhere: false,
+    });
+  } finally {
+    read.release();
+    here.dispose();
+    elsewhere.dispose();
+  }
+});
+
 it("undefined problem text keeps the stock answered-elsewhere sentence", async () => {
   const host = createCardHost();
   const here = host.client();

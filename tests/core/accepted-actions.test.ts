@@ -1032,6 +1032,10 @@ it.each(["stopped", "still open"] as const)(
     expect(confirmationRefusal).toEqual({ token, problemId: problem!.id });
     if (olderPlan === "still open") {
       client.report({ code: "retryable", id: reply.clientReplyId });
+      expect(client.getSnapshot().confirmationRefusal).toEqual(
+        confirmationRefusal,
+      );
+      client.report({ code: "retryable", id: "another-problem" });
       expect(client.getSnapshot().confirmationRefusal).toBeUndefined();
     }
   },

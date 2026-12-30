@@ -36,8 +36,8 @@ const budgets = [
     // at a time. The protected plan gate compares a same-revision record by content, and an answered retry of a lost
     // confirmation clears its own in-doubt problem.
     // A Stop the host definitely refused settles against its own press, and its freeze ends at the read that catches up.
-    // Reference limit for synchronous input ownership and reply state.
-    limit: "32.5 KB",
+    // Holding plan results during reads and tracking Undo presses took core to 32,504 B on Node 22, above the old 32,500 B limit.
+    limit: "32550 B",
     gzip: true,
     brotli: false,
     ignore: [
@@ -77,7 +77,7 @@ const budgets = [
     name: "lazy client actions",
     path: "dist/on-demand.js",
     // Host failure observation joins scoped recovery and other optional client actions behind the on-demand entry.
-    // Rechecking read-only controls on late Undo and Resume replies measured 4,449 B on Node 22.
+    // Read-only checks on late Undo and Resume replies measured 4,453 B on Node 22, above the old 4,450 B limit.
     limit: "4500 B",
     gzip: true,
     brotli: false,

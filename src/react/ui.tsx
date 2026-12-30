@@ -3626,26 +3626,27 @@ function ChatBody({
     messageProblem || (shownProblem && editProblem === shownProblem)
       ? undefined
       : shownProblem;
-  // Only a host's text brings an action, and it can do anything: focus is
-  // never handed to a button beside it.
-  const hostAction = !!conversationProblem && !!problem?.action;
-  const problemFocus = useRef<{ element: Element; owner: string } | null>(null);
+  const problemKey = conversationProblem && state.announcement;
+  const problemFocus = useRef<{
+    element: Element;
+    owner: string;
+    key: number | undefined;
+    unavailable: boolean;
+  } | null>(null);
   useLayoutEffect(() => {
     const was = problemFocus.current;
     if (!was || was.element.isConnected) return;
     problemFocus.current = null;
-    const guard = {
+    // A host action can hide itself without changing the alert.
+    if (
+      was.key === problemKey &&
+      was.unavailable === state.conversationUnavailable
+    )
+      return;
+    focusFor(chatFocus.value, chatFocus.value.composer(), {
       owner: was.owner,
       removed: was.element,
       stillCurrent: () => chatFocus.value.owner() === was.owner,
-    };
-    const buttons = hostAction
-      ? undefined
-      : conversationAlert.current?.querySelectorAll('button, [role="button"]');
-    const replacement = Array.from(buttons ?? []).find(focusable);
-    if (focusFor(chatFocus.value, replacement, guard)) return;
-    focusFor(chatFocus.value, chatFocus.value.composer(), {
-      ...guard,
       fallback: chatFocus.value.transcript(),
     });
   });
@@ -4898,12 +4899,9 @@ function ChatBody({
                 problemFocus.current = {
                   element: event.target,
                   owner: chatFocus.value.owner(),
+                  key: problemKey,
+                  unavailable: state.conversationUnavailable,
                 };
-              }}
-              onKeyDown={(event) => {
-                // A key held through a failed read must not read again.
-                if (!hostAction && event.key === "Enter" && event.repeat)
-                  event.preventDefault();
               }}
             >
               {state.conversationUnavailable && (
@@ -4919,7 +4917,7 @@ function ChatBody({
                 </span>
               )}
               {conversationProblem && problem ? (
-                <span key={state.announcement}>
+                <span key={problemKey}>
                   {problem.text}
                   {problem.action ??
                     (!provider.problemText &&

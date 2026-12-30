@@ -44,8 +44,10 @@ for (const skin of ["neutral", "antd"])
       expect(new Set(asked).size).toBe(1);
     });
 
+declare const window: { fixture: { held(): { send: boolean } } };
+
 for (const skin of ["neutral", "antd"])
-  test(`a held Enter key reads the conversation once when Retry fails: ${skin}`, async ({
+  test(`a held Enter key reads once and preserves the draft when Retry fails: ${skin}`, async ({
     page,
   }) => {
     let asked = 0;
@@ -62,22 +64,18 @@ for (const skin of ["neutral", "antd"])
     const retry = page.getByRole("button", { name: "Retry", exact: true });
     const field = page.getByRole("textbox", { name: "Message", exact: true });
     await expect(retry).toBeVisible();
-    await field.fill("Draft");
-    const settled = async (reads: number) => {
-      await expect.poll(() => asked).toBe(reads);
-      await expect(retry).not.toHaveAttribute("aria-busy", "true");
-    };
+    const draft = "Draft";
+    await field.fill(draft);
     const before = asked;
     await retry.focus();
     await page.keyboard.down("Enter");
-    await settled(before + 1);
+    await expect.poll(() => asked).toBe(before + 1);
+    await expect(field).toBeFocused();
     // A browser reports a key that is still down as a repeat.
     await page.keyboard.down("Enter");
-    await expect(retry).not.toHaveAttribute("aria-busy", "true");
     await page.keyboard.up("Enter");
-    // A new press reads again, and only it: the repeat has asked for nothing.
-    await retry.press("Enter");
-    await settled(before + 2);
-    await expect(field).toHaveValue("Draft");
+    await expect(field).toHaveValue(draft);
     await expect(page.locator("[data-pending-id]")).toHaveCount(0);
+    expect(await page.evaluate(() => window.fixture.held().send)).toBe(false);
+    expect(asked).toBe(before + 1);
   });

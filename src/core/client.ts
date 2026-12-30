@@ -1077,6 +1077,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // publication aborts every read still pending, so a read publishes only if
   // nothing superseded it. Runner reads keep their record for execution but
   // lose publication.
+  let heldEnd: PlanRecord | undefined;
+  // A lost Undo reply leaves the runner's proof uncertain even after publication.
+  const undoAttempts = new Set<string>();
   const pendingPlanReads = new Map<Scope, boolean>();
   const readScopes = new WeakMap<PlanRecord, ScopeSignal>();
   const beginPlanRead = (
@@ -1095,7 +1098,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   };
   const finishPlanRead = (read: Scope) => {
     const live = !read.signal.aborted;
-    pendingPlanReads.delete(read);
+    if (pendingPlanReads.delete(read) && heldEnd)
+      automaticRead(
+        Promise.resolve().then(() => {
+          if (heldEnd && !pendingPlanReads.size) adoptPlan(heldEnd);
+        }),
+        conversationScope.signal,
+      );
     read.end();
     return live;
   };
@@ -1190,6 +1199,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     | undefined;
   const update = (patch: Partial<ClientSnapshot>) => {
     if (isDisposed()) return;
+    if ("plan" in patch) heldEnd = undefined;
     if (patch.conversation) {
       const shown = new Set(state.conversation?.messages);
       patch = {
@@ -4351,10 +4361,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
                 shown?.state === "running" &&
                 shown.id === accepted.id &&
                 shown.recovery?.executionId === executionId &&
-                !stoppedPlans.has(gateKey(id)) &&
-                !pendingPlanReads.size
-              )
-                adoptPlan(accepted);
+                !stoppedPlans.has(gateKey(id))
+              ) {
+                if (!pendingPlanReads.size) adoptPlan(accepted);
+                else if (!undoAttempts.has(executionId)) heldEnd = accepted;
+              }
               if (revision <= (run.reportedRevision ?? -1)) return;
             }
             observed = JSON.parse(JSON.stringify(accepted)) as PlanRecord;
@@ -4454,6 +4465,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   // whether this window had a run of it in progress.
   const inhibit = (planId: string) => {
     const running = clearPlanMemory(planId);
+    if (heldEnd?.id === planId) heldEnd = undefined;
     stoppedPlans.add(gateKey(planId));
     runner?.stop(planId);
     return running;
@@ -5416,6 +5428,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const id = state.plan?.id;
       // Owned from the press: a plan published after it supersedes it, and
       // the read is released on every outcome.
+      const executionId = state.plan?.recovery?.executionId;
+      if (executionId) undoAttempts.add(executionId);
+      heldEnd = undefined;
       const read = beginPlanRead(false);
       return later((actions) => actions.retryUndo(scope, read, id)).finally(
         () => finishPlanRead(read),
@@ -6327,6 +6342,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       return undefined;
     // An owned refusal retires the active legacy invocation locally: no
     // further step and no remote stop or undo.
+    heldEnd = undefined;
     runner?.interrupt?.();
     if (replacementPending) {
       stallBinding("unavailable");

@@ -172,6 +172,11 @@ function ownValues(values: Record<string, unknown>): Record<string, unknown> {
 }
 export function createOnDemand(context: OnDemandContext) {
   const { config, client, report } = context;
+  const refuseReadOnly = (id: string) => {
+    if (!context.readOnly(id)) return false;
+    report({ code: "refused", id });
+    return true;
+  };
   const versionAttempts = new Map<
     string,
     {
@@ -556,10 +561,7 @@ export function createOnDemand(context: OnDemandContext) {
         return;
       }
       if (context.refusedPending(plan.id)) return;
-      if (context.readOnly(plan.id)) {
-        report({ code: "refused", id: plan.id });
-        return;
-      }
+      if (refuseReadOnly(plan.id)) return;
       try {
         const record = await context.awaited(
           "plans.resume",
@@ -567,15 +569,27 @@ export function createOnDemand(context: OnDemandContext) {
           () => scope.aborted || context.disposed(),
         );
         if (scope.aborted || context.disposed()) return;
+        const final =
+          record.plan.kind === "immediate" && record.plan.stage === "final";
         if (record.id !== plan.id) {
           client.setPlan(
-            record.plan.kind === "immediate" && record.plan.stage === "final"
-              ? { ...record, state: "awaiting-confirmation" }
-              : record,
+            final ? { ...record, state: "awaiting-confirmation" } : record,
           );
           report({ code: "plan-changed", id: record.id });
           return;
         }
+        // Completion clears the confirmation while Resume may still be in flight.
+        const adopted = context.adoptedRecord(plan.id);
+        if (
+          final &&
+          (adopted?.state === "completed" || adopted?.state === "undone") &&
+          record.recovery?.executionId &&
+          adopted.recovery?.executionId === record.recovery.executionId
+        ) {
+          if (!context.readOnly(plan.id)) client.setPlan(record);
+          return;
+        }
+        if (refuseReadOnly(plan.id)) return;
         if (record.plan.kind === "timed") {
           client.setPlan(record);
           return;
@@ -583,16 +597,6 @@ export function createOnDemand(context: OnDemandContext) {
         if (record.plan.stage !== "final") {
           client.setPlan(record);
           report({ code: "invalid-plan", id: record.id });
-          return;
-        }
-        // Completion clears the confirmation while Resume may still be in flight.
-        const adopted = context.adoptedRecord(plan.id);
-        if (
-          (adopted?.state === "completed" || adopted?.state === "undone") &&
-          record.recovery?.executionId &&
-          adopted.recovery?.executionId === record.recovery.executionId
-        ) {
-          if (!context.readOnly(plan.id)) client.setPlan(record);
           return;
         }
         const digest = context.confirmedDigest(plan.id);
@@ -626,17 +630,15 @@ export function createOnDemand(context: OnDemandContext) {
         !config.plans?.retryUndo
       )
         return;
-      if (context.readOnly(planId)) {
-        report({ code: "refused", id: planId });
-        return;
-      }
+      if (refuseReadOnly(planId)) return;
       const record = await context.awaited(
         "plans.retryUndo",
         () => config.plans!.retryUndo!(planId),
         () => read.signal.aborted,
       );
-      if (context.finishPlanRead(read) && !scope.aborted)
-        client.setPlan(record);
+      if (!context.finishPlanRead(read) || scope.aborted) return;
+      if (refuseReadOnly(planId)) return;
+      client.setPlan(record);
     },
     // Runs a flow under the run scope its press created: a newer run,
     // dispose or leaving its conversation retires it before it dispatches

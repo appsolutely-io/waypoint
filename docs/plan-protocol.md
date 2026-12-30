@@ -2,7 +2,7 @@
 
 This release supports protected immediate plans under `plan-recovery-v1`: proposal, initial-review, forward-active, readback, completed, cancelled, left-known, left-unconfirmed and left-reopened. Recovery is an additional contract on the existing wire `state`; `canTransition(from, to)` remains a legacy wire-edge helper, including `running` → `undoing`, and is never authorization to execute or a recovery-profile validator.
 
-For a plan without `recovery`, if another plan read returns `running` while the client reads the last step's result, the panel can stay on Running until the next read. Send a `plan.final` frame or publish the updated plan when the run ends, or provide `recovery` so the client can identify the newer result. Even with `recovery`, if a plan read or Undo retry is still pending, the panel waits for a read or update that returns the result.
+For a plan without `recovery`, if another plan read returns `running` while the client reads the last step's result, the panel can stay on Running until the next read. Send a `plan.final` frame or publish the updated plan when the run ends, or provide `recovery` so the client can identify the newer result. With `recovery`, the panel holds a matching execution's Completed or Undone result while an ordinary read is pending. If the last read fails or returns an older or identical record, the panel shows the held result and preserves any read error. A plan update, Stop, a conversation switch or an agreement change discards the result. Calling `retryUndo()` discards any held result and prevents the client from holding further results for the displayed execution, even if the reply is lost. Call `readPlan()` to check what the host applied after a lost reply.
 
 ## Negotiation and reads
 
@@ -46,7 +46,7 @@ Renewal conformance uses `POST /plans/:id/heartbeat`: 2xx, including 204 with no
 
 A step's `Outcome` (in the plan record's `outcomes` and on a `plan.step` frame) may carry `reason`, the host's plain words for why a failed step failed (at most 500 characters, shown as plain text), and `retryable`, whether it can be tried again. The chat shows both under the failed step, after "Failed". Both are optional and only describe a failed step; a host never puts in `reason` anything the user may not see.
 
-`plans.onRecord` reports records the runner reads and the screen adopts. A live run can also report a result the screen did not adopt, including a result found after a successful proof wait or after Stop. Extra observations leave the display and saved records alone and leave out offers, running plans and read-only records. For protected plans, the record must belong to the accepted execution and its revision must exceed those already reported by that run. Observations may repeat, concern a different plan or be older than the screen. Check plan id and digest. Echoing to `setPlan` can reopen a hidden plan.
+`plans.onRecord` reports records the runner reads and the screen adopts. A live run can also report a result the screen did not adopt, including a result found after a successful proof wait or after Stop. Extra observations themselves leave the display and saved records alone and leave out offers, running plans and read-only records. A completed or undone result reported this way while a plan read is pending can still be shown and saved once the pending reads end, without a second report. For protected plans, the record must belong to the accepted execution and its revision must exceed those already reported by that run. Observations may repeat, concern a different plan or be older than the screen. Check plan id and digest. Echoing to `setPlan` can reopen a hidden plan.
 
 ## Accepted confirmations and local run notices
 
@@ -124,9 +124,9 @@ The two core budgets use gzip reference limits chosen for retained input and rec
 | Entry                    | Limit (gzip) | Reason                                                                                                                                  |
 | ------------------------ | -----------: | --------------------------------------------------------------------------------------------------------------------------------------- |
 | core with lazy recovery  |      42.8 KB | Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard.                                   |
-| core                     |      32.5 KB | Synchronous reply state, recovery eligibility, frame reconciliation and cancellation ownership belong to every core consumer.           |
+| core                     |      32550 B | Holding plan results during reads and tracking Undo presses brought core to 32504 B on Node 22, above the old 32500 B limit.            |
 | lazy intent client       |       5.0 KB | Complete reply envelope and nested-fact validation remains behind the on-demand intent entry.                                           |
-| lazy client actions      |       4450 B | Host failure observation joins scoped recovery and other optional client actions behind the on-demand entry.                            |
+| lazy client actions      |       4500 B | Read-only checks on late Undo and Resume replies brought this chunk to 4453 B on Node 22, above the old 4450 B limit.                   |
 | lazy conformance runners |      12900 B | Authenticated sessions, safe adapter failures, negotiated scenario selection and the bounded client id check stay in the opt-in runner. |
 | react                    |      65.7 KB | Reply recovery, host activity, named senders, notice rows, paged navigation and failed-part notices retain synchronous UI behavior.     |
 | hooks                    |       7.5 KB | Renderer-neutral reply presentations share recovery eligibility and host-activity decisions with the web UI.                            |

@@ -719,6 +719,7 @@ export interface WaypointClient {
   resumePlan(): Promise<void>;
   retryUndo(): Promise<void>;
   /**
+   * Reads a plan's record from the host again; without an id, the plan on screen.
    * Every host call to `readPlan(id)` with an id opens that plan, so polling
    * another plan this way brings it to the front on each live, valid answer.
    */

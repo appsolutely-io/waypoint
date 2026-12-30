@@ -269,7 +269,7 @@ it("does not send when a reply observer starts a switch that has not landed", as
   expect(h.log.sends).toEqual([]);
 });
 
-it("keeps a message with the same ID sent again by the reply observer", async () => {
+it("queues a message with the same ID sent again by the reply observer until the first is withdrawn", async () => {
   const write = deferred<void>();
   const save = vi.fn(async () => write.promise);
   const h = host({ config: { storage: memoryStorage(save).storage } });
@@ -283,6 +283,13 @@ it("keeps a message with the same ID sent again by the reply observer", async ()
   } as const;
   let switching: Promise<unknown> | undefined;
   let resent: Promise<unknown> | undefined;
+  const shown: string[][] = [];
+  h.client.subscribe(() => {
+    const contents = (h.snapshot().awaitedReplies ?? []).map(
+      (row) => row.content,
+    );
+    if (contents.join() !== shown.at(-1)?.join()) shown.push(contents);
+  });
   h.holdSends();
   h.client.on((event) => {
     if (event.type !== "reply" || switching) return;
@@ -298,6 +305,10 @@ it("keeps a message with the same ID sent again by the reply observer", async ()
     expect(h.snapshot().awaitedReplies).toMatchObject([
       { id: message.clientMessageId, content: "Send again" },
     ]);
+    // The queued message appears only after the first one was withdrawn.
+    expect(
+      shown.slice(shown.findIndex((contents) => contents.length > 0)),
+    ).toEqual([["Do not send"], [], ["Send again"]]);
   } finally {
     h.releaseSend();
     write.resolve();

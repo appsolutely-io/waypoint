@@ -99,8 +99,19 @@ it.each([
   ["run", "plan-a", "completion observation", "missing"],
   ["run", "plan-a", "completion observation", "revised then completed"],
   ["run", "plan-a", "write readback", "partial"],
+  ["run", "plan-a", "write readback", "non-immediate"],
   ["run", "plan-a", "ready", "unreadable and refused"],
   ["run", "plan-a", "ready", "awaiting confirmation"],
+  ["run", "plan-a", "ready", "draft"],
+  ["run", "plan-a", "write readback", "proposed"],
+  ["run", "plan-a", "write readback", "cancelled"],
+  ["run", "plan-a", "completion observation", "undoing"],
+  ["run", "plan-a", "completion observation", "submitted"],
+  ["run", "plan-a", "completion observation", "undone"],
+  ["run", "plan-a", "write readback", "no proof"],
+  ["run", "plan-a", "write readback", "undo renewal refused"],
+  ["run", "plan-a", "write readback", "both plans changed"],
+  ["refuse", "plan-a", "ready", "unknown step"],
   ["refuse", "plan-a", "write readback", "changed"],
   ["refuse", "plan-a", "completion observation", "missing"],
   ["run", "undo-a", "write readback", "changed"],
@@ -116,7 +127,8 @@ it.each([
     let readbacks = 0;
     let injected = 0;
     let confirmationAcceptances = 0;
-    const states: string[] = [];
+    let undoWrites = 0;
+    const states: PlanRecord["state"][] = [];
     try {
       const result = await runPublicPlanConformance(async (path, init) => {
         const sent = init?.body ? JSON.parse(init.body) : undefined;
@@ -127,9 +139,33 @@ it.each([
           accepted = true;
           confirmationAcceptances++;
         }
-        if (init?.headers?.["waypoint-step"] === `${target}.0`) wrote = true;
-        if (path !== `/plans/${target}` || (init?.method ?? "GET") !== "GET")
-          return answer;
+        const step = init?.headers?.["waypoint-step"];
+        if (step === `${target}.0`) {
+          wrote = true;
+          if (response === "unknown step") return { status: 401, body: null };
+        }
+        if (step === "undo-a.0") undoWrites++;
+        if (
+          response === "undo renewal refused" &&
+          path === "/plans/undo-a/heartbeat"
+        )
+          return { status: 403, body: null };
+        if ((init?.method ?? "GET") !== "GET") return answer;
+        if (
+          response === "both plans changed" &&
+          undoWrites &&
+          path === "/plans/undo-a"
+        ) {
+          const record = answer.body as PlanRecord;
+          return {
+            ...answer,
+            body: {
+              ...record,
+              plan: { ...record.plan, digest: "revised-undo" },
+            },
+          };
+        }
+        if (path !== `/plans/${target}`) return answer;
         const record = answer.body as PlanRecord | null;
         if (record?.plan?.kind !== "immediate") return answer;
         if (!accepted && record.plan.stage === "draft")
@@ -166,12 +202,32 @@ it.each([
           }
           return answer;
         }
-        if (response !== "revised then completed" && injected) return answer;
-        const state =
-          response === "awaiting confirmation" ||
-          (response === "revised then completed" && injected === 0)
-            ? "awaiting-confirmation"
-            : record.state;
+        if (
+          injected >=
+          (response === "revised then completed" ||
+          response === "both plans changed"
+            ? 2
+            : 1)
+        )
+          return answer;
+        let state = record.state;
+        switch (response) {
+          case "awaiting confirmation":
+            state = "awaiting-confirmation";
+            break;
+          case "revised then completed":
+            if (!injected) state = "awaiting-confirmation";
+            break;
+          case "proposed":
+          case "cancelled":
+          case "undoing":
+          case "submitted":
+          case "undone":
+            state = response;
+            break;
+          case "no proof":
+            state = "needs-attention";
+        }
         states.push(state);
         injected++;
         if (response === "partial")
@@ -180,26 +236,54 @@ it.each([
         const plan =
           response === "missing"
             ? rest
-            : { ...rest, digest: `${digest}-revised` };
-        return { ...answer, body: { ...record, state, plan } };
+            : {
+                ...rest,
+                digest: `${digest}-revised`,
+                kind: response === "non-immediate" ? "timed" : rest.kind,
+                stage: response === "draft" ? "draft" : rest.stage,
+              };
+        const outcomes = response === "no proof" ? [] : record.outcomes;
+        return { ...answer, body: { ...record, state, plan, outcomes } };
       });
       expect(confirmationAcceptances).toBe(1);
       expect(injected).toBe(
         response === "unreadable and refused" ||
-          response === "revised then completed"
+          response === "revised then completed" ||
+          response === "both plans changed"
           ? 2
           : 1,
       );
       if (response === "revised then completed")
         expect(states).toEqual(["awaiting-confirmation", "completed"]);
-      const passes =
-        response === "partial" ||
-        response === "unreadable and refused" ||
-        response === "awaiting confirmation";
-      expect(result.failures).toEqual(
-        passes ? [] : [`plan ${scenario}`, `plan ${scenario}: plan-changed`],
-      );
+      if (response === "draft") expect(states).toEqual(["running"]);
+      const passes = [
+        "partial",
+        "non-immediate",
+        "unreadable and refused",
+        "awaiting confirmation",
+        "draft",
+        "proposed",
+        "cancelled",
+      ].includes(response);
+      const name = `plan ${scenario}`;
+      const expected = passes
+        ? []
+        : [
+            name,
+            `${name}: ${target} digest ${response === "missing" ? "missing" : "changed"}`,
+          ];
+      if (response === "no proof")
+        expected.push(`${name}: attribution-missing`);
+      if (response === "undo renewal refused")
+        expected.push(`${name}: renewal-refused`);
+      if (response === "both plans changed")
+        expected.push(`${name}: undo-a digest changed`);
+      if (response === "unknown step")
+        expected.push(`${name}: step refusal unknown`);
+      expect(result.failures).toEqual(expected);
       expect(result.passed).toBe(passes);
+      if (point === "ready") expect(wrote).toBe(true);
+      if (response === "both plans changed") expect(undoWrites).toBe(1);
     } finally {
       await host.close();
     }

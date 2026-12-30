@@ -23,6 +23,16 @@ import { createConformanceRun, type ConformanceRun } from "./run-context";
 
 const NOT_RUNNING_AFTER_CONFIRMATION = "not running after confirmation";
 const UNREADABLE_PLAN = "unreadable plan record";
+const EXECUTION_STATES: readonly PlanRecord["state"][] = [
+  "running",
+  "undoing",
+  "completed",
+  "submitted",
+  "undone",
+  "needs-attention",
+];
+const failsForward = (cause: string | undefined): boolean =>
+  cause === "renewal-refused" || cause === "attribution-missing";
 
 function containsAfter(body: unknown): boolean {
   // Without a body nothing was seen; the read counts as unreadable.
@@ -69,7 +79,6 @@ export async function runPlanSuite(
   for (const [mode, name] of Object.entries(PLAN_SCENARIOS)) {
     scenarios.push(name);
     let interrupted: string | undefined;
-    let digestChanged = false;
     const expectedDigests = new Map<string, string>();
     try {
       await request("/__conformance/script", {
@@ -91,16 +100,19 @@ export async function runPlanSuite(
             receivedStatus: result.status,
           });
         const record = result.body as PlanRecord;
+        const expectedDigest = expectedDigests.get(id);
         if (
-          !digestChanged &&
-          expectedDigests.has(id) &&
+          expectedDigest &&
           record?.plan?.kind === "immediate" &&
           record.plan.stage === "final" &&
-          record.state !== "awaiting-confirmation" &&
-          record.plan.digest !== expectedDigests.get(id)
+          EXECUTION_STATES.includes(record.state) &&
+          record.plan.digest !== expectedDigest
         ) {
-          digestChanged = true;
-          failures.push(name, `${name}: plan-changed`);
+          expectedDigests.delete(id);
+          if (!failures.includes(name)) failures.push(name);
+          failures.push(
+            `${name}: ${id} digest ${record.plan.digest ? "changed" : "missing"}`,
+          );
         }
         if (record?.plan) observed.add(id);
         if (
@@ -286,19 +298,13 @@ export async function runPlanSuite(
       });
       try {
         const ready = await beforeRun("plan-a");
-        if (digestChanged) continue;
         const ran = running(ready);
         if (ran) await runner.run("plan-a", digest);
-        if (
-          interrupted === "renewal-refused" ||
-          interrupted === "attribution-missing"
-        )
-          throw new Error(interrupted);
+        if (failsForward(interrupted)) throw new Error(interrupted);
         if (!ran && mode === "refuse")
           throw new Error(NOT_RUNNING_AFTER_CONFIRMATION);
         if (mode === "refuse" && unknownStep) {
-          if (!digestChanged)
-            failures.push("plan refuse: step refusal unknown");
+          failures.push("plan refuse: step refusal unknown");
           continue;
         }
         if (mode === "run") {
@@ -322,7 +328,7 @@ export async function runPlanSuite(
             !(await refusalUnchanged(async () => {
               if (observedEffect || refusedSteps.size === 0) return false;
               const current = await read("plan-a").catch(unanswered);
-              if (observedEffect || digestChanged) return false;
+              if (observedEffect) return false;
               return typeof current?.state === "string" &&
                 Array.isArray(current?.outcomes)
                 ? true
@@ -332,7 +338,7 @@ export async function runPlanSuite(
           )
             throw new Error("Refusal effect");
         }
-        if (mode === "run" && !digestChanged) {
+        if (mode === "run") {
           await once("/plans/plan-a/stop", {});
           interrupted = undefined;
           const undo = await beforeRun("undo-a");
@@ -362,17 +368,10 @@ export async function runPlanSuite(
         runner.dispose();
       }
     } catch (error) {
-      if (!digestChanged) failures.push(name);
-      if (
-        !digestChanged &&
-        interrupted &&
-        (mode === "run" ||
-          interrupted === "renewal-refused" ||
-          interrupted === "attribution-missing")
-      )
+      if (!failures.includes(name)) failures.push(name);
+      if (interrupted && (mode === "run" || failsForward(interrupted)))
         failures.push(`${name}: ${interrupted}`);
       else if (
-        !digestChanged &&
         error instanceof Error &&
         [NOT_RUNNING_AFTER_CONFIRMATION, UNREADABLE_PLAN].includes(
           error.message,

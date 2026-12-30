@@ -547,6 +547,66 @@ for (const transition of ["reselection", "atomic"] as const)
     }
   });
 
+it("restores a late refusal silently before a stale opening read returns", async () => {
+  const storage = createMemoryStorage();
+  const base = config({ storage });
+  const reply = deferred<{ id: string }>();
+  const send = vi.fn(() => reply.promise);
+  const client = createWaypointClient({
+    ...base,
+    platform: { ...base.platform, clock: createManualClock().clock },
+    transport: { ...base.transport, send },
+  });
+  const release = deferred<void>();
+  let returning: ReturnType<typeof client.switchConversation> | undefined;
+  try {
+    await client.ready;
+    await client.setDraft("Sent before leaving");
+    expect(await client.send()).toBe(true);
+    await vi.dynamicImportSettled();
+    await flush();
+    expect(send).toHaveBeenCalledOnce();
+    const { id } = client.getSnapshot().pending[0]!;
+    await client.switchConversation("conversation-b");
+    render(<WaypointChat client={client} />);
+    const key = JSON.stringify([
+      "waypoint",
+      base.accountId,
+      base.conversationId,
+    ]);
+    const entered = deferred<void>();
+    const get = storage.get;
+    storage.get = async (at) => {
+      const saved = await get(at);
+      if (at === key) {
+        storage.get = get;
+        entered.resolve();
+        await release.promise;
+      }
+      return saved;
+    };
+    await act(async () => {
+      returning = client.switchConversation(base.conversationId);
+      await entered.promise;
+      reply.reject({ code: "refused" });
+      await flush();
+    });
+    const row = screen.getByText("Sent before leaving").closest("article")!;
+    expect(client.getSnapshot().pending[0]?.failure?.code).toBe("refused");
+    expect(row.querySelector('[role="alert"]')).toBeNull();
+    await act(async () => {
+      release.resolve();
+      await returning;
+    });
+    expect(client.getSnapshot().pendingRestoration?.ids).toEqual([id]);
+    expect(client.getSnapshot().pending[0]?.failure?.code).toBe("refused");
+  } finally {
+    release.resolve();
+    await returning;
+    client.dispose();
+  }
+});
+
 it("keeps restored failures silent through a same-id visit and announces a new refusal", async () => {
   const storage = createMemoryStorage(true);
   const base = config({ storage });

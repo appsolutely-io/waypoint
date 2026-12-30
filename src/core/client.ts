@@ -1874,6 +1874,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           : operation.kind !== "edit-restored"),
     );
   };
+  let hydrating: ScopeSignal | undefined;
   const livePendingIds = new Set<string>();
   let pendingRestoration = { visit: 0, ids: [] as readonly string[] };
   const containAutomaticError = () => {
@@ -1886,6 +1887,14 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     owner: OutboxState = outbox,
   ) => {
     if (owner !== outbox || isDisposed()) return;
+    // A save can publish restored rows before the opening read returns.
+    if (hydrating === conversationScope.signal)
+      pendingRestoration = {
+        visit: pendingRestoration.visit,
+        ids: owner.stored.pending
+          .map((row) => row.id)
+          .filter((id) => !livePendingIds.has(id)),
+      };
     view = owner.queued.reduce(applyOperation, owner.stored);
     // A row the transcript already acknowledges is removed, wherever the
     // record it came from was loaded.
@@ -2113,7 +2122,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     storageWrites = work.catch(() => {});
     return work;
   };
-  let hydrating: ScopeSignal | undefined;
   const hydrate = async (owner: OutboxState, token: ScopeSignal) => {
     hydrating = token;
     try {
@@ -2130,12 +2138,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const loaded = readOutbox(JSON.parse(raw) as StoredRecord);
       // A record older than one this client already observed is not loaded.
       if (loaded.revision < owner.stored.revision) return;
-      pendingRestoration = {
-        visit: pendingRestoration.visit,
-        ids: loaded.pending
-          .map((row) => row.id)
-          .filter((id) => !livePendingIds.has(id)),
-      };
       owner.queued = reconcileDraft(loaded, owner.queued, owner);
       owner.stored = loaded;
       owner.hasRead = true;

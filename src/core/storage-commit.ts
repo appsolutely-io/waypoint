@@ -81,7 +81,13 @@ export function commitRecord(
         : await once();
       if (result.done) return result.committed;
     }
-    throw new Error("Storage revision conflict");
+    const conflict = new Error("Storage revision conflict");
+    reportHostError(
+      port.compareAndSet ? "storage.compareAndSet" : "storage.set",
+      conflict,
+      NOT_CANCELLED,
+    );
+    throw conflict;
   };
   let byKey = queues.get(port);
   if (!byKey) queues.set(port, (byKey = new Map()));

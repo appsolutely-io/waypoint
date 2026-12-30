@@ -33,6 +33,7 @@ const clients: WaypointClient[] = [];
 afterEach(() => {
   for (const client of clients.splice(0)) client.dispose();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 async function drain() {
@@ -791,6 +792,30 @@ for (const method of ["compareAndSet", "set"] as const) {
       expect(posts).toHaveLength(0);
     });
   }
+
+  it(`reports a refusal that ${method} never stores because other writers keep winning`, async () => {
+    vi.stubGlobal("navigator", {});
+    const storage = createMemoryStorage();
+    if (method === "set") storage.compareAndSet = undefined;
+    const { open, start } = session(storage);
+    const { client, id, answer } = await start();
+    await client.switchConversation(away);
+    const writes = vi.spyOn(storage, method);
+    if (method === "set") writes.mockResolvedValue(undefined);
+    else writes.mockResolvedValue(false);
+    const diagnostic = vi.spyOn(console, "error").mockReturnValue(undefined);
+    answer.reject(refusal);
+    await drain();
+    expect(diagnostic.mock.calls).toEqual([
+      [
+        `Waypoint storage.${method} failed`,
+        new Error("Storage revision conflict"),
+      ],
+    ]);
+    expect(client.getSnapshot().problem).toBeNull();
+    writes.mockRestore();
+    await locked(await open(), id);
+  });
 
   for (const place of ["away", "return", "reopen", "retained"])
     for (const source of ["message", "upload"]) {

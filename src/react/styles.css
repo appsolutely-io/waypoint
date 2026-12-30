@@ -1,4 +1,4 @@
-.waypoint {
+.waypoint:where([data-wp-owned]) {
   /* Its padding and border count inside its width, so it is never wider
      than its container (WCAG 1.4.10). */
   box-sizing: border-box;
@@ -13,85 +13,106 @@
   padding: var(--wp-space);
   box-shadow: var(--wp-shadow);
 }
-.waypoint * {
+/* antd controls own their interiors, including clear and feedback icons.
+   Drawer bodies and adjacent portals can contain host elements. */
+.waypoint
+  *:where(
+    [data-wp-owned],
+    :is(.wp-ui-owned, .wp-drawer-owned, .wp-dialog-owned),
+    .wp-ui-owned *,
+    .wp-drawer-owned > *,
+    .wp-dialog-owned > :first-child,
+    .wp-dialog-owned > [class*="-drawer-header"]:first-child + *,
+    :is(.wp-dialog-owned, .wp-dialog-owned > [class$="-drawer-wrapper-body"])
+      > [class*="-drawer-header"]:first-child
+      *,
+    .wp-dialog-owned > [class$="-drawer-wrapper-body"] > :nth-child(-n + 2),
+    button.wp-button-owned[data-wp-owned]
+      > div[style*="position: absolute"]
+      > div:is([class$="-wave"], [class*="-wave "])
+  ) {
   box-sizing: border-box;
 }
-.waypoint .wp-shell {
+.waypoint .wp-shell:where([data-wp-owned]) {
   display: grid;
   grid-template-columns: minmax(8rem, 1fr) minmax(0, 3fr);
   gap: var(--wp-space);
 }
 /* The plan column only while a plan is shown. */
-.waypoint .wp-shell[data-has-aside] {
+.waypoint .wp-shell[data-has-aside]:where([data-wp-owned]) {
   grid-template-columns: minmax(8rem, 1fr) minmax(0, 3fr) minmax(0, 1fr);
 }
 /* No rail column without a conversation list (or a host's own rail). */
-.waypoint .wp-shell:not([data-has-rail]) {
+.waypoint .wp-shell:not([data-has-rail]):where([data-wp-owned]) {
   grid-template-columns: minmax(0, 1fr);
 }
-.waypoint .wp-shell:not([data-has-rail])[data-has-aside] {
+.waypoint
+  .wp-shell:not([data-has-rail])[data-has-aside]:where([data-wp-owned]) {
   grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
 }
-.waypoint .wp-shell:not([data-has-rail]) > [data-part="rail"] {
+.waypoint
+  .wp-shell:not([data-has-rail])
+  > [data-part="rail"]:where([data-wp-owned]) {
   display: none;
 }
-.waypoint main {
+.waypoint main:where([data-wp-owned]) {
   min-inline-size: 0;
 }
 /* In the conversation (narrow), the plan stands apart from what follows. */
-.waypoint main > [data-plan] {
+.waypoint main > [data-plan]:where([data-wp-owned]) {
   margin-block-end: var(--wp-space);
 }
-.waypoint [data-part] {
+.waypoint [data-part]:where([data-wp-owned]) {
   color: var(--wp-foreground);
   transition: color var(--wp-motion) var(--wp-easing);
 }
 /* A visible focus ring, 3:1 against what is around it (WCAG 1.4.11). */
-.waypoint :focus-visible {
+.waypoint
+  :focus-visible:where([data-wp-owned], .wp-ui-owned *, .wp-dialog-owned) {
   outline: 2px solid var(--wp-focus-ring);
   outline-offset: 2px;
 }
 /* Status by tone; the text always says it too. */
-.waypoint [data-reply-state="writing"] {
+.waypoint [data-reply-state="writing"]:where([data-wp-owned]) {
   color: var(--wp-muted);
 }
-.waypoint [data-reply-state="overdue"],
-.waypoint [data-tone="warning"] {
+.waypoint [data-reply-state="overdue"]:where([data-wp-owned]),
+.waypoint [data-tone="warning"]:where([data-wp-owned]) {
   color: var(--wp-warning);
 }
-.waypoint [data-reply-state="failed"],
-.waypoint [data-reply-state="unavailable"],
-.waypoint [data-reply-ended],
-.waypoint [data-tone="danger"] {
+.waypoint [data-reply-state="failed"]:where([data-wp-owned]),
+.waypoint [data-reply-state="unavailable"]:where([data-wp-owned]),
+.waypoint [data-reply-ended]:where([data-wp-owned]),
+.waypoint [data-tone="danger"]:where([data-wp-owned]) {
   color: var(--wp-danger);
 }
-.waypoint [data-tone="success"] {
+.waypoint [data-tone="success"]:where([data-wp-owned]) {
   color: var(--wp-success);
 }
-.waypoint [data-body-unavailable] [data-part="bubble"] {
+.waypoint [data-body-unavailable] [data-part="bubble"]:where([data-wp-owned]) {
   display: none;
 }
 /* A bubble's text and its blocks are spaced like Markdown blocks. */
-.waypoint [data-part="bubble"] > * + * {
+.waypoint [data-part="bubble"] > * + *:where([data-wp-owned]) {
   margin-block-start: var(--wp-space);
 }
-.waypoint [data-part="bubble"] {
+.waypoint [data-part="bubble"]:where([data-wp-owned]) {
   padding: var(--wp-space);
   border-radius: var(--wp-radius);
   background: var(--wp-surface);
   margin-block-end: var(--wp-space);
 }
 /* Who wrote a message, first in its bubble and close to what it says. */
-.waypoint [data-sender] {
+.waypoint [data-sender]:where([data-wp-owned]) {
   display: block;
   color: var(--wp-muted);
   font-size: var(--wp-font-size-sm);
   font-weight: 600;
 }
-.waypoint [data-sender] + * {
+.waypoint [data-sender] + *:where([data-wp-owned]) {
   margin-block-start: var(--wp-space1);
 }
-.waypoint [data-avatar] {
+.waypoint [data-avatar]:where([data-wp-owned]) {
   --wp-avatar-size: min(calc(var(--wp-space) * 3), 1.5rem);
   inline-size: var(--wp-avatar-size);
   block-size: var(--wp-avatar-size);
@@ -110,25 +131,26 @@
    properties), the bubble keeps the plain surface, where those colours
    already hold, with an accent start edge. */
 /* Set on every chat, so an outer chat's or a host's values never leak in. */
-.waypoint {
+.waypoint:where([data-wp-owned]) {
   --wp-user-tint: 12%;
   --wp-user-edge: 0px;
 }
-.waypoint[data-color-scheme="dark"] {
+.waypoint[data-color-scheme="dark"]:where([data-wp-owned]) {
   --wp-user-tint: 16%;
 }
-.waypoint[data-custom-theme] {
+.waypoint[data-custom-theme]:where([data-wp-owned]) {
   --wp-user-tint: 0%;
   --wp-user-edge: 3px;
 }
-.waypoint article:is([data-role="user"], [data-role="pending"]) {
+.waypoint
+  article:is([data-role="user"], [data-role="pending"]):where([data-wp-owned]) {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
 }
 .waypoint
   article:is([data-role="user"], [data-role="pending"])
-  > [data-part="bubble"] {
+  > [data-part="bubble"]:where([data-wp-owned]) {
   max-inline-size: 85%;
   background: color-mix(
     in srgb,
@@ -137,10 +159,10 @@
   );
   border-inline-start: var(--wp-user-edge) solid var(--wp-accent);
 }
-.waypoint .wp-outline {
+.waypoint .wp-outline:where([data-wp-owned]) {
   margin-block-end: var(--wp-space);
 }
-.waypoint .wp-outline ol {
+.waypoint .wp-outline ol:where([data-wp-owned]) {
   list-style: none;
   /* Apart from the toggle, with a visible edge whatever the platform's
      scrollbars do. */
@@ -151,27 +173,33 @@
   border-block: 1px solid var(--wp-border);
 }
 /* The filter spans the outline, so a narrow chat keeps it whole. */
-.waypoint .wp-outline [data-outline-filter] {
+.waypoint .wp-outline [data-outline-filter]:where([data-wp-owned]) {
   margin-block-start: var(--wp-space1);
 }
-.waypoint .wp-outline [data-outline-filter] input {
+.waypoint .wp-outline [data-outline-filter] input:where([data-wp-owned]) {
   box-sizing: border-box;
   inline-size: 100%;
   min-block-size: 24px;
 }
-.waypoint .wp-outline [data-outline-filter] [role="status"] {
+.waypoint
+  .wp-outline
+  [data-outline-filter]
+  [role="status"]:where([data-wp-owned]) {
   margin: var(--wp-space1) 0 0;
 }
-.waypoint .wp-outline [data-outline-filter] [role="status"]:empty {
+.waypoint
+  .wp-outline
+  [data-outline-filter]
+  [role="status"]:empty:where([data-wp-owned]) {
   display: none;
 }
 /* Drawn inside the link, so the scroller never clips it; an outline, not a
    shadow, so it stays under forced colors. */
-.waypoint .wp-outline a:focus-visible {
+.waypoint .wp-outline a:focus-visible:where([data-wp-owned]) {
   outline: 2px solid var(--wp-focus-ring);
   outline-offset: -2px;
 }
-.waypoint .wp-outline a {
+.waypoint .wp-outline a:where([data-wp-owned]) {
   /* A target of at least 24 by 24 px with room between (WCAG 2.5.8). */
   display: block;
   min-block-size: 24px;
@@ -179,12 +207,12 @@
   padding-block: 2px;
   margin-block: 2px;
 }
-.waypoint .wp-transcript {
+.waypoint .wp-transcript:where([data-wp-owned]) {
   overflow: auto;
   max-block-size: 32rem;
   overflow-anchor: none;
 }
-.waypoint [data-back-to-latest] {
+.waypoint [data-back-to-latest]:where([data-wp-owned]) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -192,11 +220,11 @@
   flex-shrink: 0;
   margin-block-start: var(--wp-space);
 }
-.waypoint [data-shortcut-hint] {
+.waypoint [data-shortcut-hint]:where([data-wp-owned]) {
   color: var(--wp-muted);
   font-size: var(--wp-font-size-sm);
 }
-.waypoint textarea {
+.waypoint textarea:where([data-wp-owned], .wp-ui-owned *) {
   inline-size: 100%;
   min-block-size: 3rem;
   resize: vertical;
@@ -207,8 +235,12 @@
   border-radius: var(--wp-radius);
   padding-inline: var(--wp-space);
 }
-.waypoint input:not([type="checkbox"], [type="radio"]),
-.waypoint select {
+.waypoint
+  input:not([type="checkbox"], [type="radio"]):where(
+    [data-wp-owned],
+    .wp-ui-owned *
+  ),
+.waypoint select:where([data-wp-owned]) {
   border: 1px solid var(--wp-control-border);
 }
 /* Fields typed into (text, numbers, dates and any later such type) and
@@ -225,89 +257,102 @@
     [type="radio"],
     .ant-input,
     .ant-picker *
-  ),
-.waypoint select {
+  ):where([data-wp-owned], .wp-ui-owned *),
+.waypoint select:where([data-wp-owned]) {
   color: inherit;
   background: var(--wp-background);
 }
 /* The selected tab is marked by a thick accent edge, a cue that is not
    colour alone, drawn inside it so selecting a tab moves nothing. */
-.waypoint [role="tab"][aria-selected="true"] {
+.waypoint [role="tab"][aria-selected="true"]:where([data-wp-owned]) {
   box-shadow: inset 0 -3px 0 var(--wp-accent);
 }
-.waypoint button,
-.waypoint input {
+.waypoint button:where([data-wp-owned], .wp-ui-owned *),
+.waypoint input:where([data-wp-owned], .wp-ui-owned *) {
   font: inherit;
 }
-.waypoint button {
+.waypoint button:where([data-wp-owned], .wp-ui-owned *) {
   cursor: pointer;
   margin-inline-end: var(--wp-space);
 }
 /* The space is between buttons: the last one in a group ends at the
    group's edge, so a group aligned to the end lines up with what is above. */
-.waypoint button:last-child,
-.waypoint button:not(:has(~ button)) {
+.waypoint button:last-child:where([data-wp-owned], .wp-ui-owned *),
+.waypoint button:not(:has(~ button)):where([data-wp-owned], .wp-ui-owned *) {
   margin-inline-end: 0;
 }
 /* An empty status after a group's buttons (it says Copied, or Loading)
    takes no place in the row, so the row ends at its last button; it stays
    in the page, so what it says later is still announced. */
-.waypoint [role="group"] > [role="status"]:empty {
+.waypoint [role="group"] > [role="status"]:empty:where([data-wp-owned]) {
   position: absolute;
 }
 /* Neutral buttons are drawn from the tokens, so an unavailable one can
    look different from an available one. */
-.waypoint button:not(.ant-btn) {
+.waypoint button:not(.ant-btn):where([data-wp-owned], .wp-ui-owned *) {
   color: var(--wp-foreground);
   background: var(--wp-surface);
   border: 1px solid var(--wp-control-border);
   border-radius: var(--wp-radius);
   padding: var(--wp-space1) var(--wp-space2);
 }
-.waypoint button:not(.ant-btn) {
+.waypoint button:not(.ant-btn):where([data-wp-owned], .wp-ui-owned *) {
   transition: border-color var(--wp-motion-fast) var(--wp-easing);
 }
-.waypoint button:not(.ant-btn):hover:not(:disabled, [aria-disabled="true"]) {
+.waypoint
+  button:not(.ant-btn):hover:not(:disabled, [aria-disabled="true"]):where(
+    [data-wp-owned],
+    .wp-ui-owned *
+  ) {
   border-color: var(--wp-accent);
 }
 /* An unavailable action: muted (still 4.5:1), no hover change, and still
    focusable so its reason can be reached. */
-.waypoint button:not(.ant-btn):is(:disabled, [aria-disabled="true"]),
-.waypoint .ant-btn.ant-btn[aria-disabled="true"],
-.waypoint .ant-btn.ant-btn[aria-disabled="true"]:hover {
+.waypoint
+  button:not(.ant-btn):is(:disabled, [aria-disabled="true"]):where(
+    [data-wp-owned],
+    .wp-ui-owned *
+  ),
+.waypoint
+  .ant-btn.ant-btn[aria-disabled="true"]:where([data-wp-owned], .wp-ui-owned *),
+.waypoint
+  .ant-btn.ant-btn[aria-disabled="true"]:hover:where(
+    [data-wp-owned],
+    .wp-ui-owned *
+  ) {
   color: var(--wp-muted);
   cursor: not-allowed;
 }
 /* The conversation list has no bullets, wherever it is shown. */
-.waypoint .wp-rail ul {
+.waypoint .wp-rail ul:where([data-wp-owned]) {
   list-style: none;
   margin: 0;
   padding-inline-start: 0;
 }
-.waypoint .wp-rail li + li {
+.waypoint .wp-rail li + li:where([data-wp-owned]) {
   margin-block-start: var(--wp-space1);
 }
-.waypoint .wp-rail ul ul {
+.waypoint .wp-rail ul ul:where([data-wp-owned]) {
   padding-inline-start: var(--wp-space);
 }
-.waypoint a {
+.waypoint a:where([data-wp-owned], .wp-ui-owned *) {
   color: var(--wp-accent);
 }
-.waypoint [role="alert"] {
+.waypoint [role="alert"]:where([data-wp-owned]) {
   color: var(--wp-danger);
 }
 /* A host's indicator that draws nothing leaves no space in the bubble. */
-.waypoint [data-part="writingIndicator"]:empty {
+.waypoint [data-part="writingIndicator"]:empty:where([data-wp-owned]) {
   display: none;
 }
 /* A reply still streaming in says so under its text, with a dot that
    pulses (held still under reduced motion); the reply row says it once. */
-.waypoint [data-writing] {
+.waypoint [data-writing]:where([data-wp-owned]) {
   display: block;
   color: var(--wp-muted);
   font-size: var(--wp-font-size-sm);
 }
-.waypoint [data-writing]::before {
+.waypoint [data-writing]:where([data-wp-owned])::before {
   content: "";
   display: inline-block;
   inline-size: 0.5em;
@@ -324,40 +369,45 @@
   }
 }
 /* A message still being sent, or not sent, says so under its bubble. */
-.waypoint [data-pending-status] {
+.waypoint [data-pending-status]:where([data-wp-owned]) {
   margin-block: 0 var(--wp-space1);
   color: var(--wp-muted);
   font-size: var(--wp-font-size-sm);
 }
-.waypoint [data-pending-status="failed"] {
+.waypoint [data-pending-status="failed"]:where([data-wp-owned]) {
   color: var(--wp-danger);
 }
 /* A message's problem, its action and its details sit at the message's
    side, like "Not sent": an action that wraps stays there, and opening the
    details moves nothing. */
-.waypoint article > [role="alert"] {
+.waypoint article > [role="alert"]:where([data-wp-owned]) {
   justify-content: flex-end;
 }
-.waypoint article > [data-problem-details] {
+.waypoint article > [data-problem-details]:where([data-wp-owned]) {
   align-self: stretch;
   text-align: end;
 }
 /* A field's validation when it is invalid: the danger tone, with the word
    "Invalid" in front as the cue that is not colour. */
-.waypoint .wp-invalid {
+.waypoint .wp-invalid:where([data-wp-owned]) {
   color: var(--wp-danger);
 }
 /* A text field's label sits above it, at every width. */
-.waypoint label > input:not([type="checkbox"], [type="radio"]) {
+.waypoint
+  label
+  > input:not([type="checkbox"], [type="radio"]):where(
+    [data-wp-owned],
+    .wp-ui-owned *
+  ) {
   display: block;
 }
-.waypoint .wp-attachments,
-.waypoint [role="tabpanel"] > ul {
+.waypoint .wp-attachments:where([data-wp-owned]),
+.waypoint [role="tabpanel"] > ul:where([data-wp-owned]) {
   padding-inline-start: 0;
   list-style-type: none;
 }
-.waypoint .wp-attachments > li,
-.waypoint [role="tabpanel"] > ul > li {
+.waypoint .wp-attachments > li:where([data-wp-owned]),
+.waypoint [role="tabpanel"] > ul > li:where([data-wp-owned]) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -365,58 +415,58 @@
   margin-block-end: var(--wp-space1);
 }
 /* A file's name may be long; it wraps instead of widening the row. */
-.waypoint .wp-attachment-name {
+.waypoint .wp-attachment-name:where([data-wp-owned]) {
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
 /* The picker's status keeps its place in the accessibility tree while it
    says nothing; only its margins go, so the first words are not dropped. */
-.waypoint .wp-composer-status:empty {
+.waypoint .wp-composer-status:empty:where([data-wp-owned]) {
   margin-block: 0;
 }
 /* A line that names files may be long; it wraps instead of widening the
    row it sits in. */
-.waypoint .wp-composer-status,
-.waypoint .wp-attachment-line {
+.waypoint .wp-composer-status:where([data-wp-owned]),
+.waypoint .wp-attachment-line:where([data-wp-owned]) {
   overflow-wrap: anywhere;
 }
 /* A fill's suggestion for an edited field reads as one aside: a small
    label over its value, its validation under it, its answers in a row. */
-.waypoint [data-suggestion] {
+.waypoint [data-suggestion]:where([data-wp-owned]) {
   display: grid;
   gap: var(--wp-space1);
   margin-block: var(--wp-space1);
   padding-inline-start: var(--wp-space1);
   border-inline-start: 3px solid var(--wp-accent);
 }
-.waypoint [data-suggestion] p {
+.waypoint [data-suggestion] p:where([data-wp-owned]) {
   margin: 0;
 }
-.waypoint [data-suggestion] > p:first-child {
+.waypoint [data-suggestion] > p:first-child:where([data-wp-owned]) {
   color: var(--wp-muted);
   font-size: var(--wp-font-size-sm);
   font-weight: 600;
 }
 /* "Invalid" leads its first message on one line. */
-.waypoint .wp-invalid > strong {
+.waypoint .wp-invalid > strong:where([data-wp-owned]) {
   margin-inline-end: var(--wp-space1);
 }
-.waypoint .wp-invalid > strong + p {
+.waypoint .wp-invalid > strong + p:where([data-wp-owned]) {
   display: inline;
 }
 /* A row of answers or actions; a reason wraps under them. */
-.waypoint .wp-actions {
+.waypoint .wp-actions:where([data-wp-owned]) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--wp-space1);
 }
-.waypoint .wp-actions > [data-reason] {
+.waypoint .wp-actions > [data-reason]:where([data-wp-owned]) {
   order: 1;
   flex-basis: 100%;
 }
 /* A flow's parameters, one per line, with Run and its reason after them. */
-.waypoint .wp-flow-form {
+.waypoint .wp-flow-form:where([data-wp-owned]) {
   display: flex;
   flex-direction: column;
   align-items: start;
@@ -424,21 +474,21 @@
 }
 /* An alert's action reads as its own control, not part of the sentence;
    when it wraps, it lines up with the sentence's start. */
-.waypoint [role="alert"]:has(> button) {
+.waypoint [role="alert"]:has(> button):where([data-wp-owned]) {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--wp-space1);
 }
-.waypoint [role="alert"] > button {
+.waypoint [role="alert"] > button:where([data-wp-owned]) {
   margin-inline: 0;
 }
 /* Unbroken values must remain readable in either text direction. */
-.waypoint [data-plan] dd {
+.waypoint [data-plan] dd:where([data-wp-owned]) {
   overflow-wrap: anywhere;
 }
 /* A plan step's facts (risk, undo, status): one row of separate items. */
-.waypoint .wp-step-facts {
+.waypoint .wp-step-facts:where([data-wp-owned]) {
   list-style: none;
   margin: var(--wp-space1) 0 0;
   padding: 0;
@@ -447,28 +497,28 @@
   gap: var(--wp-space1) var(--wp-space);
 }
 /* Table columns stay apart at any font size. */
-.waypoint table th,
-.waypoint table td {
+.waypoint table th:where([data-wp-owned], .wp-ui-owned *),
+.waypoint table td:where([data-wp-owned], .wp-ui-owned *) {
   padding-inline: var(--wp-space1);
 }
 /* The toggle and the title share the top row; a long title wraps. */
-.waypoint [data-part="topBar"] {
+.waypoint [data-part="topBar"]:where([data-wp-owned]) {
   display: flex;
   align-items: center;
   gap: var(--wp-space1);
   margin-block-end: var(--wp-space2);
 }
-.waypoint [data-part="topBar"] h2 {
+.waypoint [data-part="topBar"] h2:where([data-wp-owned]) {
   margin-block: 0;
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
-.waypoint [data-rail-toggle] [aria-expanded="true"] {
+.waypoint [data-rail-toggle] [aria-expanded="true"]:where([data-wp-owned]) {
   box-shadow: inset 0 -2px 0 var(--wp-accent);
 }
 /* A drawer is a sheet over the chat and the page: it never moves the
    chat, is at most the viewport tall, and its content scrolls inside it. */
-.waypoint .wp-drawer {
+.waypoint .wp-drawer:where([data-wp-owned]) {
   position: fixed;
   inset-block: 0;
   inset-inline-end: 0;
@@ -486,67 +536,75 @@
 }
 /* The sheet can be as wide as the viewport: its own ring is drawn inside,
    in either skin. */
-.waypoint .wp-drawer:focus-visible,
-.waypoint .ant-drawer-content:focus-visible,
-.waypoint :is(.wp-drawer, .ant-drawer-content) .wp-rail summary:focus-visible {
+.waypoint .wp-drawer:focus-visible:where([data-wp-owned]),
+.waypoint .ant-drawer-content:focus-visible:where(.wp-dialog-owned),
+.waypoint
+  :is(.wp-drawer, .ant-drawer-content)
+  .wp-rail
+  summary:focus-visible:where([data-wp-owned]) {
   outline-offset: -2px;
 }
-.waypoint :is(.wp-drawer, .ant-drawer-content) .wp-rail summary {
+.waypoint
+  :is(.wp-drawer, .ant-drawer-content)
+  .wp-rail
+  summary:where([data-wp-owned]) {
   margin-block: var(--wp-space1);
   padding-inline: var(--wp-space1);
 }
-.waypoint .wp-drawer-header {
+.waypoint .wp-drawer-header:where([data-wp-owned]) {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--wp-space1);
 }
-.waypoint .wp-drawer-header h2 {
+.waypoint .wp-drawer-header h2:where([data-wp-owned]) {
   margin: 0;
   font-size: var(--wp-font-size-lg);
 }
-.waypoint .wp-drawer-header button {
+.waypoint .wp-drawer-header button:where([data-wp-owned]) {
   margin-inline-end: 0;
 }
-.waypoint .wp-drawer-body {
+.waypoint .wp-drawer-body:where([data-wp-owned]) {
   flex: 1;
   min-block-size: 0;
   overflow-y: auto;
 }
-/* antd's drawer renders in place; over the viewport like the neutral one,
-   so its height is the viewport's and its body scrolls. */
-.waypoint .ant-drawer-inline {
+/* Only the stock inline drawer uses the viewport as on the neutral skin. */
+.waypoint .ant-drawer-inline:where(.wp-drawer-owned) {
   position: fixed;
 }
-.waypoint [data-tool-steps],
-.waypoint .wp-markdown {
+.waypoint [data-tool-steps]:where([data-wp-owned]),
+.waypoint .wp-markdown:where([data-wp-owned]) {
   overflow-wrap: anywhere;
 }
 /* Blocks are spaced by the token, not by the newlines between them; a soft
    line break inside a paragraph or cell still breaks, and code keeps its
    own whitespace. */
-.waypoint .wp-markdown :is(p, td, th) {
+.waypoint .wp-markdown :is(p, td, th):where([data-wp-owned]) {
   white-space: pre-wrap;
 }
-.waypoint .wp-markdown > * {
+.waypoint .wp-markdown > *:where([data-wp-owned]) {
   margin-block: 0;
 }
-.waypoint .wp-markdown > * + * {
+.waypoint .wp-markdown > * + *:where([data-wp-owned]) {
   margin-block-start: var(--wp-space);
 }
 /* Table cells keep their words whole: a table wider than the bubble
    scrolls inside its own region instead. */
-.waypoint .wp-markdown :is(td, th) {
+.waypoint .wp-markdown :is(td, th):where([data-wp-owned]) {
   overflow-wrap: normal;
 }
 /* A task list shows its boxes, not bullets as well; the box is drawn from
    the tokens so done and open read apart (the engine fades disabled
    boxes), and an open box's edge keeps 3:1 against the bubble (WCAG
    1.4.11), as the muted text colour does. */
-.waypoint .wp-markdown .task-list-item {
+.waypoint .wp-markdown .task-list-item:where([data-wp-owned]) {
   list-style: none;
 }
-.waypoint .wp-markdown .task-list-item input[type="checkbox"] {
+.waypoint
+  .wp-markdown
+  .task-list-item
+  input[type="checkbox"]:where([data-wp-owned]) {
   appearance: none;
   inline-size: 1em;
   block-size: 1em;
@@ -557,7 +615,10 @@
   background: var(--wp-background);
   opacity: 1;
 }
-.waypoint .wp-markdown .task-list-item input[type="checkbox"]:checked {
+.waypoint
+  .wp-markdown
+  .task-list-item
+  input[type="checkbox"]:checked:where([data-wp-owned]) {
   background: var(--wp-foreground);
   box-shadow: inset 0 0 0 2px var(--wp-background);
 }
@@ -565,85 +626,99 @@
    the open toggle and the current row a visible edge. After the rules it
    overrides, so it wins at equal specificity. */
 @media (forced-colors: active) {
-  .waypoint [data-part="bubble"] {
+  .waypoint [data-part="bubble"]:where([data-wp-owned]) {
     border: 1px solid CanvasText;
   }
-  .waypoint [data-rail-toggle] [aria-expanded="true"],
-  .waypoint [aria-current="page"] {
+  .waypoint [data-rail-toggle] [aria-expanded="true"]:where([data-wp-owned]),
+  .waypoint [aria-current="page"]:where([data-wp-owned]) {
     border-block-end: 2px solid Highlight;
   }
   /* The selected tab's inset edge is dropped with shadows: an outline,
      which takes no space, marks it instead. */
-  .waypoint [role="tab"][aria-selected="true"] {
+  .waypoint [role="tab"][aria-selected="true"]:where([data-wp-owned]) {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
   /* An unavailable action in the system's unavailable colour. */
-  .waypoint button:not(.ant-btn):is(:disabled, [aria-disabled="true"]),
-  .waypoint .ant-btn.ant-btn[aria-disabled="true"] {
+  .waypoint
+    button:not(.ant-btn):is(:disabled, [aria-disabled="true"]):where(
+      [data-wp-owned],
+      .wp-ui-owned *
+    ),
+  .waypoint
+    .ant-btn.ant-btn[aria-disabled="true"]:where(
+      [data-wp-owned],
+      .wp-ui-owned *
+    ) {
     color: GrayText;
     border-color: GrayText;
   }
   /* The token fill that marks a done task box would become the canvas;
      drawn in the system's colours, it stays. */
-  .waypoint .wp-markdown .task-list-item input[type="checkbox"] {
+  .waypoint
+    .wp-markdown
+    .task-list-item
+    input[type="checkbox"]:where([data-wp-owned]) {
     border-color: CanvasText;
     background: Canvas;
   }
-  .waypoint .wp-markdown .task-list-item input[type="checkbox"]:checked {
+  .waypoint
+    .wp-markdown
+    .task-list-item
+    input[type="checkbox"]:checked:where([data-wp-owned]) {
     background: CanvasText;
   }
 }
 /* A block quote is set in by the token behind a start border, not by the
    engine's wide margins, so what it quotes fits a narrow bubble. */
-.waypoint .wp-markdown blockquote {
+.waypoint .wp-markdown blockquote:where([data-wp-owned]) {
   margin-inline: 0;
   padding-inline-start: var(--wp-space);
   border-inline-start: 3px solid var(--wp-muted);
 }
-.waypoint .wp-markdown blockquote > * {
+.waypoint .wp-markdown blockquote > *:where([data-wp-owned]) {
   margin-block: 0;
 }
-.waypoint .wp-markdown blockquote > * + * {
+.waypoint .wp-markdown blockquote > * + *:where([data-wp-owned]) {
   margin-block-start: var(--wp-space);
 }
 /* An image never exceeds its bubble. */
-.waypoint .wp-markdown img {
+.waypoint .wp-markdown img:where([data-wp-owned]) {
   max-inline-size: 100%;
   block-size: auto;
 }
 /* Code blocks and tables scroll inside themselves, never the transcript. */
-.waypoint [data-scroll-region] {
+.waypoint [data-scroll-region]:where([data-wp-owned]) {
   max-inline-size: 100%;
   overflow-x: auto;
 }
 /* Every control is a target of at least 24 by 24 px (WCAG 2.5.8), and 44
    by 44 on a coarse pointer; inline links in message text are exempt. */
-.waypoint button,
-.waypoint select,
-.waypoint summary,
-.waypoint nav a,
-.waypoint li > a,
-.waypoint .wp-check,
-.waypoint .ant-checkbox-wrapper,
-.waypoint .ant-btn,
-.waypoint .ant-input,
-.waypoint .ant-picker {
+.waypoint button:where([data-wp-owned], .wp-ui-owned *),
+.waypoint select:where([data-wp-owned]),
+.waypoint summary:where([data-wp-owned]),
+.waypoint nav a:where([data-wp-owned]),
+.waypoint li > a:where([data-wp-owned], .wp-ui-owned *),
+.waypoint .wp-check:where([data-wp-owned]),
+.waypoint .ant-checkbox-wrapper:where(.wp-checkbox-owned),
+.waypoint .ant-btn:where([data-wp-owned], .wp-ui-owned *),
+.waypoint .ant-input:where([data-wp-owned], .wp-ui-owned *),
+.waypoint .ant-picker:where(.wp-picker-owned) {
   min-block-size: 24px;
   min-inline-size: 24px;
 }
-.waypoint nav a,
-.waypoint li > a,
-.waypoint .wp-check,
-.waypoint .ant-checkbox-wrapper {
+.waypoint nav a:where([data-wp-owned]),
+.waypoint li > a:where([data-wp-owned], .wp-ui-owned *),
+.waypoint .wp-check:where([data-wp-owned]),
+.waypoint .ant-checkbox-wrapper:where(.wp-checkbox-owned) {
   display: inline-flex;
   align-items: center;
 }
 /* A checkbox's label is its target; the box itself takes the accent. */
-.waypoint .wp-check {
+.waypoint .wp-check:where([data-wp-owned]) {
   gap: var(--wp-space1);
 }
-.waypoint input[type="checkbox"] {
+.waypoint input[type="checkbox"]:where([data-wp-owned], .wp-ui-owned *) {
   accent-color: var(--wp-accent);
 }
 /* antd keeps button labels on one line at a fixed height; with enlarged
@@ -652,47 +727,51 @@
    (in px, unitless), the small and large sizes are 0.75 and 1.25 of it as
    antd derives them, and a target is never under 24px (44px for a coarse
    pointer, below). */
-.waypoint .ant-btn {
+.waypoint .ant-btn:where([data-wp-owned], .wp-ui-owned *) {
   --wp-target: 24px;
   max-inline-size: 100%;
   block-size: auto;
   min-block-size: max(var(--wp-target), var(--wp-btn, 0) * 1px);
   white-space: normal;
 }
-.waypoint .ant-btn-sm {
+.waypoint .ant-btn-sm:where([data-wp-owned], .wp-ui-owned *) {
   min-block-size: max(var(--wp-target), var(--wp-btn, 0) * 0.75px);
 }
-.waypoint .ant-btn-lg {
+.waypoint .ant-btn-lg:where([data-wp-owned], .wp-ui-owned *) {
   min-block-size: max(var(--wp-target), var(--wp-btn, 0) * 1.25px);
 }
 @media (pointer: coarse) {
-  .waypoint button,
-  .waypoint select,
-  .waypoint summary,
-  .waypoint nav a,
-  .waypoint li > a,
-  .waypoint .wp-check,
-  .waypoint .ant-checkbox-wrapper,
-  .waypoint .ant-btn,
-  .waypoint input:not([type="checkbox"], [type="radio"], [type="hidden"]),
-  .waypoint .ant-input,
-  .waypoint .ant-picker {
+  .waypoint button:where([data-wp-owned], .wp-ui-owned *),
+  .waypoint select:where([data-wp-owned]),
+  .waypoint summary:where([data-wp-owned]),
+  .waypoint nav a:where([data-wp-owned]),
+  .waypoint li > a:where([data-wp-owned], .wp-ui-owned *),
+  .waypoint .wp-check:where([data-wp-owned]),
+  .waypoint .ant-checkbox-wrapper:where(.wp-checkbox-owned),
+  .waypoint .ant-btn:where([data-wp-owned], .wp-ui-owned *),
+  .waypoint
+    input:not([type="checkbox"], [type="radio"], [type="hidden"]):where(
+      [data-wp-owned],
+      .wp-ui-owned *
+    ),
+  .waypoint .ant-input:where([data-wp-owned], .wp-ui-owned *),
+  .waypoint .ant-picker:where(.wp-picker-owned) {
     min-block-size: 44px;
     min-inline-size: 44px;
   }
-  .waypoint .ant-btn {
+  .waypoint .ant-btn:where([data-wp-owned], .wp-ui-owned *) {
     --wp-target: 44px;
   }
   /* A touch screen has no key to show; the button still names it. */
-  .waypoint [data-shortcut-hint] {
+  .waypoint [data-shortcut-hint]:where([data-wp-owned]) {
     display: none;
   }
   /* An inline citation is a few characters wide: its touch area grows to
      44 by 44 around it, and the text it sits in does not move. */
-  .waypoint a[data-wp-cite] {
+  .waypoint a[data-wp-cite]:where([data-wp-owned]) {
     position: relative;
   }
-  .waypoint a[data-wp-cite]::after {
+  .waypoint a[data-wp-cite]:where([data-wp-owned])::after {
     content: "";
     position: absolute;
     inset-block-start: 50%;
@@ -702,7 +781,7 @@
     transform: translate(-50%, -50%);
   }
 }
-.waypoint .wp-sr {
+.waypoint .wp-sr:where([data-wp-owned]) {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;
@@ -710,59 +789,71 @@
   clip-path: inset(50%);
 }
 @container (max-width: 40rem) {
-  .waypoint .wp-shell,
-  .waypoint .wp-shell[data-has-aside],
-  .waypoint .wp-shell:not([data-has-rail])[data-has-aside] {
+  .waypoint .wp-shell:where([data-wp-owned]),
+  .waypoint .wp-shell[data-has-aside]:where([data-wp-owned]),
+  .waypoint
+    .wp-shell:not([data-has-rail])[data-has-aside]:where([data-wp-owned]) {
     grid-template-columns: minmax(0, 1fr);
   }
-  .waypoint .wp-shell > [data-part="rail"] {
+  .waypoint .wp-shell > [data-part="rail"]:where([data-wp-owned]) {
     order: 2;
   }
 }
-.waypoint[data-layout="panel"] {
+.waypoint[data-layout="panel"]:where([data-wp-owned]) {
   position: relative;
   inline-size: 100%;
 }
 /* The page layout fills the page: the transcript takes the height left,
    and the composer sits at the bottom. Other layouts keep the transcript's
    cap, since their host decides their height. */
-.waypoint[data-layout="page"] {
+.waypoint[data-layout="page"]:where([data-wp-owned]) {
   display: flex;
   flex-direction: column;
 }
-.waypoint[data-layout="page"] > .wp-shell {
+.waypoint[data-layout="page"] > .wp-shell:where([data-wp-owned]) {
   flex: 1;
   min-block-size: 0;
 }
 /* Without a conversation list, the page's chat stays a readable width,
    centred, instead of running lines across a wide screen. */
-.waypoint[data-layout="page"] > .wp-shell:not([data-has-rail]) {
+.waypoint[data-layout="page"]
+  > .wp-shell:not([data-has-rail]):where([data-wp-owned]) {
   inline-size: 100%;
   max-inline-size: 60rem;
   margin-inline: auto;
 }
-.waypoint[data-layout="page"] main,
-.waypoint[data-layout="page"] main > [data-part="transcript"],
-.waypoint[data-layout="page"] main > [data-part="transcript"] > div {
+.waypoint[data-layout="page"] main:where([data-wp-owned]),
+.waypoint[data-layout="page"]
+  main
+  > [data-part="transcript"]:where([data-wp-owned]),
+.waypoint[data-layout="page"]
+  main
+  > [data-part="transcript"]
+  > div:where([data-wp-owned]) {
   display: flex;
   flex-direction: column;
   min-block-size: 0;
 }
-.waypoint[data-layout="page"] main > [data-part="transcript"],
-.waypoint[data-layout="page"] main > [data-part="transcript"] > div,
-.waypoint[data-layout="page"] .wp-transcript {
+.waypoint[data-layout="page"]
+  main
+  > [data-part="transcript"]:where([data-wp-owned]),
+.waypoint[data-layout="page"]
+  main
+  > [data-part="transcript"]
+  > div:where([data-wp-owned]),
+.waypoint[data-layout="page"] .wp-transcript:where([data-wp-owned]) {
   flex: 1;
 }
-.waypoint[data-layout="page"] .wp-transcript {
+.waypoint[data-layout="page"] .wp-transcript:where([data-wp-owned]) {
   max-block-size: none;
 }
-.waypoint[data-layout="page"] {
+.waypoint[data-layout="page"]:where([data-wp-owned]) {
   inline-size: 100%;
   min-block-size: 100dvh;
   border: 0;
   border-radius: 0;
 }
-.waypoint[data-layout="floating"] {
+.waypoint[data-layout="floating"]:where([data-wp-owned]) {
   position: fixed;
   inset-inline-end: var(--wp-space);
   inset-block-end: var(--wp-space);
@@ -770,7 +861,7 @@
   max-block-size: calc(100dvh - 2 * var(--wp-space));
   overflow: auto;
 }
-.waypoint[data-layout="sheet"] {
+.waypoint[data-layout="sheet"]:where([data-wp-owned]) {
   position: fixed;
   inset-inline: 0;
   inset-block-end: 0;
@@ -784,25 +875,25 @@
 /* The adornment takes its own column beside the field instead of lying
    over it, so the field's end (where long text and the caret go) is never
    covered; the field narrows only while the adornment is shown. */
-.wp-field-parent {
+.wp-field-parent:where([data-wp-owned]) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   column-gap: 0.25rem;
   align-items: start;
 }
-.wp-field-parent > * {
+.wp-field-parent > *:where([data-wp-owned]) {
   grid-column: 1;
 }
-.wp-field-parent > .wp-field-adornment {
+.wp-field-parent > .wp-field-adornment:where([data-wp-owned]) {
   grid-column: 2;
   grid-row: 1;
 }
 /* A suggestion spans the adornment's column too, so its answers fit on
    one row at narrow widths. */
-.wp-field-parent > :has(> [data-suggestion]) {
+.wp-field-parent > :has(> [data-suggestion]):where([data-wp-owned]) {
   grid-column: 1 / -1;
 }
-.wp-sr-only {
+.wp-sr-only:where([data-wp-owned]) {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -821,9 +912,9 @@
   }
 }
 /* A message's actions and the reply's controls sit in one wrapping row. */
-.waypoint [data-part="messageActions"] [role="group"],
-.waypoint [data-version-walk],
-.waypoint [data-reply-controls] {
+.waypoint [data-part="messageActions"] [role="group"]:where([data-wp-owned]),
+.waypoint [data-version-walk]:where([data-wp-owned]),
+.waypoint [data-reply-controls]:where([data-wp-owned]) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -833,14 +924,14 @@
    problem's details) and the reply's controls end with the chat's spacing,
    as a bubble does, so they never touch the next message or the row
    below. */
-.waypoint [data-part="messageActions"] [role="group"],
-.waypoint [data-part="failedSendControls"]:not(:empty),
-.waypoint article > [data-problem-details],
-.waypoint [data-reply-controls] {
+.waypoint [data-part="messageActions"] [role="group"]:where([data-wp-owned]),
+.waypoint [data-part="failedSendControls"]:not(:empty):where([data-wp-owned]),
+.waypoint article > [data-problem-details]:where([data-wp-owned]),
+.waypoint [data-reply-controls]:where([data-wp-owned]) {
   margin-block-end: var(--wp-space);
 }
 /* Previous points the way the reading goes back. */
-.waypoint[dir="rtl"] [data-version-walk] > button {
+.waypoint[dir="rtl"] [data-version-walk] > button:where([data-wp-owned]) {
   transform: scaleX(-1);
 }
 /* Reduced motion: nothing inside the chat moves or animates, generated
@@ -848,14 +939,59 @@
    which fades in once by opacity for 240 ms instead of typing out; state
    still changes, at once. */
 @media (prefers-reduced-motion: reduce) {
-  .waypoint *,
-  .waypoint *::before,
-  .waypoint *::after {
+  .waypoint
+    *:where(
+      [data-wp-owned],
+      :is(.wp-ui-owned, .wp-drawer-owned, .wp-dialog-owned),
+      .wp-ui-owned *,
+      .wp-drawer-owned > *,
+      .wp-dialog-owned > :first-child,
+      .wp-dialog-owned > [class*="-drawer-header"]:first-child + *,
+      :is(.wp-dialog-owned, .wp-dialog-owned > [class$="-drawer-wrapper-body"])
+        > [class*="-drawer-header"]:first-child
+        *,
+      .wp-dialog-owned > [class$="-drawer-wrapper-body"] > :nth-child(-n + 2),
+      button.wp-button-owned[data-wp-owned]
+        > div[style*="position: absolute"]
+        > div:is([class$="-wave"], [class*="-wave "])
+    ),
+  .waypoint
+    *:where(
+      [data-wp-owned],
+      :is(.wp-ui-owned, .wp-drawer-owned, .wp-dialog-owned),
+      .wp-ui-owned *,
+      .wp-drawer-owned > *,
+      .wp-dialog-owned > :first-child,
+      .wp-dialog-owned > [class*="-drawer-header"]:first-child + *,
+      :is(.wp-dialog-owned, .wp-dialog-owned > [class$="-drawer-wrapper-body"])
+        > [class*="-drawer-header"]:first-child
+        *,
+      .wp-dialog-owned > [class$="-drawer-wrapper-body"] > :nth-child(-n + 2),
+      button.wp-button-owned[data-wp-owned]
+        > div[style*="position: absolute"]
+        > div:is([class$="-wave"], [class*="-wave "])
+    )::before,
+  .waypoint
+    *:where(
+      [data-wp-owned],
+      :is(.wp-ui-owned, .wp-drawer-owned, .wp-dialog-owned),
+      .wp-ui-owned *,
+      .wp-drawer-owned > *,
+      .wp-dialog-owned > :first-child,
+      .wp-dialog-owned > [class*="-drawer-header"]:first-child + *,
+      :is(.wp-dialog-owned, .wp-dialog-owned > [class$="-drawer-wrapper-body"])
+        > [class*="-drawer-header"]:first-child
+        *,
+      .wp-dialog-owned > [class$="-drawer-wrapper-body"] > :nth-child(-n + 2),
+      button.wp-button-owned[data-wp-owned]
+        > div[style*="position: absolute"]
+        > div:is([class$="-wave"], [class*="-wave "])
+    )::after {
     transition-duration: 0s !important;
     animation-duration: 0s !important;
     animation-iteration-count: 1 !important;
   }
-  .waypoint .wp-markdown[data-fade] {
+  .waypoint .wp-markdown[data-fade]:where([data-wp-owned]) {
     animation: wp-fade-in 240ms ease-out !important;
   }
 }

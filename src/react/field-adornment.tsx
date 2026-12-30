@@ -101,9 +101,15 @@ export function FieldAdornment({
           show(false);
         }
       }}
+      data-wp-owned=""
     >
       {children}
-      <span ref={adornment} className="wp-field-adornment" hidden={!visible}>
+      <span
+        ref={adornment}
+        className="wp-field-adornment"
+        hidden={!visible}
+        data-wp-owned=""
+      >
         <Part
           name="fieldAdornment"
           slots={slots}
@@ -122,17 +128,18 @@ export function FieldAdornment({
             onClick={() => {
               if (!reason) onRegenerate();
             }}
+            data-wp-owned=""
           >
             {label}
           </button>
         </Part>
         {reason ? (
-          <span id={reasonId} className="wp-sr-only">
+          <span id={reasonId} className="wp-sr-only" data-wp-owned="">
             {reason}
           </span>
         ) : null}
       </span>
-      <span role="status" className="wp-sr-only">
+      <span role="status" className="wp-sr-only" data-wp-owned="">
         {visible && announced ? label : ""}
       </span>
     </div>

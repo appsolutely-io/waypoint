@@ -4,3 +4,5 @@ dist
 src/protocol/generated.ts
 etc
 package-lock.json
+# Preserve pinned third-party formatting and license headers.
+tests/browser/reset-fixtures/*.css

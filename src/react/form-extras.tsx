@@ -90,25 +90,36 @@ export function Suggestion({
   const invalid = replacement.validation.status === "invalid";
   const label = useId();
   return (
-    <div role="group" aria-labelledby={label} data-suggestion="">
-      <p id={label}>{t("form.suggested", { field: draft.label })}</p>
-      <div>
+    <div
+      role="group"
+      aria-labelledby={label}
+      data-suggestion=""
+      data-wp-owned=""
+    >
+      <p id={label} data-wp-owned="">
+        {t("form.suggested", { field: draft.label })}
+      </p>
+      <div data-wp-owned="">
         <Value value={replacement.value} t={t} />
       </div>
       {invalid ||
       replacement.validation.messages.length ||
       replacement.validation.guidance ? (
-        <div className={invalid ? "wp-invalid" : undefined}>
-          {invalid ? <strong>{t("form.invalid")}</strong> : null}
+        <div className={invalid ? "wp-invalid" : undefined} data-wp-owned="">
+          {invalid ? (
+            <strong data-wp-owned="">{t("form.invalid")}</strong>
+          ) : null}
           {replacement.validation.messages.map((message, i) => (
-            <p key={i}>{message}</p>
+            <p key={i} data-wp-owned="">
+              {message}
+            </p>
           ))}
           {replacement.validation.guidance ? (
-            <p>{replacement.validation.guidance}</p>
+            <p data-wp-owned="">{replacement.validation.guidance}</p>
           ) : null}
         </div>
       ) : null}
-      <div className="wp-actions">
+      <div className="wp-actions" data-wp-owned="">
         <B
           onPress={() => {
             if (session.replace(name, replacement.revision, replacement.fill))
@@ -131,8 +142,10 @@ export function Suggestion({
  */
 export function FieldsStatus({ text, n }: { text: string; n: number }) {
   return (
-    <span role="status" className="wp-sr-only">
-      <span key={n}>{text}</span>
+    <span role="status" className="wp-sr-only" data-wp-owned="">
+      <span key={n} data-wp-owned="">
+        {text}
+      </span>
     </span>
   );
 }
@@ -193,7 +206,11 @@ function Guarded({
       >
         {children}
       </B>
-      {reason ? <span id={id}>{reason}</span> : null}
+      {reason ? (
+        <span id={id} data-wp-owned="">
+          {reason}
+        </span>
+      ) : null}
     </>
   );
 }
@@ -332,12 +349,12 @@ function PopupExtras({ control }: { control: PopupControl }) {
   };
   return (
     <>
-      <p role="status" className="wp-form-status">
+      <p role="status" className="wp-form-status" data-wp-owned="">
         {control.status}
       </p>
-      <div onFocus={recordAlert}>
+      <div onFocus={recordAlert} data-wp-owned="">
         {control.unusable && control.unusable === sent ? (
-          <p role="alert">
+          <p role="alert" data-wp-owned="">
             {t("form.unusable")}{" "}
             <Guarded B={B} reason={control.blocked} onPress={control.generate}>
               {t("chat.retry")}
@@ -351,6 +368,7 @@ function PopupExtras({ control }: { control: PopupControl }) {
           index(event);
           recordRevert(event);
         }}
+        data-wp-owned=""
       >
         {(snapshot.fills ?? []).map((fill) => (
           <Guarded
@@ -378,8 +396,9 @@ function PopupExtras({ control }: { control: PopupControl }) {
               event.target.value = "";
               void upload(control, chosen);
             }}
+            data-wp-owned=""
           />
-          <div ref={picker}>
+          <div ref={picker} data-wp-owned="">
             <B onPress={() => input.current?.click()}>{t("form.attach")}</B>
           </div>
         </>
@@ -387,7 +406,7 @@ function PopupExtras({ control }: { control: PopupControl }) {
       {files.length ? (
         <>
           {removalBlocked ? (
-            <span id={removalReason} className="wp-sr-only">
+            <span id={removalReason} className="wp-sr-only" data-wp-owned="">
               {t("form.revertWait")}
             </span>
           ) : null}
@@ -398,10 +417,11 @@ function PopupExtras({ control }: { control: PopupControl }) {
               recordList(event);
             }}
             className="wp-attachments"
+            data-wp-owned=""
           >
             {files.map((file) => (
-              <li key={file.reference}>
-                <span>{file.name}</span>
+              <li key={file.reference} data-wp-owned="">
+                <span data-wp-owned="">{file.name}</span>
                 <B
                   aria-disabled={removalBlocked || undefined}
                   aria-describedby={removalBlocked ? removalReason : undefined}
@@ -970,10 +990,14 @@ export function PopupBody({
   return (
     <>
       <PopupExtras control={control} />
-      {pending && <p>{t("form.closeHint")}</p>}
-      {problem && <p role="alert">{t("chat.failure")}</p>}
+      {pending && <p data-wp-owned="">{t("form.closeHint")}</p>}
+      {problem && (
+        <p role="alert" data-wp-owned="">
+          {t("chat.failure")}
+        </p>
+      )}
       {retryable(retry.current, state, snapshot) ? (
-        <span onFocus={recordMessage}>
+        <span onFocus={recordMessage} data-wp-owned="">
           <Button
             aria-disabled={blocked ? true : undefined}
             aria-describedby={blocked ? reason : undefined}
@@ -992,7 +1016,11 @@ export function PopupBody({
       >
         {t("form.generate")}
       </Button>
-      {generateReason ? <span id={reason}>{generateReason}</span> : null}
+      {generateReason ? (
+        <span id={reason} data-wp-owned="">
+          {generateReason}
+        </span>
+      ) : null}
     </>
   );
 }

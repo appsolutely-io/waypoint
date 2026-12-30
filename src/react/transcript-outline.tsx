@@ -145,7 +145,7 @@ export default function OutlineContent({
   return (
     <>
       {open ? (
-        <div data-outline-filter="">
+        <div data-outline-filter="" data-wp-owned="">
           <Field
             type="search"
             label={t("chat.outlineFilter")}
@@ -154,7 +154,7 @@ export default function OutlineContent({
             describedBy={statusId}
           />
           {/* How many match, said as the filter changes. */}
-          <p id={statusId} role="status">
+          <p id={statusId} role="status" data-wp-owned="">
             {!folded
               ? null
               : searching
@@ -165,7 +165,7 @@ export default function OutlineContent({
       ) : null}
       {/* No markers: each label says its position. The role keeps the list
           a list where list-style none would drop it. */}
-      <ol id={listId} hidden={!open} role="list">
+      <ol id={listId} hidden={!open} role="list" data-wp-owned="">
         {open
           ? shown.map(({ message, index }) => {
               const values = {
@@ -181,7 +181,7 @@ export default function OutlineContent({
                       excerpt: EXCERPT_SLOT,
                     }).split(EXCERPT_SLOT);
               return (
-                <li key={message.id}>
+                <li key={message.id} data-wp-owned="">
                   <a
                     href={`#${anchor(message.id)}`}
                     data-outline-link={message.id}
@@ -189,19 +189,20 @@ export default function OutlineContent({
                       event.preventDefault();
                       onNavigate(message.id);
                     }}
+                    data-wp-owned=""
                   >
                     {!parts ? (
                       t("chat.outlineItemPlain", values)
                     ) : parts.length === 2 ? (
                       <>
                         {parts[0]}
-                        <bdi>{text}</bdi>
+                        <bdi data-wp-owned="">{text}</bdi>
                         {parts[1]}
                       </>
                     ) : (
                       // A host format that dropped or repeated the excerpt
                       // still keeps it isolated.
-                      <bdi>
+                      <bdi data-wp-owned="">
                         {t("chat.outlineItem", { ...values, excerpt: text! })}
                       </bdi>
                     )}

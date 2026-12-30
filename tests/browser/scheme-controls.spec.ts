@@ -32,6 +32,7 @@ for (const skin of ["neutral", "antd"])
           const root = getComputedStyle(element.closest(".waypoint")!);
           // Token values resolved to colours the way the field's are.
           const probe = document.createElement("span");
+          probe.setAttribute("data-wp-owned", "");
           element.closest(".waypoint")!.append(probe);
           probe.style.color = "var(--wp-background)";
           const background = getComputedStyle(probe).color;
@@ -67,12 +68,14 @@ for (const skin of ["neutral", "antd"])
         // A background no platform default has, so only the rule gives it.
         const root = document.createElement("div");
         root.className = "waypoint";
+        root.setAttribute("data-wp-owned", "");
         root.style.setProperty("--wp-background", "rgb(1, 2, 3)");
         document.body.append(root);
         return ["file", "range", "color", "text", "datetime-local"].map(
           (type) => {
             const input = document.createElement("input");
             input.type = type;
+            input.setAttribute("data-wp-owned", "");
             root.append(input);
             const fill = getComputedStyle(input).backgroundColor;
             input.remove();

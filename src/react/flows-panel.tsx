@@ -182,15 +182,16 @@ export function FlowPanel({
           : 0;
         handoff(event);
       }}
+      data-wp-owned=""
     >
       {/* Mounted before its text changes, so the refresh is announced. */}
-      <span role="status">
+      <span role="status" data-wp-owned="">
         {list === "loading" && flows?.length
           ? t("chat.block.flowsRefreshing")
           : ""}
       </span>
       {failed ? (
-        <div data-favourite-failure="">
+        <div data-favourite-failure="" data-wp-owned="">
           <LoadFailure
             retrying={favouriting.has(failed.id)}
             onFocus={(event) => {
@@ -204,7 +205,7 @@ export function FlowPanel({
       {flows?.length ? (
         <>
           {list === "failed" || list === "retrying" ? (
-            <div>
+            <div data-wp-owned="">
               <LoadFailure
                 retrying={list === "retrying"}
                 onRetry={onRetryList}
@@ -212,13 +213,13 @@ export function FlowPanel({
             </div>
           ) : null}
           {conversationUnavailable ? (
-            <span id={unavailableReasonId} className="wp-sr">
+            <span id={unavailableReasonId} className="wp-sr" data-wp-owned="">
               {t("chat.conversationUnavailable")}
             </span>
           ) : null}
-          <ul>
+          <ul data-wp-owned="">
             {flows.map((flow) => (
-              <li key={flow.id} data-flow={flow.id}>
+              <li key={flow.id} data-flow={flow.id} data-wp-owned="">
                 <B
                   aria-disabled={conversationUnavailable || undefined}
                   aria-describedby={
@@ -240,18 +241,20 @@ export function FlowPanel({
                   aria-busy={favouriting.has(flow.id) || undefined}
                   onPress={() => favourite(flow.id, !flow.favourite)}
                 >
-                  <span aria-hidden="true">{flow.favourite ? "★" : "☆"}</span>
+                  <span aria-hidden="true" data-wp-owned="">
+                    {flow.favourite ? "★" : "☆"}
+                  </span>
                 </B>
               </li>
             ))}
           </ul>
         </>
       ) : list === "failed" || list === "retrying" ? (
-        <div>
+        <div data-wp-owned="">
           <LoadFailure retrying={list === "retrying"} onRetry={onRetryList} />
         </div>
       ) : (
-        <p>
+        <p data-wp-owned="">
           {t(
             list === "loading" && !flows
               ? "chat.block.flowsLoading"
@@ -384,8 +387,12 @@ export function FlowDrawer({
         })
       }
     >
-      <div ref={body} onFocus={handoff} tabIndex={-1}>
-        {changed ? <p id={notice}>{t("chat.block.flowChanged")}</p> : null}
+      <div ref={body} onFocus={handoff} tabIndex={-1} data-wp-owned="">
+        {changed ? (
+          <p id={notice} data-wp-owned="">
+            {t("chat.block.flowChanged")}
+          </p>
+        ) : null}
         {failed ? (
           <LoadFailure
             retrying={failed === "retrying"}
@@ -404,7 +411,9 @@ export function FlowDrawer({
             onCancel={onCancel}
           />
         ) : (
-          <p role="status">{t("chat.block.flowLoading")}</p>
+          <p role="status" data-wp-owned="">
+            {t("chat.block.flowLoading")}
+          </p>
         )}
       </div>
     </ModalDrawer>
@@ -474,6 +483,7 @@ function FlowForm({
         event.preventDefault();
         send();
       }}
+      data-wp-owned=""
     >
       {parameters.map((parameter, index) => {
         const numeric = numbers.get(parameter.name);
@@ -490,7 +500,7 @@ function FlowForm({
             onChange={(checked) => set(parameter.name, checked)}
           />
         ) : parameter.type === "number" ? (
-          <div key={parameter.name}>
+          <div key={parameter.name} data-wp-owned="">
             <NumberInput
               as={ui.input}
               label={label}
@@ -521,11 +531,12 @@ function FlowForm({
               id={numberReason}
               role="status"
               className={numeric?.invalid ? "wp-invalid" : undefined}
+              data-wp-owned=""
             >
               {numeric?.invalid ? (
                 <>
-                  <strong>{t("form.invalid")}</strong>
-                  <p>{t("form.number")}</p>
+                  <strong data-wp-owned="">{t("form.invalid")}</strong>
+                  <p data-wp-owned="">{t("form.number")}</p>
                 </>
               ) : null}
             </div>
@@ -543,7 +554,7 @@ function FlowForm({
           />
         );
       })}
-      <div className="wp-actions">
+      <div className="wp-actions" data-wp-owned="">
         <Submit
           disabled={false}
           blocked={missing || invalid || unavailable}

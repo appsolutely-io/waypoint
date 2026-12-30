@@ -1,8 +1,14 @@
 import { createContext, useContext } from "react";
 import type { ClientSnapshot } from "../core/client";
 import type { ContextValue } from "./ui";
+import { englishCloseLabel } from "./drawer-label";
 
 export const Context = createContext<ContextValue | null>(null);
+
+export function useDrawerCloseLabel(closeLabel?: string): string {
+  const format = useContext(Context)?.format;
+  return closeLabel || (format ? format("chat.close") : englishCloseLabel);
+}
 
 /** The scheme the chat draws in, for controls rendered outside its root. */
 export function useColorScheme(): "light" | "dark" {

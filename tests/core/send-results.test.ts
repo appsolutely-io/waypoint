@@ -461,6 +461,62 @@ function holdRead(storage: StoragePort) {
   return { entered, release };
 }
 
+it("keeps the new Retry sending when the previous visit's claim fails", async () => {
+  const storage = createMemoryStorage();
+  const { open, posts } = session(storage);
+  const client = await open();
+  await client.setDraft(text);
+  const { entered, release } = holdRead(storage);
+  const reopening = client.switchConversation(home);
+  await entered.promise;
+  expect(await client.send()).toBe(true);
+  const { id } = client.getSnapshot().pending[0]!;
+  const write = deferred<boolean>();
+  const saves = vi
+    .spyOn(storage, "compareAndSet")
+    .mockReturnValueOnce(write.promise);
+  release.resolve();
+  await drain();
+  expect(saves).toHaveBeenCalledOnce();
+  await client.retry(id);
+  await drain();
+  expect(posts).toHaveLength(0);
+  write.reject(new Error("claim write failed"));
+  await reopening;
+  await drain();
+  expect(posts.map((post) => post.id)).toEqual([id]);
+  expect(client.getSnapshot().awaitedReplies).toMatchObject([
+    { id, status: "sending" },
+  ]);
+});
+
+it("skips Retry when a peer has already reported the files lost", async () => {
+  const storage = createMemoryStorage();
+  const upload = vi
+    .fn()
+    .mockRejectedValueOnce(refusal)
+    .mockResolvedValue({ id: "stored-file" });
+  const { open, posts } = session(storage, { attachments: { upload } });
+  const client = await open();
+  await client.setDraft(text);
+  expect(await client.send([file])).toBe(true);
+  await drain();
+  const { id } = client.getSnapshot().pending[0]!;
+  const peer = await open();
+  await peer.retry(id);
+  await drain();
+  expect((await stored(storage)).pending).toMatchObject([
+    { id, failure: { code: "attachments-lost" }, open: [] },
+  ]);
+  expect(client.getSnapshot().pending).toMatchObject([
+    { id, failure: { code: "refused" } },
+  ]);
+  await client.retry(id);
+  await drain();
+  expect(posts).toHaveLength(0);
+  expect((await stored(storage)).pending).toMatchObject([{ id, open: [] }]);
+});
+
 it("closes an unsent claim when publishing it throws after the visit ends", async () => {
   const storage = createMemoryStorage();
   const { clock } = createManualClock();

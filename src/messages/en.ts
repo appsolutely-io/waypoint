@@ -118,6 +118,10 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.cancel": "Cancel",
   "chat.stop": "Stop",
   "chat.planChanged": "The plan changed; confirm again.",
+  "chat.planBusy":
+    "Your confirmation was accepted, but this window was still finishing work on another plan, so it didn't start the plan you confirmed. Check that plan's current state.",
+  "chat.planStoppedHere":
+    "Your confirmation was sent. This window didn't run the plan this time because it had already stopped work on it. Check its current state or ask for a new plan.",
   "chat.stopped": "The plan was stopped. Start a new plan to continue.",
   "chat.scheduleUnavailable": "Scheduling is unavailable in this chat.",
   "chat.start": "Start time",

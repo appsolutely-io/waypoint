@@ -2,8 +2,12 @@
 // reply row the way the web chat does: message keys and the one action,
 // never strings.
 import { it, expect } from "vitest";
-import { problemView, replyRowView } from "../../src/hooks/index";
-import { pendingProblem } from "../../src/react/problem-view";
+import {
+  problemAction,
+  problemView,
+  replyRowView,
+} from "../../src/hooks/index";
+import { pendingProblem, visibleProblem } from "../../src/react/problem-view";
 import { createFormatter } from "../../src/messages/index";
 import en from "../../src/messages/en";
 import zhHans from "../../src/messages/zh-Hans";
@@ -36,6 +40,24 @@ it("names a problem's words, its action and its details", () => {
       .key,
   ).toBe("chat.problem.answered");
 });
+
+it.each([
+  ["refused", "active-plan", "chat.planBusy", "refresh", true],
+  ["stopped", "plan-stopped-here", "chat.planStoppedHere", "refresh", true],
+  ["refused", "plan-stopped-here", "chat.problem.refused", undefined, true],
+  ["stopped", "active-plan", "chat.stopped", undefined, false],
+  ["stopped", "plan-a", "chat.stopped", undefined, false],
+] as const)(
+  "honors the exact plan Problem %s / %s",
+  (code, id, key, action, visible) => {
+    const problem = { code, id };
+    expect(problemView(problem).key).toBe(key);
+    expect(problemAction(problem)).toBe(action);
+    expect(visibleProblem(problem, { planStopped: true })).toBe(
+      visible ? problem : undefined,
+    );
+  },
+);
 
 it("explains unsupported concurrent storage independently of a problem", () => {
   expect(

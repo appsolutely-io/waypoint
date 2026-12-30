@@ -3708,6 +3708,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (continued) return failBoundStream(current, connection);
         connection.abort();
         current.awaitingLoad = true;
+        // The closed connection no longer counts; a stream already shown as
+        // unavailable stays so until a read succeeds.
+        if (state.status !== "unsubscribed" && state.status !== "unavailable")
+          update({ status: "unsubscribed" });
       }
       return onEarlyThrow?.(error);
     }
@@ -3731,13 +3735,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   }
   let stream: StreamBinding | undefined;
   const newStream = (): StreamBinding => {
+    // Renewing during recovery must not buy another series of probes.
+    const failures =
+      rebinding && stream && !stream.scope.signal.aborted ? stream.failures : 0;
     stream?.scope.abort();
     pages?.cancel();
     dropMarks(stream);
     overlays.clear();
     stream = {
       scope: createScope("stream", conversationScope.signal),
-      failures: 0,
+      failures,
       gaveUp: false,
       awaitingLoad: false,
       createdBy: rebinding,
@@ -5143,7 +5150,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     reply: (reply) => sendReply(undefined, reply),
     replyOutcome: (reply) => sendReplyOutcome(undefined, reply),
     refresh: () => {
-      // An explicit refresh is the Retry of a stream that gave up.
+      // Reset at the press, even if a probe already in flight wins the read.
+      if (stream) stream.failures = 0;
       if (stream?.gaveUp && negotiated && !isDisposed())
         connect(undefined, (error) => {
           if (isDisposed()) throw error;
@@ -6170,7 +6178,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   ) => {
     // A completed read must keep its result when a retried host adapter fails.
     machine?.authenticated(recoverHostFailure);
-    // Only explicit Retry or an installed replacement can end a binding stall.
+    // Only explicit Retry or an accepted agreement can end a binding stall,
+    // even if subscribing to that agreement throws before the first callback.
     if (bindingStall || bound === undefined || bound !== agreement) return;
     replacementPending = false;
     if (state.problem?.id === "agreement") update({ problem: null });
@@ -6242,7 +6251,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     machine?.authenticated(false);
     // Listeners and a synchronous subscribe may dispose the client.
     if (episode.aborted) return undefined;
-    connect();
+    connect(undefined, () => {});
     if (episode.aborted) return undefined;
     // A synchronous subscription callback can already have reported a new stall.
     if (stream && !stream.scope.signal.aborted && bindingStall === priorStall)

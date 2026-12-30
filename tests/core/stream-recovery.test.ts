@@ -455,7 +455,7 @@ function stalledStream(
   };
 }
 
-it("negotiates on Refresh when renewal could not install its subscription", async () => {
+it("recovers the stream when the renewal that ends a stall cannot subscribe", async () => {
   const h = stalledStream();
   try {
     await h.stall();
@@ -468,13 +468,324 @@ it("negotiates on Refresh when renewal could not install its subscription", asyn
     expect(h.renew).toHaveBeenCalledTimes(2);
 
     await expect(h.client.refresh()).resolves.toMatchObject({ kind: "loaded" });
-    expect(
-      h.renew,
-      "the failed installation leaves Refresh to renew",
-    ).toHaveBeenCalledTimes(3);
+    expect(h.renew, "the stall has ended").toHaveBeenCalledTimes(2);
+    await h.time.advance(DELAYS[0]!);
+    expect(h.listeners).toHaveLength(4);
+    expect(h.snapshot().problem).toBeNull();
   } finally {
     h.dispose();
   }
+});
+
+describe("a renewal whose subscription throws", () => {
+  const nextId = "conversation-b";
+  const fault = new Error("renewed subscription unavailable");
+  const renewing = (
+    options: {
+      throws?: (renewed: number) => boolean;
+      callback?: TransportEvent;
+      refuseReplacement?: boolean;
+      failFirstRenewal?: boolean;
+    } = {},
+  ) => {
+    let issued = 1;
+    let valid = "agreement-1";
+    let expired = false;
+    let renewed = 0;
+    const renew = vi.fn<TransportPort["negotiate"]>(async () => {
+      if (options.failFirstRenewal && renew.mock.calls.length === 1)
+        throw new Error("renewal unavailable");
+      const agreementId = `agreement-${++issued}`;
+      if (!options.refuseReplacement) valid = agreementId;
+      return { protocol: "1.0", agreementId, capabilities: [] };
+    });
+    const h = throwingStream({
+      renew,
+      subscribe(_attempt, listener) {
+        if (issued === 1) return;
+        renewed++;
+        if (!(options.throws ?? ((n) => n === 1))(renewed)) return;
+        if (options.callback) listener(options.callback);
+        throw fault;
+      },
+      read(id, _at, _attempt, agreement) {
+        if (expired && agreement !== valid)
+          throw new ConversationReadError(id, 409, {
+            code: "agreement-expired",
+            id: "agreement",
+          });
+      },
+    });
+    return {
+      ...h,
+      renew,
+      expire() {
+        expired = true;
+        valid = "none";
+      },
+      renewedSubscriptions: () => renewed,
+      logged: () =>
+        h.diagnostic.mock.calls.filter(([, error]) => error === fault),
+    };
+  };
+  const subscribeFailure = ["Waypoint transport.subscribe failed", fault];
+
+  it.each(["the first read", "a later read", "a switch"])(
+    "recovers by itself after %s is refused",
+    async (cause) => {
+      const h = renewing();
+      try {
+        if (cause === "the first read") h.expire();
+        await h.client.ready;
+        if (cause !== "the first read") {
+          h.expire();
+          await (cause === "a switch"
+            ? h.client.switchConversation(nextId)
+            : h.client.refresh());
+        }
+        await flush();
+        expect(h.snapshot().status, "the first load starts recovery").toBe(
+          "reconnecting",
+        );
+        expect(h.snapshot().conversation).not.toBeNull();
+        expect(h.snapshot().problem).toBeNull();
+        expect(h.logged()).toEqual([subscribeFailure]);
+
+        await h.time.advance(DELAYS[0]! - 1);
+        expect(h.renewedSubscriptions()).toBe(1);
+        await h.time.advance(1);
+        expect(h.renewedSubscriptions()).toBe(2);
+        expect(h.renew).toHaveBeenCalledOnce();
+
+        const reads = h.reads.length;
+        h.listeners.at(-1)!({ type: "invalidate" });
+        await flush();
+        expect(h.reads, "a later hint is read").toHaveLength(reads + 1);
+        expect(h.time.pending()).toBe(0);
+      } finally {
+        h.dispose();
+      }
+    },
+  );
+
+  it("shows the read problem with no subscription until Refresh loads again", async () => {
+    const h = throwingStream({
+      subscribe(attempt) {
+        if (attempt === 2) throw fault;
+      },
+      read(id, _at, attempt, agreement) {
+        if (agreement === "agreement-1" && attempt > 2)
+          throw new ConversationReadError(id, 409, {
+            code: "agreement-expired",
+            id: "agreement",
+          });
+        if (attempt === 4) throw new ConversationReadError(id, 503);
+      },
+    });
+    try {
+      await h.client.ready;
+      h.listeners[0]!({ type: "status", status: "open" });
+      await flush();
+      expect(h.snapshot().status).toBe("open");
+      await h.client.refresh();
+      await flush();
+      expect(h.snapshot()).toMatchObject({
+        status: "unsubscribed",
+        problem: { id: "conversation-read" },
+      });
+      expect(h.time.pending()).toBe(0);
+      await expect(h.client.refresh()).resolves.toMatchObject({
+        kind: "loaded",
+      });
+      await h.time.advance(DELAYS[0]!);
+      expect(h.listeners).toHaveLength(3);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it.each(["throw", "reconnecting"])(
+    "bounds renewals when each agreement serves one read and subscriptions fail by %s",
+    async (failure) => {
+      const used = new Set<string>();
+      let broken = true;
+      const h = throwingStream({
+        subscribe(attempt, listener) {
+          if (attempt === 1 || !broken) return;
+          if (failure === "throw") throw fault;
+          listener({ type: "status", status: "reconnecting" });
+        },
+        read(id, _at, _attempt, agreement) {
+          if (!agreement || !broken) return;
+          if (used.has(agreement))
+            throw new ConversationReadError(id, 409, {
+              code: "agreement-expired",
+              id: "agreement",
+            });
+          used.add(agreement);
+        },
+      });
+      try {
+        await h.client.ready;
+        await h.client.refresh();
+        await flush();
+        for (const [index, delay] of DELAYS.entries()) {
+          await h.time.advance(delay);
+          expect(h.reads.slice(-2)).toEqual([PROBES[index], PROBES[index]]);
+          expect(h.listeners).toHaveLength(index + 3);
+        }
+        expect(h.snapshot()).toMatchObject({
+          status: "unavailable",
+          streamUnavailable: true,
+          problem: { id: "stream", code: "unavailable" },
+        });
+        expect(h.time.pending()).toBe(0);
+        broken = false;
+        await expect(h.client.refresh()).resolves.toMatchObject({
+          kind: "loaded",
+        });
+        expect(h.listeners).toHaveLength(DELAYS.length + 3);
+        h.listeners.at(-1)!({ type: "status", status: "open" });
+        expect(h.snapshot()).toMatchObject({
+          status: "open",
+          streamUnavailable: false,
+          problem: null,
+        });
+      } finally {
+        h.dispose();
+      }
+    },
+  );
+
+  it("ends visibly after the usual attempts, and Refresh opens it again", async () => {
+    let broken = true;
+    const h = renewing({ throws: () => broken });
+    try {
+      await h.client.ready;
+      h.expire();
+      await h.client.refresh();
+      await h.time.advance(PROBES.at(-1)! - 1);
+      expect(h.renewedSubscriptions()).toBe(DELAYS.length);
+      expect(h.snapshot().streamUnavailable).toBe(false);
+      await h.time.advance(1);
+      expect(h.snapshot()).toMatchObject({
+        status: "unavailable",
+        streamUnavailable: true,
+        problem: { code: "unavailable", id: "stream" },
+      });
+      expect(h.renewedSubscriptions()).toBe(DELAYS.length + 1);
+      expect(h.time.pending()).toBe(0);
+
+      broken = false;
+      await expect(h.client.refresh()).resolves.toMatchObject({
+        kind: "loaded",
+      });
+      expect(h.renewedSubscriptions()).toBe(DELAYS.length + 2);
+      h.listeners.at(-1)!({ type: "status", status: "open" });
+      expect(h.snapshot()).toMatchObject({
+        status: "open",
+        streamUnavailable: false,
+        problem: null,
+      });
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it("stalls without a loop when the replacement agreement is refused", async () => {
+    const h = renewing({ refuseReplacement: true });
+    try {
+      await h.client.ready;
+      h.expire();
+      await h.client.refresh();
+      await h.time.advance(60_000);
+      expect(h.snapshot()).toMatchObject({
+        status: "unsubscribed",
+        problem: { code: "unavailable", id: "agreement" },
+      });
+      expect(h.renew).toHaveBeenCalledOnce();
+      expect(h.renewedSubscriptions()).toBe(1);
+      expect(h.time.pending()).toBe(0);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it.each(["a switch", "a dispose", "an offline period"])(
+    "opens at most one subscription after %s before recovery",
+    async (between) => {
+      const h = renewing();
+      try {
+        await h.client.ready;
+        h.expire();
+        await h.client.refresh();
+        await h.time.advance(DELAYS[0]! - 1);
+        expect(h.snapshot().status).toBe("reconnecting");
+        expect(h.time.pending()).toBe(1);
+        if (between === "a switch") await h.client.switchConversation(nextId);
+        else if (between === "a dispose") h.client.dispose();
+        else {
+          h.setOnline(false);
+          await h.time.advance(60_000);
+          expect(h.renewedSubscriptions()).toBe(1);
+          h.setOnline(true);
+        }
+        if (between !== "an offline period")
+          expect(h.time.pending(), "the old recovery is retired").toBe(0);
+        await h.time.advance(60_000);
+        expect(h.renewedSubscriptions()).toBe(between === "a dispose" ? 1 : 2);
+        expect(
+          h.order.filter((entry) => entry.startsWith("subscribe:")).at(-1),
+        ).toBe(
+          `subscribe:${between === "a switch" ? nextId : "conversation-a"}`,
+        );
+        expect(h.time.pending()).toBe(0);
+      } finally {
+        h.dispose();
+      }
+    },
+  );
+
+  it("recovers after Refresh ends a stall", async () => {
+    const h = renewing({ failFirstRenewal: true });
+    try {
+      await h.client.ready;
+      h.expire();
+      await h.client.refresh();
+      await flush();
+      expect(h.snapshot().problem?.id).toBe("agreement");
+      await expect(h.client.refresh()).resolves.toMatchObject({
+        kind: "loaded",
+      });
+      expect(h.snapshot()).toMatchObject({
+        status: "reconnecting",
+        problem: null,
+      });
+      await h.time.advance(DELAYS[0]!);
+      expect(h.renewedSubscriptions()).toBe(2);
+      expect(h.renew).toHaveBeenCalledTimes(2);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it("does not recover a throw after a callback", async () => {
+    const h = renewing({ callback: { type: "status", status: "connecting" } });
+    try {
+      await h.client.ready;
+      h.expire();
+      await h.client.refresh();
+      await h.time.advance(60_000);
+      expect(h.snapshot().status).toBe("connecting");
+      expect(h.renewedSubscriptions()).toBe(1);
+      expect(h.logged()).toEqual([
+        subscribeFailure,
+        ["Waypoint client.read failed", fault],
+      ]);
+    } finally {
+      h.dispose();
+    }
+  });
 });
 
 it("negotiates on Refresh when the renewed subscription overflows during installation", async () => {
@@ -1017,9 +1328,10 @@ it("keeps the scheduled probe ahead of an overlapping refresh", async () => {
     later.resolve();
     await expect(refresh).resolves.toMatchObject({ kind: "superseded" });
     expect(h.snapshot().conversation?.title).toBe("at-250");
-    await h.time.advance(950);
-    expect(h.reads).toEqual([0, 250, 500, 750, 1750]);
-    expect(h.snapshot().conversation?.title).toBe("at-1750");
+    // Refresh resets the count without moving the probe already due at 750.
+    await h.time.advance(450);
+    expect(h.reads).toEqual([0, 250, 500, 750, 1250]);
+    expect(h.snapshot().conversation?.title).toBe("at-1250");
     expect(h.listeners).toHaveLength(3);
   } finally {
     later.resolve();
@@ -1028,7 +1340,7 @@ it("keeps the scheduled probe ahead of an overlapping refresh", async () => {
 });
 
 it.each(["after a disconnect", "after a startup throw"])(
-  "preserves the renewal failure sequence %s",
+  "keeps the next delay when a probe's renewal cannot subscribe %s",
   async (scenario) => {
     const fault = new Error("renewed subscription unavailable");
     const startupThrows = scenario === "after a startup throw";
@@ -1049,29 +1361,28 @@ it.each(["after a disconnect", "after a startup throw"])(
       if (!startupThrows)
         h.listeners[0]!({ type: "status", status: "reconnecting" });
       await h.time.advance(250);
-      expect(h.reads, "the first recovery probe reaches renewal").toEqual([
-        0, 250,
+      expect(h.reads, "the renewal reads after the refused probe").toEqual([
+        0, 250, 250,
       ]);
       expect(h.listeners).toHaveLength(2);
       expect(h.snapshot()).toMatchObject({
         status: "reconnecting",
         streamUnavailable: false,
         problem: null,
-        conversation: { title: "at-0" },
+        conversation: { title: "at-250" },
       });
-      expect(h.time.pending()).toBe(0);
+      expect(h.time.pending(), "one recovery owner").toBe(1);
       expect(
         h.diagnostic.mock.calls.filter(
           ([label]) => label === "Waypoint client.read failed",
         ),
-      ).toEqual([["Waypoint client.read failed", fault]]);
-      await h.time.advance(29750);
-      await expect(h.client.refresh()).resolves.toMatchObject({
-        kind: "loaded",
-      });
-      expect(h.reads).toEqual([0, 250, 30000]);
-      expect(h.snapshot().status).toBe("reconnecting");
-      expect(h.time.pending()).toBe(0);
+      ).toEqual([]);
+      await h.time.advance(DELAYS[1]! - 1);
+      expect(h.reads).toEqual([0, 250, 250]);
+      await h.time.advance(1);
+      expect(h.reads).toEqual([0, 250, 250, 750]);
+      expect(h.listeners).toHaveLength(3);
+      expect(h.time.pending()).toBe(startupThrows ? 1 : 0);
     } finally {
       h.dispose();
     }
@@ -1665,7 +1976,53 @@ describe("signal hints", () => {
   });
 });
 
-describe("each stream binding owns its recovery", () => {
+describe("stream recovery across bindings", () => {
+  it.each(["switch", "Refresh", "Retry", "online"])(
+    "resets the attempt count when recovering through %s and a renewal",
+    async (action) => {
+      const h = harness({
+        duringSubscribe(_id, subscription) {
+          if (subscription.agreement !== "agreement-1") h.control.read = "ok";
+        },
+      });
+      try {
+        await h.start();
+        h.control.read = "network";
+        h.status("reconnecting");
+        await h.manual.advance(DELAYS[0]!);
+        h.control.read = "expired";
+        if (action === "switch")
+          await h.client.switchConversation("conversation-b");
+        if (action === "Refresh") await h.client.refresh();
+        if (action === "Retry") {
+          const negotiation = deferred<void>();
+          h.control.holdNegotiation = negotiation.promise;
+          await h.manual.advance(DELAYS[1]!);
+          negotiation.reject(new Error("renewal unavailable"));
+          await flush();
+          expect(h.client.getSnapshot().problem?.id).toBe("agreement");
+          await h.client.refresh();
+        }
+        if (action === "online") {
+          h.setOnline(false);
+          await h.manual.advance(DELAYS[1]!);
+          h.setOnline(true);
+        }
+        await flush();
+        expect(h.last().agreement).toBe("agreement-2");
+        h.status("reconnecting");
+        const before = h.reads.length;
+        // The probe that resumed online already spent the first attempt.
+        const delay = action === "online" ? DELAYS[1]! : DELAYS[0]!;
+        await h.manual.advance(delay - 1);
+        expect(h.reads).toHaveLength(before);
+        await h.manual.advance(1);
+        expect(h.reads.slice(before)).toEqual(["agreement-2"]);
+      } finally {
+        h.client.dispose();
+      }
+    },
+  );
   for (const notify of [true, false])
     it(`regaining connectivity resets the attempt budget (${notify ? "online event" : "recheck"})`, async () => {
       const h = harness();
@@ -1740,7 +2097,7 @@ describe("each stream binding owns its recovery", () => {
     expect(h.manual.pending()).toBe(0);
     h.client.dispose();
   });
-  it("a rebind retires the old episode, and the new binding's failure recovers on its own", async () => {
+  it("a refused send retires a pending probe but preserves its spent attempt", async () => {
     const h = harness();
     await h.start();
     h.status("reconnecting");
@@ -1756,7 +2113,9 @@ describe("each stream binding owns its recovery", () => {
     expect(replacement.agreement).toBe("agreement-2");
     h.status("reconnecting", replacement);
     const before = h.reads.length;
-    await h.manual.advance(DELAYS[0]!);
+    await h.manual.advance(DELAYS[1]! - 1);
+    expect(h.reads).toHaveLength(before);
+    await h.manual.advance(1);
     expect(h.reads.slice(before)).toEqual(["agreement-2"]);
     const reopened = h.last();
     expect(reopened.agreement).toBe("agreement-2");

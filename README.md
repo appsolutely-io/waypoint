@@ -40,7 +40,7 @@ await client.setDraft("Rename the item");
 await client.send();
 ```
 
-`request` and `stream` are application adapters. They retain the application's authentication, CSRF and API error handling. Beyond the injected ports and ECMAScript built-ins, the client reads only the standard cancellation globals and, optionally, `console.error` and Web Locks (see **Core** above).
+`request` and `stream` are application adapters. They retain the application's authentication, CSRF and API error handling. Beyond the injected ports and ECMAScript built-ins, the client reads only the standard cancellation globals and, optionally, `console.error` and Web Locks (see **Core** above). If your host streams replies, see [Streamed replies and read versions](docs/reply-protocol.md#streamed-replies-and-read-versions) for what readers can see when they open a conversation mid-reply.
 
 Snapshot subscribers (`subscribe`) and event observers (`on`) cannot fail a client call: their exceptions are reported once per failed invocation through optional `console.error` as `Waypoint subscribe failed` or `Waypoint on failed`, other listeners run and client work continues. Direct calls no longer throw or reject because of their own subscriber or observer. Watch the console and fix the callback; a `try`/`catch` around the client call will not catch that listener error. Other host callbacks follow the existing failure and reporting rules, with the held-frame exception described in [Host callback failures](docs/reply-protocol.md#host-callback-failures).
 

@@ -3627,13 +3627,24 @@ function ChatBody({
     messageProblem || (shownProblem && editProblem === shownProblem)
       ? undefined
       : shownProblem;
-  const problemFocus = useRef<{ element: Element; owner: string } | null>(null);
+  const problemFocus = useRef<{
+    element: Element;
+    owner: string;
+    announcement: number;
+  } | null>(null);
   useLayoutEffect(() => {
     const was = problemFocus.current;
+    const alert = conversationAlert.current;
     if (!was || was.element.isConnected) return;
     problemFocus.current = null;
-    if (conversationProblem) return;
-    focusFor(chatFocus.value, chatFocus.value.composer(), {
+    // A host action can hide itself without changing the problem.
+    if (
+      conversationProblem &&
+      (was.announcement === state.announcement || !focusable(alert))
+    )
+      return;
+    const target = conversationProblem ? alert : chatFocus.value.composer();
+    focusFor(chatFocus.value, target, {
       owner: was.owner,
       removed: was.element,
       stillCurrent: () => chatFocus.value.owner() === was.owner,
@@ -4905,6 +4916,7 @@ function ChatBody({
                     problemFocus.current = {
                       element: event.target,
                       owner: chatFocus.value.owner(),
+                      announcement: state.announcement,
                     };
                   }}
                 >

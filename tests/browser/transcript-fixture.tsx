@@ -15,6 +15,7 @@
 import { createRoot } from "react-dom/client";
 import { createRef } from "react";
 import {
+  ConversationReadError,
   createWaypointClient,
   type Conversation,
   type ConversationPage,
@@ -87,6 +88,8 @@ const conversation = (): Conversation => ({
   ],
   ...reported,
 });
+let readFailure: ConversationReadError | undefined;
+let failedReads = 0;
 const client = createWaypointClient({
   accountId: "transcript-account",
   conversationId: "transcript",
@@ -97,6 +100,10 @@ const client = createWaypointClient({
       capabilities: sending ? ["client-message-ids"] : [],
     }),
     read: async () => {
+      if (readFailure) {
+        failedReads++;
+        throw readFailure;
+      }
       if (holdRead) {
         holdRead = false;
         await new Promise<void>((resolve) => {
@@ -282,6 +289,14 @@ Object.assign(window, {
       releaseRead?.();
       releaseRead = undefined;
     },
+    failRetry(status: number) {
+      readFailure = new ConversationReadError(
+        client.getSnapshot().conversationId,
+        status,
+      );
+      client.report({ code: "unavailable", id: "conversation-read" });
+    },
+    failedReads: () => failedReads,
     held: () => ({ send: !!releaseSend, read: !!releaseRead }),
     frame(value: Record<string, unknown>) {
       listener({

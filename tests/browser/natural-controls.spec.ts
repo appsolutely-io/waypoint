@@ -1,6 +1,8 @@
 import { compareStyles, reference } from "./style-comparison";
 import { expect, test, type Locator } from "@playwright/test";
 
+import { minimumAntd } from "./antd-peer";
+
 async function geometry(target: Locator, kind: "tabs" | "label") {
   return target.evaluate(
     (node, { reference, kind }) => {
@@ -622,7 +624,9 @@ for (const prefix of ["custom", "wp-antd"]) {
       .getByRole("button", { name: "Open drawer", exact: true })
       .click();
     const dialog = page.getByRole("dialog", { name: "Direct drawer" });
-    const nested = page.getByRole("dialog", { name: "Nested drawer" });
+    const nested = minimumAntd
+      ? dialog.getByRole("dialog").filter({ hasText: "Nested drawer" })
+      : page.getByRole("dialog", { name: "Nested drawer" });
     await expect(nested).toBeVisible();
     const drawers = page.locator(`.${prefix}-drawer-inline`);
     await expect(drawers).toHaveCount(2);
@@ -679,7 +683,8 @@ async function controlDifferences(gallery: Locator) {
     const controls = Array.from(root.children).filter(
       (node) =>
         node !== host &&
-        node.querySelector('input:not([type="checkbox"]), textarea'),
+        (node.matches("textarea") ||
+          node.querySelector('input:not([type="checkbox"]), textarea')),
     );
     if (controls.length !== 3)
       throw new Error(`Expected three controls, got ${controls.length}`);
@@ -728,22 +733,31 @@ for (const prefix of ["ant", "custom"])
       const gallery = page.locator("[data-library-controls]");
       const host = gallery.locator('[data-host-canary="fields"]');
       await expect(host).toBeVisible();
+      // The minimum provider cannot supply clear icons to inputs or textareas.
+      const clearCount = minimumAntd ? 0 : 4;
+      await expect(gallery.locator(`.${prefix}-input-clear-icon`)).toHaveCount(
+        clearCount,
+      );
       await expect(
         gallery.locator(`button.${prefix}-input-clear-icon`),
-      ).toHaveCount(4);
+      ).toHaveCount(clearCount);
       await expect(gallery.locator(`.${prefix}-picker-clear`)).toHaveCount(2);
       if (clear === "custom")
-        await expect(gallery.locator("[data-clear-icon]")).toHaveCount(4);
+        await expect(gallery.locator("[data-clear-icon]")).toHaveCount(
+          clearCount,
+        );
       await page.addStyleTag({
         content:
           "* { box-sizing: content-box; transition-property: none !important } [data-library-controls] { color: navy }",
       });
-      const clearButton = gallery.locator(
-        `label button.${prefix}-input-clear-icon`,
+      const target = gallery.locator(
+        minimumAntd
+          ? ".wp-picker-owned input"
+          : `label button.${prefix}-input-clear-icon`,
       );
       await page.keyboard.press("Tab");
-      await clearButton.focus();
-      await expect(clearButton).toBeFocused();
+      await target.focus();
+      await expect(target).toBeFocused();
       for (const coarse of [false, true]) {
         if (coarse) {
           const session = await page.context().newCDPSession(page);

@@ -18,6 +18,7 @@ import {
   Input,
 } from "antd";
 import dayjs from "dayjs";
+import { semanticPopup } from "./antd-peer";
 import { FormItemInputContext } from "antd/es/form/context";
 import {
   createWaypointClient,
@@ -133,7 +134,9 @@ function DrawerLauncher() {
           <Picker label="Drawer date" value="" onChange={() => {}} />
           <DatePicker
             aria-label="Host drawer date"
-            {...{ classNames: { popup: { root: "host-date-popup" } } }}
+            {...(semanticPopup
+              ? { classNames: { popup: { root: "host-date-popup" } } }
+              : { popupClassName: "host-date-popup" })}
             showTime
           />
         </Drawer>

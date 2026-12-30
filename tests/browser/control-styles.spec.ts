@@ -1,6 +1,8 @@
 import { compareStyles } from "./style-comparison";
 import { test, expect, type Page } from "@playwright/test";
 
+import { minimumAntd } from "./antd-peer";
+
 async function open(page: Page, skin: string): Promise<void> {
   await page.goto(
     `/tests/browser/host-styles.html?layout=panel&height=auto&width=768&controls=1&skin=${skin}`,
@@ -67,13 +69,15 @@ test("type and pseudo-class resets retain neutral paint and unavailable cursor",
   expect(await read()).toEqual(before);
 });
 
-test("antd buttons retain their flex label layout", async ({ page }) => {
+test("antd buttons retain their stock label layout", async ({ page }) => {
   await open(page, "antd");
-  expect(
-    await page
-      .locator("#gallery-button")
-      .evaluate((element) => getComputedStyle(element).display),
-  ).toBe("inline-flex");
+  const display = await compareStyles(page.locator("#gallery-button"), [
+    "display",
+  ]);
+  expect(display.baseline.display).toBe(
+    minimumAntd ? "inline-block" : "inline-flex",
+  );
+  expect(display.actual).toEqual(display.baseline);
 });
 
 test("antd fields retain the historical inner border and textarea minimum", async ({

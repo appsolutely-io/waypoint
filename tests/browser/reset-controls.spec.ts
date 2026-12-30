@@ -7,7 +7,12 @@ import {
   hostResets as resets,
   resetFixtureDirectory as directory,
 } from "./reset-fixtures";
-const baselineFile = join(directory, "control-baseline.json");
+import { minimumAntd } from "./antd-peer";
+
+const baselineFile = join(
+  directory,
+  minimumAntd ? "control-baseline-5.0.0.json" : "control-baseline.json",
+);
 const baselineRevision = "e0a375a5eab60e2504507ca4c25a9aff7de0d566";
 const record = process.env.RECORD_HOST_CONTROL_BASELINE === "1";
 const css = record

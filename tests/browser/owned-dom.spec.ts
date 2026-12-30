@@ -1,7 +1,13 @@
 import { test, expect, type Page } from "@playwright/test";
 
+import { minimumAntd } from "./antd-peer";
+
 async function scan(page: Page, selector: string): Promise<string[]> {
-  return page.locator(selector).evaluateAll((roots) => {
+  // Early rc-drawer drops data attributes on its content wrapper.
+  const drawer = minimumAntd
+    ? ".wp-drawer-owned[data-wp-modal-root]:has(.wp-dialog-owned)"
+    : ".wp-drawer-owned:has(> [data-wp-owned])";
+  return page.locator(selector).evaluateAll((roots, ownedDrawer) => {
     const ownedWaveControl =
       "button.wp-button-owned[data-wp-owned], label.wp-checkbox-owned:has(> span > input[data-wp-owned])";
     const vendorFrame = (node: Element): boolean => {
@@ -12,7 +18,7 @@ async function scan(page: Page, selector: string): Promise<string[]> {
         )
       )
         return true;
-      if (node.closest(".wp-drawer-owned:has(> [data-wp-owned])")) {
+      if (node.closest(ownedDrawer)) {
         const dialog = node.closest(".wp-dialog-owned");
         if (!dialog) return true;
         const body = Array.from(dialog.querySelectorAll("div")).find(
@@ -52,7 +58,7 @@ async function scan(page: Page, selector: string): Promise<string[]> {
         (node) =>
           `${node.tagName}.${node.getAttribute("class") ?? ""} parent=${node.parentElement?.className ?? ""}`,
       );
-  });
+  }, drawer);
 }
 
 async function checkCanaries(page: Page): Promise<void> {
@@ -226,7 +232,7 @@ for (const prefix of ["ant", "custom"])
     page,
   }) => {
     await page.goto(
-      `/tests/browser/host-styles.html?controls=1&skin=antd&prefix=${prefix}`,
+      `/tests/browser/host-styles.html?controls=1&skin=antd&prefix=${prefix}${minimumAntd ? "&clear=default" : ""}`,
     );
     const input = page.getByRole("textbox", { name: "Gallery date" });
     await input.click();
@@ -246,9 +252,13 @@ for (const prefix of ["ant", "custom"])
     const before = await popup
       .locator(`.${prefix}-picker-date-panel .${prefix}-picker-header-view`)
       .textContent();
-    await popup
-      .getByRole("button", { name: "Next month (PageDown)", exact: true })
-      .click();
+    const next = minimumAntd
+      ? popup.locator(`button.${prefix}-picker-header-next-btn`)
+      : popup.getByRole("button", {
+          name: "Next month (PageDown)",
+          exact: true,
+        });
+    await next.click();
     await expect(
       popup.locator(
         `.${prefix}-picker-date-panel .${prefix}-picker-header-view`,

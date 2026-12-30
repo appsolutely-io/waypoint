@@ -3566,6 +3566,7 @@ function ChatBody({
       if (
         outcome?.accepted === false &&
         outcome.problem?.code === "refused" &&
+        now.problem === outcome.problem &&
         now.conversation?.messages
           .find((message) => message.id === messageId)
           ?.blocks.find((shown) => shown.id === block.id)?.answered
@@ -4907,9 +4908,13 @@ function ChatBody({
                 >
                   {problem.text}
                   {problem.action ??
-                    (state.problem && !provider.problemText ? (
+                    (!provider.problemText &&
+                    !(
+                      state.conversationUnavailable &&
+                      isPlanNotice(conversationProblem)
+                    ) ? (
                       <ProblemAction
-                        problem={state.problem}
+                        problem={conversationProblem}
                         refresh={retrying}
                       />
                     ) : null)}

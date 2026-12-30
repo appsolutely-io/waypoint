@@ -117,6 +117,7 @@ it.each([
   ["run", "undo-a", "write readback", "changed"],
   ["run", "undo-a", "write readback", "missing"],
   ["run", "undo-a", "ready", "empty undo digest"],
+  ["run", "undo-a", "ready", "missing undo digest"],
 ] as const)(
   "checks %s digest on %s %s: %s",
   async (scenario, target, point, response) => {
@@ -129,6 +130,7 @@ it.each([
     let injected = 0;
     let confirmationAcceptances = 0;
     let undoWrites = 0;
+    const undoDigestAbsent = response.endsWith("undo digest");
     const states: PlanRecord["state"][] = [];
     try {
       const result = await runPublicPlanConformance(async (path, init) => {
@@ -178,12 +180,13 @@ it.each([
             },
           };
         if (!accepted || record.plan.stage !== "final") return answer;
-        if (response === "empty undo digest") {
+        if (undoDigestAbsent) {
           injected++;
+          const digest = response === "empty undo digest" ? "" : undefined;
           return injected === 1
             ? {
                 ...answer,
-                body: { ...record, plan: { ...record.plan, digest: "" } },
+                body: { ...record, plan: { ...record.plan, digest } },
               }
             : { ...answer, body: { ...record, state: "completed" } };
         }
@@ -260,7 +263,7 @@ it.each([
         response === "unreadable and refused" ||
           response === "revised then completed" ||
           response === "both plans changed" ||
-          response === "empty undo digest"
+          undoDigestAbsent
           ? 2
           : 1,
       );
@@ -281,7 +284,7 @@ it.each([
         ? []
         : [
             name,
-            `${name}: ${target} digest ${response === "missing" ? "missing" : "changed"}`,
+            `${name}: ${target} digest ${response === "missing" || undoDigestAbsent ? "missing" : "changed"}`,
           ];
       if (response === "no proof")
         expected.push(`${name}: attribution-missing`);
@@ -293,8 +296,7 @@ it.each([
         expected.push(`${name}: step refusal unknown`);
       expect(result.failures).toEqual(expected);
       expect(result.passed).toBe(passes);
-      if (point === "ready")
-        expect(wrote).toBe(response !== "empty undo digest");
+      if (point === "ready") expect(wrote).toBe(!undoDigestAbsent);
       if (response === "both plans changed") expect(undoWrites).toBe(1);
     } finally {
       await host.close();

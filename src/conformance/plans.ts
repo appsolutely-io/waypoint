@@ -80,6 +80,10 @@ export async function runPlanSuite(
     scenarios.push(name);
     let interrupted: string | undefined;
     const expectedDigests = new Map<string, string>();
+    const digestFailure = (id: string, digest: string | undefined) => {
+      if (!failures.includes(name)) failures.push(name);
+      failures.push(`${name}: ${id} digest ${digest ? "changed" : "missing"}`);
+    };
     try {
       await request("/__conformance/script", {
         method: "POST",
@@ -108,10 +112,7 @@ export async function runPlanSuite(
           record.plan.digest !== expectedDigests.get(id)
         ) {
           expectedDigests.delete(id);
-          if (!failures.includes(name)) failures.push(name);
-          failures.push(
-            `${name}: ${id} digest ${record.plan.digest ? "changed" : "missing"}`,
-          );
+          digestFailure(id, record.plan.digest);
         }
         if (record?.plan) observed.add(id);
         if (
@@ -343,7 +344,8 @@ export async function runPlanSuite(
           const undo = await beforeRun("undo-a");
           if (running(undo)) {
             const digest = (undo!.plan as ImmediatePlan).digest;
-            expectedDigests.set("undo-a", digest);
+            if (digest) expectedDigests.set("undo-a", digest);
+            else digestFailure("undo-a", digest);
             await runner.run("undo-a", digest);
           }
           if (interrupted === "renewal-refused") throw new Error(interrupted);

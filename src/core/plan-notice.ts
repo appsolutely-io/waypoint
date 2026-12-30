@@ -9,6 +9,12 @@ export const planStoppedHere = {
   id: "plan-stopped-here",
 } as const satisfies Problem;
 
+export const planReadId = "plan-read";
+export const stepUncertain = {
+  code: "needs-attention",
+  id: planReadId,
+} as const satisfies Problem;
+
 export function isPlanNotice(problem: Problem | null): boolean {
   return (
     !!problem &&

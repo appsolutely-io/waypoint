@@ -53,7 +53,7 @@ const hasStepProof = (
 
 const retired = new Error("retired");
 export function createInternalPlanRunner(
-  ports: RunnerPorts,
+  ports: RunnerPorts & { stepUncertain?(id: string): void },
 ): InternalPlanRunner {
   let active: Promise<void> | null = null;
   const stoppedPlans = new Set<string>();
@@ -70,10 +70,15 @@ export function createInternalPlanRunner(
     acceptance?: ExecutionAcceptance;
   }
   let current: Invocation | undefined;
-  const read = async (id: string, invocation: Invocation) => {
+  const read = async (
+    id: string,
+    invocation: Invocation,
+    accepted?: (record: PlanRecord) => void,
+  ) => {
     // A retired invocation dispatches no further read.
     if (invocation.signal.aborted) throw retired;
     const record = await ports.read(id);
+    accepted?.(record);
     // A retired invocation's read never publishes.
     if (!invocation.signal.aborted) ports.onRecord?.(record);
     return record;
@@ -105,9 +110,25 @@ export function createInternalPlanRunner(
         if (cause && ports.interrupted)
           await ports.interrupted(id, cause, invocation.acceptance);
       } finally {
-        // A failing read-back never stops again.
-        if (!invocation.signal.aborted)
-          await read(id, invocation).catch(() => undefined);
+        if (!invocation.signal.aborted) {
+          const warn =
+            cause === "step-failed" &&
+            !invocation.acceptance &&
+            ports.stepUncertain;
+          let eligible: boolean | undefined;
+          // The gated answer still counts if publishing it throws.
+          const refused = await read(
+            id,
+            invocation,
+            warn
+              ? (record) => {
+                  eligible = record.state === "running" && !record.recovery;
+                }
+              : undefined,
+          ).catch((error: unknown) => error instanceof PlanReadRefused);
+          if (warn && !invocation.signal.aborted && (eligible ?? !refused))
+            warn(id);
+        }
       }
     };
     const guardRead = async <T>(

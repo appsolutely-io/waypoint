@@ -435,6 +435,8 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.problem.replaced": "A newer version replaced this. Refresh to see it.",
   "chat.problem.needsAttention":
     "This plan needs your attention. Review its status.",
+  "chat.problem.stepUncertain":
+    "A step request for a plan failed, and this window stopped that run. The step may have taken effect, even if the plan shows it as failed or shows no result.",
   "chat.problem.answered": "This question was already answered.",
   "chat.reply.stopRefused":
     "The reply you just asked to stop could not be stopped.",

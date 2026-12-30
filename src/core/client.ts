@@ -34,7 +34,13 @@ import { editProblems, registerClientVisit } from "./client-visit";
 import { loadReadHandlers, STREAM_READS_UNAVAILABLE } from "./reads";
 import { load as loadReads, loaded as readCode } from "./reads-load";
 import type { RunnerPorts } from "./runner";
-import { isPlanNotice, planBusy, planStoppedHere } from "./plan-notice";
+import {
+  isPlanNotice,
+  planBusy,
+  planReadId,
+  planStoppedHere,
+  stepUncertain,
+} from "./plan-notice";
 import {
   createInternalPlanRunner,
   PlanReadRefused,
@@ -4074,6 +4080,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             if (plan && protectedPlan(plan))
               await submitIntent(plan, "stop", cause, true);
           },
+          stepUncertain: (id) => {
+            if (scope.aborted || restricted() || adoptedRecord(id)) return;
+            if (state.plan?.id === id && state.plan.state === "completed")
+              return;
+            if (state.problem === null) report({ ...stepUncertain });
+          },
           onRecord: (record) => {
             if (scope.aborted || readScopes.get(record)?.aborted) return;
             // Only an adopted record is published outside the client.
@@ -5870,7 +5882,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       },
       (error: unknown) => {
         if (finishPlanRead(read) && !isAgreementRefusal(error))
-          report(readProblem(error, "plan-read"));
+          report(readProblem(error, planReadId));
       },
     );
   };

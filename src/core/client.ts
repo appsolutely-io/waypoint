@@ -500,8 +500,9 @@ export interface ClientSnapshot {
   /** The stream gave up after its bounded reopen attempts; `refresh()` retries. */
   streamUnavailable: boolean;
   /**
-   * The latest refused confirmation attempt. Its refusal belongs to the
-   * current problem only when problemId matches that problem's id.
+   * The latest confirmation attempt whose send failed. The host may still
+   * have accepted it. This mark belongs to the current problem only when
+   * problemId matches that problem's id.
    */
   confirmationRefusal?: { token: string; problemId: string };
   /** Queued messages whose withdrawal is waiting for its commit. */

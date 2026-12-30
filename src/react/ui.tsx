@@ -3631,28 +3631,28 @@ function ChatBody({
     element: Element;
     owner: string;
     key: number | undefined;
-    unavailable: boolean;
   } | null>(null);
   useLayoutEffect(() => {
     const was = problemFocus.current;
+    const alert = conversationAlert.current;
+    // The live region stays mounted even after its last child disappears.
+    if (
+      was?.element === alert &&
+      !alert.hasChildNodes() &&
+      deepActiveElement(alert.ownerDocument) === alert
+    )
+      [field.current, chatFocus.value.transcript()].find(focusable)?.focus();
     if (!was || was.element.isConnected) return;
     problemFocus.current = null;
-    // A host action can hide itself without changing the alert.
-    if (
-      was.key === problemKey &&
-      was.unavailable === state.conversationUnavailable
-    )
+    // A host action can hide itself without changing the problem.
+    if (conversationProblem && (was.key === problemKey || !focusable(alert)))
       return;
-    const composer =
-      conversationProblem || state.conversationUnavailable
-        ? null
-        : chatFocus.value.composer();
-    const fallback = chatFocus.value.transcript();
-    focusFor(chatFocus.value, composer, {
+    const target = conversationProblem ? alert : chatFocus.value.composer();
+    focusFor(chatFocus.value, target, {
       owner: was.owner,
       removed: was.element,
       stillCurrent: () => chatFocus.value.owner() === was.owner,
-      fallback: fallback === conversationAlert.current ? null : fallback,
+      fallback: conversationProblem ? null : chatFocus.value.transcript(),
     });
   });
   const confirmEntry = planView?.actions.find(
@@ -4905,7 +4905,6 @@ function ChatBody({
                   element: event.target,
                   owner: chatFocus.value.owner(),
                   key: problemKey,
-                  unavailable: state.conversationUnavailable,
                 };
               }}
             >

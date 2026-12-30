@@ -403,7 +403,9 @@ it.each(["without a load", "with a late load"])(
   },
 );
 
-function stalledStream() {
+function stalledStream(
+  duringRenewal?: (listener: Subscription["listener"]) => void,
+) {
   const initial = "agreement-1";
   const replacement = "agreement-2";
   const refreshed = "agreement-3";
@@ -423,8 +425,10 @@ function stalledStream() {
     });
   const h = throwingStream({
     renew,
-    subscribe(attempt) {
-      if (attempt === 3) throw fault;
+    subscribe(attempt, listener) {
+      if (attempt !== 3) return;
+      if (!duringRenewal) throw fault;
+      duringRenewal(listener);
     },
     read(id, _at, attempt, agreement) {
       if (attempt === 1) return;
@@ -467,6 +471,42 @@ it("negotiates on Refresh when renewal could not install its subscription", asyn
     expect(
       h.renew,
       "the failed installation leaves Refresh to renew",
+    ).toHaveBeenCalledTimes(3);
+  } finally {
+    h.dispose();
+  }
+});
+
+it("negotiates on Refresh when the renewed subscription overflows during installation", async () => {
+  const h = stalledStream((listener) => {
+    for (let sequence = 1; sequence <= 128; sequence++)
+      listener({
+        type: "frame",
+        frame: {
+          protocol: "1.0",
+          type: "tool.call",
+          messageId: "message-1",
+          name: "lookup",
+          callId: "call-1",
+          sequence,
+        },
+      });
+  });
+  try {
+    await h.stall();
+    await h.client.switchConversation("conversation-b");
+    await flush();
+    expect(h.snapshot()).toMatchObject({
+      conversationUnavailable: true,
+      problem: { code: "unavailable", id: "conversation-unavailable" },
+    });
+    expect(h.listeners).toHaveLength(3);
+    expect(h.renew).toHaveBeenCalledTimes(2);
+
+    await h.client.refresh();
+    expect(
+      h.renew,
+      "the stopped installation leaves Refresh to renew",
     ).toHaveBeenCalledTimes(3);
   } finally {
     h.dispose();

@@ -3638,7 +3638,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           binding !== stream ||
           bound !== agreement ||
           (rebinding !== undefined && rebinding !== binding.createdBy) ||
-          bindingStalled
+          bindingStall
         )
           return;
         if (result.kind === "loaded") {
@@ -4866,7 +4866,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         connect(undefined, (error) => {
           if (isDisposed()) throw error;
         });
-      return negotiated && bindingStalled && !isDisposed()
+      return negotiated && bindingStall && !isDisposed()
         ? retryBinding()
         : !negotiated && !isDisposed()
           ? startup().then(
@@ -5676,7 +5676,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           if (
             holds &&
             current() &&
-            !bindingStalled &&
+            !bindingStall &&
             (renewal === undefined || !negotiating)
           )
             await readAfter(refresh(owner), owner ?? scope);
@@ -5858,7 +5858,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   let agreement: string | undefined;
   let rebinding: Promise<ConversationReadResult | undefined> | undefined;
   let replacementPending = false;
-  let bindingStalled = false;
+  let bindingStall: Problem | undefined;
   const requestContext = (
     id: string | undefined = agreement,
   ): ReaderRequestContext | undefined =>
@@ -5905,14 +5905,15 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   ) => {
     // A completed read must keep its result when a retried host adapter fails.
     machine?.authenticated(recoverHostFailure);
-    // A stalled episode ends only on an explicit refresh.
-    if (bindingStalled || bound === undefined || bound !== agreement) return;
+    // Only explicit Retry or an installed replacement can end a binding stall.
+    if (bindingStall || bound === undefined || bound !== agreement) return;
     replacementPending = false;
     if (state.problem?.id === "agreement") update({ problem: null });
   };
   const stallBinding = (code: StartupFailure) => {
-    bindingStalled = true;
-    report({ code, id: "agreement" });
+    const problem: Problem = { code, id: "agreement" };
+    bindingStall = problem;
+    report(problem);
   };
   const rebind = async (): Promise<ConversationReadResult | undefined> => {
     const episode = createScope("binding", clientScope.signal);
@@ -5957,6 +5958,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       stallBinding("update-required");
       return undefined;
     }
+    const priorStall = bindingStall;
     agreement = answer.agreementId;
     replacementPending = true;
     const recovered = state.capabilities.includes("plan-recovery");
@@ -5977,18 +5979,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (episode.aborted) return undefined;
     connect();
     if (episode.aborted) return undefined;
+    // A synchronous subscription callback can already have reported a new stall.
+    if (stream && !stream.scope.signal.aborted && bindingStall === priorStall)
+      bindingStall = undefined;
     const settling = refresh();
     // The replacement binding owns its recovery from now on; outcomes that
     // arrive before this read settles wait for it.
     if (stream) stream.settling = settling.catch(() => undefined);
     const result = await settling;
     const interruptedPlan = state.plan?.id;
-    if (
-      !episode.aborted &&
-      !bindingStalled &&
-      interruptedPlan &&
-      config.plans
-    ) {
+    if (!episode.aborted && !bindingStall && interruptedPlan && config.plans) {
       // Same ownership as frame reads: a newer read or scope wins.
       const read = beginPlanRead(true);
       void planRead(interruptedPlan, conversationScope.signal)
@@ -6030,7 +6030,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const scope = conversationScope.signal;
     const bound = agreement;
     const problem = state.problem;
-    bindingStalled = false;
+    bindingStall = undefined;
     replacementPending = false;
     const pending = rebinding ?? bindingRefused(agreement);
     const result = (await pending) ?? {
@@ -6042,7 +6042,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       !isDisposed() &&
       !scope.aborted &&
       bound === agreement &&
-      !bindingStalled &&
+      !bindingStall &&
       state.problem === problem &&
       problem?.id === "agreement"
     )
@@ -6110,7 +6110,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   ).catch(() => undefined);
   const awaitingStartup = () =>
     !isDisposed() &&
-    !bindingStalled &&
+    !bindingStall &&
     !rebinding &&
     (!negotiated ||
       (!firstReadSettled && appliedRead?.scope !== conversationScope.signal));

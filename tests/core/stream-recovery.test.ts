@@ -144,6 +144,7 @@ function harness(
     subscriptions,
     reads,
     readIds,
+    transport,
     control,
     last,
     status,
@@ -401,6 +402,105 @@ it.each(["without a load", "with a late load"])(
     }
   },
 );
+
+it("reopens the stream after a later automatic renewal ends a stall", async () => {
+  const nextId = "conversation-b";
+  const renew = vi
+    .fn<TransportPort["negotiate"]>()
+    .mockRejectedValueOnce(new Error("renewal unavailable"))
+    .mockResolvedValueOnce({
+      protocol: "1.0",
+      agreementId: "agreement-2",
+      capabilities: [],
+    });
+  let expired = false;
+  const h = throwingStream({
+    subscribe() {},
+    renew,
+    read(id, _at, _attempt, agreement) {
+      if (expired && agreement === "agreement-1")
+        throw new ConversationReadError(id, 409, {
+          code: "agreement-expired",
+          id: "agreement",
+        });
+    },
+  });
+  try {
+    await h.client.ready;
+    expired = true;
+    await h.client.refresh();
+    const stalledFor = 10_000;
+    await h.time.advance(stalledFor);
+    expect(h.snapshot().problem).toEqual({
+      id: "agreement",
+      code: "unavailable",
+    });
+    expect(renew).toHaveBeenCalledOnce();
+    expect(h.reads).toEqual([0, 0]);
+    expect(h.time.pending()).toBe(0);
+
+    await h.client.switchConversation(nextId);
+    await flush();
+    expect(renew).toHaveBeenCalledTimes(2);
+    expect(h.order.slice(-2)).toEqual([
+      `subscribe:${nextId}`,
+      `read:${nextId}`,
+    ]);
+    expect(h.snapshot().conversation?.id).toBe(nextId);
+
+    h.listeners[2]!({ type: "status", status: "reconnecting" });
+    const firstDelay = DELAYS[0]!;
+    await h.time.advance(firstDelay);
+    expect(h.reads.at(-1)).toBe(stalledFor + firstDelay);
+    expect(
+      h.listeners,
+      "a successful probe reopens the renewed stream",
+    ).toHaveLength(4);
+    expect(h.snapshot().problem).toBeNull();
+  } finally {
+    h.dispose();
+  }
+});
+
+it("keeps a new agreement stall reported during subscription installation", async () => {
+  const nextId = "conversation-b";
+  const failed = deferred<void>();
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const h = harness({
+    duringSubscribe(id, subscription) {
+      if (id !== nextId || subscription.agreement !== "agreement-2") return;
+      h.control.read = "ok";
+      vi.spyOn(h.transport, "read").mockImplementationOnce(() => {
+        throw new ConversationReadError(id, 409, {
+          code: "agreement-expired",
+          id: "agreement",
+        });
+      });
+      subscription.listener({ type: "status", status: "open" });
+    },
+  });
+  try {
+    await h.start();
+    h.control.read = "expired";
+    h.control.holdNegotiation = failed.promise;
+    await h.client.refresh();
+    failed.reject(new Error("renewal unavailable"));
+    await flush();
+    expect(h.client.getSnapshot().problem?.id).toBe("agreement");
+
+    await h.client.switchConversation(nextId);
+    await flush();
+    expect(h.client.getSnapshot().conversation?.id).toBe(nextId);
+    expect(
+      h.client.getSnapshot().problem,
+      "installation preserves a fresh stall",
+    ).toEqual({ id: "agreement", code: "unavailable" });
+  } finally {
+    failed.resolve();
+    h.client.dispose();
+    diagnostic.mockRestore();
+  }
+});
 
 it("keeps a read Retry on the same subscription until a load publishes", async () => {
   const h = throwingStream({

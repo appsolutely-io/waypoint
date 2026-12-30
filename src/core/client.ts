@@ -4149,7 +4149,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (
       !scope.aborted &&
       handoff?.outcome === "banned" &&
-      (!state.problem || isPlanNotice(state.problem))
+      (!state.problem ||
+        isPlanNotice(state.problem) ||
+        (state.problem.code === stepUncertain.code &&
+          state.problem.id === stepUncertain.id))
     )
       report({ ...planStoppedHere });
     return handoff?.promise;

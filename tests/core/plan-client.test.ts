@@ -1583,6 +1583,50 @@ it("keeps a completed plan read-only when Resume answers before the new agreemen
   }
 });
 
+it.each([
+  { kind: "timed", state: "running" },
+  { kind: "draft", state: "running" },
+  { kind: "timed", state: "completed" },
+  { kind: "draft", state: "completed" },
+] as const)(
+  "refuses a late $kind Resume reply while the same $state plan is read-only",
+  async ({ kind, state }) => {
+    const h = renewingPlan();
+    try {
+      await h.client.ready;
+      h.client.setPlan(h.running);
+      const { answer, resumed } = await pendingResume(h);
+      const shown = state === "completed" ? h.end(state, 5) : h.running;
+      if (state === "completed") h.client.setPlan(shown);
+      await h.renew(shown);
+      h.fresh.reject(new Error("offline"));
+      await flush(32);
+      const reply = h.end("running", 6);
+      if (reply.plan.kind !== "immediate")
+        throw new Error("expected immediate plan");
+      reply.plan =
+        kind === "timed"
+          ? { ...samples.TimedPlan, kind, id: reply.id }
+          : {
+              kind: "immediate",
+              stage: kind,
+              id: reply.id,
+              steps: reply.plan.steps,
+            };
+      answer.resolve(reply);
+      await resumed;
+      const snapshot = h.client.getSnapshot();
+      expect(snapshot.problem).toEqual({ code: "refused", id: reply.id });
+      expect(snapshot.planReadOnly).toBe(true);
+      expect(snapshot.plan).toEqual(shown);
+      expect(h.write).not.toHaveBeenCalled();
+      expect(h.send).not.toHaveBeenCalled();
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
 describe.each(["Undo", "Resume"] as const)("late %s reply", (action) => {
   it.each([
     ["pending", "same"],

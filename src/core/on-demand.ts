@@ -569,15 +569,27 @@ export function createOnDemand(context: OnDemandContext) {
           () => scope.aborted || context.disposed(),
         );
         if (scope.aborted || context.disposed()) return;
+        const final =
+          record.plan.kind === "immediate" && record.plan.stage === "final";
         if (record.id !== plan.id) {
           client.setPlan(
-            record.plan.kind === "immediate" && record.plan.stage === "final"
-              ? { ...record, state: "awaiting-confirmation" }
-              : record,
+            final ? { ...record, state: "awaiting-confirmation" } : record,
           );
           report({ code: "plan-changed", id: record.id });
           return;
         }
+        // Completion clears the confirmation while Resume may still be in flight.
+        const adopted = context.adoptedRecord(plan.id);
+        if (
+          final &&
+          (adopted?.state === "completed" || adopted?.state === "undone") &&
+          record.recovery?.executionId &&
+          adopted.recovery?.executionId === record.recovery.executionId
+        ) {
+          if (!context.readOnly(plan.id)) client.setPlan(record);
+          return;
+        }
+        if (refuseReadOnly(plan.id)) return;
         if (record.plan.kind === "timed") {
           client.setPlan(record);
           return;
@@ -587,17 +599,6 @@ export function createOnDemand(context: OnDemandContext) {
           report({ code: "invalid-plan", id: record.id });
           return;
         }
-        // Completion clears the confirmation while Resume may still be in flight.
-        const adopted = context.adoptedRecord(plan.id);
-        if (
-          (adopted?.state === "completed" || adopted?.state === "undone") &&
-          record.recovery?.executionId &&
-          adopted.recovery?.executionId === record.recovery.executionId
-        ) {
-          if (!context.readOnly(plan.id)) client.setPlan(record);
-          return;
-        }
-        if (refuseReadOnly(plan.id)) return;
         const digest = context.confirmedDigest(plan.id);
         if (!digest || record.plan.digest !== digest) {
           client.setPlan({ ...record, state: "awaiting-confirmation" });

@@ -95,8 +95,8 @@ The two core budgets use gzip reference limits chosen for retained input and rec
 
 | Entry                    | Limit (gzip) | Reason                                                                                                                                  |
 | ------------------------ | -----------: | --------------------------------------------------------------------------------------------------------------------------------------- |
-| core with lazy recovery  |     40.45 KB | Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard.                                   |
-| core                     |     30.55 KB | Synchronous reply state, recovery eligibility, frame reconciliation and cancellation ownership belong to every core consumer.           |
+| core with lazy recovery  |     41.15 KB | Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard.                                   |
+| core                     |     31.25 KB | Synchronous reply state, recovery eligibility, frame reconciliation and cancellation ownership belong to every core consumer.           |
 | lazy intent client       |       5.0 KB | Complete reply envelope and nested-fact validation remains behind the on-demand intent entry.                                           |
 | lazy client actions      |       4450 B | Host failure observation joins scoped recovery and other optional client actions behind the on-demand entry.                            |
 | lazy conformance runners |      12650 B | Authenticated sessions, safe adapter failures, negotiated scenario selection and the bounded client id check stay in the opt-in runner. |

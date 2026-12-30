@@ -822,6 +822,8 @@ export const english: {
     readonly "chat.cancel": "Cancel";
     readonly "chat.stop": "Stop";
     readonly "chat.planChanged": "The plan changed; confirm again.";
+    readonly "chat.planBusy": "Your confirmation was accepted, but this window was still finishing work on another plan, so it didn't start the plan you confirmed. Check that plan's current state.";
+    readonly "chat.planStoppedHere": "Your confirmation was sent. This window didn't run the plan this time because it had already stopped work on it. Check its current state or ask for a new plan.";
     readonly "chat.stopped": "The plan was stopped. Start a new plan to continue.";
     readonly "chat.scheduleUnavailable": "Scheduling is unavailable in this chat.";
     readonly "chat.start": "Start time";

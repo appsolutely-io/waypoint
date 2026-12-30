@@ -33,7 +33,13 @@ import { registerReadConfirmation } from "./read-confirmation";
 import { editProblems, registerClientVisit } from "./client-visit";
 import { loadReadHandlers, STREAM_READS_UNAVAILABLE } from "./reads";
 import { load as loadReads, loaded as readCode } from "./reads-load";
-import { createPlanRunner, PlanReadRefused, type RunnerPorts } from "./runner";
+import type { RunnerPorts } from "./runner";
+import { isPlanNotice, planBusy, planStoppedHere } from "./plan-notice";
+import {
+  createInternalPlanRunner,
+  PlanReadRefused,
+  type RunHandoff,
+} from "./runner-internal";
 import {
   adoptedEntry,
   gateDecision,
@@ -2873,6 +2879,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       boundResponse(bound, true);
       knownMode = conversation.mode === "form-fill" ? "form-fill" : "ordinary";
       // Held frames follow publication of the conversation that owns them.
+      let binding: StreamBinding | undefined;
       try {
         const clearsReadProblem = [
           "conversation-read",
@@ -2886,18 +2893,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           conversationUnavailable: false,
           ...(clearsReadProblem || explained ? { problem: null } : {}),
         };
-        if (candidate) {
-          pages!.adopt(candidate);
-          applyMarks(marked, explained);
-          derive(patch);
-        } else {
-          applyMarks(marked, explained);
+        if (candidate) pages!.adopt(candidate);
+        applyMarks(marked, explained);
+        binding = stream;
+        if (candidate) derive(patch);
+        else {
           update(patch);
           derive();
         }
       } finally {
         releaseFrames();
       }
+      afterPublishedLoad(binding);
       if (conversation.mode === "form-fill") {
         for (const message of conversation.messages)
           for (const block of message.blocks)
@@ -3115,11 +3122,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         const explained =
           !clearsReadFailure && explainsRefusal(marked.hostStopped);
         applyMarks(marked, explained);
+        const binding = stream;
         derive({
           conversation,
           history: historyOf(candidate),
           ...(clearsReadFailure || explained ? { problem: null } : {}),
         });
+        afterPublishedLoad(binding);
         await persist();
         return true;
       } catch (error) {
@@ -3560,7 +3569,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (frame.type === "stale" || frame.type === "message.end")
       automaticRead(refresh(scope), scope);
   };
-  const connect = (continued?: StreamBinding) => {
+  const connect = (
+    continued?: StreamBinding,
+    onEarlyThrow?: (error: unknown) => void,
+  ): Promise<void> | void => {
     close();
     // Frames buffered by an earlier connection belong to it; they are dropped
     // so their sequence numbers cannot shadow the new connection's.
@@ -3582,90 +3594,102 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // others keep their adapter's own reconnect.
     const bound = agreement;
     let healthy = false;
-    unsubscribe = hostCallback("transport.subscribe", () =>
-      config.transport.subscribe(
-        state.conversationId,
-        (event) => {
-          if (connection.signal.aborted) return;
-          if (event.type === "invalidate") return invalidated();
-          if (event.type === "status") {
-            const failed =
-              event.status === "reconnecting" || event.status === "unavailable";
-            if (failed) gap(current);
-            if (bound !== undefined && failed) {
-              // Closed now, before the adapter can retry the old URL.
-              connection.abort();
-              update({ status: "reconnecting" });
+    let callbackEntered = false;
+    try {
+      unsubscribe = hostCallback("transport.subscribe", () =>
+        config.transport.subscribe(
+          state.conversationId,
+          (event) => {
+            callbackEntered = true;
+            if (connection.signal.aborted) return;
+            if (event.type === "invalidate") return invalidated();
+            if (event.type === "status") {
+              const failed =
+                event.status === "reconnecting" ||
+                event.status === "unavailable";
+              if (bound !== undefined && failed) {
+                automaticRead(
+                  failBoundStream(current, connection),
+                  current.scope.signal,
+                );
+                return;
+              }
+              if (failed) gap(current);
+              if (event.status === "open" || event.status === "reconnecting") {
+                sequence = -1;
+                automaticRead(refresh(connection.signal), connection.signal);
+              }
+              if (bound !== undefined && event.status === "open" && !healthy) {
+                healthy = true;
+                // An established stream ends the report of an earlier failure.
+                if (state.problem?.id === "stream") update({ problem: null });
+                // Only a continuously healthy open ends the failure episode.
+                const timer = timerClock.setTimeout(() => {
+                  if (!connection.signal.aborted) current.failures = 0;
+                }, STREAM_HEALTHY_MS);
+                onAbort(connection.signal, () =>
+                  timerClock.clearTimeout(timer),
+                );
+              }
+              update({ status: event.status });
               emit({
                 type: "transport.status",
                 conversationId: state.conversationId,
               });
-              automaticRead(streamFailed(current), current.scope.signal);
               return;
             }
-            if (event.status === "open" || event.status === "reconnecting") {
-              sequence = -1;
-              automaticRead(refresh(connection.signal), connection.signal);
+            const frame = event.frame;
+            if (
+              frame.type === "step" &&
+              (!stepEnvelope(frame) ||
+                frame.protocol !== state.protocol ||
+                !supportsReplySteps(state.protocol))
+            )
+              return;
+            if (frame.sequence <= sequence) return;
+            sequence = frame.sequence;
+            if (frame.protocol !== state.protocol) {
+              report({ code: "update-required", id: "stream-version" });
+              return;
             }
-            if (bound !== undefined && event.status === "open" && !healthy) {
-              healthy = true;
-              // An established stream ends the report of an earlier failure.
-              if (state.problem?.id === "stream") update({ problem: null });
-              // Only a continuously healthy open ends the failure episode.
-              const timer = timerClock.setTimeout(() => {
-                if (!connection.signal.aborted) current.failures = 0;
-              }, STREAM_HEALTHY_MS);
-              onAbort(connection.signal, () => timerClock.clearTimeout(timer));
-            }
-            update({ status: event.status });
-            emit({
-              type: "transport.status",
-              conversationId: state.conversationId,
-            });
-            return;
-          }
-          const frame = event.frame;
-          if (
-            frame.type === "step" &&
-            (!stepEnvelope(frame) ||
-              frame.protocol !== state.protocol ||
-              !supportsReplySteps(state.protocol))
-          )
-            return;
-          if (frame.sequence <= sequence) return;
-          sequence = frame.sequence;
-          if (frame.protocol !== state.protocol) {
-            report({ code: "update-required", id: "stream-version" });
-            return;
-          }
-          if (sensitiveFrame(frame)) {
-            if (knownMode === undefined) {
-              if (!heldSequences.has(frame.sequence)) {
-                heldSequences.add(frame.sequence);
-                heldFrames.push({ frame, origin: connection.signal });
-                if (heldFrames.length >= MAX_HELD_FRAMES) {
-                  streamStopped = true;
-                  // The send gate belongs to the conversation that stopped,
-                  // as on a switch away from it.
-                  update({ conversationUnavailable: true, sending: false });
-                  releaseStartup();
-                  navigate();
-                  close();
-                  heldFrames = [];
-                  heldSequences.clear();
-                  report({
-                    code: "unavailable",
-                    id: "conversation-unavailable",
-                  });
+            if (sensitiveFrame(frame)) {
+              if (knownMode === undefined) {
+                if (!heldSequences.has(frame.sequence)) {
+                  heldSequences.add(frame.sequence);
+                  heldFrames.push({ frame, origin: connection.signal });
+                  if (heldFrames.length >= MAX_HELD_FRAMES) {
+                    streamStopped = true;
+                    // The send gate belongs to the conversation that stopped,
+                    // as on a switch away from it.
+                    update({ conversationUnavailable: true, sending: false });
+                    releaseStartup();
+                    navigate();
+                    close();
+                    heldFrames = [];
+                    heldSequences.clear();
+                    report({
+                      code: "unavailable",
+                      id: "conversation-unavailable",
+                    });
+                  }
                 }
-              }
-            } else if (formMode()) processFrame(frame, connection.signal);
-            else startFrame(frame, connection.signal);
-          } else processFrame(frame, connection.signal);
-        },
-        requestContext(),
-      ),
-    );
+              } else if (formMode()) processFrame(frame, connection.signal);
+              else startFrame(frame, connection.signal);
+            } else processFrame(frame, connection.signal);
+          },
+          requestContext(),
+        ),
+      );
+    } catch (error) {
+      if (callbackEntered || bound === undefined) throw error;
+      if (!continued && !onEarlyThrow) throw error;
+      if (current === stream && !connection.signal.aborted) {
+        if (continued) return failBoundStream(current, connection);
+        connection.abort();
+        current.awaitingLoad = true;
+      }
+      return onEarlyThrow?.(error);
+    }
     if (connection.signal.aborted) unsubscribe();
   };
   // Each stream binding owns its failure count, give-up state and at most
@@ -3676,6 +3700,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     scope: Scope;
     failures: number;
     gaveUp: boolean;
+    awaitingLoad: boolean;
     episode?: Scope;
     online?: () => void;
     // The renegotiation that created this binding, if any, and its first
@@ -3693,6 +3718,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       scope: createScope("stream", conversationScope.signal),
       failures: 0,
       gaveUp: false,
+      awaitingLoad: false,
       createdBy: rebinding,
     };
     // Flags describe the current binding only.
@@ -3772,6 +3798,24 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (binding.episode === episode) binding.episode = undefined;
       episode.end();
     });
+  };
+  const failBoundStream = (binding: StreamBinding, connection?: Scope) => {
+    gap(binding);
+    // Close before the adapter can retry the old URL.
+    connection?.abort();
+    update({ status: "reconnecting" });
+    emit({ type: "transport.status", conversationId: state.conversationId });
+    return streamFailed(binding);
+  };
+  const afterPublishedLoad = (binding: StreamBinding | undefined): void => {
+    if (
+      !binding?.awaitingLoad ||
+      binding !== stream ||
+      binding.scope.signal.aborted
+    )
+      return;
+    binding.awaitingLoad = false;
+    automaticRead(failBoundStream(binding), binding.scope.signal);
   };
   const streamOnline = () => {
     const binding = stream;
@@ -4156,7 +4200,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const makeRunner = () => {
     const scope = conversationScope.signal;
     return config.plans
-      ? createPlanRunner({
+      ? createInternalPlanRunner({
           ...config.plans,
           signal: scope,
           read: (id) => {
@@ -4219,7 +4263,65 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       : undefined;
   };
   let runner = makeRunner();
+  const settleConfirmedHandoff = (
+    scope: ScopeSignal,
+    handoff: RunHandoff | undefined,
+  ): Promise<void> | undefined => {
+    if (handoff?.outcome === "other-active") {
+      // Publishing can throw; observe the known collision before reporting it.
+      const settled = handoff.promise.catch(() => undefined);
+      if (!scope.aborted) report({ ...planBusy });
+      return settled;
+    }
+    if (
+      !scope.aborted &&
+      handoff?.outcome === "banned" &&
+      (!state.problem || isPlanNotice(state.problem))
+    )
+      report({ ...planStoppedHere });
+    return handoff?.promise;
+  };
   const stoppedPlans = new Set<string>();
+  const runLegacyPlan = async (
+    id: string,
+    confirmedDigest: string,
+    confirmation?: ScopeSignal,
+  ): Promise<void> => {
+    if (restricted()) return;
+    await ready;
+    if (restricted()) return;
+    if (isDisposed() || confirmation?.aborted) return;
+    if (stoppedPlans.has(gateKey(id))) {
+      report({ code: "stopped", id });
+      return;
+    }
+    if (!negotiated) return;
+    // A protected plan starts only through its confirmation, under the
+    // private acceptance; this public entry point refuses it.
+    if (
+      adopted.has(gateKey(id)) ||
+      (state.plan?.id === id && state.plan.recovery)
+    ) {
+      report({ code: "refused", id });
+      return;
+    }
+    const scope = conversationScope.signal;
+    if (id) {
+      let handoff: RunHandoff | undefined;
+      try {
+        if (confirmation) {
+          handoff = runner?.runWithOutcome(id, confirmedDigest);
+          await settleConfirmedHandoff(confirmation, handoff);
+        } else await runner?.run(id, confirmedDigest);
+      } catch (error) {
+        // The collision was handled before publishing its notice.
+        if (handoff?.outcome === "other-active") throw error;
+        // A binding refusal belongs to the binding owner, not the plan.
+        if (!scope.aborted && !isAgreementRefusal(error))
+          report({ code: "invalid-plan", id });
+      }
+    }
+  };
   const confirmedDigests = new Map<string, string>();
   // The answer of a confirmation that sends nothing.
   const sendsNothing = Promise.resolve();
@@ -4336,15 +4438,17 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           sendReplyOutcome,
           confirmed: (planId, digest) =>
             confirmedDigests.set(gateKey(planId), digest),
-          run: (scope, planId, digest, acceptance) =>
-            acceptance
-              ? runner?.run(planId, digest, acceptance).catch((error) => {
-                  // A refused read was reported by the gate; any other
-                  // failure ended the run as an interruption.
-                  if (!scope.aborted && !(error instanceof PlanReadRefused))
-                    report({ code: "unavailable", id: planId });
-                })
-              : client.runPlan(planId, digest),
+          runConfirmed: (scope, planId, digest, acceptance) => {
+            if (!acceptance) return runLegacyPlan(planId, digest, scope);
+            const handoff = runner?.runWithOutcome(planId, digest, acceptance);
+            return settleConfirmedHandoff(scope, handoff)?.catch(
+              (error: unknown) => {
+                // A refused read was already reported by the gate.
+                if (!scope.aborted && !(error instanceof PlanReadRefused))
+                  report({ code: "unavailable", id: planId });
+              },
+            );
+          },
         }));
       }),
     ).catch((error: unknown) => {
@@ -4966,7 +5070,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     replyOutcome: (reply) => sendReplyOutcome(undefined, reply),
     refresh: () => {
       // An explicit refresh is the Retry of a stream that gave up.
-      if (stream?.gaveUp && negotiated && !isDisposed()) connect();
+      if (stream?.gaveUp && negotiated && !isDisposed())
+        connect(undefined, (error) => {
+          if (isDisposed()) throw error;
+        });
       return negotiated && bindingStalled && !isDisposed()
         ? retryBinding()
         : !negotiated && !isDisposed()
@@ -5108,36 +5215,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       });
       return attempt.active;
     },
-    async runPlan(id, confirmedDigest) {
-      if (restricted()) return;
-      await ready;
-      if (restricted()) return;
-      if (isDisposed()) return;
-      if (stoppedPlans.has(gateKey(id))) {
-        report({ code: "stopped", id });
-        return;
-      }
-      if (!negotiated) return;
-      // A protected plan starts only through its confirmation, under the
-      // private acceptance; this public entry point refuses it.
-      if (
-        adopted.has(gateKey(id)) ||
-        (state.plan?.id === id && state.plan.recovery)
-      ) {
-        report({ code: "refused", id });
-        return;
-      }
-      const scope = conversationScope.signal;
-      if (id) {
-        try {
-          await runner?.run(id, confirmedDigest);
-        } catch (error) {
-          // A binding refusal belongs to the binding owner, not the plan.
-          if (!scope.aborted && !isAgreementRefusal(error))
-            report({ code: "invalid-plan", id });
-        }
-      }
-    },
+    runPlan: (id, digest) => runLegacyPlan(id, digest),
     stopPlan(id = state.plan?.id) {
       if (id && readOnly(adoptedRecord(id))) report({ code: "refused", id });
       else if (id) {
@@ -5738,12 +5816,12 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           update({});
         }
         boundResponse(bound);
-        // An answered retry of a confirmation settles the doubt its lost
-        // attempt left; any other problem stays.
         if (
+          current() &&
           reply.kind === "confirm" &&
-          state.problem?.code === "in-doubt" &&
-          state.problem.id === reply.clientReplyId
+          (isPlanNotice(state.problem) ||
+            (state.problem?.code === "in-doubt" &&
+              state.problem.id === reply.clientReplyId))
         )
           update({ problem: null });
         if (current()) await readAfter(refresh(owner), owner ?? scope);
@@ -5936,7 +6014,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (isDisposed() || scope.aborted)
       return { kind: "superseded", conversationId: id };
     if (negotiated) {
-      connect();
+      connect(undefined, (error) => {
+        if (!scope.aborted && !isDisposed()) automaticRead(refresh(), scope);
+        throw error;
+      });
       return refresh();
     }
     return { kind: "unavailable", conversationId: id };
@@ -6275,7 +6356,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       });
       await hydration;
       if (isDisposed()) return undefined;
-      connect();
+      connect(undefined, () => {});
       // A synchronous stream notification may have disposed the client.
       if (isDisposed()) return undefined;
     }

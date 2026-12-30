@@ -93,6 +93,51 @@ it("runs planning values, digest confirmation, refusal and undo over HTTP", asyn
   }
 });
 
+it("keeps the returned result unchanged when late Undo proof changes the digest", async () => {
+  const host = await createFixtureServer({ testMode: true });
+  const real = sameOriginRequest(host.url);
+  const time = useProofClock();
+  const firstRead = deferred<void>();
+  const held = deferred<void>();
+  const late = deferred<void>();
+  let written = false;
+  let reads = 0;
+  try {
+    const suite = runPublicPlanConformance(async (path, init, options) => {
+      const answer = await real(path, init, options);
+      if (init?.headers?.["waypoint-step"] === "undo-a.0") written = true;
+      if (!written || path !== "/plans/undo-a") return answer;
+      const record = answer.body as PlanRecord;
+      const body = { ...record, state: "running", outcomes: [] };
+      if (++reads === 1) {
+        firstRead.resolve();
+        return { ...answer, body };
+      }
+      if (reads === 2) {
+        held.resolve();
+        await late.promise;
+        return {
+          ...answer,
+          body: { ...body, plan: { ...record.plan, digest: "revised-undo" } },
+        };
+      }
+      return { ...answer, body };
+    });
+    await firstRead.promise;
+    await time.advance(500);
+    await held.promise;
+    await time.advance(4500);
+    const result = await suite;
+    expect(result).toMatchObject({ passed: true, failures: [] });
+    late.resolve();
+    await time.advance(0);
+    expect(result).toMatchObject({ passed: true, failures: [] });
+  } finally {
+    time.restore();
+    await host.close();
+  }
+});
+
 it.each([
   ["run", "plan-a", "ready", "changed"],
   ["run", "plan-a", "write readback", "changed"],

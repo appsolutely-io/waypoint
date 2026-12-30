@@ -380,6 +380,9 @@ export async function runPlanSuite(
       )
         failures.push(`${name}: ${error.message}`);
       noteRefusedId(error, failures);
+    } finally {
+      // A proof read can settle after the scenario has ended.
+      expectedDigests.clear();
     }
   }
   return {

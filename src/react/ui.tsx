@@ -4891,15 +4891,6 @@ function ChatBody({
               role="alert"
               tabIndex={-1}
               data-announcement={state.announcement}
-              onFocus={(event) => {
-                if (!composedContains(event.currentTarget, event.target))
-                  return;
-                problemFocus.current = {
-                  element: event.target,
-                  owner: chatFocus.value.owner(),
-                  key: problemKey,
-                };
-              }}
             >
               {state.conversationUnavailable && (
                 <span>
@@ -4914,7 +4905,18 @@ function ChatBody({
                 </span>
               )}
               {conversationProblem && problem ? (
-                <span key={problemKey}>
+                <span
+                  key={problemKey}
+                  onFocus={(event) => {
+                    if (!composedContains(event.currentTarget, event.target))
+                      return;
+                    problemFocus.current = {
+                      element: event.target,
+                      owner: chatFocus.value.owner(),
+                      key: problemKey,
+                    };
+                  }}
+                >
                   {problem.text}
                   {problem.action ??
                     (!provider.problemText &&

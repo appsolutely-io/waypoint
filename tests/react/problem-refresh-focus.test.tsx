@@ -464,7 +464,7 @@ it.each([
   ["default", {}],
   ["antd", antdSkin],
 ] as const)(
-  "hands focus to the composer once Reload conversation succeeds (%s)",
+  "keeps the draft on a second Enter after Reload conversation succeeds (%s)",
   async (_skin, skinProps) => {
     const client = await unavailable();
     render(
@@ -477,13 +477,17 @@ it.each([
     const reload = within(alert()).getByRole("button", {
       name: "Reload conversation",
     });
+    await act(async () => {
+      await client.setDraft("Unsent draft");
+    });
     reload.focus();
-    await userEvent.setup().keyboard("{Enter}");
+    const user = userEvent.setup();
+    await user.keyboard("{Enter}");
     await act(flush);
     expect(client.getSnapshot().conversationUnavailable).toBe(false);
     expect(reload.isConnected).toBe(false);
-    expect(document.activeElement).toBe(
-      screen.getByRole("textbox", { name: "Message" }),
-    );
+    await user.keyboard("{Enter}");
+    await act(flush);
+    expect(client.getSnapshot().draft).toBe("Unsent draft");
   },
 );

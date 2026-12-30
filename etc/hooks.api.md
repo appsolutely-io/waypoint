@@ -791,12 +791,12 @@ export const english: {
     readonly "chat.problem.refresh": "Refresh";
     readonly "chat.resend": "Resend";
     readonly "chat.withdraw": "Withdraw";
-    readonly "chat.restored": "Withdrawn messages";
+    readonly "chat.restored": "Restored text";
     readonly "chat.restoredEdit": "Edit";
     readonly "chat.restoredDiscard": "Discard";
     readonly "chat.restoredFiles": "Pick {names} again.";
     readonly "chat.restoredFilesUnavailable": "Files unavailable.";
-    readonly "chat.restoredFilesRequired": "Pick the files again, or discard the withdrawn message to send its text without files.";
+    readonly "chat.restoredFilesRequired": "Pick the files again, or discard the restored item to send the text without files.";
     readonly "chat.dismiss": "Dismiss";
     readonly "chat.historyOlder": "Load older messages";
     readonly "chat.historyLoading": "Loading older messages…";

@@ -1103,10 +1103,14 @@ it.each([
         await confirming;
         await flush();
         expect(afterWrite).toBe(2);
-        expect(published).not.toHaveBeenCalled();
         expect(intent).not.toHaveBeenCalled();
-        if (action === "supersede proof")
+        if (action === "supersede proof") {
           expect(client.getSnapshot().plan?.id).toBe(second.id);
+          expect(
+            published.mock.calls.map(([record]) => record.state),
+            "callback sequence",
+          ).toEqual(["completed"]);
+        } else expect(published).not.toHaveBeenCalled();
         return;
       }
       if (action === "open across a silent read") {
@@ -1157,6 +1161,1031 @@ it.each([
     }
   },
 );
+function planObservations(protectedPlan: boolean, twoSteps = false) {
+  const time = createManualClock(100);
+  const sample = structuredClone(samples.PlanRecord) as PlanRecord;
+  const acceptance = structuredClone(samples.ExecutionAcceptance);
+  const plan = sample.plan;
+  if (plan.kind !== "immediate" || plan.stage !== "final")
+    throw new Error("expected a final immediate plan");
+  if (twoSteps) plan.steps.push({ ...plan.steps[0]!, id: "step-b" });
+
+  const offer: PlanRecord = { ...sample, state: "awaiting-confirmation" };
+  const running: PlanRecord = { ...sample, state: "running" };
+  delete running.confirmation;
+  if (protectedPlan) {
+    offer.recovery = {
+      ...samples.RecoveryView,
+      revision: offer.confirmation!.revision,
+      phase: "initial-review",
+    };
+    delete offer.recovery.executionId;
+    running.recovery = { ...samples.RecoveryView };
+  }
+  const other = structuredClone(offer);
+  other.id = other.plan.id = other.confirmation!.planId = "plan-b";
+  const end = (
+    state: PlanRecord["state"] = "completed",
+    revision = 4,
+  ): PlanRecord => ({
+    ...running,
+    state,
+    outcomes: [{ stepId: "step-a", attributed: true, status: 200 }],
+    ...(running.recovery && {
+      recovery: {
+        ...running.recovery,
+        revision,
+        phase:
+          state === "completed"
+            ? ("completed" as const)
+            : ("readback" as const),
+      },
+    }),
+  });
+  const read = vi.fn(async (id: string) => (id === other.id ? other : running));
+  const write = vi.fn(async () => {});
+  const callback = vi.fn<(record: PlanRecord) => void>();
+  const undo = vi.fn(async () => end("undone", 5));
+  const heartbeat = vi.fn(async () => {});
+  const stepUp = vi.fn(async (): Promise<string | null> => "test-code");
+  const intent = vi.fn(
+    async (request: IntentRequest): Promise<PlanIntentReply> => ({
+      ...(samples.PlanIntentReply as PlanIntentReply),
+      correlation: request.correlation,
+    }),
+  );
+  const base = config();
+  const load = vi.fn(base.transport.read);
+  const send = vi.fn<typeof base.transport.send>(async (reply) => ({
+    id: reply.clientReplyId,
+    ...(protectedPlan && reply.kind === "confirm" && { acceptance }),
+  }));
+  const client = createWaypointClient({
+    ...base,
+    platform: { ...base.platform, clock: time.clock },
+    transport: {
+      ...base.transport,
+      negotiate: async () => ({
+        protocol: "1.0",
+        capabilities: ["plans", "plan-recovery", "form-fill"],
+      }),
+      read: load,
+      send,
+    },
+    plans: {
+      read,
+      request: write,
+      onRecord: callback,
+      retryUndo: undo,
+      heartbeat,
+      stepUp,
+      intent,
+    },
+  });
+  const reports = () =>
+    callback.mock.calls.map(([record]) => ({
+      id: record.id,
+      state: record.state,
+      revision: record.recovery?.revision,
+    }));
+  const notice = (record: PlanRecord) => ({
+    id: record.id,
+    state: record.state,
+    revision: record.recovery?.revision,
+  });
+  const confirm = async () => {
+    await client.ready;
+    client.setPlan(offer);
+    await client.confirmPlan();
+  };
+  return {
+    client,
+    time,
+    offer,
+    running,
+    other,
+    end,
+    acceptance,
+    load,
+    read,
+    write,
+    callback,
+    undo,
+    heartbeat,
+    stepUp,
+    intent,
+    send,
+    reports,
+    notice,
+    confirm,
+    runningReports: () =>
+      Array.from({ length: protectedPlan ? 1 : 2 }, () => notice(running)),
+  };
+}
+
+const planWriters = [
+  "ordinary",
+  "push B",
+  "public read A",
+  "both",
+  "Undo",
+  "leave and return",
+] as const;
+const resultStates = ["completed", "needs-attention"] as const;
+
+it.each(
+  [false, true].flatMap((protectedPlan) =>
+    resultStates.map((state) => ({ protectedPlan, state })),
+  ),
+)(
+  "leaves the reported $state callback sequence intact after Undo (recovery=$protectedPlan)",
+  async ({ protectedPlan, state }) => {
+    const h = planObservations(protectedPlan);
+    const result = h.end(state);
+    h.read
+      .mockResolvedValueOnce(h.running)
+      .mockResolvedValueOnce(h.running)
+      .mockResolvedValueOnce(result);
+    try {
+      await h.confirm();
+      const expected = [...h.runningReports(), h.notice(result)];
+      expect(h.reports()).toEqual(expected);
+      await h.client.retryUndo();
+      expect(h.undo).toHaveBeenCalledOnce();
+      expect(h.client.getSnapshot().plan?.state).toBe("undone");
+      expect(h.reports()).toEqual(expected);
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+const planObservationOrders = [false, true].flatMap((protectedPlan) =>
+  planWriters.flatMap((writer) =>
+    resultStates.map((state) => ({ protectedPlan, writer, state })),
+  ),
+);
+
+it.each(planObservationOrders)(
+  "reports runner results after $writer ($state, recovery=$protectedPlan)",
+  async ({ protectedPlan, writer, state }) => {
+    const h = planObservations(protectedPlan);
+    const result = h.end(state);
+    const pending = deferred<PlanRecord>();
+    const readStarted = deferred<void>();
+    const displayed = vi.fn<(id: string) => void>();
+    h.client.on((event) => {
+      if (event.type === "plan.state") displayed(event.planId);
+    });
+    h.read
+      .mockResolvedValueOnce(h.running)
+      .mockResolvedValueOnce(h.running)
+      .mockImplementationOnce(() => {
+        readStarted.resolve();
+        return pending.promise;
+      });
+    try {
+      const run = h.confirm();
+      await readStarted.promise;
+      expect(h.reports()).toEqual(h.runningReports());
+      const before = displayed.mock.calls.length;
+      if (writer === "push B" || writer === "both") h.client.setPlan(h.other);
+      if (writer === "public read A" || writer === "both") {
+        h.read.mockResolvedValueOnce(result);
+        await h.client.readPlan(h.running.id);
+      }
+      if (writer === "Undo") {
+        h.client.setPlan(result);
+        await h.client.retryUndo();
+        expect(h.undo).toHaveBeenCalledOnce();
+      }
+      if (writer === "leave and return") {
+        await h.client.switchConversation("conversation-b");
+        await h.client.switchConversation("conversation-a");
+      }
+      expect(h.reports()).toEqual(h.runningReports());
+      const after = displayed.mock.calls.length;
+      pending.resolve(result);
+      await run;
+      await flush();
+      if (writer === "leave and return") {
+        expect(h.client.getSnapshot().plan).toBeFalsy();
+      } else {
+        const visible =
+          writer === "push B"
+            ? h.other
+            : writer === "Undo"
+              ? h.end("undone", 5)
+              : result;
+        expect(h.client.getSnapshot().plan).toMatchObject({
+          id: visible.id,
+          state: visible.state,
+        });
+        expect(displayed.mock.calls.length - after).toBe(
+          writer === "ordinary" ? 1 : 0,
+        );
+      }
+      if (writer === "ordinary") expect(after).toBe(before);
+      expect(h.write).toHaveBeenCalledOnce();
+      expect(h.send).toHaveBeenCalledOnce();
+      expect(h.read).toHaveBeenCalledTimes(
+        writer === "public read A" || writer === "both" ? 4 : 3,
+      );
+      expect(h.intent).not.toHaveBeenCalled();
+      const reported =
+        writer === "Undo" && protectedPlan ? h.end("undone", 5) : result;
+      expect(h.reports(), "callback sequence").toEqual([
+        ...h.runningReports(),
+        ...(writer === "leave and return" ? [] : [h.notice(reported)]),
+      ]);
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it.each([false, true])(
+  "reports an undisplayed result and a later adoption in order (recovery=%s)",
+  async (protectedPlan) => {
+    const h = planObservations(protectedPlan, true);
+    const result = h.end();
+    h.read
+      .mockResolvedValueOnce(h.running)
+      .mockResolvedValueOnce(h.running)
+      .mockImplementationOnce(async () => {
+        h.client.setPlan(h.other);
+        return result;
+      })
+      .mockResolvedValueOnce(result);
+    try {
+      await h.confirm();
+      expect(h.read).toHaveBeenCalledTimes(4);
+      expect(h.write).toHaveBeenCalledOnce();
+      expect(h.client.getSnapshot().plan).toMatchObject({
+        id: result.id,
+        state: result.state,
+      });
+      expect(h.reports(), "callback sequence").toEqual([
+        ...h.runningReports(),
+        h.notice(result),
+        h.notice(result),
+      ]);
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it.each([
+  { writer: "push B", failure: "throw" },
+  { writer: "push B", failure: "reject" },
+  { writer: "public read A", failure: "throw" },
+  { writer: "public read A", failure: "reject" },
+  { writer: "push B", failure: "mutate" },
+  { writer: "ordinary", failure: "throw" },
+  { writer: "ordinary", failure: "reject" },
+] as const)(
+  "keeps host callback behavior when $writer and the callback attempts to $failure",
+  async ({ writer, failure }) => {
+    const h = planObservations(true);
+    const result = h.end();
+    const diagnostic = new Error("observer failed");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    h.callback.mockImplementation((record) => {
+      if (record.state !== "completed") return;
+      if (failure === "throw") throw diagnostic;
+      if (failure === "reject") return Promise.reject(diagnostic);
+      record.outcomes.length = 0;
+    });
+    h.read
+      .mockResolvedValueOnce(h.running)
+      .mockResolvedValueOnce(h.running)
+      .mockImplementationOnce(async () => {
+        if (writer === "push B") h.client.setPlan(h.other);
+        if (writer === "public read A") {
+          h.read.mockResolvedValueOnce(result);
+          await h.client.readPlan(result.id);
+        }
+        return result;
+      })
+      .mockResolvedValue(result);
+    try {
+      await h.confirm();
+      const adoptedThrow = writer === "ordinary" && failure === "throw";
+      expect(h.read).toHaveBeenCalledTimes(
+        writer === "public read A" ? 4 : adoptedThrow ? 5 : 3,
+      );
+      expect(h.intent.mock.calls.map(([request]) => request.cause)).toEqual(
+        adoptedThrow ? ["connection-lost"] : [],
+      );
+      expect(h.write).toHaveBeenCalledOnce();
+      expect(h.client.getSnapshot().plan?.id).toBe(
+        writer === "push B" ? h.other.id : result.id,
+      );
+      expect(result.outcomes).toHaveLength(1);
+      expect(h.reports(), "callback sequence").toEqual([
+        ...h.runningReports(),
+        h.notice(result),
+      ]);
+      expect(
+        log.mock.calls.filter(([, error]) => error === diagnostic),
+      ).toEqual(
+        failure === "mutate"
+          ? []
+          : [["Waypoint plans.onRecord failed", diagnostic]],
+      );
+    } finally {
+      h.client.dispose();
+      log.mockRestore();
+    }
+  },
+);
+
+it.each([false, true])(
+  "deduplicates only protected reports that the runner could not adopt (recovery=%s)",
+  async (protectedPlan) => {
+    const h = planObservations(protectedPlan);
+    const completed = { ...h.end(), outcomes: [] };
+    const hiddenCompletion = async () => {
+      if (h.other.recovery) h.other.recovery.revision++;
+      h.client.setPlan(h.other);
+      return completed;
+    };
+    h.read
+      .mockResolvedValueOnce(h.running)
+      .mockResolvedValueOnce(h.running)
+      .mockImplementationOnce(hiddenCompletion)
+      .mockImplementationOnce(hiddenCompletion);
+    try {
+      await h.confirm();
+      expect(h.read).toHaveBeenCalledTimes(4);
+      expect(h.write).toHaveBeenCalledOnce();
+      expect(h.intent).not.toHaveBeenCalled();
+      expect(h.client.getSnapshot().plan?.id).toBe(h.other.id);
+      expect(h.reports(), "callback sequence").toEqual([
+        ...h.runningReports(),
+        h.notice(completed),
+        ...(protectedPlan ? [] : [h.notice(completed)]),
+      ]);
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it("reports hidden completions for consecutive accepted executions of the same plan", async () => {
+  const h = planObservations(true);
+  const first = h.end();
+  const hiddenCompletion = (record: PlanRecord) => async () => {
+    h.other.recovery!.revision++;
+    h.client.setPlan(h.other);
+    return record;
+  };
+  h.read
+    .mockResolvedValueOnce(h.running)
+    .mockResolvedValueOnce(h.running)
+    .mockImplementationOnce(hiddenCompletion(first));
+  try {
+    await h.confirm();
+    const firstRunning = h.notice(h.running);
+    h.offer.confirmation = {
+      ...h.offer.confirmation!,
+      revision: 5,
+      token: "second-offer",
+    };
+    h.offer.recovery = { ...h.offer.recovery!, revision: 5 };
+    h.acceptance.executionId = "plan-a.e2";
+    h.running.recovery = {
+      ...h.running.recovery!,
+      executionId: h.acceptance.executionId,
+      revision: 6,
+    };
+    const second = h.end("completed", 7);
+    h.read
+      .mockResolvedValueOnce(h.running)
+      .mockResolvedValueOnce(h.running)
+      .mockImplementationOnce(hiddenCompletion(second));
+    await h.confirm();
+    expect(h.send).toHaveBeenCalledTimes(2);
+    expect(h.write).toHaveBeenCalledTimes(2);
+    expect(h.read).toHaveBeenCalledTimes(6);
+    expect(h.intent).not.toHaveBeenCalled();
+    expect(h.client.getSnapshot().plan?.id).toBe(h.other.id);
+    expect(h.reports(), "callback sequence").toEqual([
+      firstRunning,
+      h.notice(first),
+      h.notice(h.running),
+      h.notice(second),
+    ]);
+  } finally {
+    h.client.dispose();
+  }
+});
+
+const stopObservations = [
+  { cause: "user", reads: 5, writes: 1 },
+  { cause: "step-failed", reads: 4, writes: 1 },
+  { cause: "renewal-refused", reads: 3, writes: 0 },
+  { cause: "step-up-failed", reads: 4, writes: 0 },
+  { cause: "connection-lost", reads: 5, writes: 1 },
+  { cause: "plan-changed", reads: 4, writes: 0 },
+  { cause: "attribution-missing", reads: 14, writes: 1 },
+] as const;
+
+it.each(
+  stopObservations.flatMap((entry) =>
+    ["cancelled", "needs-attention", "completed"].map((state) => ({
+      ...entry,
+      state: state as "cancelled" | "needs-attention" | "completed",
+    })),
+  ),
+)(
+  "reports $state adopted by a $cause Stop before runner read-back",
+  async ({ cause, state, reads, writes }) => {
+    const h = planObservations(true);
+    const result = h.end(state, cause === "plan-changed" ? 5 : 4);
+    const diagnostic = new Error("host operation failed");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    h.intent.mockImplementation(async (request) => {
+      h.read.mockResolvedValue(result);
+      return {
+        ...(samples.PlanIntentReply as PlanIntentReply),
+        correlation: request.correlation,
+      };
+    });
+    if (cause === "user")
+      h.write.mockImplementationOnce(async () => {
+        h.client.stopPlan(h.running.id);
+        await h.client.checkIntentStatus(h.running.id);
+      });
+    if (cause === "step-failed") h.write.mockRejectedValueOnce(diagnostic);
+    if (cause === "renewal-refused")
+      h.heartbeat.mockRejectedValueOnce(diagnostic);
+    if (cause === "step-up-failed") {
+      const plan = h.running.plan;
+      if (plan.kind !== "immediate" || plan.stage !== "final")
+        throw new Error("expected final plan");
+      plan.steps[0]!.stepUp = true;
+      h.stepUp.mockResolvedValueOnce(null);
+    }
+    if (cause === "connection-lost")
+      h.read
+        .mockResolvedValueOnce(h.running)
+        .mockResolvedValueOnce(h.running)
+        .mockRejectedValueOnce(diagnostic);
+    const changed = structuredClone(h.running);
+    if (cause === "plan-changed") {
+      if (changed.plan.kind !== "immediate" || changed.plan.stage !== "final")
+        throw new Error("expected final plan");
+      changed.plan.digest = "new-digest";
+      changed.recovery!.revision++;
+      h.read.mockResolvedValueOnce(h.running).mockResolvedValueOnce(changed);
+    }
+    try {
+      const run = h.confirm();
+      if (cause === "attribution-missing") await h.time.advance(5000);
+      await run;
+      expect(h.read).toHaveBeenCalledTimes(reads);
+      expect(h.write).toHaveBeenCalledTimes(writes);
+      expect(h.intent.mock.calls.map(([request]) => request.cause)).toEqual([
+        cause,
+      ]);
+      expect(h.client.getSnapshot().plan?.state).toBe(state);
+      expect(h.reports(), "callback sequence").toEqual([
+        ...h.runningReports(),
+        ...(cause === "plan-changed" ? [h.notice(changed)] : []),
+        h.notice(result),
+      ]);
+    } finally {
+      h.client.dispose();
+      log.mockRestore();
+    }
+  },
+);
+
+it.each(["legacy Stop", "new offer", "replacement execution"] as const)(
+  "keeps the ordinary read-back callback rules after %s",
+  async (order) => {
+    const h = planObservations(order !== "legacy Stop");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const cancelled = h.end("cancelled");
+    if (order === "legacy Stop") {
+      h.write.mockImplementationOnce(async () => {
+        h.client.stopPlan(h.running.id);
+        h.read.mockResolvedValue(cancelled);
+      });
+    } else if (order === "new offer") {
+      h.write.mockRejectedValueOnce(new Error("step failed"));
+      h.intent.mockImplementationOnce(async (request) => {
+        const offer = structuredClone(h.offer);
+        offer.confirmation = {
+          ...offer.confirmation!,
+          revision: 5,
+          token: "reissued",
+        };
+        offer.recovery!.revision = 5;
+        h.read
+          .mockResolvedValueOnce(cancelled)
+          .mockImplementationOnce(async () => {
+            h.client.setPlan(offer);
+            return cancelled;
+          });
+        return {
+          ...(samples.PlanIntentReply as PlanIntentReply),
+          correlation: request.correlation,
+        };
+      });
+    } else {
+      h.write.mockImplementationOnce(async () => {
+        cancelled.recovery!.executionId = "plan-a.e2";
+        h.client.setPlan(cancelled);
+        h.read.mockResolvedValue(cancelled);
+        throw new Error("step failed");
+      });
+    }
+    try {
+      await h.confirm();
+      expect(h.write).toHaveBeenCalledOnce();
+      expect(h.read).toHaveBeenCalledTimes(
+        order === "replacement execution" ? 3 : 4,
+      );
+      expect(h.intent).toHaveBeenCalledTimes(order === "new offer" ? 1 : 0);
+      expect(h.client.getSnapshot().plan?.state).toBe(
+        order === "new offer" ? "awaiting-confirmation" : "cancelled",
+      );
+      expect(h.reports(), "callback sequence").toEqual([
+        ...h.runningReports(),
+        ...(order === "legacy Stop"
+          ? [h.notice(cancelled), h.notice(cancelled)]
+          : []),
+      ]);
+    } finally {
+      h.client.dispose();
+      log.mockRestore();
+    }
+  },
+);
+
+it.each([
+  "legacy offer",
+  "protected offer",
+  "equal revision conflict",
+  "read-only",
+  "another plan",
+] as const)("adds no callback for an unadopted %s", async (order) => {
+  const h = planObservations(order !== "legacy offer");
+  const candidate = h.end();
+  h.read
+    .mockResolvedValueOnce(h.running)
+    .mockResolvedValueOnce(h.running)
+    .mockImplementationOnce(async () => {
+      h.client.setPlan(h.other);
+      if (order === "legacy offer" || order === "protected offer") {
+        const offer = {
+          ...h.end("awaiting-confirmation"),
+          confirmation: h.offer.confirmation,
+        };
+        if (offer.recovery) offer.recovery.phase = "initial-review";
+        return offer;
+      }
+      if (order === "equal revision conflict")
+        candidate.recovery!.revision = h.running.recovery!.revision;
+      if (order === "read-only")
+        candidate.recovery!.profile = "unknown-profile";
+      if (order === "another plan")
+        return {
+          ...candidate,
+          id: "plan-c",
+          plan: { ...candidate.plan, id: "plan-c" },
+          recovery: undefined,
+        };
+      return candidate;
+    });
+  try {
+    await h.confirm();
+    expect(h.write).toHaveBeenCalledOnce();
+    expect(h.client.getSnapshot().plan?.id).toBe(h.other.id);
+    expect(h.reports()).toEqual(h.runningReports());
+    if (order === "equal revision conflict")
+      expect(h.client.getSnapshot().problem).toMatchObject({
+        code: "invalid-plan",
+      });
+  } finally {
+    h.client.dispose();
+  }
+});
+
+it.each(
+  [false, true].flatMap((protectedPlan) =>
+    (["running", "proposed"] as const).map((state) => ({
+      protectedPlan,
+      state,
+    })),
+  ),
+)(
+  "adds no callback for a hidden $state record (recovery=$protectedPlan)",
+  async ({ protectedPlan, state }) => {
+    const h = planObservations(protectedPlan);
+    const hidden: PlanRecord = { ...h.end(state), outcomes: [] };
+    const completed = h.end("completed", 5);
+    h.read
+      .mockResolvedValueOnce(h.running)
+      .mockImplementationOnce(async () => {
+        h.client.setPlan(h.other);
+        return hidden;
+      })
+      .mockResolvedValueOnce(completed);
+    try {
+      await h.confirm();
+      const continues = state === "running";
+      expect(h.read).toHaveBeenCalledTimes(continues ? 3 : 2);
+      expect(h.write).toHaveBeenCalledTimes(continues ? 1 : 0);
+      expect(h.intent).not.toHaveBeenCalled();
+      expect(h.client.getSnapshot().plan?.id).toBe(
+        continues ? completed.id : h.other.id,
+      );
+      expect(h.reports(), "callback sequence").toEqual([
+        h.notice(h.running),
+        ...(continues ? [h.notice(completed)] : []),
+      ]);
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it.each([false, true])(
+  "adds no callback once a refresh turns the conversation to form-fill (recovery=%s)",
+  async (protectedPlan) => {
+    const h = planObservations(protectedPlan);
+    h.read
+      .mockResolvedValueOnce(h.running)
+      .mockResolvedValueOnce(h.running)
+      .mockImplementationOnce(async () => {
+        const conversation =
+          await h.load.getMockImplementation()!("conversation-a");
+        h.load.mockResolvedValue({ ...conversation, mode: "form-fill" });
+        await h.client.refresh();
+        return h.end();
+      });
+    try {
+      await h.confirm();
+      expect(h.client.getSnapshot().conversation?.mode).toBe("form-fill");
+      expect(h.read).toHaveBeenCalledTimes(3);
+      expect(h.write).toHaveBeenCalledOnce();
+      expect(h.intent).not.toHaveBeenCalled();
+      expect(h.reports(), "callback sequence").toEqual(h.runningReports());
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it("does not report a hidden cancellation without an execution id to a legacy run", async () => {
+  const h = planObservations(false);
+  const cancelled = h.end("cancelled");
+  cancelled.recovery = {
+    ...samples.RecoveryView,
+    revision: 4,
+    phase: "cancelled",
+  };
+  delete cancelled.recovery.executionId;
+  h.read
+    .mockResolvedValueOnce(h.running)
+    .mockResolvedValueOnce(h.running)
+    .mockImplementationOnce(async () => {
+      h.client.setPlan(h.other);
+      return cancelled;
+    });
+  try {
+    await h.confirm();
+    expect(h.read).toHaveBeenCalledTimes(3);
+    expect(h.write).toHaveBeenCalledOnce();
+    expect(h.client.getSnapshot().plan?.id).toBe(h.other.id);
+    expect(h.reports(), "callback sequence").toEqual(h.runningReports());
+  } finally {
+    h.client.dispose();
+  }
+});
+
+const arrivals = [
+  "other content",
+  "read-only",
+  "newer completion",
+  "dispose on conflict",
+] as const;
+it.each(arrivals)(
+  "checks a result against a record that arrives just before its callback (%s)",
+  async (arrival) => {
+    // Keep A visible for a conflict during adoption. B would abort the read.
+    const holdResult = async () => {
+      const h = planObservations(true);
+      const pending = deferred<PlanRecord>();
+      const readStarted = deferred<void>();
+      h.read
+        .mockResolvedValueOnce(h.running)
+        .mockResolvedValueOnce(h.running)
+        .mockImplementationOnce(() => {
+          readStarted.resolve();
+          return pending.promise;
+        });
+      const run = h.confirm();
+      await readStarted.promise;
+      if (arrival !== "dispose on conflict") h.client.setPlan(h.other);
+      return { ...h, run, pending };
+    };
+    const control = await holdResult();
+    const h = await holdResult();
+    try {
+      // The control gives the last turn before the runner's callback, which
+      // is after the read itself passed the gate.
+      const before = control.callback.mock.calls.length;
+      let turns = 0;
+      control.pending.resolve(control.end());
+      while (control.callback.mock.calls.length === before && turns < 100) {
+        await Promise.resolve();
+        turns++;
+      }
+      await control.run;
+      expect(control.reports()).toEqual([
+        ...control.runningReports(),
+        control.notice(control.end()),
+      ]);
+
+      const stored =
+        arrival === "other content" || arrival === "dispose on conflict"
+          ? h.end("needs-attention")
+          : h.end("completed", 5);
+      if (arrival === "read-only") stored.recovery!.profile = "unknown-profile";
+      if (arrival === "dispose on conflict") {
+        h.client.on((event) => {
+          if (event.type === "problem" && event.problemId === h.running.id) {
+            // The newer record clears the conflict at the second gate.
+            h.client.setPlan(h.end("completed", 5));
+            h.client.dispose();
+          }
+        });
+      }
+      h.pending.resolve(h.end());
+      for (let turn = 1; turn < turns; turn++) await Promise.resolve();
+      h.client.setPlan(stored);
+      if (arrival !== "dispose on conflict") {
+        h.other.recovery!.revision++;
+        h.client.setPlan(h.other);
+      }
+      expect(h.reports()).toEqual(h.runningReports());
+      await h.run;
+
+      expect(h.read).toHaveBeenCalledTimes(3);
+      expect(h.write).toHaveBeenCalledOnce();
+      // A read refused at the gate would have stopped the run.
+      expect(h.intent).not.toHaveBeenCalled();
+      if (arrival === "dispose on conflict")
+        expect(h.client.getSnapshot().plan).toEqual(h.end("completed", 5));
+      else expect(h.client.getSnapshot().plan?.id).toBe(h.other.id);
+      expect(h.reports(), "callback sequence").toEqual([
+        ...h.runningReports(),
+        ...(arrival === "newer completion" ? [h.notice(stored)] : []),
+      ]);
+    } finally {
+      control.client.dispose();
+      h.client.dispose();
+    }
+  },
+);
+
+it("does not repeat a hidden result after an older record is adopted", async () => {
+  const h = planObservations(true, true);
+  const undone = h.end("undone", 7);
+  undone.outcomes.push({ ...undone.outcomes[0]!, stepId: "step-b" });
+  const running = h.end("running", 5);
+  const hiddenUndone = async () => {
+    h.other.recovery!.revision++;
+    h.client.setPlan(h.other);
+    return undone;
+  };
+  h.read
+    .mockResolvedValueOnce(h.running)
+    .mockResolvedValueOnce(h.running)
+    .mockImplementationOnce(hiddenUndone)
+    .mockResolvedValueOnce(running)
+    .mockImplementationOnce(hiddenUndone);
+  try {
+    await h.confirm();
+    expect(h.read).toHaveBeenCalledTimes(5);
+    expect(h.write).toHaveBeenCalledTimes(2);
+    expect(h.intent).not.toHaveBeenCalled();
+    expect(h.client.getSnapshot().plan?.id).toBe(h.other.id);
+    expect(h.reports(), "callback sequence").toEqual([
+      ...h.runningReports(),
+      h.notice(undone),
+      h.notice(running),
+    ]);
+  } finally {
+    h.client.dispose();
+  }
+});
+
+it.each(["dispose", "leave"] as const)(
+  "still reports an adopted result when a listener chooses to %s",
+  async (action) => {
+    const h = planObservations(true);
+    const result = h.end();
+    const order: string[] = [];
+    let left: Promise<unknown> | undefined;
+    h.read
+      .mockResolvedValueOnce(h.running)
+      .mockResolvedValueOnce(h.running)
+      .mockResolvedValueOnce(result);
+    h.client.on((event) => {
+      if (
+        event.type !== "plan.state" ||
+        h.client.getSnapshot().plan?.state !== "completed"
+      )
+        return;
+      order.push("plan.state");
+      if (action === "dispose") h.client.dispose();
+      else left = h.client.switchConversation("conversation-b");
+    });
+    h.callback.mockImplementation((record) => {
+      if (record.state === "completed") order.push("onRecord");
+    });
+    try {
+      await h.confirm();
+      await left;
+      expect(order).toEqual(["plan.state", "onRecord"]);
+      expect(h.reports()).toEqual([...h.runningReports(), h.notice(result)]);
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it.each(["push B", "user Stop"] as const)(
+  "reports one protected result when %s wins during a proof read",
+  async (action) => {
+    const h = planObservations(true);
+    const pending = deferred<PlanRecord>();
+    const result = h.end(action === "user Stop" ? "cancelled" : "completed");
+    const proofStarted = vi.fn();
+    h.read
+      .mockResolvedValueOnce(h.running)
+      .mockResolvedValueOnce(h.running)
+      .mockResolvedValueOnce(h.running)
+      .mockImplementationOnce(() => {
+        proofStarted();
+        return pending.promise;
+      })
+      .mockResolvedValue(result);
+    try {
+      const run = h.confirm();
+      await h.time.advance(500);
+      expect(proofStarted).toHaveBeenCalledOnce();
+      expect(h.reports()).toEqual(h.runningReports());
+      if (action === "user Stop") {
+        h.client.stopPlan(h.running.id);
+        await h.client.checkIntentStatus(h.running.id);
+      } else h.client.setPlan(h.other);
+      expect(h.reports()).toEqual(h.runningReports());
+      pending.resolve(result);
+      await run;
+      expect(h.write).toHaveBeenCalledOnce();
+      expect(h.read).toHaveBeenCalledTimes(action === "user Stop" ? 6 : 4);
+      expect(h.intent.mock.calls.map(([request]) => request.cause)).toEqual(
+        action === "user Stop" ? ["user"] : [],
+      );
+      expect(h.client.getSnapshot().plan?.id).toBe(
+        action === "user Stop" ? result.id : h.other.id,
+      );
+      expect(h.reports(), "callback sequence").toEqual([
+        ...h.runningReports(),
+        h.notice(result),
+      ]);
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it("adopts completion after the first step without dispatching the second", async () => {
+  const h = planObservations(true, true);
+  const completed = h.end();
+  h.read
+    .mockResolvedValueOnce(h.running)
+    .mockResolvedValueOnce(h.running)
+    .mockResolvedValue(completed);
+  try {
+    await h.confirm();
+    expect(h.write).toHaveBeenCalledOnce();
+    expect(h.read).toHaveBeenCalledTimes(4);
+    expect(h.reports()).toEqual([...h.runningReports(), h.notice(completed)]);
+  } finally {
+    h.client.dispose();
+  }
+});
+
+it("reports an undisplayed newer result without preventing adoption of an older read-back", async () => {
+  const h = planObservations(true);
+  const readStarted = deferred<void>();
+  const pendingRead = deferred<PlanRecord>();
+  const stopStarted = deferred<IntentRequest>();
+  const pendingStop = deferred<PlanIntentReply>();
+  const undone = h.end("undone", 7);
+  const completed = h.end("completed", 5);
+  h.read
+    .mockResolvedValueOnce(h.running)
+    .mockResolvedValueOnce(h.running)
+    .mockImplementationOnce(() => {
+      readStarted.resolve();
+      return pendingRead.promise;
+    })
+    .mockResolvedValue(completed);
+  h.intent.mockImplementationOnce((request) => {
+    stopStarted.resolve(request);
+    return pendingStop.promise;
+  });
+  try {
+    const run = h.confirm();
+    await readStarted.promise;
+    h.client.stopPlan(h.running.id);
+    const stop = await stopStarted.promise;
+    h.client.setPlan({
+      ...h.running,
+      recovery: { ...h.running.recovery!, revision: 4 },
+    });
+    pendingRead.resolve(undone);
+    await run;
+    expect(h.client.getSnapshot().plan).toMatchObject({
+      state: "completed",
+      recovery: { revision: 5 },
+    });
+    pendingStop.resolve({
+      ...(samples.PlanIntentReply as PlanIntentReply),
+      correlation: stop.correlation,
+    });
+    await h.client.checkIntentStatus(h.running.id);
+    expect(h.write).toHaveBeenCalledOnce();
+    expect(h.intent.mock.calls.map(([request]) => request.cause)).toEqual([
+      "user",
+    ]);
+    expect(h.reports(), "callback sequence").toEqual([
+      ...h.runningReports(),
+      h.notice(undone),
+      h.notice(completed),
+    ]);
+  } finally {
+    h.client.dispose();
+  }
+});
+
+it("lets an undisplayed result callback confirm the displayed plan", async () => {
+  const h = planObservations(false);
+  const completed = h.end();
+  const runningB: PlanRecord = { ...h.other, state: "running" };
+  const completedB: PlanRecord = {
+    ...runningB,
+    state: "completed",
+    outcomes: completed.outcomes,
+  };
+  let next: Promise<void> | undefined;
+  h.read
+    .mockResolvedValueOnce(h.running)
+    .mockResolvedValueOnce(h.running)
+    .mockImplementationOnce(async () => {
+      h.client.setPlan(h.other);
+      return completed;
+    })
+    .mockResolvedValueOnce(runningB)
+    .mockResolvedValueOnce(runningB)
+    .mockResolvedValueOnce(completedB);
+  h.callback.mockImplementation((record) => {
+    if (record.id === completed.id && record.state === "completed")
+      next = h.client.confirmPlan();
+  });
+  try {
+    await h.confirm();
+    expect(h.reports().slice(0, 3), "callback sequence").toEqual([
+      ...h.runningReports(),
+      h.notice(completed),
+    ]);
+    await next;
+    expect(h.send).toHaveBeenCalledTimes(2);
+    expect(h.write).toHaveBeenCalledTimes(2);
+    expect(h.read).toHaveBeenCalledTimes(6);
+    expect(h.reports().slice(3)).toEqual([
+      h.notice(runningB),
+      h.notice(runningB),
+      h.notice(completedB),
+    ]);
+    expect(h.client.getSnapshot().plan).toMatchObject({
+      id: completedB.id,
+      state: "completed",
+    });
+  } finally {
+    h.client.dispose();
+  }
+});
+
 it("confirmation echoes the digest stored in the displayed snapshot", async () => {
   const record = structuredClone(samples.PlanRecord) as PlanRecord;
   record.state = "awaiting-confirmation";
@@ -1518,6 +2547,7 @@ function interruptionClient(
     stepUp?: NonNullable<ClientConfig["plans"]>["stepUp"];
     heartbeat?: NonNullable<ClientConfig["plans"]>["heartbeat"];
     request?: NonNullable<ClientConfig["plans"]>["request"];
+    onRecord?: NonNullable<ClientConfig["plans"]>["onRecord"];
     deliver?: (request: IntentRequest) => Promise<void>;
     read?: () => Promise<PlanRecord>;
   } = {},
@@ -1590,6 +2620,7 @@ function interruptionClient(
       },
       heartbeat: options.heartbeat ?? (async () => {}),
       stepUp: options.stepUp,
+      onRecord: options.onRecord,
       request:
         options.request ??
         (async (_request, context) => {
@@ -1733,12 +2764,18 @@ it.each(["without proof", "with proof"] as const)(
   },
 );
 
-it.each(["throws", "returns no code"] as const)(
-  "an accepted run leaves the execution read after a stream frame alone when step-up %s",
-  async (failure) => {
+it.each([
+  { failure: "throws", state: "running" },
+  { failure: "returns no code", state: "running" },
+  { failure: "returns no code", state: "completed" },
+] as const)(
+  "an accepted run leaves the $state execution read after a stream frame alone when step-up $failure",
+  async ({ failure, state }) => {
     const prompted = deferred<void>();
     const code = deferred<string | null>();
+    const onRecord = vi.fn<(record: PlanRecord) => void>();
     const h = interruptionClient({
+      onRecord,
       stepUp: async () => {
         prompted.resolve();
         return code.promise;
@@ -1750,6 +2787,8 @@ it.each(["throws", "returns no code"] as const)(
       const run = h.client.confirmPlan();
       await prompted.promise;
       const newer = h.replacement();
+      newer.state = state;
+      if (state === "completed") newer.recovery.phase = "completed";
       h.publish(newer);
       h.frame();
       await until(
@@ -1761,8 +2800,12 @@ it.each(["throws", "returns no code"] as const)(
       if (failure === "throws") code.reject(new Error("step-up failed"));
       else code.resolve(null);
       await run;
-      expect(h.observations.slice(start)).toContain("read");
+      expect(h.observations.slice(start)).toEqual(["read"]);
       expect(h.intents).toEqual([]);
+      expect(onRecord.mock.calls.map(([record]) => record.state)).toEqual([
+        "running",
+      ]);
+      expect(h.client.getSnapshot().plan?.state).toBe(state);
     } finally {
       h.client.dispose();
       diagnostics.mockRestore();

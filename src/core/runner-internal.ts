@@ -51,9 +51,20 @@ const hasStepProof = (
       outcome.status < 300,
   );
 
+interface Invocation {
+  scope: Scope;
+  signal: ScopeSignal;
+  context?: StepContext;
+  acceptance?: ExecutionAcceptance;
+  reportedRevision?: number;
+}
+
 const retired = new Error("retired");
 export function createInternalPlanRunner(
   ports: RunnerPorts & { stepUncertain?(id: string): void },
+  onRecord: (record: PlanRecord, run: Invocation, id: string) => void = (
+    record,
+  ) => ports.onRecord?.(record),
 ): InternalPlanRunner {
   let active: Promise<void> | null = null;
   const stoppedPlans = new Set<string>();
@@ -63,12 +74,6 @@ export function createInternalPlanRunner(
   // invocation signal where it lands.
   const runnerScope = createScope("runner", ports.signal);
   let heartbeatFailed = false;
-  interface Invocation {
-    scope: Scope;
-    signal: ScopeSignal;
-    context?: StepContext;
-    acceptance?: ExecutionAcceptance;
-  }
   let current: Invocation | undefined;
   const read = async (
     id: string,
@@ -80,7 +85,7 @@ export function createInternalPlanRunner(
     const record = await ports.read(id);
     accepted?.(record);
     // A retired invocation's read never publishes.
-    if (!invocation.signal.aborted) ports.onRecord?.(record);
+    if (!invocation.signal.aborted) onRecord(record, invocation, id);
     return record;
   };
   const execute = async (
@@ -401,7 +406,7 @@ export function createInternalPlanRunner(
           const replaced = seen !== undefined && differentExecution(seen);
           const proved = !replaced && hasStepProof(seen, step.id);
           if (seen) {
-            await guardRead(() => ports.onRecord?.(seen));
+            await guardRead(() => onRecord(seen, invocation, id));
             record = seen;
           }
           if (invocation.signal.aborted) return;

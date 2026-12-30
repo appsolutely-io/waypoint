@@ -653,7 +653,7 @@ it("marks a withdrawal as pending until its commit lands, then offers the text t
   holdWrites = false;
   act(() => releaseWrite!());
   const restored = await screen.findByRole("region", {
-    name: "Withdrawn messages",
+    name: "Restored text",
   });
   expect(client.getSnapshot().draft).toBe("");
   expect(client.getSnapshot().pending).toEqual([]);

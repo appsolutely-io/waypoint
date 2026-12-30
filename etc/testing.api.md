@@ -963,7 +963,7 @@ export const english: {
     readonly "chat.restoredDiscard": "Discard";
     readonly "chat.restoredFiles": "Pick {names} again.";
     readonly "chat.restoredFilesUnavailable": "Files unavailable.";
-    readonly "chat.restoredFilesRequired": "Pick the files again, or discard the restored text to send it without files.";
+    readonly "chat.restoredFilesRequired": "Pick the files again, or discard the restored item to send the text without files.";
     readonly "chat.dismiss": "Dismiss";
     readonly "chat.historyOlder": "Load older messages";
     readonly "chat.historyLoading": "Loading older messages…";

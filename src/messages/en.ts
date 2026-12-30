@@ -90,7 +90,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.restoredFiles": "Pick {names} again.",
   "chat.restoredFilesUnavailable": "Files unavailable.",
   "chat.restoredFilesRequired":
-    "Pick the files again, or discard the restored text to send it without files.",
+    "Pick the files again, or discard the restored item to send the text without files.",
   "chat.dismiss": "Dismiss",
   "chat.historyOlder": "Load older messages",
   "chat.historyLoading": "Loading older messages…",

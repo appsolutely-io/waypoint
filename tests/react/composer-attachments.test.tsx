@@ -1985,7 +1985,7 @@ it("offers Discard for a damaged restored source that still blocks the draft", a
     expect(sendButton.disabled).toBe(true);
     expect(
       screen.getByText(
-        "Pick the files again, or discard the restored text to send it without files.",
+        "Pick the files again, or discard the restored item to send the text without files.",
       ),
     ).toBeTruthy();
     fireEvent.click(

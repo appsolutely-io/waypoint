@@ -506,9 +506,9 @@ export interface ClientSnapshot {
   /** The stream gave up after its bounded reopen attempts; `refresh()` retries. */
   streamUnavailable: boolean;
   /**
-   * The latest confirmation attempt that was not accepted: its token and its
-   * reply id. The current problem is that attempt's refusal only when its
-   * id is this reply id.
+   * The latest confirmation attempt whose send failed. The host may still
+   * have accepted it. This mark belongs to the current problem only when
+   * problemId matches that problem's id.
    */
   confirmationRefusal?: { token: string; problemId: string };
   /** Queued messages whose withdrawal is waiting for its commit. */
@@ -1448,8 +1448,17 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       }
     }
   };
-  const publishProblem = (problem: Problem) => {
-    update({ problem, announcement: state.announcement + 1 });
+  const publishProblem = (problem: Problem, confirmationToken?: string) => {
+    update({
+      problem,
+      announcement: state.announcement + 1,
+      ...(confirmationToken !== undefined && {
+        confirmationRefusal: {
+          token: confirmationToken,
+          problemId: problem.id,
+        },
+      }),
+    });
     emit({ type: "problem", problemId: problem.id });
   };
   const report = (problem: Problem) => publishProblem(problem);
@@ -5792,7 +5801,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             (entry) => entry.id === reply.clientMessageId,
           );
           undoMessage = () => {
-            if (!dispatchCurrent()) return;
+            if (!current()) return;
             const at = prepared ? entries.indexOf(prepared) : -1;
             if (at >= 0) {
               entries.splice(at, 1);
@@ -5909,7 +5918,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           definiteStopRefusal(problem.code)
         )
           holds = settleRefused(reply.messageId, pressed, problem);
-        else if (current()) report(problem);
+        else if (current())
+          publishProblem(
+            problem,
+            owner && reply.kind === "confirm"
+              ? reply.confirmationToken
+              : undefined,
+          );
         // Whatever the failure, the host may hold this reply or another one
         // for the same card: the read that follows shows what it holds. On
         // an agreement refusal the binding owner renegotiates and reads.

@@ -134,7 +134,7 @@ const budgets = [
     // stream's user starts, stay in the opt-in runner, as do the request
     // and run time limits, the agreement checks and the refusal of a
     // conversation id that would change the path asked.
-    // Node 22 measurement: 12,759 B.
+    // Node 22 measurement: 12,762 B.
     limit: "12800 B",
     gzip: true,
     brotli: false,

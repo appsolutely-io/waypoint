@@ -212,7 +212,7 @@ for (const recovery of ["discard", "reselect"] as const)
         within(pending).getByRole("button", { name: "Withdraw" }),
       );
       const restored = await screen.findByRole("region", {
-        name: "Withdrawn messages",
+        name: "Restored text",
       });
       fireEvent.click(within(restored).getByRole("button", { name: "Edit" }));
       const textbox = screen.getByRole("textbox", { name: "Message" });
@@ -1977,12 +1977,17 @@ it("offers Discard for a damaged restored source that still blocks the draft", a
     await client.ready;
     await chatWith(client);
     const restoredRegion = await screen.findByRole("region", {
-      name: "Withdrawn messages",
+      name: "Restored text",
     });
     const sendButton = screen.getByRole("button", {
       name: "Send",
     }) as HTMLButtonElement;
     expect(sendButton.disabled).toBe(true);
+    expect(
+      screen.getByText(
+        "Pick the files again, or discard the restored text to send it without files.",
+      ),
+    ).toBeTruthy();
     fireEvent.click(
       within(restoredRegion).getByRole("button", { name: "Discard" }),
     );
@@ -2042,7 +2047,7 @@ for (const recovery of ["discard", "reselect"] as const)
       ).toBeNull();
       fireEvent.click(within(pending).getByRole("button", { name: "Dismiss" }));
       const restoredRegion = await screen.findByRole("region", {
-        name: "Withdrawn messages",
+        name: "Restored text",
       });
       expect(restoredRegion.textContent).toContain("Keep uncertain text");
       fireEvent.click(

@@ -440,7 +440,7 @@ export interface ClientSnapshot {
   history?: ConversationHistory;
   conversationUnavailable: boolean;
   draft: string;
-  /** Edited withdrawn content still needs replacement files or explicit Discard. */
+  /** The draft needs replacement files or explicit Discard of the restored item. */
   draftAttachmentsUnavailable?: boolean;
   pending: readonly PendingSend[];
   /** Actual outbox rows loaded for this visit, for silent restoration. */
@@ -506,7 +506,7 @@ export interface ClientSnapshot {
    * each running, done or failed.
    */
   toolSteps: readonly ToolStep[];
-  /** Withdrawn messages, kept apart from the draft until discarded. */
+  /** Restored items from withdrawn messages or displaced drafts, kept apart from the draft until discarded. */
   restored: readonly RestoredMessage[];
   /** Pending terminal intents of protected plans, by plan id. */
   intentOverlays: Readonly<Record<string, IntentOverlay>>;
@@ -530,7 +530,7 @@ export interface ToolStep {
 export interface RestoredMessage {
   id: string;
   content: string;
-  /** The files the withdrawn message carried, by name. */
+  /** The files required by the restored item, by name. */
   files?: readonly string[];
   /** The original file metadata cannot be used, even when no names survived. */
   attachmentsUnavailable?: boolean;
@@ -649,9 +649,9 @@ export interface WaypointClient {
    */
   retry(id: string): Promise<void>;
   withdraw(id: string): Promise<void>;
-  /** Appends a withdrawn message's content to the draft; the item stays. */
+  /** Appends a restored item's content to the draft. The item stays. */
   editRestored(id: string): Promise<void>;
-  /** Deletes a withdrawn message. */
+  /** Deletes a restored item. */
   discardRestored(id: string): Promise<void>;
   dismiss(id: string): Promise<void>;
   reply(reply: ReplyInput): Promise<boolean>;

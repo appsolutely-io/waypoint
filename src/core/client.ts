@@ -6016,7 +6016,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     machine?.authenticated(false);
     // Listeners and a synchronous subscribe may dispose the client.
     if (episode.aborted) return undefined;
-    connect();
+    connect(undefined, () => {});
     if (episode.aborted) return undefined;
     // A synchronous subscription callback can already have reported a new stall.
     if (stream && !stream.scope.signal.aborted && bindingStall === priorStall)

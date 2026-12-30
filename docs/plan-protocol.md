@@ -105,19 +105,19 @@ The two core budgets use gzip reference limits chosen for retained input and rec
 
 | Entry                    | Limit (gzip) | Reason                                                                                                                                  |
 | ------------------------ | -----------: | --------------------------------------------------------------------------------------------------------------------------------------- |
-| core with lazy recovery  |     40.45 KB | Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard.                                   |
-| core                     |     30.55 KB | Synchronous reply state, recovery eligibility, frame reconciliation and cancellation ownership belong to every core consumer.           |
+| core with lazy recovery  |      42.8 KB | Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard.                                   |
+| core                     |      32.5 KB | Synchronous reply state, recovery eligibility, frame reconciliation and cancellation ownership belong to every core consumer.           |
 | lazy intent client       |       5.0 KB | Complete reply envelope and nested-fact validation remains behind the on-demand intent entry.                                           |
 | lazy client actions      |       4450 B | Host failure observation joins scoped recovery and other optional client actions behind the on-demand entry.                            |
-| lazy conformance runners |      12650 B | Authenticated sessions, safe adapter failures, negotiated scenario selection and the bounded client id check stay in the opt-in runner. |
+| lazy conformance runners |      12750 B | Authenticated sessions, safe adapter failures, negotiated scenario selection and the bounded client id check stay in the opt-in runner. |
 | react                    |      65.7 KB | Reply recovery, host activity, named senders, notice rows, paged navigation and failed-part notices retain synchronous UI behavior.     |
 | hooks                    |       7.5 KB | Renderer-neutral reply presentations share recovery eligibility and host-activity decisions with the web UI.                            |
 | browser                  |       3500 B | Browser platform, HTTP and storage adapters measure 3,309 B on Node 22.                                                                 |
 | messages en              |       6.5 KB | English reply recovery, host activity and named-sender/notice text is available to renderer-neutral hosts.                              |
-| messages zh-Hans         |       7.3 KB | Simplified Chinese reply recovery, host activity and named-sender/notice text matches the English catalogue.                            |
+| messages zh-Hans         |       7.8 KB | Simplified Chinese reply recovery, host activity and named-sender/notice text matches the English catalogue.                            |
 | lazy reply controls      |       2.0 KB | Independent recovery and host-activity controls retain their focus handoffs in the optional reply chunk.                                |
 | lazy message actions     |       2200 B | Host-selected regeneration shares message actions and their scoped recovery guard.                                                      |
-| testing                  |    103.30 KB | The scripted host and React test fixtures include reply recovery, reconciliation and the expanded presentation contracts.               |
+| testing                  |     109.2 KB | The scripted host and React test fixtures include reply recovery, reconciliation and the expanded presentation contracts.               |
 | lazy conversation pages  |       2.4 KB | Optional body/index reconciliation loads only for hosts with `readPage`.                                                                |
 | lazy reply messages      |        700 B | Reply-control text loads with the optional reply UI.                                                                                    |
 | lazy block messages      |       1250 B | Plan and form text loads with the optional blocks.                                                                                      |

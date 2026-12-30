@@ -622,9 +622,10 @@ export interface WaypointProviderProps {
    * `reply-stop-refused`. Before branching on `problem.code` or `problem.host`,
    * test `problem.id === "reply-stop-refused"` and return a Stop sentence or
    * `undefined` to keep the stock one. Also match the exact `refused` /
-   * `active-plan` and `stopped` / `plan-stopped-here` pairs first. With
-   * `problemText`, supply any Refresh or Reload conversation control as
-   * `action`, even if returning the stock wording is preferred. While the
+   * `active-plan` and `stopped` / `plan-stopped-here` pairs first. Providing
+   * `problemText` suppresses the stock Refresh and Reload conversation
+   * controls everywhere, even when it returns `undefined`. To show either
+   * control, return `text` and `action` together. While the
    * confirmation card says that the confirmation changed, it draws no
    * action, not even one returned here.
    */
@@ -3566,6 +3567,7 @@ function ChatBody({
       if (
         outcome?.accepted === false &&
         outcome.problem?.code === "refused" &&
+        now.problem === outcome.problem &&
         now.conversation?.messages
           .find((message) => message.id === messageId)
           ?.blocks.find((shown) => shown.id === block.id)?.answered
@@ -4907,9 +4909,13 @@ function ChatBody({
                 >
                   {problem.text}
                   {problem.action ??
-                    (state.problem && !provider.problemText ? (
+                    (!provider.problemText &&
+                    !(
+                      state.conversationUnavailable &&
+                      isPlanNotice(conversationProblem)
+                    ) ? (
                       <ProblemAction
-                        problem={state.problem}
+                        problem={conversationProblem}
                         refresh={retrying}
                       />
                     ) : null)}

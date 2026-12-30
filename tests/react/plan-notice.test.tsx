@@ -8,11 +8,13 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  ConversationReadError,
   createWaypointClient,
   type WaypointClient,
 } from "../../src/core/client";
 import type { PlanRecord } from "../../src/protocol/generated";
 import { WaypointChat } from "../../src/react/index";
+import { english } from "../../src/react/i18n";
 import samples from "../protocol/samples.json";
 import { config } from "../support/client";
 
@@ -23,6 +25,33 @@ afterEach(async () => {
   await vi.dynamicImportSettled();
 });
 const alert = () => document.querySelector<HTMLElement>('main [role="alert"]')!;
+
+it("shows one reload alongside a plan notice when the conversation becomes unavailable", async () => {
+  const base = config();
+  const read = vi.fn(base.transport.read);
+  const client = createWaypointClient({
+    ...base,
+    transport: { ...base.transport, read },
+  });
+  clients.push(client);
+  await client.ready;
+  client.report({ code: "refused", id: "active-plan" });
+  render(<WaypointChat client={client} />);
+  const reloadButtons = () =>
+    within(alert()).getAllByRole("button", { name: english["chat.reload"] });
+  expect(reloadButtons()).toHaveLength(1);
+
+  read.mockRejectedValueOnce(new ConversationReadError("conversation-a", 404));
+  await act(async () => {
+    await client.refresh();
+    client.report({ code: "refused", id: "active-plan" });
+  });
+  expect(alert().textContent).toContain(
+    english["chat.conversationUnavailable"],
+  );
+  expect(alert().textContent).toContain(english["chat.planBusy"]);
+  expect(reloadButtons()).toHaveLength(1);
+});
 
 for (const [code, id, english, chinese] of [
   [

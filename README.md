@@ -146,15 +146,11 @@ A callback a host keeps for Send, a failed message's Retry, Withdraw or Dismiss,
 
 ### Styles in a host application
 
-Import `@appsolutely-io/waypoint/styles.css` once. Its unlayered rules style the library's stock elements. Host-created `.waypoint` containers, slot contents, cards, custom renderers and replacement primitives provide their own styling. Give host containers and controls their own CSS classes, or use the stock primitives. The ownership attribute `data-wp-owned` is internal: do not add it yourself.
+Import `@appsolutely-io/waypoint/styles.css` once. Its unlayered rules target only the library's own elements and keep their existing CSS precedence. Style your own containers, slot contents, cards, custom renderers and replacement primitives with your own classes. The `data-wp-owned` attribute is internal. Do not add it yourself.
 
-Native control properties have element-plus-attribute specificity, tying `.app button`, so a later application rule can set a button's background and text color together. General keyboard focus rules retain their previous specificity; a more specific host focus rule still wins. Chat layout modes retain their previous precedence over `.waypoint` rules. The outline's links and filter keep their compact 24px minimum even on a coarse pointer.
+Ordinary CSS inheritance still applies, including fonts, colors and custom properties. Host antd controls also inherit the skin's `ConfigProvider` theme and motion settings. The animation names `wp-writing` and `wp-fade-in` are global.
 
-Most non-control styles have lower specificity than broad application selectors such as `.app div { padding-top: 11px }`, `.app ul { list-style-type: square }`, `.app h2 { margin-top: 19px }` or `.app span { color: green }`; those selectors can change the chat's spacing, lists or text where the older package rules won. Narrow application styling to classes that belong only to host elements, such as `.app .host-box` or `.app .host-heading`. Importing the unlayered package stylesheet later does not overcome a more specific host selector.
-
-Load the package stylesheet after antd's styles for a darker 2px focus ring on stock buttons and the date picker. When antd's styles load later, stock buttons use antd's focus ring. Unavailable default actions retain their muted text and paired background under host button colors. Stock button sizes, field dimensions and choice-option margins are preserved. Inside a drawer, the stock date popup keeps its navigation arrows and 44px-tall targets on a coarse pointer; host pickers keep their own styles.
-
-This is selector isolation, with ordinary CSS inheritance. Host descendants can inherit `color`, font properties, `line-height`, `text-align`, `cursor`, `accent-color`, `white-space`, `overflow-wrap`, direction and custom properties from the part they inhabit; set the host region's own values when needed. The stylesheet defines global animation names `wp-writing` and `wp-fade-in`. The antd skin also keeps its inherited `ConfigProvider` theme and motion context: host antd controls within it inherit that context. A host popup inside a chat drawer mounts in that drawer.
+A host popup inside a chat drawer mounts in that drawer. When a host uses `antdPrimitives.drawer` without `closeLabel`, the close button moves to the end of the header and uses the chat's close label.
 
 Hosts may explicitly opt into a CSS layer with the standard [`@import ... layer()` syntax](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/@import). With Tailwind 4, declare the complete layer order before any imports or other layers:
 

@@ -24,6 +24,8 @@ it.each([
   ["default", "retry"],
   ["antd", "retry"],
   ["default", "reload"],
+  ["default", "plan-busy"],
+  ["default", "plan-stopped"],
   ["default", "composer"],
   ["default", "transcript"],
   ["default", "outside"],
@@ -43,7 +45,15 @@ it.each([
   });
   clients.push(client);
   await client.ready;
-  client.report({ code: "replaced", id: "notice" });
+  const startsWithPlan =
+    destination === "plan-busy" || destination === "plan-stopped";
+  client.report(
+    destination === "plan-busy"
+      ? { code: "refused", id: "active-plan" }
+      : destination === "plan-stopped"
+        ? { code: "stopped", id: "plan-stopped-here" }
+        : { code: "replaced", id: "notice" },
+  );
   const skinProps = skin === "antd" ? antdSkin : {};
   const hidesRetry = destination === "composer" || destination === "transcript";
   const button = ({ children, onPress, ...attributes }: ButtonProps) =>
@@ -65,7 +75,9 @@ it.each([
       />
     </ConfigProvider>,
   );
-  const refresh = within(alert()).getByRole("button", { name: "Refresh" });
+  const refresh = within(alert()).getByRole("button", {
+    name: startsWithPlan ? "Reload conversation" : "Refresh",
+  });
   const outside = screen.getByRole("button", { name: "Outside" });
   const sentence = "This conversation could not be loaded.";
   const announcements: Node[] = [];
@@ -107,12 +119,14 @@ it.each([
     }
     expect(within(alert()).getByText(sentence)).toBeTruthy();
     expect(announcements).toHaveLength(1);
-    const expected = {
-      retry: () => within(alert()).getByRole("button", { name: "Retry" }),
-      composer: () => screen.getByRole("textbox", { name: "Message" }),
-      transcript: () => screen.getByRole("region", { name: "Messages" }),
-      outside: () => outside,
-    }[destination]();
+    const expected =
+      destination === "retry" || startsWithPlan
+        ? within(alert()).getByRole("button", { name: "Retry" })
+        : {
+            composer: () => screen.getByRole("textbox", { name: "Message" }),
+            transcript: () => screen.getByRole("region", { name: "Messages" }),
+            outside: () => outside,
+          }[destination]();
     expect(document.activeElement).toBe(expected);
   } finally {
     observer.disconnect();

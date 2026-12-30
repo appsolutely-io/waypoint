@@ -11,6 +11,7 @@ import type {
 import type { Problem } from "../protocol/generated";
 import type { MessageKey } from "./i18n";
 import { definiteStopRefusal, stopRefusedId } from "../core/stop-refusal";
+import { isPlanNotice, planBusy } from "../core/plan-notice";
 
 // The client's default words for each problem code (a host's
 // `problemText` replaces them).
@@ -45,7 +46,7 @@ const stopRefused = (problem: Problem) =>
 export const problemAction = (
   problem: Problem,
 ): "retry" | "refresh" | undefined =>
-  problem.code === "replaced" || stopRefused(problem)
+  problem.code === "replaced" || stopRefused(problem) || isPlanNotice(problem)
     ? "refresh"
     : [
           "retryable",
@@ -71,7 +72,11 @@ export function visibleProblem(
   return problem &&
     !options.checking &&
     problem.id !== "conversation-unavailable" &&
-    !(problem.code === "stopped" && options.planStopped) &&
+    !(
+      problem.code === "stopped" &&
+      options.planStopped &&
+      !isPlanNotice(problem)
+    ) &&
     !problem.confirmation &&
     !(options.conversationUnavailable && isConversationReadProblem(problem))
     ? problem
@@ -114,8 +119,11 @@ export function problemView(
   const readFailed =
     isConversationReadProblem(problem) &&
     ["unavailable", "retryable"].includes(problem.code);
-  const key: MessageKey =
-    problem.id === "conversation-unavailable"
+  const key: MessageKey = isPlanNotice(problem)
+    ? problem.code === planBusy.code
+      ? "chat.planBusy"
+      : "chat.planStoppedHere"
+    : problem.id === "conversation-unavailable"
       ? "chat.conversationUnavailable"
       : stopRefused(problem)
         ? "chat.reply.stopRefused"

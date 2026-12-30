@@ -2,6 +2,7 @@ import { it, expect, vi } from "vitest";
 import {
   createWaypointClient,
   type ClientConfig,
+  type ReplyDelivery,
   type TransportEvent,
 } from "../../src/core/client";
 import { config, createManualClock, deferred, flush } from "../support/client";
@@ -11,7 +12,813 @@ import type {
   IntentRequest,
   PlanIntentReply,
   PlanRecord,
+  Problem,
 } from "../../src/protocol/generated";
+
+const planBusy: Problem = { code: "refused", id: "active-plan" };
+const planStoppedHere: Problem = { code: "stopped", id: "plan-stopped-here" };
+async function confirmationClient(protectedPlans = false) {
+  const base = config();
+  const manual = createManualClock(100);
+  const records = new Map<string, PlanRecord>();
+  const answers: {
+    planId: string;
+    replyId: string;
+    result: ReturnType<typeof deferred<ReplyDelivery>>;
+  }[] = [];
+  const writes: string[] = [];
+  const problemIds: string[] = [];
+  const firstRead = deferred<PlanRecord>();
+  const step = deferred<void>();
+  const stop = deferred<void>();
+  const stopStarted = deferred<void>();
+  const intents: IntentRequest[] = [];
+  let holdFirstRead = false;
+  const readPlan = vi.fn(async (id: string) => {
+    if (holdFirstRead) {
+      holdFirstRead = false;
+      return firstRead.promise;
+    }
+    return records.get(id)!;
+  });
+  const read = vi.fn(base.transport.read);
+  const send = vi.fn<typeof base.transport.send>(async (reply) => {
+    if (reply.kind !== "confirm") return { id: reply.clientReplyId };
+    const result = deferred<ReplyDelivery>();
+    answers.push({
+      planId: reply.planId,
+      replyId: reply.clientReplyId,
+      result,
+    });
+    return result.promise;
+  });
+  const client = createWaypointClient({
+    ...base,
+    platform: { ...base.platform, clock: manual.clock },
+    transport: {
+      ...base.transport,
+      negotiate: async () => ({
+        protocol: "1.0",
+        capabilities: ["plans", "plan-recovery"],
+      }),
+      read,
+      send,
+    },
+    plans: {
+      read: readPlan,
+      resume: async (id) => records.get(id)!,
+      heartbeat: async () => {},
+      request: async (_request, { planId }) => {
+        writes.push(planId);
+        if (planId === "plan-a") await step.promise;
+        const record = records.get(planId)!;
+        records.set(planId, {
+          ...record,
+          state: "completed",
+          outcomes: [{ stepId: "step-a", status: 200, attributed: true }],
+          ...(record.recovery && {
+            recovery: {
+              ...record.recovery,
+              phase: "completed",
+              revision: record.recovery.revision + 1,
+            },
+          }),
+        });
+      },
+      intent: async (request) => {
+        intents.push(request);
+        stopStarted.resolve();
+        await stop.promise;
+        return {
+          ...(samples.PlanIntentReply as PlanIntentReply),
+          planId: request.planId,
+          correlation: request.correlation,
+          capturedRound: request.capturedRound,
+          effectiveRound: request.capturedRound,
+          slotVersion: request.expectedSlotVersion + 1,
+          ...(request.target.type === "execution" && {
+            resolvedTarget: request.target.id,
+          }),
+        };
+      },
+    },
+  });
+  client.on((event) => {
+    if (event.type === "problem") problemIds.push(event.problemId);
+  });
+  await client.ready;
+  await client.resumePlan();
+  const offer = (id: string, revision = 2): PlanRecord => {
+    const record: PlanRecord = structuredClone(
+      samples.PlanRecord,
+    ) as PlanRecord;
+    record.id = record.plan.id = id;
+    record.state = "awaiting-confirmation";
+    record.confirmation = {
+      ...record.confirmation!,
+      token: `offer-${id}-${revision}`,
+      planId: id,
+      revision,
+    };
+    if (protectedPlans) {
+      record.recovery = {
+        ...samples.RecoveryView,
+        phase: "initial-review",
+        revision,
+      };
+      delete record.recovery.executionId;
+    }
+    records.set(id, record);
+    client.setPlan(record);
+    return record;
+  };
+  const accept = (index: number, start = true) => {
+    const { planId, replyId, result } = answers[index]!;
+    const record = records.get(planId)!;
+    const acceptance = protectedPlans
+      ? { ...samples.ExecutionAcceptance, planId, executionId: `${planId}.e1` }
+      : undefined;
+    if (start && record.state === "awaiting-confirmation") {
+      const running: PlanRecord = {
+        ...record,
+        state: "running",
+        ...(record.recovery && {
+          recovery: {
+            ...record.recovery,
+            phase: "forward-active",
+            revision: record.recovery.revision + 1,
+            executionId: acceptance?.executionId,
+            decisionKey: `${planId}.e1`,
+          },
+        }),
+      };
+      delete running.confirmation;
+      records.set(planId, running);
+    }
+    result.resolve({ id: replyId, ...(acceptance && { acceptance }) });
+  };
+  return {
+    client,
+    offer,
+    accept,
+    answers,
+    send,
+    writes,
+    problemIds,
+    clock: manual.clock,
+    read,
+    readPlan,
+    step,
+    stop,
+    stopStarted: stopStarted.promise,
+    intents,
+    firstRead,
+    holdPlanRead: () => {
+      holdFirstRead = true;
+    },
+    running: (id: string) => records.get(id)!,
+  };
+}
+
+it.each([false, true])(
+  "reports only busy when another Confirm is accepted during a run (protected: %s)",
+  async (protectedPlans) => {
+    const h = await confirmationClient(protectedPlans);
+    try {
+      h.offer("plan-b");
+      const second = h.client.confirmPlan();
+      await flush();
+      h.offer("plan-a");
+      const first = h.client.confirmPlan();
+      await flush();
+      h.accept(1);
+      await flush();
+      expect(h.writes).toEqual(["plan-a"]);
+      h.client.report({ code: "retryable", id: "unrelated" });
+      h.problemIds.length = 0;
+      h.accept(0);
+      await second;
+      expect(h.client.getSnapshot().problem).toEqual(planBusy);
+      expect(h.problemIds).toEqual([planBusy.id]);
+      expect(h.client.getSnapshot().plan?.id).toBe("plan-a");
+      expect(h.writes).toEqual(["plan-a"]);
+      h.step.resolve();
+      await first;
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it.each([false, true])(
+  "keeps busy and handles the run rejection if notice publication fails (protected: %s)",
+  async (protectedPlans) => {
+    const h = await confirmationClient(protectedPlans);
+    const error = new Error("clock failed while publishing busy");
+    const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      h.offer("plan-b");
+      const second = h.client.confirmPlan();
+      await flush();
+      h.offer("plan-a");
+      const first = h.client.confirmPlan();
+      await flush();
+      h.accept(1);
+      await flush();
+      expect(h.writes).toEqual(["plan-a"]);
+      const now = h.clock.now;
+      let threw = false;
+      h.clock.now = () => {
+        if (!threw && h.client.getSnapshot().problem?.id === planBusy.id) {
+          threw = true;
+          throw error;
+        }
+        return now();
+      };
+      h.accept(0);
+      await expect(second).rejects.toBe(error);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(diagnostic).toHaveBeenCalledWith(
+        "Waypoint platform.clock.now failed",
+        error,
+      );
+      expect(h.client.getSnapshot().problem).toEqual(planBusy);
+      expect(unhandled).toEqual([]);
+      expect(h.problemIds).toEqual([]);
+      h.step.resolve();
+      await first;
+      expect(h.writes).toEqual(["plan-a"]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      diagnostic.mockRestore();
+      h.client.dispose();
+    }
+  },
+);
+
+it.each([false, true])(
+  "settles an accepted Confirm silently when disposed at a collision (protected: %s)",
+  async (protectedPlans) => {
+    const h = await confirmationClient(protectedPlans);
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const planB = h.offer("plan-b");
+      const second = h.client.confirmPlan();
+      await flush();
+      h.offer("plan-a");
+      const first = h.client.confirmPlan();
+      await flush();
+      h.accept(1);
+      await flush();
+      expect(h.writes).toEqual(["plan-a"]);
+      h.client.report({ code: "plan-changed", id: planB.id });
+      h.problemIds.length = 0;
+      const planReads = h.readPlan.mock.calls.length;
+      let disposed = false;
+      h.client.subscribe(() => {
+        if (h.client.getSnapshot().problem === null) {
+          disposed = true;
+          h.client.dispose();
+        }
+      });
+      h.accept(0);
+      await expect(second).resolves.toBeUndefined();
+      expect(disposed).toBe(true);
+      h.step.resolve();
+      await first;
+      await flush(1);
+      expect(h.readPlan).toHaveBeenCalledTimes(planReads);
+      expect(h.writes).toEqual(["plan-a"]);
+      expect(h.client.getSnapshot().problem).toBeNull();
+      expect(h.problemIds).toEqual([]);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      h.client.dispose();
+    }
+  },
+);
+
+it("reports busy when a second acceptance for a stopped plan arrives during another run", async () => {
+  const h = await confirmationClient(true);
+  const planA = "plan-a";
+  const planB = "plan-b";
+  try {
+    h.offer(planA);
+    const first = h.client.confirmPlan();
+    await flush();
+    h.offer(planA, 3);
+    const second = h.client.confirmPlan();
+    await flush();
+    h.accept(0);
+    await flush();
+    expect(h.writes).toEqual([planA]);
+    h.step.reject(new Error("step failed"));
+    await h.stopStarted;
+    h.stop.resolve();
+    await first;
+
+    h.offer(planB);
+    const other = h.client.confirmPlan();
+    await flush();
+    h.holdPlanRead();
+    h.accept(2);
+    await flush();
+    expect(h.readPlan.mock.lastCall?.[0]).toBe(planB);
+    h.problemIds.length = 0;
+    h.accept(1, false);
+    await second;
+    expect(h.client.getSnapshot().problem).toEqual(planBusy);
+    expect(h.problemIds).toEqual([planBusy.id]);
+    expect(h.writes).toEqual([planA]);
+    h.firstRead.resolve(h.running(planB));
+    await other;
+    expect(h.writes).toEqual([planA, planB]);
+  } finally {
+    h.client.dispose();
+  }
+});
+
+it.each(["success", "failure", "user Stop"] as const)(
+  "classifies another accepted Confirm when the current step is open (%s)",
+  async (order) => {
+    const h = await confirmationClient(true);
+    try {
+      h.offer("plan-a");
+      const first = h.client.confirmPlan();
+      await flush();
+      h.accept(0);
+      await flush();
+      expect(h.writes).toEqual(["plan-a"]);
+      if (order === "user Stop") h.client.stopPlan("plan-a");
+      h.offer("plan-b");
+      const second = h.client.confirmPlan();
+      await flush();
+      const before = h.read.mock.calls.length;
+      if (order === "failure")
+        h.read.mockRejectedValueOnce(new Error("offline"));
+      h.accept(1);
+      await second;
+      expect(h.client.getSnapshot().problem).toEqual(planBusy);
+      expect(h.problemIds).toEqual(
+        order === "failure"
+          ? ["conversation-read", planBusy.id]
+          : [planBusy.id],
+      );
+      expect(h.read).toHaveBeenCalledTimes(before + 1);
+      expect(h.writes).toEqual(["plan-a"]);
+      h.read.mockResolvedValueOnce({
+        ...samples.Conversation,
+        id: "conversation-a",
+        title: "Updated",
+      } as Awaited<ReturnType<typeof h.read>>);
+      await h.client.refresh();
+      expect(h.client.getSnapshot().conversation?.title).toBe("Updated");
+      expect(h.client.getSnapshot().problem).toEqual(planBusy);
+      expect(h.read).toHaveBeenCalledTimes(before + 2);
+      expect(h.send).toHaveBeenCalledTimes(2);
+      expect(h.writes).toEqual(["plan-a"]);
+      h.stop.resolve();
+      h.step.resolve();
+      await first;
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it.each([
+  planBusy,
+  planStoppedHere,
+  { code: "in-doubt", id: "lost-answer" },
+  { code: "stopped", id: "plan-a" },
+] satisfies Problem[])(
+  "keeps a Problem that arrives during refresh through start or join ($id)",
+  async (problem) => {
+    for (const join of [false, true]) {
+      const h = await confirmationClient();
+      try {
+        const offered = h.offer("plan-a");
+        const confirm = h.client.confirmPlan();
+        await flush();
+        const conversation = h.client.getSnapshot().conversation!;
+        const refresh = deferred<typeof conversation>();
+        h.read.mockReturnValueOnce(refresh.promise);
+        h.accept(0);
+        await flush();
+        if (join) {
+          void h.client.runPlan(offered.id, "plan-digest");
+          await flush();
+          expect(h.writes).toEqual([offered.id]);
+        }
+        h.client.report(problem);
+        refresh.resolve(conversation);
+        await flush();
+        expect(h.client.getSnapshot().problem).toEqual(problem);
+        expect(h.writes).toEqual([offered.id]);
+        h.step.resolve();
+        await confirm;
+        expect(h.client.getSnapshot().problem).toEqual(problem);
+      } finally {
+        h.client.dispose();
+      }
+    }
+  },
+);
+
+it.each(
+  (
+    [
+      planBusy,
+      planStoppedHere,
+      { code: "unavailable", id: "unrelated" },
+    ] satisfies Problem[]
+  ).flatMap((problem) =>
+    (
+      [
+        "confirmPlan",
+        "timed",
+        "reply",
+        "replyOutcome",
+        "non-confirm",
+        "retired",
+      ] as const
+    ).map((entry) => ({ problem, entry })),
+  ),
+)(
+  "$entry clears only a local notice at Confirm acceptance ($problem.id)",
+  async ({ problem, entry }) => {
+    const h = await confirmationClient();
+    try {
+      const plan = h.offer("plan-b");
+      if (entry === "timed")
+        h.client.setPlan({
+          ...plan,
+          plan: { ...samples.TimedPlan, kind: "timed", id: plan.id },
+        });
+      const confirm = {
+        kind: "confirm" as const,
+        clientReplyId: "direct-confirm",
+        planId: plan.id,
+        confirmationToken: plan.confirmation!.token,
+      };
+      const sent =
+        entry === "confirmPlan" || entry === "timed"
+          ? h.client.confirmPlan()
+          : entry === "reply"
+            ? h.client.reply(confirm)
+            : entry === "non-confirm"
+              ? undefined
+              : h.client.replyOutcome(confirm);
+      await flush();
+      if (entry === "retired")
+        await h.client.switchConversation("conversation-b");
+      h.client.report(problem);
+      const expected =
+        entry === "non-confirm" ||
+        entry === "retired" ||
+        problem.id === "unrelated"
+          ? problem
+          : null;
+      const conversation = h.client.getSnapshot().conversation!;
+      const seen: (Problem | null)[] = [];
+      if (entry !== "retired")
+        h.read.mockImplementationOnce(async () => {
+          seen.push(h.client.getSnapshot().problem);
+          return conversation;
+        });
+      if (entry === "non-confirm") {
+        await h.client.reply({
+          kind: "action",
+          clientReplyId: "card-answer",
+          blockId: "question",
+          actionId: "answer",
+        });
+      } else {
+        h.accept(0);
+        await sent;
+      }
+      expect(seen).toEqual(entry === "retired" ? [] : [expected]);
+      expect(h.client.getSnapshot().problem).toEqual(expected);
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it.each([
+  { order: "during Stop after a step", stage: "step", duringStop: true },
+  { order: "during Stop after a read fails", stage: "read", duringStop: true },
+  { order: "during read-back after Stop", stage: "step", holdReadBack: true },
+  { order: "after Stop", stage: "step", notice: planStoppedHere },
+  {
+    order: "after Stop with busy arriving during refresh",
+    stage: "step",
+    duringRefresh: planBusy,
+    notice: planStoppedHere,
+  },
+  {
+    order: "after Stop with stopped-here arriving during refresh",
+    stage: "step",
+    duringRefresh: planStoppedHere,
+    notice: planStoppedHere,
+  },
+  {
+    order: "after Stop with a lost answer",
+    stage: "step",
+    duringRefresh: { code: "in-doubt", id: "lost-answer" },
+  },
+  {
+    order: "after Stop with an ordinary Stop problem",
+    stage: "step",
+    duringRefresh: { code: "stopped", id: "plan-a" },
+  },
+  {
+    order: "after Stop with a failed refresh",
+    stage: "step",
+    failRefresh: true,
+  },
+  { order: "after Stop with a failed plan read", stage: "read" },
+  {
+    order: "after Stop with an extra press while stopping",
+    stage: "step",
+    extraPress: true,
+  },
+] satisfies {
+  order: string;
+  stage: string;
+  duringStop?: boolean;
+  holdReadBack?: boolean;
+  duringRefresh?: Problem;
+  notice?: Problem;
+  failRefresh?: boolean;
+  extraPress?: boolean;
+}[])("classifies a second answer $order", async (row) => {
+  const { duringRefresh, notice } = row;
+  const h = await confirmationClient(true);
+  try {
+    h.offer("plan-a");
+    const first = h.client.confirmPlan();
+    await flush();
+    h.offer("plan-a", 3);
+    const second = h.client.confirmPlan();
+    await flush();
+    expect(h.answers).toHaveLength(2);
+    if (row.stage === "read") h.holdPlanRead();
+    h.accept(0);
+    await flush();
+    if (row.stage === "read") h.firstRead.reject(new Error("read failed"));
+    else h.step.reject(new Error("step failed"));
+    await h.stopStarted;
+    expect(h.intents).toHaveLength(1);
+    expect(h.writes).toEqual(row.stage === "step" ? ["plan-a"] : []);
+    if ("extraPress" in row) {
+      await h.client.confirmPlan();
+      expect(h.client.getSnapshot().problem).toEqual({
+        code: "refused",
+        id: "intentPending",
+      });
+      expect(h.answers).toHaveLength(2);
+    }
+    if (row.holdReadBack) {
+      const running = h.running("plan-a");
+      const reads = h.readPlan.mock.calls.length;
+      h.readPlan
+        .mockResolvedValueOnce(running)
+        .mockReturnValueOnce(h.firstRead.promise);
+      h.stop.resolve();
+      await flush();
+      expect(h.readPlan).toHaveBeenCalledTimes(reads + 2);
+    } else if (!row.duringStop) {
+      h.stop.resolve();
+      await first;
+    }
+    const current = h.client.getSnapshot().problem;
+    const reads = h.readPlan.mock.calls.length;
+    const writes = [...h.writes];
+    h.problemIds.length = 0;
+    const conversation = h.client.getSnapshot().conversation!;
+    if (duringRefresh) {
+      h.read.mockImplementationOnce(async () => {
+        h.client.report(duringRefresh);
+        return conversation;
+      });
+    }
+    if ("failRefresh" in row)
+      h.read.mockRejectedValueOnce(new Error("offline"));
+    h.accept(1, false);
+    await flush();
+    const failedRead: Problem = {
+      code: "unavailable",
+      id: "conversation-read",
+    };
+    const expected =
+      notice ?? duringRefresh ?? (row.failRefresh ? failedRead : current);
+    expect(h.client.getSnapshot().problem).toEqual(expected);
+    expect(h.problemIds).toEqual([
+      ...(duringRefresh
+        ? [duringRefresh.id]
+        : row.failRefresh
+          ? [failedRead.id]
+          : []),
+      ...(notice ? [notice.id] : []),
+    ]);
+    expect(h.readPlan).toHaveBeenCalledTimes(reads);
+    expect(h.writes).toEqual(writes);
+    if (row.duringStop) h.stop.resolve();
+    if (row.holdReadBack) h.firstRead.resolve(h.running("plan-a"));
+    await Promise.all([first, second]);
+    if (row.stage === "read")
+      expect(h.client.getSnapshot().problem).toEqual({
+        code: "unavailable",
+        id: "plan-a",
+      });
+  } finally {
+    h.client.dispose();
+  }
+});
+
+it.each([false, true])(
+  "joins the same plan with a new token while its first read is held (protected: %s)",
+  async (protectedPlans) => {
+    const h = await confirmationClient(protectedPlans);
+    try {
+      h.offer("plan-a");
+      const first = h.client.confirmPlan();
+      await flush();
+      h.offer("plan-a", 3);
+      const second = h.client.confirmPlan();
+      await flush();
+      h.holdPlanRead();
+      h.accept(0);
+      await flush();
+      const doubt: Problem = { code: "in-doubt", id: "lost-answer" };
+      h.client.report(doubt);
+      h.problemIds.length = 0;
+      h.accept(1);
+      await flush();
+      expect(h.answers.map(({ planId }) => planId)).toEqual([
+        "plan-a",
+        "plan-a",
+      ]);
+      expect(h.client.getSnapshot().problem).toEqual(doubt);
+      expect(h.problemIds).toEqual([]);
+      expect(h.readPlan).toHaveBeenCalledTimes(1);
+      h.firstRead.resolve(h.running("plan-a"));
+      h.step.resolve();
+      await Promise.all([first, second]);
+      expect(h.writes).toEqual(["plan-a"]);
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it.each([planBusy, planStoppedHere])(
+  "keeps $id when an unstarted plan is later run or resumed",
+  async (notice) => {
+    for (const action of ["run", "resume"] as const) {
+      const h = await confirmationClient();
+      try {
+        h.offer("plan-a");
+        const first = h.client.confirmPlan();
+        await flush();
+        h.accept(0);
+        await flush();
+        h.offer("plan-b");
+        const second = h.client.confirmPlan();
+        await flush();
+        h.accept(1);
+        await second;
+        expect(h.client.getSnapshot().problem).toEqual(planBusy);
+        expect(h.writes).toEqual(["plan-a"]);
+        h.step.resolve();
+        await first;
+        if (notice === planStoppedHere) h.client.report(notice);
+        h.client.setPlan(h.running("plan-b"));
+        if (action === "resume") await h.client.resumePlan();
+        else await h.client.runPlan("plan-b", "plan-digest");
+        expect(h.writes).toEqual(["plan-a", "plan-b"]);
+        expect(h.client.getSnapshot().problem).toEqual(notice);
+        expect(h.answers).toHaveLength(2);
+      } finally {
+        h.client.dispose();
+      }
+    }
+  },
+);
+
+it.each([
+  "before next send",
+  "during next send",
+  "during next refresh",
+] as const)(
+  "a real collision is cleared only at the next acceptance (%s)",
+  async (collision) => {
+    const h = await confirmationClient();
+    try {
+      h.offer("plan-a");
+      const first = h.client.confirmPlan();
+      await flush();
+      h.accept(0);
+      await flush();
+      h.offer("plan-b");
+      const second = h.client.confirmPlan();
+      await flush();
+      const collide = async () => {
+        h.accept(1);
+        await second;
+        expect(h.client.getSnapshot().problem).toEqual(planBusy);
+      };
+      if (collision === "before next send") await collide();
+      h.offer("plan-c");
+      const third = h.client.confirmPlan();
+      await flush();
+      if (collision === "during next send") await collide();
+      if (collision === "during next refresh") {
+        const conversation = h.client.getSnapshot().conversation!;
+        const held = deferred<typeof conversation>();
+        h.read.mockReturnValueOnce(held.promise);
+        h.accept(2);
+        await flush();
+        await collide();
+        h.step.resolve();
+        await first;
+        held.resolve(conversation);
+      }
+      h.step.resolve();
+      await first;
+      if (collision !== "during next refresh") h.accept(2);
+      await Promise.all([second, third]);
+      expect(h.writes).toEqual(["plan-a", "plan-c"]);
+      expect(h.client.getSnapshot().problem).toEqual(
+        collision === "during next refresh" ? planBusy : null,
+      );
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it.each([
+  "released during send",
+  "released during refresh",
+  "completed on same id",
+  "joined read fails",
+] as const)("preserves runner and attempt guards (%s)", async (order) => {
+  const h = await confirmationClient();
+  try {
+    h.offer("plan-a");
+    const first = h.client.confirmPlan();
+    await flush();
+    if (order === "joined read fails") h.holdPlanRead();
+    h.accept(0);
+    await flush();
+    const same =
+      order === "completed on same id" || order === "joined read fails";
+    h.offer(same ? "plan-a" : "plan-b", 3);
+    const second = h.client.confirmPlan();
+    await flush();
+    const conversation = h.client.getSnapshot().conversation!;
+    const held = deferred<typeof conversation>();
+    if (order === "released during refresh") {
+      h.read.mockReturnValueOnce(held.promise);
+      h.accept(1);
+      await flush();
+    } else if (order === "joined read fails") {
+      h.accept(1);
+      await flush();
+      expect(h.client.getSnapshot().problem).toBeNull();
+      h.firstRead.reject(new Error("failed first read"));
+    }
+    h.step.resolve();
+    await first;
+    if (order === "released during refresh") held.resolve(conversation);
+    else if (order !== "joined read fails") h.accept(1);
+    await second;
+    expect(h.answers).toHaveLength(2);
+    expect(h.writes).toEqual(
+      order === "joined read fails"
+        ? []
+        : same
+          ? ["plan-a"]
+          : ["plan-a", "plan-b"],
+    );
+    expect(h.client.getSnapshot().problem).toEqual(
+      order === "joined read fails"
+        ? { code: "invalid-plan", id: "plan-a" }
+        : null,
+    );
+  } finally {
+    h.client.dispose();
+  }
+});
+
 it("the public plan API confirms then runs through server-recorded outcomes", async () => {
   const record = structuredClone(samples.PlanRecord) as PlanRecord;
   record.state = "awaiting-confirmation";
@@ -310,7 +1117,7 @@ it.each([
       if (action === "confirm another") {
         await client.confirmPlan();
         expect(accepted).toEqual([first.id, second.id]);
-        expect(client.getSnapshot().problem).toMatchObject({ id: second.id });
+        expect(client.getSnapshot().problem).toEqual(planBusy);
       }
       if (action !== "open across a silent read") await time.advance(500);
       expect(client.getSnapshot().plan?.id).toBe(second.id);

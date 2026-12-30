@@ -90,8 +90,9 @@ it.each(["22.0.0", "22.12.0"])(
 
 it.each([
   ["antd skin", "3950 B"],
-  ["testing", "103500 B"],
+  ["testing", "109200 B"],
   ["lazy value formatting", "450 B"],
+  ["lazy guarded submit", "500 B"],
 ])("keeps the measured %s reference limit in exact bytes", (name, limit) => {
   expect(
     loadSizeConfig("22.24.0").find((budget) => budget.name === name)?.limit,

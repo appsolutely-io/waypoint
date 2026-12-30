@@ -2,4 +2,4 @@
 "@appsolutely-io/waypoint": patch
 ---
 
-When a change in the problem or the conversation's availability removes a focused alert control, focus moves to the transcript if the alert still shows a problem or the conversation remains unavailable. If the alert clears, focus moves to the composer or, if it cannot take focus, the transcript.
+When a new problem replaces a focused control in the conversation alert, focus moves to the alert itself. If the control disappears without a problem or the focused alert empties, focus goes to the composer or, if it cannot take focus, the transcript.

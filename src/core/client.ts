@@ -4205,8 +4205,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     Promise.resolve();
   const makeRunner = () => {
     const scope = conversationScope.signal;
-    return config.plans
-      ? createInternalPlanRunner({
+    if (config.plans)
+      return createInternalPlanRunner(
+        {
           ...config.plans,
           signal: scope,
           read: (id) => {
@@ -4257,16 +4258,54 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             if (plan && protectedPlan(plan))
               await submitIntent(plan, "stop", cause, true);
           },
-          onRecord: (record) => {
-            if (scope.aborted || readScopes.get(record)?.aborted) return;
-            // Only an adopted record is published outside the client.
-            if (adoptPlan(record))
-              hostCallback("plans.onRecord", () =>
-                config.plans?.onRecord?.(record),
-              );
-          },
-        })
-      : undefined;
+        },
+        (record, run, id) => {
+          if (scope.aborted) return;
+          const didAdopt =
+            !readScopes.get(record)?.aborted && adoptPlan(record);
+          let observed = record;
+          if (!didAdopt) {
+            if (run.signal.aborted || restricted() || record.id !== id) return;
+            const gate = recoveryGate(record);
+            if (gate === "error") return;
+            const accepted = gate === "ignore" ? adoptedRecord(id) : record;
+            if (
+              !accepted ||
+              readOnly(accepted) ||
+              ["proposed", "awaiting-confirmation", "running"].includes(
+                accepted.state,
+              )
+            )
+              return;
+            if (
+              accepted.recovery &&
+              (!accepted.recovery.executionId ||
+                run.acceptance?.executionId !== accepted.recovery.executionId ||
+                accepted.recovery.revision <= (run.reportedRevision ?? -1))
+            )
+              return;
+            observed = JSON.parse(JSON.stringify(accepted)) as PlanRecord;
+          }
+          if (observed.recovery)
+            run.reportedRevision = Math.max(
+              run.reportedRevision ?? -1,
+              observed.recovery.revision,
+            );
+          const notify = () =>
+            hostCallback("plans.onRecord", () =>
+              config.plans?.onRecord?.(observed),
+            );
+          if (didAdopt) notify();
+          else {
+            try {
+              notify();
+            } catch {
+              // hostCallback logged the error; extra observations cannot interrupt the run.
+            }
+          }
+        },
+      );
+    return undefined;
   };
   let runner = makeRunner();
   const settleConfirmedHandoff = (

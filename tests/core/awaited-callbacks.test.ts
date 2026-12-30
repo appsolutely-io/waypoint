@@ -1101,10 +1101,9 @@ const UNWRAPPED_HOST_CALLS: ReadonlyArray<readonly [string, number]> = [
   // The client supplies reporting onRecord and intent delivery here.
   ["retry-wait.ts:deadline:clock.now", 1],
   ["runner-internal.ts:halt:ports.interrupted", 1],
-  ["runner-internal.ts:read:ports.onRecord", 1],
   ["runner-internal.ts:read:ports.read", 1],
   ["runner-internal.ts:observe:ports.read", 1],
-  ["runner-internal.ts:execute:ports.onRecord", 1],
+  ["runner-internal.ts:createInternalPlanRunner:ports.onRecord", 1],
   // Internal timer users receive timerClock, whose methods already report.
   ["client.ts:connect:timerClock.clearTimeout", 1],
   ["client.ts:connect:timerClock.setTimeout", 1],

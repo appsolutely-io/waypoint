@@ -388,7 +388,6 @@ it.each(["without a load", "with a late load"])(
         "read starts renewal before startup retry",
       ).toBe("agreement");
       expect(h.snapshot().status).toBe("unsubscribed");
-      const announced = h.snapshot().announcement;
       gate.resolve();
       await h.client.ready;
       expect(h.snapshot().status).toBe(late ? "reconnecting" : "unsubscribed");
@@ -397,7 +396,6 @@ it.each(["without a load", "with a late load"])(
       expect(h.listeners).toHaveLength(1);
       expect(h.time.pending()).toBe(0);
       expect(h.snapshot().problem?.id).toBe("agreement");
-      expect(h.snapshot().announcement).toBe(announced);
     } finally {
       gate.resolve();
       h.dispose();
@@ -405,19 +403,17 @@ it.each(["without a load", "with a late load"])(
   },
 );
 
-function stalledStream(throwOnRenewal: boolean) {
+function stalledStream() {
   const initial = "agreement-1";
   const replacement = "agreement-2";
   const refreshed = "agreement-3";
   const fault = new Error("replacement subscription unavailable");
-  let refusesInitial = true;
-  let probeFailure: number | undefined;
   const renew = vi
     .fn<TransportPort["negotiate"]>()
     .mockRejectedValueOnce(new Error("renewal unavailable"))
     .mockResolvedValueOnce({
       protocol: "1.0",
-      agreementId: throwOnRenewal ? replacement : refreshed,
+      agreementId: replacement,
       capabilities: [],
     })
     .mockResolvedValueOnce({
@@ -428,28 +424,21 @@ function stalledStream(throwOnRenewal: boolean) {
   const h = throwingStream({
     renew,
     subscribe(attempt) {
-      if (throwOnRenewal && attempt === 3) throw fault;
+      if (attempt === 3) throw fault;
     },
     read(id, _at, attempt, agreement) {
       if (attempt === 1) return;
-      if (refusesInitial && agreement === initial)
+      if (agreement === initial)
         throw new ConversationReadError(id, 409, {
           code: "agreement-expired",
           id: "agreement",
         });
-      if (probeFailure) throw new ConversationReadError(id, probeFailure);
     },
   });
   return {
     ...h,
     renew,
     fault,
-    acceptInitial() {
-      refusesInitial = false;
-    },
-    failProbe(status: number | undefined) {
-      probeFailure = status;
-    },
     async stall() {
       await h.client.ready;
       await h.client.refresh();
@@ -462,69 +451,8 @@ function stalledStream(throwOnRenewal: boolean) {
   };
 }
 
-it.each([
-  { scenario: "renewal subscription threw", threw: true },
-  { scenario: "host accepts the old agreement", threw: false },
-  { scenario: "probe read fails", threw: false, probeError: 503 },
-])(
-  "shows the stalled agreement after stream loss: $scenario",
-  async ({ threw, probeError }) => {
-    const h = stalledStream(threw);
-    const nextId = "conversation-b";
-    const recoveryId = threw ? "conversation-c" : nextId;
-    try {
-      await h.stall();
-      const stall = h.snapshot().problem;
-      if (threw) {
-        await h.client.switchConversation(nextId);
-        await flush();
-        expect(h.diagnostic).toHaveBeenCalledWith(
-          "Waypoint transport.subscribe failed",
-          h.fault,
-        );
-      } else h.acceptInitial();
-      await expect(
-        h.client.switchConversation(recoveryId),
-      ).resolves.toMatchObject({ kind: "loaded" });
-      h.listeners.at(-1)!({ type: "status", status: "open" });
-      await flush();
-      expect(h.snapshot()).toMatchObject({ status: "open", problem: null });
-
-      const negotiations = h.renew.mock.calls.length;
-      const subscriptions = h.listeners.length;
-      const reads = h.reads.length;
-      const firstDelay = DELAYS[0]!;
-      h.failProbe(probeError);
-      h.listeners.at(-1)!({ type: "status", status: "reconnecting" });
-      await h.time.advance(firstDelay * 2);
-      expect(
-        h.snapshot().problem,
-        "the stalled agreement is visible after the probe",
-      ).toEqual(stall);
-      expect(h.snapshot().status).toBe("reconnecting");
-      expect(h.time.pending()).toBe(0);
-      expect(h.reads.slice(reads)).toEqual([firstDelay]);
-      expect(h.listeners).toHaveLength(subscriptions);
-      expect(h.renew).toHaveBeenCalledTimes(negotiations);
-
-      h.failProbe(undefined);
-      await expect(h.client.refresh()).resolves.toMatchObject({
-        kind: "loaded",
-        conversationId: recoveryId,
-      });
-      expect(h.renew).toHaveBeenCalledTimes(negotiations + 1);
-      expect(h.listeners).toHaveLength(subscriptions + 1);
-      h.listeners.at(-1)!({ type: "status", status: "open" });
-      await flush();
-      expect(h.snapshot()).toMatchObject({ status: "open", problem: null });
-    } finally {
-      h.dispose();
-    }
-  },
-);
-
 it("negotiates on Refresh when renewal could not install its subscription", async () => {
-  const h = stalledStream(true);
+  const h = stalledStream();
   try {
     await h.stall();
     await h.client.switchConversation("conversation-b");

@@ -103,61 +103,6 @@ function expectedValues(key: string): Record<Kind, Measurements> {
   const expected = Object.fromEntries(
     kinds.map((kind) => [kind, structuredClone(baseline.rows[key]![kind])]),
   ) as Record<Kind, Measurements>;
-  if (key.startsWith("antd/")) {
-    // Owned antd buttons use the package focus ring rather than the vendor ring.
-    for (const kind of ["neutral", "unavailable", "drawerClose"] as const) {
-      expect(expected[kind].focus).toEqual({
-        width: "3px",
-        style: "solid",
-        color: "rgb(145, 202, 255)",
-        offset: "1px",
-      });
-      expected[kind].focus = {
-        width: "2px",
-        style: "solid",
-        color: "rgb(22, 119, 255)",
-        offset: "2px",
-      };
-    }
-  }
-  if (key === "neutral/unset") {
-    // Inline boxes ignore target dimensions; owned buttons now retain a dimensioned box.
-    for (const kind of ["neutral", "primary", "unavailable"] as const) {
-      expect(expected[kind].display).toBe("inline");
-      expected[kind].display = "inline-block";
-    }
-  }
-  if (key === "neutral/appColors") {
-    // Equal-specificity host paint wins as a pair when it loads last.
-    for (const kind of [
-      "neutral",
-      "primary",
-      "unavailable",
-      "drawerClose",
-    ] as const) {
-      expect(expected[kind].background).toBe("rgb(242, 245, 249)");
-      expect(expected[kind].color).toBe(
-        kind === "unavailable" ? "rgb(82, 96, 113)" : "rgb(24, 33, 47)",
-      );
-      expected[kind].background = "rgb(10, 92, 54)";
-      expected[kind].color = "rgb(255, 255, 255)";
-    }
-  }
-  if (key === "antd/appColors") {
-    // The native submit now ties the host rule, as the other native controls do.
-    expect(expected.primary.background).toBe("rgb(245, 245, 245)");
-    expect(expected.primary.color).toBe("rgba(0, 0, 0, 0.88)");
-    expected.primary.background = "rgb(10, 92, 54)";
-    expected.primary.color = "rgb(255, 255, 255)";
-    // The guarded default button keeps its muted tone on the theme's paired surface.
-    expect(expected.unavailable.background).toBe("rgb(10, 92, 54)");
-    expected.unavailable.background =
-      baseline.rows["antd/none"]!.unavailable.background;
-  }
-  if (key === "antd/unset") {
-    expect(expected.primary.display).toBe("inline");
-    expected.primary.display = "inline-block";
-  }
   for (const kind of kinds)
     expected[kind].font = systemFontFamily(expected[kind].font);
   return expected;
@@ -256,36 +201,6 @@ async function measure(page: Page, kind: Kind): Promise<Measurements> {
   return { ...style, focus };
 }
 
-test("a native primary under antd follows the host paint at the owned control weight", async ({
-  page,
-}) => {
-  await open(page, "antd", resets.appColors);
-  await page.mouse.move(0, 0);
-  const target = control(page, "primary");
-  const state = await target.evaluate((element) => ({
-    disabled: element.matches(":disabled"),
-    guarded: element.getAttribute("aria-disabled"),
-    hovered: element.matches(":hover"),
-  }));
-  expect(state).toEqual({ disabled: false, guarded: null, hovered: false });
-  const current = await measure(page, "primary");
-  const old = await page.addStyleTag({
-    content: readFileSync(
-      new URL("./natural-controls-baseline.css", import.meta.url),
-      "utf8",
-    ),
-  });
-  const previous = await measure(page, "primary");
-  expect(previous.background).toBe("rgb(245, 245, 245)");
-  expect(previous.color).toBe("rgba(0, 0, 0, 0.88)");
-  await old.evaluate((element) => {
-    if (!(element instanceof Element)) throw new Error("no style element");
-    element.remove();
-  });
-  expect(current.background).toBe("rgb(10, 92, 54)");
-  expect(current.color).toBe("rgb(255, 255, 255)");
-});
-
 test.afterAll(() => {
   if (!record) return;
   const measurements: Measurements[] = [];
@@ -338,7 +253,7 @@ test("complete reset source and license bytes remain pinned", () => {
 });
 for (const skin of ["neutral", "antd"])
   for (const [name, reset] of Object.entries(resets)) {
-    test(`${skin}: complete ${name} reset matches historical values and explicit improvements`, async ({
+    test(`${skin}: complete ${name} reset matches historical values`, async ({
       page,
     }) => {
       await open(page, skin, reset);

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { compareStyles } from "./style-comparison";
 import { test, expect, type Page } from "@playwright/test";
 
 async function open(page: Page, skin: string): Promise<void> {
@@ -80,41 +80,16 @@ test("antd fields retain the historical inner border and textarea minimum", asyn
   page,
 }) => {
   await open(page, "antd");
-  await page.addStyleTag({
-    content:
-      ".waypoint * { transition: none !important; animation: none !important; }",
-  });
-  const reference = readFileSync(
-    new URL("./natural-controls-baseline.css", import.meta.url),
-    "utf8",
-  );
-  const measured = await page
-    .locator("[data-library-controls]")
-    .evaluate((root, reference) => {
-      const read = () => ({
-        border: getComputedStyle(root.querySelector(".ant-picker input")!)
-          .borderTopWidth,
-        pickerHeight: root.querySelector(".ant-picker")!.getBoundingClientRect()
-          .height,
-        textareaMinimum: getComputedStyle(root.querySelector("textarea")!)
-          .minHeight,
-      });
-      const sheet = document.querySelector<HTMLStyleElement>(
-        'style[data-vite-dev-id$="/src/react/styles.css"]',
-      )!;
-      const current = sheet.textContent;
-      const actual = read();
-      try {
-        sheet.textContent = reference;
-        return { actual, baseline: read() };
-      } finally {
-        sheet.textContent = current;
-      }
-    }, reference);
-  expect(measured).toEqual({
-    baseline: { border: "1px", pickerHeight: 34, textareaMinimum: "24px" },
-    actual: { border: "1px", pickerHeight: 34, textareaMinimum: "24px" },
-  });
+  const gallery = page.locator("[data-library-controls]");
+  for (const [selector, property, value] of [
+    [".ant-picker input", "border-top-width", "1px"],
+    [".ant-picker", "height", "34px"],
+    ["textarea", "min-height", "24px"],
+  ] as const) {
+    const sizes = await compareStyles(gallery.locator(selector), [property]);
+    expect(sizes.baseline[property]).toBe(value);
+    expect(sizes.actual).toEqual(sizes.baseline);
+  }
 });
 
 test.describe("coarse antd controls", () => {
@@ -163,3 +138,63 @@ test("reduced motion covers vendor waves inside owned checkbox labels", async ({
     });
   expect(durations).toEqual({ animation: "0s", transition: "0s" });
 });
+
+for (const prefix of ["ant", "custom"])
+  test(`reduced motion with ${prefix} primitives alone stops vendor effects but leaves drawer content alone`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(
+      `/tests/browser/host-styles.html?skin=antd&controls=1&primitives=1&popup=1&prefix=${prefix}`,
+    );
+    await page
+      .getByRole("button", { name: "Open drawer", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Style drawer" });
+    const host = dialog.getByRole("textbox", { name: "Host drawer date" });
+    await host.evaluate((node) => {
+      node.style.transitionDuration = "2s";
+    });
+    await dialog
+      .getByRole("textbox", { name: "Drawer date", exact: true })
+      .click();
+    await expect(dialog.locator(".wp-antd-date-popup")).toBeVisible();
+    await expect(host).toHaveCSS("transition-duration", "2s");
+    for (const selector of [
+      `.wp-antd-checkbox .${prefix}-checkbox-inner`,
+      ".wp-antd-picker",
+      `.wp-antd-picker .${prefix}-picker-suffix`,
+      `.wp-antd-drawer > .${prefix}-drawer-mask`,
+      ".wp-antd-date-popup",
+      `.wp-antd-date-popup .${prefix}-picker-panel-container`,
+      `.wp-antd-date-popup .${prefix}-picker-header-next-btn`,
+    ]) {
+      const target = page.locator(selector).first();
+      const durations = await target.evaluate((node) => {
+        if (node instanceof HTMLElement) node.style.transitionDuration = "2s";
+        const style = getComputedStyle(node);
+        return [
+          style.transitionDuration,
+          style.animationDuration,
+          getComputedStyle(node, "::after").transitionDuration,
+        ];
+      });
+      expect.soft(durations, selector).toEqual(["0s", "0s", "0s"]);
+    }
+    // Older drawers wrap the header and body together.
+    await dialog.evaluate((node, prefix) => {
+      const wrapper = document.createElement("div");
+      wrapper.className = `${prefix}-drawer-wrapper-body`;
+      wrapper.append(...node.children);
+      const portal = document.createElement("div");
+      portal.style.transitionDuration = "2s";
+      node.append(wrapper, portal);
+    }, prefix);
+    await expect(dialog.locator(":scope > div:last-child")).toHaveCSS(
+      "transition-duration",
+      "2s",
+    );
+    expect(
+      await host.evaluate((node) => getComputedStyle(node).transitionDuration),
+    ).toBe("2s");
+  });

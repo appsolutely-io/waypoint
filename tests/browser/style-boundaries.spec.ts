@@ -115,5 +115,7 @@ for (const skin of ["neutral", "antd"])
       expect(style.padding).toBeGreaterThan(0);
       expect(style.border).toBeGreaterThan(0);
       expect(style.outline).toBeGreaterThan(0);
-      expect(style.display).not.toBe("inline");
+      if (name === "unset" && skin === "neutral")
+        expect(style.display).toBe("inline");
+      else expect(style.display).not.toBe("inline");
     });

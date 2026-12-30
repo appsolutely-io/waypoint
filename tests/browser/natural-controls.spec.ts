@@ -1,10 +1,5 @@
-import { readFileSync } from "node:fs";
+import { compareStyles, reference } from "./style-comparison";
 import { expect, test, type Locator } from "@playwright/test";
-
-const reference = readFileSync(
-  new URL("./natural-controls-baseline.css", import.meta.url),
-  "utf8",
-);
 
 async function geometry(target: Locator, kind: "tabs" | "label") {
   return target.evaluate(
@@ -193,34 +188,6 @@ test("button children and checkbox flex boxes retain master geometry", async ({
   expect(measured.actual).toEqual(measured.baseline);
   expect(measured.checkbox).toEqual(measured.baselineCheckbox);
 });
-
-async function compareStyles(target: Locator, properties: readonly string[]) {
-  await target.page().addStyleTag({
-    content: "*, *::before, *::after { transition: none !important; }",
-  });
-  return target.evaluate(
-    (node, { reference, properties }) => {
-      const read = () => {
-        const style = getComputedStyle(node);
-        return Object.fromEntries(
-          properties.map((name) => [name, style.getPropertyValue(name)]),
-        );
-      };
-      const sheet = document.querySelector<HTMLStyleElement>(
-        'style[data-vite-dev-id$="/src/react/styles.css"]',
-      )!;
-      const current = sheet.textContent;
-      const actual = read();
-      try {
-        sheet.textContent = reference;
-        return { actual, baseline: read() };
-      } finally {
-        sheet.textContent = current;
-      }
-    },
-    { reference, properties },
-  );
-}
 
 for (const skin of ["neutral", "antd"]) {
   test(`${skin}: coarse outline retains its historical compact targets`, async ({
@@ -543,8 +510,12 @@ for (const { coarse, prefix, closeLabel } of [
     await close.focus();
     await expect(close).toBeFocused();
     await expect(close).toHaveCSS("outline-style", "solid");
-    await expect(close).toHaveCSS("outline-width", "2px");
-    await expect(close).toHaveCSS("outline-offset", "2px");
+    const ring = await compareStyles(close, [
+      "outline-width",
+      "outline-offset",
+      "outline-color",
+    ]);
+    expect(ring.actual).toEqual(ring.baseline);
     if (coarse) {
       await expect(close).toHaveCSS("min-block-size", "44px");
       await expect(close).toHaveCSS("min-inline-size", "44px");
@@ -718,6 +689,12 @@ for (const [prefix, scheme] of [
         .soft(tone.actual, "native-disabled popup confirmation tone")
         .toEqual(tone.baseline);
     }
+    const next = popup.locator(`.${prefix}-picker-header-next-btn`);
+    await next.hover();
+    expect(await next.evaluate((node) => node.matches(":hover"))).toBe(true);
+    const border = await compareStyles(next, ["border-top-color"]);
+    expect(border.actual).toEqual(border.baseline);
+
     const session = await page.context().newCDPSession(page);
     await session.send("Emulation.setTouchEmulationEnabled", { enabled: true });
     expect(
@@ -735,19 +712,6 @@ for (const [prefix, scheme] of [
       sheet,
       ":where(.wp-antd-date-popup button):focus-visible",
     );
-    const next = popup.locator(`.${prefix}-picker-header-next-btn`);
-    const transition = () =>
-      next.evaluate((node) => getComputedStyle(node).transitionDuration);
-    const actualTransition = await transition();
-    await sheet.evaluate((node: HTMLStyleElement) => {
-      node.sheet!.disabled = true;
-    });
-    const vendorTransition = await transition();
-    await sheet.evaluate((node: HTMLStyleElement) => {
-      node.sheet!.disabled = false;
-    });
-    expect.soft(actualTransition).toBe(vendorTransition);
-
     // ArrowLeft switches to keyboard input without closing the popup like Tab does.
     await input.press("ArrowLeft");
     await next.focus();

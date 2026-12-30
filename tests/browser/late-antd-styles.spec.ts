@@ -1,3 +1,4 @@
+import { compareStyles } from "./style-comparison";
 import { test, expect } from "@playwright/test";
 
 for (const forced of [false, true])
@@ -25,18 +26,6 @@ for (const forced of [false, true])
     await expect(
       page.getByRole("dialog", { name: "Style drawer" }),
     ).toBeVisible();
-    const expectedTone = await page
-      .locator("#gallery-unavailable")
-      .evaluate((element) => {
-        const probe = document.createElement("span");
-        probe.style.color = matchMedia("(forced-colors: active)").matches
-          ? "GrayText"
-          : "var(--wp-muted)";
-        element.append(probe);
-        const color = getComputedStyle(probe).color;
-        probe.remove();
-        return color;
-      });
     const vendor = await page.locator("style[data-css-hash]").allTextContents();
     expect(vendor.some((css) => css.includes("ant-drawer-inline"))).toBe(true);
     expect(vendor.some((css) => css.includes("ant-btn"))).toBe(true);
@@ -56,12 +45,13 @@ for (const forced of [false, true])
     await close.click();
     const unavailable = page.locator("#gallery-unavailable");
     await unavailable.hover();
-    expect(
-      await unavailable.evaluate((element) => getComputedStyle(element).color),
-    ).toBe(expectedTone);
-    expect(
-      await unavailable.evaluate((element) => getComputedStyle(element).cursor),
-    ).toBe("not-allowed");
+    const tone = await compareStyles(unavailable, [
+      "color",
+      "border-color",
+      "cursor",
+    ]);
+    expect(tone.baseline.cursor).toBe("not-allowed");
+    expect(tone.actual).toEqual(tone.baseline);
     const size = await button.evaluate((element) => ({
       height: element.getBoundingClientRect().height,
       minimum: parseFloat(

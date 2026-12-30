@@ -37,7 +37,11 @@ import "../../src/react/styles.css";
 
 const query = new URLSearchParams(location.search);
 const layout = (query.get("layout") ?? "panel") as WaypointChatProps["layout"];
-const skin = query.get("skin") === "antd" ? antdSkin : {};
+const skin = query.has("primitives")
+  ? { primitives: antdPrimitives }
+  : query.get("skin") === "antd"
+    ? antdSkin
+    : {};
 const width = Number(query.get("width") ?? 768);
 const content: Conversation = {
   protocol: "1.0",

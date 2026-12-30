@@ -1,10 +1,5 @@
-import { readFileSync } from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
-
-const reference = readFileSync(
-  new URL("./natural-controls-baseline.css", import.meta.url),
-  "utf8",
-);
+import { compareStyles } from "./style-comparison";
 
 const focusResets = {
   universal: ":focus { outline: none }",
@@ -13,18 +8,21 @@ const focusResets = {
   application:
     ".app button:focus, .app input:focus, .app textarea:focus, .app select:focus, .app a:focus, .app summary:focus, .app div:focus { outline: none }",
 };
-async function reset(page: Page, rule: string, first: boolean): Promise<void> {
-  const css = await page
-    .locator('style[data-vite-dev-id$="/src/react/styles.css"]')
-    .evaluate((element: HTMLStyleElement) => {
-      element.sheet!.disabled = true;
-      return element.textContent!;
-    });
+async function reset(page: Page, rule: string, first: boolean) {
   await page
     .locator("body")
     .evaluate((element) => element.classList.add("app"));
-  for (const content of first ? [rule, css] : [css, rule])
-    await page.addStyleTag({ content });
+  await page
+    .locator('style[data-vite-dev-id$="/src/react/styles.css"]')
+    .evaluate(
+      (sheet, { first, rule }) => {
+        const reset = document.createElement("style");
+        reset.textContent = rule;
+        if (first) sheet.before(reset);
+        else document.head.append(reset);
+      },
+      { first, rule },
+    );
   await page.addStyleTag({
     content:
       "*, *::before, *::after { transition: none !important; animation: none !important; }",
@@ -55,38 +53,20 @@ for (const skin of ["neutral", "antd"])
           await page.keyboard.press("Tab");
           await target.focus();
           await expect(target).toBeFocused();
-          const ring = await target.evaluate((element) => {
-            const style = getComputedStyle(element);
-            return { style: style.outlineStyle, width: style.outlineWidth };
-          });
-          const hostWins =
-            name === "application" &&
-            !(
-              skin === "antd" &&
-              ["#gallery-button", "#gallery-unavailable"].includes(selector)
-            );
-          expect(ring.style, selector).toBe(hostWins ? "none" : "solid");
-          if (hostWins) {
-            const previous = await target.evaluate((element, reference) => {
-              const sheets = Array.from(
-                document.querySelectorAll<HTMLStyleElement>("style"),
-              ).filter((sheet) =>
-                sheet.textContent?.includes("[data-wp-owned]:where(.waypoint)"),
-              );
-              const contents = sheets.map((sheet) => sheet.textContent);
-              try {
-                for (const sheet of sheets) sheet.textContent = reference;
-                const style = getComputedStyle(element);
-                return { style: style.outlineStyle, width: style.outlineWidth };
-              } finally {
-                sheets.forEach((sheet, index) => {
-                  sheet.textContent = contents[index]!;
-                });
-              }
-            }, reference);
-            expect(ring, selector).toEqual(previous);
-          } else
-            expect(parseFloat(ring.width), selector).toBeGreaterThanOrEqual(2);
+          const ring = await compareStyles(target, [
+            "outline-style",
+            "outline-width",
+            "outline-color",
+            "outline-offset",
+          ]);
+          expect(ring.actual, selector).toEqual(ring.baseline);
+          if (name !== "application") {
+            expect(ring.actual["outline-style"], selector).toBe("solid");
+            expect(
+              parseFloat(ring.actual["outline-width"]!),
+              selector,
+            ).toBeGreaterThanOrEqual(2);
+          }
         }
         await page
           .getByRole("button", { name: "Message outline", exact: true })

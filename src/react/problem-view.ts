@@ -56,9 +56,6 @@ export const problemAction = (
         ].includes(problem.code)
       ? "retry"
       : undefined;
-export const isConversationReadProblem = (problem: Problem | null) =>
-  problem?.id === "conversation-read";
-
 export interface ProblemDisplayOptions {
   checking?: boolean;
   planStopped?: boolean;
@@ -78,7 +75,7 @@ export function visibleProblem(
       !isPlanNotice(problem)
     ) &&
     !problem.confirmation &&
-    !(options.conversationUnavailable && isConversationReadProblem(problem))
+    !(options.conversationUnavailable && problem.id === "conversation-read")
     ? problem
     : undefined;
 }
@@ -117,7 +114,7 @@ export function problemView(
   // A read that failed for now names the conversation, not the site; one
   // that found the conversation gone keeps its own text.
   const readFailed =
-    isConversationReadProblem(problem) &&
+    problem.id === "conversation-read" &&
     ["unavailable", "retryable"].includes(problem.code);
   const key: MessageKey = isPlanNotice(problem)
     ? problem.code === planBusy.code

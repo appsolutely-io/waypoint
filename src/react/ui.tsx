@@ -171,7 +171,6 @@ import {
   type ChunkLoad,
 } from "./chunks";
 import {
-  isConversationReadProblem,
   pendingProblem,
   visibleProblem,
   replyRowView,
@@ -1192,9 +1191,6 @@ export const partNames: readonly PartName[] = [
   "recoveryActions",
   "writingIndicator",
 ];
-const problemReadAction = "status";
-const conversationReloadAction = "reload";
-
 /** The one action of a default problem text. */
 function ProblemAction({
   problem,
@@ -1224,7 +1220,7 @@ function ProblemAction({
   return (
     <ActionButton
       action={{
-        id: problemReadAction,
+        id: "status",
         labelKey: isPlanNotice(problem)
           ? "chat.reload"
           : action === "retry"
@@ -3635,25 +3631,15 @@ function ChatBody({
     const was = problemFocus.current;
     if (!was || was.element.isConnected) return;
     problemFocus.current = null;
-    const readAction = `[data-action="${problemReadAction}"]`;
-    const failedRead =
-      isConversationReadProblem(state.problem) &&
-      !provider.problemText &&
-      was.element.matches(readAction);
-    if (conversationProblem && !failedRead) return;
     const guard = {
       owner: was.owner,
       removed: was.element,
       stillCurrent: () => chatFocus.value.owner() === was.owner,
     };
-    if (failedRead) {
-      const replacement = conversationAlert.current?.querySelector<HTMLElement>(
-        state.conversationUnavailable
-          ? `[data-action="${conversationReloadAction}"]`
-          : readAction,
-      );
-      if (focusFor(chatFocus.value, replacement, guard)) return;
-    }
+    const replacement = conversationAlert.current?.querySelector<HTMLElement>(
+      ':is(button, [role="button"]):not([aria-disabled="true"]:not([aria-busy="true"]))',
+    );
+    if (focusFor(chatFocus.value, replacement, guard)) return;
     focusFor(chatFocus.value, chatFocus.value.composer(), {
       ...guard,
       fallback: chatFocus.value.transcript(),
@@ -4902,12 +4888,19 @@ function ChatBody({
               role="alert"
               tabIndex={-1}
               data-announcement={state.announcement}
+              onFocus={(event) => {
+                if (!composedContains(event.currentTarget, event.target))
+                  return;
+                problemFocus.current = {
+                  element: event.target,
+                  owner: chatFocus.value.owner(),
+                };
+              }}
             >
               {state.conversationUnavailable && (
                 <span>
                   {t("chat.conversationUnavailable")}
                   <B
-                    data-action={conversationReloadAction}
                     onPress={reload.press}
                     aria-busy={reload.busy || undefined}
                     aria-disabled={reload.busy || undefined}
@@ -4917,17 +4910,7 @@ function ChatBody({
                 </span>
               )}
               {conversationProblem && problem ? (
-                <span
-                  key={state.announcement}
-                  onFocus={(event) => {
-                    if (!composedContains(event.currentTarget, event.target))
-                      return;
-                    problemFocus.current = {
-                      element: event.target,
-                      owner: chatFocus.value.owner(),
-                    };
-                  }}
-                >
+                <span key={state.announcement}>
                   {problem.text}
                   {problem.action ??
                     (!provider.problemText &&

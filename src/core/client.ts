@@ -4086,22 +4086,23 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       : undefined;
   };
   let runner = makeRunner();
-  const runConfirmed = (
+  const settleConfirmedHandoff = (
     scope: ScopeSignal,
-    planId: string,
-    digest: string,
-    acceptance?: ExecutionAcceptance,
-  ): RunHandoff | undefined => {
-    const handoff = runner?.runWithOutcome(planId, digest, acceptance);
-    if (!scope.aborted && handoff?.outcome === "other-active")
+    handoff: RunHandoff | undefined,
+  ): Promise<void> | undefined => {
+    if (!scope.aborted && handoff?.outcome === "other-active") {
+      // Publishing can throw; observe the known collision before reporting it.
+      const settled = handoff.promise.catch(() => undefined);
       report({ ...planBusy });
+      return settled;
+    }
     if (
       !scope.aborted &&
       handoff?.outcome === "banned" &&
       (!state.problem || isPlanNotice(state.problem))
     )
       report({ ...planStoppedHere });
-    return handoff;
+    return handoff?.promise;
   };
   const stoppedPlans = new Set<string>();
   const runLegacyPlan = async (
@@ -4131,11 +4132,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     if (id) {
       let handoff: RunHandoff | undefined;
       try {
-        if (confirmation)
-          handoff = runConfirmed(confirmation, id, confirmedDigest);
-        await (confirmation
-          ? handoff?.promise
-          : runner?.run(id, confirmedDigest));
+        if (confirmation) {
+          handoff = runner?.runWithOutcome(id, confirmedDigest);
+          await settleConfirmedHandoff(confirmation, handoff);
+        } else await runner?.run(id, confirmedDigest);
       } catch (error) {
         // A binding refusal belongs to the binding owner, not the plan.
         if (
@@ -4265,16 +4265,18 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
             confirmedDigests.set(gateKey(planId), digest),
           runConfirmed: (scope, planId, digest, acceptance) => {
             if (!acceptance) return runLegacyPlan(planId, digest, scope);
-            const handoff = runConfirmed(scope, planId, digest, acceptance);
-            return handoff?.promise.catch((error: unknown) => {
-              // A refused read was already reported by the gate.
-              if (
-                handoff.outcome !== "other-active" &&
-                !scope.aborted &&
-                !(error instanceof PlanReadRefused)
-              )
-                report({ code: "unavailable", id: planId });
-            });
+            const handoff = runner?.runWithOutcome(planId, digest, acceptance);
+            return settleConfirmedHandoff(scope, handoff)?.catch(
+              (error: unknown) => {
+                // A refused read was already reported by the gate.
+                if (
+                  handoff?.outcome !== "other-active" &&
+                  !scope.aborted &&
+                  !(error instanceof PlanReadRefused)
+                )
+                  report({ code: "unavailable", id: planId });
+              },
+            );
           },
         }));
       }),

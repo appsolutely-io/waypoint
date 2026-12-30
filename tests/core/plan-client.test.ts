@@ -165,6 +165,7 @@ async function confirmationClient(protectedPlans = false) {
     send,
     writes,
     problemIds,
+    clock: manual.clock,
     read,
     readPlan,
     step,
@@ -208,6 +209,96 @@ it.each([false, true])(
     }
   },
 );
+
+it.each([false, true])(
+  "keeps busy and handles the run rejection if notice publication fails (protected: %s)",
+  async (protectedPlans) => {
+    const h = await confirmationClient(protectedPlans);
+    const error = new Error("clock failed while publishing busy");
+    const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      h.offer("plan-b");
+      const second = h.client.confirmPlan();
+      await flush();
+      h.offer("plan-a");
+      const first = h.client.confirmPlan();
+      await flush();
+      h.accept(1);
+      await flush();
+      expect(h.writes).toEqual(["plan-a"]);
+      const now = h.clock.now;
+      let threw = false;
+      h.clock.now = () => {
+        if (!threw && h.client.getSnapshot().problem?.id === planBusy.id) {
+          threw = true;
+          throw error;
+        }
+        return now();
+      };
+      h.accept(0);
+      if (protectedPlans) await expect(second).rejects.toBe(error);
+      else await second;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(diagnostic).toHaveBeenCalledWith(
+        "Waypoint platform.clock.now failed",
+        error,
+      );
+      expect(h.client.getSnapshot().problem).toEqual(planBusy);
+      expect(unhandled).toEqual([]);
+      expect(h.problemIds).toEqual([]);
+      h.step.resolve();
+      await first;
+      expect(h.writes).toEqual(["plan-a"]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      diagnostic.mockRestore();
+      h.client.dispose();
+    }
+  },
+);
+
+it("reports busy when a second acceptance for a stopped plan arrives during another run", async () => {
+  const h = await confirmationClient(true);
+  const planA = "plan-a";
+  const planB = "plan-b";
+  try {
+    h.offer(planA);
+    const first = h.client.confirmPlan();
+    await flush();
+    h.offer(planA, 3);
+    const second = h.client.confirmPlan();
+    await flush();
+    h.accept(0);
+    await flush();
+    expect(h.writes).toEqual([planA]);
+    h.step.reject(new Error("step failed"));
+    await h.stopStarted;
+    h.stop.resolve();
+    await first;
+
+    h.offer(planB);
+    const other = h.client.confirmPlan();
+    await flush();
+    h.holdPlanRead();
+    h.accept(2);
+    await flush();
+    expect(h.readPlan.mock.lastCall?.[0]).toBe(planB);
+    h.problemIds.length = 0;
+    h.accept(1, false);
+    await second;
+    expect(h.client.getSnapshot().problem).toEqual(planBusy);
+    expect(h.problemIds).toEqual([planBusy.id]);
+    expect(h.writes).toEqual([planA]);
+    h.firstRead.resolve(h.running(planB));
+    await other;
+    expect(h.writes).toEqual([planA, planB]);
+  } finally {
+    h.client.dispose();
+  }
+});
 
 it.each(["success", "failure", "user Stop"] as const)(
   "classifies another accepted Confirm when the current step is open (%s)",

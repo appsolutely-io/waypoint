@@ -3635,13 +3635,6 @@ function ChatBody({
   useLayoutEffect(() => {
     const was = problemFocus.current;
     const alert = conversationAlert.current;
-    // The live region stays mounted even after its last child disappears.
-    if (
-      was?.element === alert &&
-      !alert.hasChildNodes() &&
-      deepActiveElement(alert.ownerDocument) === alert
-    )
-      [field.current, chatFocus.value.transcript()].find(focusable)?.focus();
     if (!was || was.element.isConnected) return;
     problemFocus.current = null;
     // A host action can hide itself without changing the problem.

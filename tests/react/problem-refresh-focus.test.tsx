@@ -11,7 +11,7 @@ import {
 } from "../../src/core/client";
 import { WaypointChat } from "../../src/react/index";
 import { antdSkin } from "../../src/skin-antd";
-import { config, deferred, flush } from "../support/client";
+import { config, createManualClock, deferred, flush } from "../support/client";
 
 const clients: WaypointClient[] = [];
 afterEach(async () => {
@@ -262,7 +262,7 @@ it("returns to the composer when Retry clears a failed refresh", async () => {
 });
 
 it.each(["alert", "outside"])(
-  "hands off only focus still on the alert when a later read succeeds (%s)",
+  "keeps focus in place when a later read clears the alert (%s)",
   async (target) => {
     const { client, read } = await failedRefresh();
     render(
@@ -284,32 +284,48 @@ it.each(["alert", "outside"])(
     });
     expect(alert().children).toHaveLength(0);
     expect(document.activeElement).toBe(
-      target === "outside"
-        ? outside
-        : screen.getByRole("textbox", { name: "Message" }),
+      target === "outside" ? outside : alert(),
     );
   },
 );
 
-it("focuses the alert when negotiation fails again", async () => {
+it("preserves the draft on Enter after automatic startup recovery", async () => {
+  const { clock, advance } = createManualClock();
   const base = config();
-  const negotiate = vi.fn(async () => {
-    throw new Error("offline");
-  });
+  const negotiate = vi
+    .fn(base.transport.negotiate)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockRejectedValueOnce(new Error("offline"));
+  const send = vi.fn(base.transport.send);
   const client = createWaypointClient({
     ...base,
-    transport: { ...base.transport, negotiate },
+    platform: { ...base.platform, clock },
+    transport: { ...base.transport, negotiate, send },
   });
   clients.push(client);
   await client.ready;
+  const draft = "Draft";
+  await client.setDraft(draft);
   render(<WaypointChat client={client} />);
+  const user = userEvent.setup();
   const retry = () => within(alert()).getByRole("button", { name: "Retry" });
   const original = retry();
   original.focus();
-  await userEvent.setup().keyboard("{Enter}");
+  await user.keyboard("{Enter}");
+  await act(flush);
   expect(negotiate).toHaveBeenCalledTimes(2);
   expect(original.isConnected).toBe(false);
   expect(retry()).toBeTruthy();
+  expect(document.activeElement).toBe(alert());
+
+  await act(() => advance(2_000));
+  expect(negotiate).toHaveBeenCalledTimes(3);
+  expect(client.getSnapshot().problem).toBeNull();
+  expect(alert().children).toHaveLength(0);
+  await user.keyboard("{Enter}");
+  await act(flush);
+  expect(send).not.toHaveBeenCalled();
+  expect(client.getSnapshot().draft).toBe(draft);
   expect(document.activeElement).toBe(alert());
 });
 

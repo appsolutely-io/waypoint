@@ -133,7 +133,7 @@ function DrawerLauncher() {
           <Picker label="Drawer date" value="" onChange={() => {}} />
           <DatePicker
             aria-label="Host drawer date"
-            classNames={{ popup: { root: "host-date-popup" } }}
+            {...{ classNames: { popup: { root: "host-date-popup" } } }}
             showTime
           />
         </Drawer>
@@ -388,7 +388,9 @@ createRoot(document.getElementById("root")!).render(
         ? controlSize
         : undefined
     }
-    {...(clearable ? { input: clearOptions, textArea: clearOptions } : {})}
+    {...(clearable
+      ? { input: clearOptions as object, textArea: clearOptions }
+      : {})}
     componentDisabled={query.has("disabledControls") || undefined}
   >
     <div id="host" style={{ inlineSize: width }}>

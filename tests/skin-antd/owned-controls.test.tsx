@@ -34,7 +34,9 @@ it("opens the owned date popup without logging an antd warning", async () => {
   try {
     render(
       <ConfigProvider
-        datePicker={{ classNames: { popup: { root: "configured-popup" } } }}
+        {...{
+          datePicker: { classNames: { popup: { root: "configured-popup" } } },
+        }}
       >
         <OwnedDate label="Date" value="" onChange={() => {}} />
       </ConfigProvider>,

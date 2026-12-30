@@ -9,7 +9,7 @@ it.each([
   "gives antd $version its supported popup class prop",
   async ({ version, semantic }) => {
     const DatePicker = vi.fn(
-      (_props: React.ComponentProps<typeof import("antd").DatePicker>) => null,
+      (_props: { classNames?: unknown; popupClassName?: string }) => null,
     );
     vi.resetModules();
     vi.doMock("antd", async (importActual) => ({

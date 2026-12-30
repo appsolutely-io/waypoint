@@ -644,6 +644,105 @@ it.each([false, true])(
   },
 );
 
+it.each([false, true])(
+  "keeps the stream unavailable when renewal interrupts Retry (callback: %s)",
+  async (callsListener) => {
+    const base = config();
+    const time = createManualClock();
+    const retryAt = 8000;
+    const fault = new Error("subscribe failed during renewal");
+    const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+    const listeners: Subscription["listener"][] = [];
+    let negotiations = 0;
+    const client = createWaypointClient({
+      ...base,
+      platform: { ...base.platform, clock: time.clock },
+      transport: {
+        ...base.transport,
+        async negotiate() {
+          if (++negotiations > 1) throw new Error("renewal unavailable");
+          return { protocol: "1.0", capabilities: [], agreementId: "a" };
+        },
+        async readPage(id, { cursor }) {
+          if (cursor !== undefined)
+            throw new ConversationReadError(id, 409, {
+              code: "agreement-expired",
+              id: "agreement",
+            });
+          const now = time.clock.now();
+          if (now > 0 && now < retryAt)
+            throw new ConversationReadError(id, 503);
+          return {
+            conversation: {
+              id,
+              protocol: "1.0",
+              title: "Chat",
+              messages: [
+                {
+                  id: "last",
+                  role: "user",
+                  content: "Last",
+                  blocks: [],
+                  createdAt: 1,
+                },
+              ],
+            },
+            outline: [
+              { id: "first", role: "user", text: "First", revision: "1" },
+              { id: "last", role: "user", text: "Last", revision: "1" },
+            ],
+            snapshotId: "snapshot",
+            olderCursor: "older",
+            heldClientMessageIds: [],
+          };
+        },
+        subscribe(_id, listener) {
+          if (listeners.push(listener) === 2) {
+            void client.refresh();
+            if (callsListener) listener({ type: "status", status: "open" });
+            throw fault;
+          }
+          return () => {};
+        },
+      },
+    });
+    try {
+      await client.ready;
+      listeners[0]!({ type: "status", status: "reconnecting" });
+      await time.advance(retryAt);
+      expect(client.getSnapshot().streamUnavailable).toBe(true);
+      expect(await client.loadOlder()).toBe(false);
+      await flush();
+      expect(negotiations).toBe(2);
+      expect(client.getSnapshot().problem?.id).toBe("agreement");
+      const pendingBeforeRetry = time.pending();
+
+      const retry = vi.fn(() => client.refresh());
+      if (callsListener) {
+        expect(retry, "Retry throws synchronously after the callback").toThrow(
+          fault,
+        );
+        expect(retry.mock.results[0]?.value).toBe(fault);
+      } else {
+        await expect(retry()).resolves.toMatchObject({ kind: "loaded" });
+      }
+      await flush();
+      expect(negotiations).toBe(3);
+      expect(listeners).toHaveLength(2);
+      expect(
+        client.getSnapshot().status,
+        "Retry leaves the stream unavailable",
+      ).toBe("unavailable");
+      expect(time.pending(), "Retry adds no stream probe timer").toBe(
+        pendingBeforeRetry,
+      );
+    } finally {
+      client.dispose();
+      diagnostic.mockRestore();
+    }
+  },
+);
+
 it.each([401, 404])(
   "stops bound probes for classified HTTP %i after a loaded reply",
   async (status) => {

@@ -1717,6 +1717,78 @@ describe("an unwritten restored edit whose stored draft was replaced", () => {
     f.fail(false);
   }
   describe("keeping displaced input", () => {
+    it("does not restore a saved Edit when its replay fails and a peer replaces the draft", async () => {
+      const f = await fixture(false, { more: 1 });
+      try {
+        f.loseAcknowledgement(true);
+        await f.client.editRestored("restored");
+        f.loseAcknowledgement(false);
+        expect((await f.reload()).draft).toBe("Typed\n\nRecovered");
+
+        f.fail(true);
+        await f.client.discardRestored("more-0");
+        await f.reopen(f.client);
+        await f.client.switchConversation("other");
+        f.fail(false);
+        await f.other.setDraft("Foreign");
+        await f.client.switchConversation("conversation-a");
+
+        expect(f.client.getSnapshot().draft).toBe("Foreign");
+        expect(kept(f), "a saved Edit adds no restored item").toEqual([]);
+      } finally {
+        f.end();
+      }
+    });
+
+    it("omits a file from displaced input when its source was discarded by a peer", async () => {
+      const f = await fixture(false, { files: ["f.pdf"] });
+      try {
+        await f.client.editRestored("restored");
+        expect(f.client.getSnapshot().draftAttachmentsUnavailable).toBe(true);
+        f.fail(true);
+        await f.client.setDraft("Mine");
+        await f.client.switchConversation("other");
+        await f.other.discardRestored("restored");
+        f.fail(false);
+        await f.other.setDraft("Foreign");
+        await f.client.switchConversation("conversation-a");
+
+        expect(f.client.getSnapshot().draft).toBe("Foreign");
+        const items = kept(f);
+        expect(items.map((item) => item.content)).toEqual(["Mine"]);
+        expect(
+          items[0]!.files ?? [],
+          "no file from the peer's Discard",
+        ).toEqual([]);
+      } finally {
+        f.end();
+      }
+    });
+
+    it("saves the text in the first Edit of an unsaved copy", async () => {
+      const f = await fixture(false);
+      try {
+        await displace(f, "Mine");
+        await f.client.switchConversation("conversation-a");
+        const items = kept(f);
+        expect(items.map((item) => item.content)).toEqual(["Mine"]);
+        const id = items[0]!.id;
+        expect(
+          (await f.reload()).restored.map((item) => item.id),
+        ).not.toContain(id);
+
+        await f.client.editRestored(id);
+
+        expect(
+          (await f.reload()).draft,
+          "the first Edit saves the copy's text",
+        ).toBe("Foreign\n\nMine");
+        expect(f.client.getSnapshot().draft).toBe("Foreign\n\nMine");
+      } finally {
+        f.end();
+      }
+    });
+
     it("does not retry storage on a same-conversation switch with only a pending copy", async () => {
       const f = await fixture(false);
       try {

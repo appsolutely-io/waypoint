@@ -1921,7 +1921,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       if (
         operation.kind === "edit-restored" &&
         next !== record &&
-        !operation.sent &&
         operation.content &&
         keep
       )
@@ -2187,8 +2186,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
               next = ordinary.reduce(applyOperation, read);
               const dropsWrite = () => next === read && read !== owner.stored;
               if (ordinary.length !== reconciled.length) {
-                // A replayed Edit can leave the ordinary record unchanged and
-                // still need the full fold to save another pending copy.
+                // An Edit of an unsaved copy has no effect without that copy,
+                // so both are applied together.
                 const usesKeep = ordinary.some(
                   (operation) =>
                     operation.kind === "edit-restored" &&

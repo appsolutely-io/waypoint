@@ -5,6 +5,7 @@
 // budget, and accepts only a reply that answers this exact request.
 import { NOT_CANCELLED, reportHostError } from "./host-callback";
 import { acknowledgmentOf } from "./acknowledgment";
+import { planReadId } from "./plan-notice";
 import { readProblem } from "./problem";
 import { onAbort, type ScopeSignal } from "./scope";
 import { createRetryWait, MAX_TIMEOUT_MS, type RetryWait } from "./retry-wait";
@@ -541,7 +542,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
       const authorized = !scope.aborted && !owner.signal.aborted;
       end();
       owner.abort();
-      if (authorized) context.report({ code: "unavailable", id: "plan-read" });
+      if (authorized) context.report({ code: "unavailable", id: planReadId });
     };
     const timer = clock.setTimeout(expire, INTENT_BUDGET_MS);
     onAbort(scope, stop);
@@ -560,7 +561,7 @@ export function createIntentMachine(context: IntentContext): IntentMachine {
           (owned) =>
             owned &&
             !scope.aborted &&
-            context.report(readProblem(error, "plan-read")),
+            context.report(readProblem(error, planReadId)),
         ),
     );
   };

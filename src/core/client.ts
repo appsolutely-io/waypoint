@@ -3645,10 +3645,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           signal.aborted ||
           binding !== stream ||
           bound !== agreement ||
-          (rebinding !== undefined && rebinding !== binding.createdBy) ||
-          bindingStall
+          (rebinding !== undefined && rebinding !== binding.createdBy)
         )
           return;
+        if (bindingStall) {
+          if (state.problem !== bindingStall) report(bindingStall);
+          return;
+        }
         if (result.kind === "loaded") {
           // Ownership passes to the reopened connection before it can fail.
           binding.episode = undefined;

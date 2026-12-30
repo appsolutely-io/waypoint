@@ -84,13 +84,13 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.problem.refresh": "Refresh",
   "chat.resend": "Resend",
   "chat.withdraw": "Withdraw",
-  "chat.restored": "Withdrawn messages",
+  "chat.restored": "Restored text",
   "chat.restoredEdit": "Edit",
   "chat.restoredDiscard": "Discard",
   "chat.restoredFiles": "Pick {names} again.",
   "chat.restoredFilesUnavailable": "Files unavailable.",
   "chat.restoredFilesRequired":
-    "Pick the files again, or discard the withdrawn message to send its text without files.",
+    "Pick the files again, or discard the restored item to send the text without files.",
   "chat.dismiss": "Dismiss",
   "chat.historyOlder": "Load older messages",
   "chat.historyLoading": "Loading older messages…",
@@ -435,6 +435,8 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   "chat.problem.replaced": "A newer version replaced this. Refresh to see it.",
   "chat.problem.needsAttention":
     "This plan needs your attention. Review its status.",
+  "chat.problem.stepUncertain":
+    "A step request for a plan failed, and this window stopped that run. The step may have taken effect, even if the plan shows it as failed or shows no result.",
   "chat.problem.answered": "This question was already answered.",
   "chat.reply.stopRefused":
     "The reply you just asked to stop could not be stopped.",

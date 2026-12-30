@@ -8,10 +8,10 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { PlanRecord } from "../../src/protocol/generated";
+import type { PlanRecord, Problem } from "../../src/protocol/generated";
 import samples from "../protocol/samples.json";
-import { config, flush } from "../support/client";
-import type { WaypointClient } from "../../src/core/client";
+import { config, deferred, flush } from "../support/client";
+import type { ClientConfig, WaypointClient } from "../../src/core/client";
 
 const RETRYABLE = "Something went wrong for a moment. Try again.";
 const clients: WaypointClient[] = [];
@@ -164,14 +164,31 @@ for (const skin of ["default", "antd"] as const)
     },
   );
 
-it("a refused confirmation immediately says why it was refused", async () => {
+async function refusedConfirmation(failRead = false) {
   const { WaypointChat, createWaypointClient } = await load();
   const base = config();
+  const readStarted = deferred<void>();
+  const readReply = deferred<void>();
+  let refused = false;
+  let listener!: Parameters<ClientConfig["transport"]["subscribe"]>[1];
   const client = createWaypointClient({
     ...base,
     transport: {
       ...base.transport,
+      subscribe: (_id, next) => {
+        listener = next;
+        return () => {};
+      },
+      read: async (...args) => {
+        if (refused) {
+          readStarted.resolve();
+          await readReply.promise;
+          if (failRead) throw { code: "unavailable" };
+        }
+        return base.transport.read(...args);
+      },
       send: async () => {
+        refused = true;
         throw { code: "refused", id: "r", confirmation: { reason: "missing" } };
       },
     },
@@ -195,12 +212,65 @@ it("a refused confirmation immediately says why it was refused", async () => {
     expect(button).not.toBeNull();
     return button!;
   });
-  act(() => confirm.click());
-  await waitFor(() =>
-    expect(client.getSnapshot().confirmationRefusal).toBeTruthy(),
-  );
-  const statuses = [
-    ...document.querySelectorAll('[data-confirmation] [role="status"]'),
-  ].map((element) => element.textContent);
-  expect(statuses).toContain("The site refused this request.");
+  await act(async () => {
+    confirm.click();
+    await readStarted.promise;
+  });
+  expect(client.getSnapshot().problem?.confirmation?.reason).toBe("missing");
+  return {
+    client,
+    tell: (problem: Problem) =>
+      act(async () => {
+        listener({
+          type: "frame",
+          frame: { type: "problem", protocol: "1.0", sequence: 1, problem },
+        });
+        await flush();
+      }),
+    endRead: () =>
+      act(async () => {
+        readReply.resolve();
+        await flush();
+      }),
+    statuses: () =>
+      [...document.querySelectorAll('[data-confirmation] [role="status"]')].map(
+        (element) => element.textContent,
+      ),
+  };
+}
+
+it("a refused confirmation immediately says why it was refused", async () => {
+  const { endRead, statuses } = await refusedConfirmation();
+  try {
+    expect(statuses()).toContain("The site refused this request.");
+  } finally {
+    await endRead();
+  }
+});
+
+it("a repeated refusal shows its reason again after the conversation read fails", async () => {
+  const { client, tell, endRead, statuses } = await refusedConfirmation(true);
+  const problem = client.getSnapshot().problem!;
+  await endRead();
+  expect(client.getSnapshot().problem?.code).toBe("unavailable");
+  expect(statuses()).not.toContain("The site refused this request.");
+  await tell(structuredClone(problem));
+  expect(client.getSnapshot().problem).toEqual(problem);
+  expect(statuses()).toContain("The site refused this request.");
+});
+
+it("a refused confirmation keeps its reason when the stream repeats the problem", async () => {
+  const { client, tell, endRead, statuses } = await refusedConfirmation();
+  const problem = client.getSnapshot().problem!;
+  try {
+    await tell(structuredClone(problem));
+    expect(client.getSnapshot().problem).not.toBe(problem);
+  } finally {
+    await endRead();
+  }
+  expect(client.getSnapshot().problem).toEqual(problem);
+  expect(client.getSnapshot().confirmationRefusal).toMatchObject({
+    problemId: problem.id,
+  });
+  expect(statuses()).toContain("The site refused this request.");
 });

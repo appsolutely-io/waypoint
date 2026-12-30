@@ -17,7 +17,12 @@ import type {
 import { asProblem } from "./problem";
 import { DEFAULT_FLOW_TABS, flowTabId } from "./flow-tabs";
 import { flowValues, jsonData, reviewedText, takeFlow } from "./flows";
-import type { ExecutionAcceptance, Flow, Problem } from "../protocol/generated";
+import type {
+  ExecutionAcceptance,
+  Flow,
+  PlanRecord,
+  Problem,
+} from "../protocol/generated";
 import type { Scope, ScopeSignal } from "./scope";
 import {
   conversationTail,
@@ -116,6 +121,7 @@ export interface OnDemandContext {
   refusedPending(planId: string): boolean;
   // A plan shown but not controllable here: nothing is sent for it.
   readOnly(planId: string): boolean;
+  adoptedRecord(planId: string): PlanRecord | undefined;
   confirmedDigest(planId: string): string | undefined;
   finishPlanRead(read: Scope): boolean;
   // Reads a plan's record for the scope and shows it unless superseded.
@@ -527,19 +533,7 @@ export function createOnDemand(context: OnDemandContext) {
         input.canSend,
       );
       if (scope.aborted || context.disposed()) return;
-      if (!outcome.accepted) {
-        // A reply observer can report the same ID before the press is sent.
-        if (
-          !input.current() &&
-          (!outcome.problem || context.state().problem?.id !== input.replyId)
-        )
-          return;
-        context.update({
-          confirmationRefusal: { token, problemId: input.replyId },
-        });
-        return;
-      }
-      if (!input.current()) return;
+      if (!outcome.accepted || !input.current()) return;
       if (input.refused(acceptance)) {
         if (!input.stale()) report({ code: "in-doubt", id: input.replyId });
         return;
@@ -589,6 +583,16 @@ export function createOnDemand(context: OnDemandContext) {
         if (record.plan.stage !== "final") {
           client.setPlan(record);
           report({ code: "invalid-plan", id: record.id });
+          return;
+        }
+        // Completion clears the confirmation while Resume may still be in flight.
+        const adopted = context.adoptedRecord(plan.id);
+        if (
+          (adopted?.state === "completed" || adopted?.state === "undone") &&
+          record.recovery?.executionId &&
+          adopted.recovery?.executionId === record.recovery.executionId
+        ) {
+          if (!context.readOnly(plan.id)) client.setPlan(record);
           return;
         }
         const digest = context.confirmedDigest(plan.id);

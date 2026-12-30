@@ -935,12 +935,12 @@ export const english: {
     readonly "chat.problem.refresh": "Refresh";
     readonly "chat.resend": "Resend";
     readonly "chat.withdraw": "Withdraw";
-    readonly "chat.restored": "Withdrawn messages";
+    readonly "chat.restored": "Restored text";
     readonly "chat.restoredEdit": "Edit";
     readonly "chat.restoredDiscard": "Discard";
     readonly "chat.restoredFiles": "Pick {names} again.";
     readonly "chat.restoredFilesUnavailable": "Files unavailable.";
-    readonly "chat.restoredFilesRequired": "Pick the files again, or discard the withdrawn message to send its text without files.";
+    readonly "chat.restoredFilesRequired": "Pick the files again, or discard the restored item to send the text without files.";
     readonly "chat.dismiss": "Dismiss";
     readonly "chat.historyOlder": "Load older messages";
     readonly "chat.historyLoading": "Loading older messages…";
@@ -2513,7 +2513,7 @@ export interface ProblemDisplayOptions {
 }
 
 // @public (undocumented)
-export type ProblemMessageKey = "chat.problem.signIn" | "chat.problem.retryable" | "chat.problem.rateLimited" | "chat.problem.refused" | "chat.problem.closed" | "chat.problem.full" | "chat.problem.declined" | "chat.problem.unavailable" | "chat.problem.storageConcurrency" | "chat.problem.stepUp" | "chat.problem.invalid" | "chat.problem.mismatch" | "chat.problem.agreement" | "chat.problem.attachmentsLost" | "chat.problem.inDoubt" | "chat.problem.replaced" | "chat.problem.needsAttention" | "chat.problem.answered" | "chat.reply.stopRefused" | "chat.problem.details" | "chat.problem.code" | "chat.problem.reference" | "chat.problem.refresh";
+export type ProblemMessageKey = "chat.problem.signIn" | "chat.problem.retryable" | "chat.problem.rateLimited" | "chat.problem.refused" | "chat.problem.closed" | "chat.problem.full" | "chat.problem.declined" | "chat.problem.unavailable" | "chat.problem.storageConcurrency" | "chat.problem.stepUp" | "chat.problem.invalid" | "chat.problem.mismatch" | "chat.problem.agreement" | "chat.problem.attachmentsLost" | "chat.problem.inDoubt" | "chat.problem.replaced" | "chat.problem.needsAttention" | "chat.problem.stepUncertain" | "chat.problem.answered" | "chat.reply.stopRefused" | "chat.problem.details" | "chat.problem.code" | "chat.problem.reference" | "chat.problem.refresh";
 
 // @public
 export interface ReaderRequestContext {

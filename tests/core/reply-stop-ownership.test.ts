@@ -1967,6 +1967,15 @@ it.each([false, true])(
       refusals[0]!.release();
       await vi.waitFor(() => expect(h.negotiations()).toBe(3));
       await flush();
+      await expect(h.client.refresh()).resolves.toMatchObject({
+        kind: "loaded",
+      });
+      expect(h.negotiations(), "refresh reads after successful renewal").toBe(
+        3,
+      );
+
+      await h.renew(["reply-stop"], true);
+      h.honour();
       expect(h.client.canStopReply()).toBe(true);
       const before = h.negotiations();
       h.holdChunk();

@@ -260,12 +260,60 @@ it("does not send when a reply observer starts a switch that has not landed", as
     expect(h.snapshot().conversationId).toBe("conversation-a");
     expect(h.log.sends).toEqual([]);
     await expect(reply).resolves.toEqual({ accepted: false });
+    expect(h.snapshot().awaitedReplies).toEqual([]);
   } finally {
     write.resolve();
     await Promise.all([drafted, switching]);
   }
   expect(h.snapshot().conversationId).toBe("conversation-b");
   expect(h.log.sends).toEqual([]);
+});
+
+it("queues a message with the same ID sent again by the reply observer until the first is withdrawn", async () => {
+  const write = deferred<void>();
+  const save = vi.fn(async () => write.promise);
+  const h = host({ config: { storage: memoryStorage(save).storage } });
+  await h.ready();
+  const drafted = h.client.setDraft("Waiting for storage");
+  const message = {
+    kind: "message",
+    clientReplyId: "observer-reply",
+    clientMessageId: "observer-reply",
+    content: "Do not send",
+  } as const;
+  let switching: Promise<unknown> | undefined;
+  let resent: Promise<unknown> | undefined;
+  const shown: string[][] = [];
+  h.client.subscribe(() => {
+    const contents = (h.snapshot().awaitedReplies ?? []).map(
+      (row) => row.content,
+    );
+    if (contents.join() !== shown.at(-1)?.join()) shown.push(contents);
+  });
+  h.holdSends();
+  h.client.on((event) => {
+    if (event.type !== "reply" || switching) return;
+    switching = h.client.switchConversation("conversation-b");
+    resent = h.client.replyOutcome({ ...message, content: "Send again" });
+  });
+  try {
+    await vi.waitFor(() => expect(save).toHaveBeenCalled());
+    await expect(h.client.replyOutcome(message)).resolves.toEqual({
+      accepted: false,
+    });
+    await vi.waitFor(() => expect(h.log.sends).toHaveLength(1));
+    expect(h.snapshot().awaitedReplies).toMatchObject([
+      { id: message.clientMessageId, content: "Send again" },
+    ]);
+    // The queued message appears only after the first one was withdrawn.
+    expect(
+      shown.slice(shown.findIndex((contents) => contents.length > 0)),
+    ).toEqual([["Do not send"], [], ["Send again"]]);
+  } finally {
+    h.releaseSend();
+    write.resolve();
+    await Promise.all([drafted, switching, resent]);
+  }
 });
 
 it("a waiting request is not sent after a conversation change", async () => {

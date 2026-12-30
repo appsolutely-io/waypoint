@@ -16,6 +16,7 @@ export type ProblemMessageKey =
   | "chat.problem.inDoubt"
   | "chat.problem.replaced"
   | "chat.problem.needsAttention"
+  | "chat.problem.stepUncertain"
   | "chat.problem.answered"
   | "chat.reply.stopRefused"
   | "chat.problem.details"
@@ -51,6 +52,8 @@ export const problemEnglish: ProblemSentences = {
   "chat.problem.replaced": "A newer version replaced this. Refresh to see it.",
   "chat.problem.needsAttention":
     "This plan needs your attention. Review its status.",
+  "chat.problem.stepUncertain":
+    "A step request for a plan failed, and this window stopped that run. The step may have taken effect, even if the plan shows it as failed or shows no result.",
   "chat.problem.answered": "This question was already answered.",
   "chat.reply.stopRefused":
     "The reply you just asked to stop could not be stopped.",
@@ -77,6 +80,8 @@ export const problemSimplifiedChinese: ProblemSentences = {
   "chat.problem.inDoubt": "无法确认刚才的结果。请先查看当前状态，再重试。",
   "chat.problem.replaced": "已有更新的版本。请刷新查看。",
   "chat.problem.needsAttention": "此计划需要您处理。请查看它的状态。",
+  "chat.problem.stepUncertain":
+    "某项计划的一个步骤请求失败，此窗口已停止那次执行。即使计划显示该步骤失败或没有显示结果，该步骤仍可能已生效。",
   "chat.problem.answered": "此问题已被回答。",
   "chat.reply.stopRefused": "未能停止您刚才请求停止的回复。",
   "chat.problem.details": "详情",

@@ -622,9 +622,10 @@ export interface WaypointProviderProps {
    * `reply-stop-refused`. Before branching on `problem.code` or `problem.host`,
    * test `problem.id === "reply-stop-refused"` and return a Stop sentence or
    * `undefined` to keep the stock one. Also match the exact `refused` /
-   * `active-plan` and `stopped` / `plan-stopped-here` pairs first. Providing
-   * `problemText` suppresses the stock Refresh and Reload conversation
-   * controls everywhere, even when it returns `undefined`. To show either
+   * `active-plan`, `stopped` / `plan-stopped-here` and `needs-attention` /
+   * `plan-read` pairs first. Providing `problemText` suppresses the stock
+   * Refresh and Reload conversation controls everywhere, even when it
+   * returns `undefined`. To show either
    * control, return `text` and `action` together. While the
    * confirmation card says that the confirmation changed, it draws no
    * action, not even one returned here.
@@ -3640,13 +3641,24 @@ function ChatBody({
     messageProblem || (shownProblem && editProblem === shownProblem)
       ? undefined
       : shownProblem;
-  const problemFocus = useRef<{ element: Element; owner: string } | null>(null);
+  const problemFocus = useRef<{
+    element: Element;
+    owner: string;
+    announcement: number;
+  } | null>(null);
   useLayoutEffect(() => {
     const was = problemFocus.current;
+    const alert = conversationAlert.current;
     if (!was || was.element.isConnected) return;
     problemFocus.current = null;
-    if (conversationProblem) return;
-    focusFor(chatFocus.value, chatFocus.value.composer(), {
+    // A host action can hide itself without changing the problem.
+    if (
+      conversationProblem &&
+      (was.announcement === state.announcement || !focusable(alert))
+    )
+      return;
+    const target = conversationProblem ? alert : chatFocus.value.composer();
+    focusFor(chatFocus.value, target, {
       owner: was.owner,
       removed: was.element,
       stillCurrent: () => chatFocus.value.owner() === was.owner,
@@ -4930,6 +4942,7 @@ function ChatBody({
                     problemFocus.current = {
                       element: event.target,
                       owner: chatFocus.value.owner(),
+                      announcement: state.announcement,
                     };
                   }}
                 >

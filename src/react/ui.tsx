@@ -622,9 +622,10 @@ export interface WaypointProviderProps {
    * `reply-stop-refused`. Before branching on `problem.code` or `problem.host`,
    * test `problem.id === "reply-stop-refused"` and return a Stop sentence or
    * `undefined` to keep the stock one. Also match the exact `refused` /
-   * `active-plan` and `stopped` / `plan-stopped-here` pairs first. Providing
-   * `problemText` suppresses the stock Refresh and Reload conversation
-   * controls everywhere, even when it returns `undefined`. To show either
+   * `active-plan`, `stopped` / `plan-stopped-here` and `needs-attention` /
+   * `plan-read` pairs first. Providing `problemText` suppresses the stock
+   * Refresh and Reload conversation controls everywhere, even when it
+   * returns `undefined`. To show either
    * control, return `text` and `action` together. While the
    * confirmation card says that the confirmation changed, it draws no
    * action, not even one returned here.

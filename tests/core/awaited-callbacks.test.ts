@@ -37,6 +37,7 @@ const clients: WaypointClient[] = [];
 afterEach(() => {
   clients.splice(0).forEach((client) => client.dispose());
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 const create = (settings: ClientConfig): WaypointClient => {
   const client = createWaypointClient(settings);
@@ -80,6 +81,8 @@ interface Row {
   callback?: string;
   // Whether the site has work the core can cancel; a storage commit has none.
   cancellable: boolean;
+  // The reported failure, when the core raises it instead of the callback.
+  failure?: Error;
   run(h: Harness): Promise<void>;
 }
 
@@ -280,6 +283,44 @@ const writeRow = (name: "storage.set" | "storage.compareAndSet"): Row => ({
     armed = true;
     void tolerate(client.setDraft("first"));
     await h.settle(client);
+  },
+});
+// Every attempt answers, but another writer wins each revision race: the
+// core gives up and reports one conflict, not one failure per attempt.
+const conflictRow = (name: "storage.set" | "storage.compareAndSet"): Row => ({
+  name,
+  cancellable: false,
+  failure: new Error("Storage revision conflict"),
+  run: async () => {
+    // Without a shared lock, a plain write finds the other writer's value.
+    vi.stubGlobal("navigator", {});
+    const memory = createMemoryStorage();
+    let armed = false;
+    let attempts = 0;
+    const storage: StoragePort =
+      name === "storage.set"
+        ? {
+            get: memory.get,
+            remove: memory.remove,
+            set: (key, value) => {
+              if (armed) attempts++;
+              return memory.set(key, armed ? `${value} ` : value);
+            },
+          }
+        : {
+            ...memory,
+            compareAndSet: async (key, expected, value) => {
+              if (!armed) return memory.compareAndSet!(key, expected, value);
+              attempts++;
+              return false;
+            },
+          };
+    const client = create(config({ storage }));
+    await client.ready;
+    armed = true;
+    await tolerate(client.setDraft("first"));
+    await flush();
+    expect(attempts).toBe(5);
   },
 });
 
@@ -664,6 +705,8 @@ const ROWS: Row[] = [
   planRunRow("plans.request"),
   writeRow("storage.set"),
   writeRow("storage.compareAndSet"),
+  conflictRow("storage.set"),
+  conflictRow("storage.compareAndSet"),
   {
     name: "attachments.upload",
     cancellable: true,
@@ -840,7 +883,7 @@ for (const row of ROWS)
           ),
         ).toEqual(
           mode === "live"
-            ? [[message(row.callback ?? row.name), h.original]]
+            ? [[message(row.callback ?? row.name), row.failure ?? h.original]]
             : [],
         );
       });

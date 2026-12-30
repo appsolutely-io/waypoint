@@ -2,7 +2,7 @@
 
 This release supports protected immediate plans under `plan-recovery-v1`: proposal, initial-review, forward-active, readback, completed, cancelled, left-known, left-unconfirmed and left-reopened. Recovery is an additional contract on the existing wire `state`; `canTransition(from, to)` remains a legacy wire-edge helper, including `running` → `undoing`, and is never authorization to execute or a recovery-profile validator.
 
-For a plan without `recovery`, if another plan read returns `running` while the client reads the last step's result, the panel can stay on Running until the next read. Send a `plan.final` frame or publish the updated plan when the run ends, or provide `recovery` so the client can identify the newer result. Even with `recovery`, if a plan read or Undo retry is still pending, the panel waits for a read or update that returns the result.
+For a plan without `recovery`, if another plan read returns `running` while the client reads the last step's result, the panel can stay on Running until the next read. Send a `plan.final` frame or publish the updated plan when the run ends, or provide `recovery` so the client can identify the newer result. With `recovery`, the panel holds a matching execution's Completed or Undone result while an ordinary read is pending. If the last read fails or returns an older or identical record, the panel shows the held result and preserves any read error. A plan update, Stop, a conversation switch or an agreement change discards the result. If an Undo retry is pending when the result arrives or starts while it is held, the panel discards that result too. After a lost Undo reply, call `readPlan()` to check what the host applied.
 
 ## Negotiation and reads
 
@@ -126,7 +126,7 @@ The two core budgets use gzip reference limits chosen for retained input and rec
 | core with lazy recovery  |      42.8 KB | Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard.                                   |
 | core                     |      32.5 KB | Synchronous reply state, recovery eligibility, frame reconciliation and cancellation ownership belong to every core consumer.           |
 | lazy intent client       |       5.0 KB | Complete reply envelope and nested-fact validation remains behind the on-demand intent entry.                                           |
-| lazy client actions      |       4450 B | Host failure observation joins scoped recovery and other optional client actions behind the on-demand entry.                            |
+| lazy client actions      |       4500 B | Read-only checks on late Undo and Resume replies brought this chunk to 4449 B on Node 22, close to the old 4450 B limit.                |
 | lazy conformance runners |      12900 B | Authenticated sessions, safe adapter failures, negotiated scenario selection and the bounded client id check stay in the opt-in runner. |
 | react                    |      65.7 KB | Reply recovery, host activity, named senders, notice rows, paged navigation and failed-part notices retain synchronous UI behavior.     |
 | hooks                    |       7.5 KB | Renderer-neutral reply presentations share recovery eligibility and host-activity decisions with the web UI.                            |

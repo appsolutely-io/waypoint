@@ -77,8 +77,8 @@ const budgets = [
     name: "lazy client actions",
     path: "dist/on-demand.js",
     // Host failure observation joins scoped recovery and other optional client actions behind the on-demand entry.
-    // Node 22 lockfile measurement: 4,263 B.
-    limit: "4450 B",
+    // Rechecking read-only controls on late Undo and Resume replies measured 4,449 B on Node 22.
+    limit: "4500 B",
     gzip: true,
     brotli: false,
   },

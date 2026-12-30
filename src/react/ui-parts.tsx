@@ -51,14 +51,16 @@ export function ActionButton({
 }
 
 const refreshVisit = (snapshot: ClientSnapshot) =>
-  snapshot.pendingRestoration?.visit ?? 0;
+  snapshot.pendingRestoration?.visit ?? snapshot.conversationId;
 
 /** One refresh at a time within a conversation visit. */
 export function useRefresh(run: () => Promise<unknown>) {
   const { client, period } = useProvider();
   const visit = useWaypointSelector(refreshVisit, Object.is, client);
   // Keep the reservation if the same client and visit are shown again.
-  const [running] = useState(() => new WeakMap<WaypointClient, number>());
+  const [running] = useState(
+    () => new WeakMap<WaypointClient, number | string>(),
+  );
   const [, settle] = useState(0);
   const sameVisit = () => refreshVisit(client.getSnapshot()) === visit;
   const done = () => {

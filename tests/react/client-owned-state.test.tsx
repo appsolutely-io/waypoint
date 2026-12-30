@@ -148,11 +148,25 @@ async function missingChat() {
   };
 }
 
-it.each(["conversation-b", "conversation-a"])(
-  "Reload belongs to the visit when switching to %s",
-  async (destination) => {
+it.each([
+  ["conversation-b", "with visit"],
+  ["conversation-a", "with visit"],
+  ["conversation-b", "without visit"],
+] as const)(
+  "Reload belongs to the visit when switching to %s (%s)",
+  async (destination, mode) => {
     const { client, read, hold } = await missingChat();
-    await show(client);
+    if (mode === "without visit") {
+      const snapshot = () => ({
+        ...client.getSnapshot(),
+        pendingRestoration: undefined,
+      });
+      let visible = snapshot();
+      client.subscribe(() => (visible = snapshot()));
+      await show({ ...client, getSnapshot: () => visible });
+    } else {
+      await show(client);
+    }
     const priorPress = kept.get(reloadLabel)!;
     const endOld = hold();
     try {

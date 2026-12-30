@@ -5,9 +5,9 @@ import {
   type ComponentType,
   type ReactNode,
 } from "react";
-import type { ClientSnapshot, WaypointClient } from "../core/client";
+import type { WaypointClient } from "../core/client";
 import { Context, context, useProvider } from "./provider-context";
-import { isReplaced, useWaypointSelector } from "./headless";
+import { isReplaced } from "./headless";
 import { useChunk, retryingLoad, failedAgain, type Chunk } from "./chunks";
 import type { ActionEntry, ActionId } from "./plan-view";
 import type { MessageKey } from "./i18n";
@@ -50,32 +50,27 @@ export function ActionButton({
   );
 }
 
-const refreshVisit = (snapshot: ClientSnapshot) =>
-  snapshot.pendingRestoration?.visit ?? snapshot.conversationId;
-
-/** One refresh at a time within a conversation visit. */
+/**
+ * One refresh at a time: reserved at the press, busy until it settles,
+ * released on every outcome.
+ */
 export function useRefresh(run: () => Promise<unknown>) {
   const { client, period } = useProvider();
-  const visit = useWaypointSelector(refreshVisit, Object.is, client);
-  // Keep the reservation if the same client and visit are shown again.
-  const [running] = useState(
-    () => new WeakMap<WaypointClient, Set<number | string>>(),
-  );
+  // The clients refreshing: still one at a time for a client shown again
+  // after another replaced it.
+  const [running] = useState(() => new Set<WaypointClient>());
   const [, settle] = useState(0);
-  const sameVisit = () => refreshVisit(client.getSnapshot()) === visit;
-  const press = () => {
-    const visits = running.get(client) ?? new Set<number | string>();
-    if (visits.has(visit) || isReplaced(period) || !sameVisit()) return;
-    visits.add(visit);
-    running.set(client, visits);
+  const done = () => {
+    running.delete(client);
     settle((count) => count + 1);
-    const done = () => {
-      visits.delete(visit);
-      if (sameVisit()) settle((count) => count + 1);
-    };
+  };
+  const press = () => {
+    if (running.has(client) || isReplaced(period)) return;
+    running.add(client);
+    settle((count) => count + 1);
     void run().then(done, done);
   };
-  return { busy: running.get(client)?.has(visit) ?? false, press };
+  return { busy: running.has(client), press };
 }
 
 /**

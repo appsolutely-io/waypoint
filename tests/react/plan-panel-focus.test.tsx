@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { StrictMode } from "react";
+import { StrictMode, useLayoutEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { afterEach, describe, expect, it } from "vitest";
 import type { PlanIntentReply } from "../../src/protocol/generated";
 import {
@@ -15,7 +16,7 @@ import {
   createWaypointClient,
   type WaypointClient,
 } from "../../src/core/client";
-import { WaypointChat } from "../../src/react/index";
+import { type DrawerProps, WaypointChat } from "../../src/react/index";
 import { recoveryEnglish } from "../../src/react/recovery-messages";
 import { antdPrimitives } from "../../src/skin-antd/index";
 import { config } from "../support/client";
@@ -34,6 +35,30 @@ function awaiting(id: string) {
   record.confirmation!.token = `review-${id}`;
   record.confirmation!.actionLabel = `Apply ${id}`;
   return record;
+}
+// A host drawer in a portal inside the chat that names no aria-modal.
+function PortalDrawer({
+  open,
+  label,
+  children,
+  focusInto,
+  restoreFocus,
+}: DrawerProps) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!open || !element) return;
+    focusInto?.(element);
+    return () => restoreFocus?.(element);
+  }, [open, focusInto, restoreFocus]);
+  return open
+    ? createPortal(
+        <div ref={box} role="dialog" aria-label={label} tabIndex={-1}>
+          {children}
+        </div>,
+        document.querySelector(".waypoint")!,
+      )
+    : null;
 }
 const composer = () =>
   screen.getByLabelText("Message", { selector: "textarea" });
@@ -385,6 +410,46 @@ describe.each([
       }
     },
   );
+
+  it("leaves the return to a host drawer without aria-modal", async () => {
+    const host = await protectedHost();
+    try {
+      const record = await acceptedReadback(host);
+      const client = await host.open();
+      clients.push(client);
+      client.setPlan(record);
+      await until(() => !("disabled" in client.keepChangesReview()));
+      render(
+        <WaypointChat
+          client={client}
+          primitives={{
+            ...(name === "antd" ? antdPrimitives : {}),
+            drawer: PortalDrawer,
+          }}
+        />,
+      );
+      const keep = (
+        await screen.findByText(recoveryEnglish["chat.recovery.keepChanges"], {
+          selector: "button, button span",
+        })
+      ).closest("button")!;
+      focus(keep);
+      fireEvent.click(keep);
+      const cancel = await waitFor(() =>
+        screen
+          .getByText("Cancel", {
+            selector: '[role="dialog"] button, [role="dialog"] button span',
+          })
+          .closest("button")!,
+      );
+      focus(cancel);
+      fireEvent.click(cancel);
+      await waitFor(() => expect(cancel.isConnected).toBe(false));
+      await waitFor(() => expect(document.activeElement).toBe(keep));
+    } finally {
+      await host.close();
+    }
+  });
 
   it("leaves the former drawer's return to the transcript intact", async () => {
     const host = await protectedHost();

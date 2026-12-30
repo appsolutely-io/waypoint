@@ -13,7 +13,7 @@ import {
   ChunkFailure,
   Part,
 } from "./ui-parts";
-import { MODAL_SELECTOR } from "./dialog-selectors";
+import { DIALOG_SELECTOR, MODAL_SELECTOR } from "./dialog-selectors";
 import type { ConfirmationRecord, Step } from "../protocol/generated";
 import { ConversationRail } from "./conversation-rail";
 import type {
@@ -3709,9 +3709,11 @@ function ChatBody({
         onFocusCapture={(event) => {
           const target = deepTarget(event.nativeEvent) as Element;
           // A drawer restores focus after this commit. Its return takes precedence.
-          // A host's modal around the whole chat is not such a drawer.
-          const modal = target.closest(MODAL_SELECTOR);
-          if (!modal || modal.contains(event.currentTarget)) {
+          // A host's dialog around the whole chat is not such a drawer.
+          const dialog = target.closest(
+            `${DIALOG_SELECTOR}, ${MODAL_SELECTOR}`,
+          );
+          if (!dialog || dialog.contains(event.currentTarget)) {
             recoveryRoot.current = event.target.closest("[data-recovery]");
             planHandoff({ target });
           }

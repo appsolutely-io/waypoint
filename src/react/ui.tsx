@@ -3626,11 +3626,10 @@ function ChatBody({
     messageProblem || (shownProblem && editProblem === shownProblem)
       ? undefined
       : shownProblem;
-  const problemKey = conversationProblem && state.announcement;
   const problemFocus = useRef<{
     element: Element;
     owner: string;
-    key: number | undefined;
+    announcement: number;
   } | null>(null);
   useLayoutEffect(() => {
     const was = problemFocus.current;
@@ -3638,7 +3637,10 @@ function ChatBody({
     if (!was || was.element.isConnected) return;
     problemFocus.current = null;
     // A host action can hide itself without changing the problem.
-    if (conversationProblem && (was.key === problemKey || !focusable(alert)))
+    if (
+      conversationProblem &&
+      (was.announcement === state.announcement || !focusable(alert))
+    )
       return;
     const target = conversationProblem ? alert : chatFocus.value.composer();
     focusFor(chatFocus.value, target, {
@@ -4906,14 +4908,14 @@ function ChatBody({
               )}
               {conversationProblem && problem ? (
                 <span
-                  key={problemKey}
+                  key={state.announcement}
                   onFocus={(event) => {
                     if (!composedContains(event.currentTarget, event.target))
                       return;
                     problemFocus.current = {
                       element: event.target,
                       owner: chatFocus.value.owner(),
-                      key: problemKey,
+                      announcement: state.announcement,
                     };
                   }}
                 >

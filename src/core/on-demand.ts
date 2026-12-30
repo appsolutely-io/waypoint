@@ -135,8 +135,7 @@ export interface OnDemandContext {
   ): Promise<ReplyOutcome>;
   // Records the digest a confirmation was accepted for.
   confirmed(planId: string, digest: string): void;
-  // Starts the run of a confirmed plan, under its acceptance if protected.
-  run(
+  runConfirmed(
     scope: ScopeSignal,
     planId: string,
     digest: string,
@@ -550,7 +549,7 @@ export function createOnDemand(context: OnDemandContext) {
       const problem = context.state().problem;
       if (problem?.code === "plan-changed" && problem.id === planId)
         context.update({ problem: null });
-      await context.run(scope, planId, digest, acceptance);
+      await context.runConfirmed(scope, planId, digest, acceptance);
     },
     async resumePlan(scope: ScopeSignal): Promise<void> {
       await context.ready;

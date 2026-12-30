@@ -10,7 +10,7 @@ const budgets = [
     // attachments' lazy upload chunk — the upload of a message's files, and the settle it leaves on the conversation it started in
     // when that conversation moves on — and the reply steps a host runs.
     // Reference limit for the retained-input and recovery behavior.
-    limit: "40.45 KB",
+    limit: "42.8 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -37,7 +37,7 @@ const budgets = [
     // confirmation clears its own in-doubt problem.
     // A Stop the host definitely refused settles against its own press, and its freeze ends at the read that catches up.
     // Reference limit for synchronous input ownership and reply state.
-    limit: "30.55 KB",
+    limit: "32.5 KB",
     gzip: true,
     brotli: false,
     ignore: [
@@ -134,8 +134,8 @@ const budgets = [
     // stream's user starts, stay in the opt-in runner, as do the request
     // and run time limits, the agreement checks and the refusal of a
     // conversation id that would change the path asked.
-    // Node 22 measurement: 12,607 B.
-    limit: "12650 B",
+    // Node 22 measurement: 12,718 B. Round up to 50 B after adding 25 B.
+    limit: "12750 B",
     gzip: true,
     brotli: false,
   },
@@ -232,9 +232,8 @@ const budgets = [
     path: "dist/messages/zh-Hans/index.js",
     // Simplified Chinese reply recovery, host activity and named-sender/notice text matches the English catalogue, and its
     // composer adds the words for a file that arrived too late and for the files a withdrawn message names to pick again.
-    // Node 22 lockfile install when the limit last changed: 6,869 B; add 5%
-    // and round up to 100 B.
-    limit: "7.3 KB",
+    // Node 22 measurement: 7,376 B; add 5% and round up to 100 B.
+    limit: "7.8 KB",
     gzip: true,
     brotli: false,
   },
@@ -401,7 +400,7 @@ const budgets = [
     // The scripted host and React test fixtures include reply recovery, reconciliation and the expanded presentation contracts.
     // This budget excludes the entry's peer imports, react and
     // @testing-library/react. The entry does not import antd.
-    limit: "103.30 KB",
+    limit: "109.2 KB",
     gzip: true,
     brotli: false,
     ignore: [

@@ -45,7 +45,12 @@ const client = createWaypointClient({
   accountId: "flows-account",
   conversationId: "flows",
   platform: createTestPlatform(),
-  tabs: ["presets", "favourites"],
+  tabs: params.has("tabs")
+    ? Array.from({ length: Number(params.get("tabs")) }, (_, index) => ({
+        id: `tab-${index}`,
+        labelKey: `Saved request collection ${index}`,
+      }))
+    : ["presets", "favourites"],
   transport: {
     negotiate: async () => ({
       protocol: "1.0",
@@ -112,6 +117,7 @@ window.flowFixture = {
 };
 const chat = (
   <WaypointChat
+    layout={params.get("layout") === "page" ? "page" : undefined}
     client={client}
     {...skin}
     {...(scheme === "light" || scheme === "dark"

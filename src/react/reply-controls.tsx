@@ -30,15 +30,15 @@ function ToolSteps({ steps }: { steps: readonly ToolStep[] }) {
   const list = `wp${useId().replace(/[^\w-]/g, "")}-steps`;
   const summary = (step: ToolStep) => (
     <>
-      <span>{step.label ?? t("chat.tool.working")}</span>
+      <span data-wp-owned="">{step.label ?? t("chat.tool.working")}</span>
       {" · "}
-      <span>{t(STATUS[step.status])}</span>
+      <span data-wp-owned="">{t(STATUS[step.status])}</span>
     </>
   );
   const latest = steps.at(-1)!;
   return (
-    <div data-tool-steps="" data-status={latest.status}>
-      {open ? null : <p>{summary(latest)}</p>}
+    <div data-tool-steps="" data-status={latest.status} data-wp-owned="">
+      {open ? null : <p data-wp-owned="">{summary(latest)}</p>}
       {steps.length > 1 ? (
         <B
           aria-expanded={open}
@@ -51,9 +51,9 @@ function ToolSteps({ steps }: { steps: readonly ToolStep[] }) {
         </B>
       ) : null}
       {open ? (
-        <ol id={list}>
+        <ol id={list} data-wp-owned="">
           {steps.map((step) => (
-            <li key={step.id} data-status={step.status}>
+            <li key={step.id} data-status={step.status} data-wp-owned="">
               {summary(step)}
             </li>
           ))}
@@ -197,9 +197,12 @@ export function ReplyControls({
                 : undefined,
           };
         }}
+        data-wp-owned=""
       >
         {actions.length ? (
-          <div data-reply-controls="">{actions.map(button)}</div>
+          <div data-reply-controls="" data-wp-owned="">
+            {actions.map(button)}
+          </div>
         ) : null}
       </div>
       {view.busy ? (
@@ -207,6 +210,7 @@ export function ReplyControls({
           role="group"
           aria-label={t("chat.reply.hostActivityGroup")}
           data-host-activity=""
+          data-wp-owned=""
         >
           <p
             role="status"
@@ -217,12 +221,15 @@ export function ReplyControls({
                 ? "wp-sr-only"
                 : undefined
             }
+            data-wp-owned=""
           >
             {view.busy.label !== undefined &&
             view.busy.kind === "expected-overdue" ? (
               <>
                 {shownInFeed ? (
-                  <span className="wp-sr-only">{view.busy.label}</span>
+                  <span className="wp-sr-only" data-wp-owned="">
+                    {view.busy.label}
+                  </span>
                 ) : (
                   view.busy.label
                 )}{" "}
@@ -233,7 +240,9 @@ export function ReplyControls({
             )}
           </p>
           {view.busy.actions.length ? (
-            <div data-reply-controls="">{view.busy.actions.map(button)}</div>
+            <div data-reply-controls="" data-wp-owned="">
+              {view.busy.actions.map(button)}
+            </div>
           ) : null}
         </div>
       ) : null}

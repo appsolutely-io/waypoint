@@ -234,10 +234,8 @@ for (const size of ["small", "middle", "large"])
             .filter((height) => height > 0),
         );
       expect(heights.length).toBeGreaterThan(0);
-      // Never under the 24 px target, whatever the host's size.
-      expect(Math.min(...heights)).toBeGreaterThanOrEqual(
-        Math.max(24, reference) - 0.5,
-      );
+      // The target floor only changes sizes below 24 px.
+      expect(Math.min(...heights)).toBeCloseTo(Math.max(24, reference), 0);
     });
 
 test.describe("a coarse pointer", () => {

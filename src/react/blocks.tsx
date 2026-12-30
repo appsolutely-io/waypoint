@@ -45,9 +45,9 @@ export function PlanSteps({
 }: PlanDiagramProps) {
   const { format: t, extraUrlSchemes, planLabels } = context();
   if (record.plan.kind !== "immediate")
-    return <p>{stateLabel(t, record.state)}</p>;
+    return <p data-wp-owned="">{stateLabel(t, record.state)}</p>;
   return (
-    <ol>
+    <ol data-wp-owned="">
       {record.plan.steps.map((step, index) => {
         const outcome = record.outcomes.find((each) => each.stepId === step.id);
         const undo = step.undo.startsWith("inverse:")
@@ -60,7 +60,7 @@ export function PlanSteps({
             slots={slots}
             data={view ? { view } : undefined}
           >
-            <li>
+            <li data-wp-owned="">
               <Part
                 name="stepRow"
                 slots={slots}
@@ -76,22 +76,22 @@ export function PlanSteps({
                   },
                 }}
               >
-                <strong>
+                <strong data-wp-owned="">
                   {stepName(t, planLabels, {
                     index: index + 1,
                     resource: step.resource,
                   })}
                 </strong>
                 {changesShown ? null : (
-                  <dl>
+                  <dl data-wp-owned="">
                     {step.fields.map((field, at) => (
-                      <div key={field}>
-                        <dt>
+                      <div key={field} data-wp-owned="">
+                        <dt data-wp-owned="">
                           {planLabels?.field?.(step.resource, field) ||
                             t("chat.fieldName", { index: at + 1 })}
                         </dt>
-                        <dd dir="ltr">
-                          <bdi>
+                        <dd dir="ltr" data-wp-owned="">
+                          <bdi data-wp-owned="">
                             <Value
                               value={
                                 (
@@ -102,11 +102,13 @@ export function PlanSteps({
                               t={t}
                             />
                           </bdi>{" "}
-                          <span aria-hidden="true">→</span>
-                          <span className="wp-sr-only">
+                          <span aria-hidden="true" data-wp-owned="">
+                            →
+                          </span>
+                          <span className="wp-sr-only" data-wp-owned="">
                             {t("chat.changesTo")}
                           </span>{" "}
-                          <bdi>
+                          <bdi data-wp-owned="">
                             <Value
                               value={
                                 (
@@ -122,8 +124,8 @@ export function PlanSteps({
                     ))}
                   </dl>
                 )}
-                <ul className="wp-step-facts">
-                  <li>
+                <ul className="wp-step-facts" data-wp-owned="">
+                  <li data-wp-owned="">
                     {t(
                       step.tier === "sensitive"
                         ? "chat.block.tierSensitive"
@@ -131,27 +133,29 @@ export function PlanSteps({
                     )}
                   </li>
                   {step.undo === "none" ? (
-                    <li>
-                      <strong>{t("chat.irreversible")}</strong>
+                    <li data-wp-owned="">
+                      <strong data-wp-owned="">{t("chat.irreversible")}</strong>
                     </li>
                   ) : undo ? (
-                    <li>{t(undo)}</li>
+                    <li data-wp-owned="">{t(undo)}</li>
                   ) : null}
-                  {step.stepUp ? <li>{t("chat.verify")}</li> : null}
+                  {step.stepUp ? (
+                    <li data-wp-owned="">{t("chat.verify")}</li>
+                  ) : null}
                   {/* A failed step stands out from the done ones: its
                       status in the danger tone and in bold, so colour is
                       not the only cue, with why it failed in the host's
                       words and whether it can be tried again. */}
                   {outcome && !ok(outcome.status) ? (
-                    <li data-tone="danger">
-                      <strong>
+                    <li data-tone="danger" data-wp-owned="">
+                      <strong data-wp-owned="">
                         {t("chat.block.status", {
                           status: t("chat.block.outcomeFailed"),
                         })}
                       </strong>
                     </li>
                   ) : (
-                    <li>
+                    <li data-wp-owned="">
                       {outcome
                         ? t("chat.block.status", {
                             status: t("chat.block.outcomeDone"),
@@ -160,10 +164,12 @@ export function PlanSteps({
                     </li>
                   )}
                   {outcome?.reason && !ok(outcome.status) ? (
-                    <li data-tone="danger">{outcome.reason}</li>
+                    <li data-tone="danger" data-wp-owned="">
+                      {outcome.reason}
+                    </li>
                   ) : null}
                   {outcome?.retryable !== undefined && !ok(outcome.status) ? (
-                    <li>
+                    <li data-wp-owned="">
                       {t(
                         outcome.retryable
                           ? "chat.block.retryable"
@@ -172,8 +178,10 @@ export function PlanSteps({
                     </li>
                   ) : null}
                   {isSafeUrl(step.view, extraUrlSchemes) ? (
-                    <li>
-                      <a href={step.view}>{t("chat.view")}</a>
+                    <li data-wp-owned="">
+                      <a href={step.view} data-wp-owned="">
+                        {t("chat.view")}
+                      </a>
                     </li>
                   ) : null}
                 </ul>
@@ -208,7 +216,7 @@ export function Answered({ block }: { block: BlockType }) {
   const { format: t } = context();
   const label = block.answer && answerLabel(block, block.answer);
   return (
-    <p>
+    <p data-wp-owned="">
       {label
         ? t("chat.block.answeredWith", { answer: label })
         : t("chat.block.answered")}
@@ -241,19 +249,21 @@ export default function Block({ block, onReply, disabled }: WidgetProps) {
           (entry) => !entry || typeof entry !== "object",
         )
       )
-        return <p>{block.fallback}</p>;
+        return <p data-wp-owned="">{block.fallback}</p>;
       return (
-        <dl>
+        <dl data-wp-owned="">
           {Object.entries(entries).map(([name, entry]) => (
-            <div key={name}>
-              <dt>{typeof entry.label === "string" ? entry.label : name}</dt>
-              <dd>
-                <p>
+            <div key={name} data-wp-owned="">
+              <dt data-wp-owned="">
+                {typeof entry.label === "string" ? entry.label : name}
+              </dt>
+              <dd data-wp-owned="">
+                <p data-wp-owned="">
                   {typeof entry.value === "string"
                     ? entry.value
                     : JSON.stringify(entry.value)}
                 </p>
-                <p>
+                <p data-wp-owned="">
                   {t(
                     entry.validation?.status === "valid"
                       ? "form.valid"
@@ -261,10 +271,12 @@ export default function Block({ block, onReply, disabled }: WidgetProps) {
                   )}
                 </p>
                 {entry.validation?.messages?.map((message, i) => (
-                  <p key={i}>{message}</p>
+                  <p key={i} data-wp-owned="">
+                    {message}
+                  </p>
                 ))}
                 {entry.validation?.guidance && (
-                  <p>{entry.validation.guidance}</p>
+                  <p data-wp-owned="">{entry.validation.guidance}</p>
                 )}
               </dd>
             </div>
@@ -279,20 +291,25 @@ export default function Block({ block, onReply, disabled }: WidgetProps) {
           tabIndex={0}
           role="region"
           aria-label={t("chat.scrollRegion")}
+          data-wp-owned=""
         >
-          <table>
-            <thead>
-              <tr>
+          <table data-wp-owned="">
+            <thead data-wp-owned="">
+              <tr data-wp-owned="">
                 {((body.columns as string[]) ?? []).map((column, index) => (
-                  <th key={index}>{column}</th>
+                  <th key={index} data-wp-owned="">
+                    {column}
+                  </th>
                 ))}
               </tr>
             </thead>
-            <tbody>
+            <tbody data-wp-owned="">
               {((body.rows as unknown[][]) ?? []).map((row, index) => (
-                <tr key={index}>
+                <tr key={index} data-wp-owned="">
                   {row.map((value, i) => (
-                    <td key={i}>{String(value)}</td>
+                    <td key={i} data-wp-owned="">
+                      {String(value)}
+                    </td>
                   ))}
                 </tr>
               ))}
@@ -302,13 +319,13 @@ export default function Block({ block, onReply, disabled }: WidgetProps) {
       );
     case "diff":
       return (
-        <dl>
-          <dt>{t("chat.before")}</dt>
-          <dd>
+        <dl data-wp-owned="">
+          <dt data-wp-owned="">{t("chat.before")}</dt>
+          <dd data-wp-owned="">
             <Value value={body.before} t={t} />
           </dd>
-          <dt>{t("chat.after")}</dt>
-          <dd>
+          <dt data-wp-owned="">{t("chat.after")}</dt>
+          <dd data-wp-owned="">
             <Value value={body.after} t={t} />
           </dd>
         </dl>
@@ -334,6 +351,7 @@ export default function Block({ block, onReply, disabled }: WidgetProps) {
             e.preventDefault();
             send();
           }}
+          data-wp-owned=""
         >
           {fields.map((field) => (
             <ui.input
@@ -369,7 +387,7 @@ export default function Block({ block, onReply, disabled }: WidgetProps) {
           onReply({ kind: "form", blockId: block.id, values });
       };
       return (
-        <fieldset disabled={disabled}>
+        <fieldset disabled={disabled} data-wp-owned="">
           {body.mode === "text" ? (
             <ui.input
               label={block.fallback}
@@ -378,10 +396,10 @@ export default function Block({ block, onReply, disabled }: WidgetProps) {
             />
           ) : (
             <>
-              <legend>{block.fallback}</legend>
-              <div>
+              <legend data-wp-owned="">{block.fallback}</legend>
+              <div data-wp-owned="">
                 {((body.options as string[]) ?? []).map((option) => (
-                  <label key={option}>
+                  <label key={option} data-wp-owned="">
                     <input
                       type={body.mode === "multi" ? "checkbox" : "radio"}
                       name={radioName}
@@ -406,6 +424,7 @@ export default function Block({ block, onReply, disabled }: WidgetProps) {
                               : option,
                         })
                       }
+                      data-wp-owned=""
                     />
                     {option}
                   </label>
@@ -425,8 +444,8 @@ export default function Block({ block, onReply, disabled }: WidgetProps) {
     case "plan":
       // The plan itself is shown with the conversation; the block says
       // what it is in its own words.
-      return <p>{block.fallback}</p>;
+      return <p data-wp-owned="">{block.fallback}</p>;
     default:
-      return <p>{block.fallback}</p>;
+      return <p data-wp-owned="">{block.fallback}</p>;
   }
 }

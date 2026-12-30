@@ -60,6 +60,7 @@ export function ConversationRail(input: ConversationRailProps) {
         );
         handoff({ target });
       }}
+      data-wp-owned=""
     >
       <Rail key={scope} {...input} />
     </nav>
@@ -151,23 +152,35 @@ function Rail({ conversations, source, onChoose }: ConversationRailProps) {
       >
         {item.title}
       </Button>
-      {item.mode === "form-fill" && <span>{t("form.marker")}</span>}
-      {item.subject?.state === "unlinked" && <span>{t("form.unlinked")}</span>}
+      {item.mode === "form-fill" && (
+        <span data-wp-owned="">{t("form.marker")}</span>
+      )}
+      {item.subject?.state === "unlinked" && (
+        <span data-wp-owned="">{t("form.unlinked")}</span>
+      )}
       {item.subject?.route &&
         isSafeUrl(item.subject.route, extraUrlSchemes) && (
-          <a href={item.subject.route}>{t("form.return")}</a>
+          <a href={item.subject.route} data-wp-owned="">
+            {t("form.return")}
+          </a>
         )}
     </>
   );
   return (
     <>
       {topics.size > 0 && (
-        <label>
+        <label data-wp-owned="">
           {t("form.filter")}
-          <select value={filter} onChange={(e) => setFilter(e.target.value)}>
-            <option value="">{t("form.all")}</option>
+          <select
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            data-wp-owned=""
+          >
+            <option value="" data-wp-owned="">
+              {t("form.all")}
+            </option>
             {[...topics].map(([key, subject]) => (
-              <option key={key} value={key}>
+              <option key={key} value={key} data-wp-owned="">
                 {subject.label}
               </option>
             ))}
@@ -175,7 +188,7 @@ function Rail({ conversations, source, onChoose }: ConversationRailProps) {
         </label>
       )}
       {failed && (
-        <p role="alert">
+        <p role="alert" data-wp-owned="">
           {t("chat.conversationsFailed")}{" "}
           <Button onPress={() => setAttempt((count) => count + 1)}>
             {t("chat.retry")}
@@ -192,12 +205,12 @@ function Rail({ conversations, source, onChoose }: ConversationRailProps) {
               child.parentConversationId === item.id && !seen.has(child.id),
           );
           return (
-            <li key={item.id} data-conversation-id={item.id}>
+            <li key={item.id} data-conversation-id={item.id} data-wp-owned="">
               {row(item)}
               {children.length > 0 && (
-                <details>
-                  <summary>{t("form.threads")}</summary>
-                  <ul>{children.map(tree)}</ul>
+                <details data-wp-owned="">
+                  <summary data-wp-owned="">{t("form.threads")}</summary>
+                  <ul data-wp-owned="">{children.map(tree)}</ul>
                 </details>
               )}
             </li>
@@ -212,9 +225,9 @@ function Rail({ conversations, source, onChoose }: ConversationRailProps) {
         for (const item of group)
           if (!seen.has(item.id)) nodes.push(tree(item));
         return (
-          <section key={key}>
-            {key && <h3>{group[0]!.subject!.label}</h3>}
-            <ul>{nodes}</ul>
+          <section key={key} data-wp-owned="">
+            {key && <h3 data-wp-owned="">{group[0]!.subject!.label}</h3>}
+            <ul data-wp-owned="">{nodes}</ul>
           </section>
         );
       })}

@@ -383,10 +383,8 @@ const budgets = [
   {
     name: "antd skin",
     path: "dist/skin-antd/index.js",
-    // The skin's own code, measured with Node 22's zlib as CI measures it,
-    // plus 10%, rounded down: 3,498 B measured, with the button that keeps
-    // antd's control height.
-    limit: "3.847 kB",
+    // Node 22 lockfile build: 3,910 B with owned controls and an accessible drawer close button.
+    limit: "3950 B",
     gzip: true,
     brotli: false,
     // dayjs is antd's own dependency, shipped by every antd host; the skin
@@ -398,9 +396,10 @@ const budgets = [
     name: "testing",
     path: "dist/testing/index.js",
     // The scripted host and React test fixtures include reply recovery, reconciliation and the expanded presentation contracts.
-    // This budget excludes the entry's peer imports, react and
-    // @testing-library/react. The entry does not import antd.
-    limit: "109.2 KB",
+    // Lowest peers measure the same: this budget excludes react and
+    // @testing-library/react, and the entry does not import antd.
+    // Node 22 lockfile build: 104,291 B with subscription recovery and plan notices.
+    limit: "109200 B",
     gzip: true,
     brotli: false,
     ignore: [
@@ -485,6 +484,8 @@ module.exports = withSharedChunks(budgets, {
     {
       name: "lazy value formatting",
       source: "src/react/value.tsx",
+      // Node 22 lockfile build: 401 B. Leave at least 25 B and round
+      // the budget up to a multiple of 50 B.
       limit: "450 B",
       gzip: true,
       brotli: false,
@@ -493,7 +494,8 @@ module.exports = withSharedChunks(budgets, {
     {
       name: "lazy guarded submit",
       source: "src/react/submit.tsx",
-      limit: "450 B",
+      // Node 22 lockfile build: 429 B including the owned reason.
+      limit: "500 B",
       gzip: true,
       brotli: false,
       ignore: ["react", "react-dom", "./chunk-*"],

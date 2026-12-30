@@ -42,7 +42,20 @@ function loadSizeConfig(nodeVersion: string): SizeBudget[] {
     process: { versions: { node: nodeVersion } },
     require: (specifier: string) => {
       expect(specifier).toBe("./scripts/size-budgets.cjs");
-      return { withSharedChunks: (budgets: SizeBudget[]) => budgets };
+      return {
+        withSharedChunks: (
+          budgets: SizeBudget[],
+          {
+            shared,
+          }: { shared: (Omit<SizeBudget, "path"> & { source: string })[] },
+        ) => [
+          ...budgets,
+          ...shared.map(({ source, ...budget }) => ({
+            ...budget,
+            path: source,
+          })),
+        ],
+      };
     },
     module,
   });
@@ -74,6 +87,22 @@ it.each(["22.0.0", "22.12.0"])(
     expect(() => checkSizeRuntime(nodeVersion)).not.toThrow();
   },
 );
+
+it.each([
+  ["antd skin", "3950 B"],
+  ["testing", "109200 B"],
+  ["lazy value formatting", "450 B"],
+  ["lazy guarded submit", "500 B"],
+])("keeps the measured %s reference limit in exact bytes", (name, limit) => {
+  expect(
+    loadSizeConfig("22.24.0").find((budget) => budget.name === name)?.limit,
+  ).toBe(limit);
+  const row = readFileSync("docs/plan-protocol.md", "utf8")
+    .split("\n")
+    .map((line) => line.split("|").map((cell) => cell.trim()))
+    .find(([start, entry]) => start === "" && entry === name);
+  expect(row?.[2]).toBe(limit);
+});
 
 it.each(["core with lazy recovery", "lazy intent client"])(
   "the production %s budget refuses an oversized reachable recovery payload",

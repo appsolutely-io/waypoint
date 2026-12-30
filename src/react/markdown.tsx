@@ -325,7 +325,12 @@ const components: Components = {
   pre: function Pre({ children }) {
     const { scrollLabel } = useContext(Current);
     return (
-      <pre data-scroll-region="" tabIndex={0} aria-label={scrollLabel}>
+      <pre
+        data-wp-owned=""
+        data-scroll-region=""
+        tabIndex={0}
+        aria-label={scrollLabel}
+      >
         {children}
       </pre>
     );
@@ -335,22 +340,23 @@ const components: Components = {
     const { scrollLabel } = useContext(Current);
     return (
       <div
+        data-wp-owned=""
         data-scroll-region=""
         tabIndex={0}
         role="region"
         aria-label={scrollLabel}
       >
-        <table>{children}</table>
+        <table data-wp-owned="">{children}</table>
       </div>
     );
   },
   img: function Image({ src, alt }) {
     const { images, extraSchemes } = useContext(Current);
-    if (!src) return <span>{alt}</span>;
+    if (!src) return <span data-wp-owned="">{alt}</span>;
     return showsImage(src, images, extraSchemes) ? (
-      <img src={src} alt={alt ?? ""} />
+      <img data-wp-owned="" src={src} alt={alt ?? ""} />
     ) : (
-      <a href={src} rel="noreferrer noopener">
+      <a data-wp-owned="" href={src} rel="noreferrer noopener">
         {alt || src}
       </a>
     );
@@ -365,6 +371,7 @@ const components: Components = {
     if (source && href)
       return (
         <a
+          data-wp-owned=""
           href={href}
           rel="noreferrer noopener"
           target="_blank"
@@ -375,14 +382,31 @@ const components: Components = {
         </a>
       );
     return href ? (
-      <a href={href} rel="noreferrer noopener">
+      <a data-wp-owned="" href={href} rel="noreferrer noopener">
         {children}
       </a>
     ) : (
-      <span>{children}</span>
+      <span data-wp-owned="">{children}</span>
     );
   },
 };
+interface MarkdownElement {
+  type: string;
+  properties?: Record<string, unknown>;
+  children?: MarkdownElement[];
+}
+function ownMarkdownElements() {
+  return (tree: MarkdownElement): void => {
+    const visit = (node: MarkdownElement): void => {
+      if (node.type === "element") {
+        node.properties ??= {};
+        node.properties["data-wp-owned"] = "";
+      }
+      node.children?.forEach(visit);
+    };
+    visit(tree);
+  };
+}
 // Called as a function: the synchronous renderer is a plain function of its
 // options, so its result can be kept for a message or a finished block.
 function parse(
@@ -395,6 +419,7 @@ function parse(
   return ReactMarkdown({
     skipHtml: true,
     remarkPlugins: [gfm, [citations, { sources, safe }]],
+    rehypePlugins: [ownMarkdownElements],
     urlTransform: (url) => (isSafeUrl(url, extraSchemes) ? url : undefined),
     components,
     children: markdown,
@@ -611,6 +636,7 @@ export default function Markdown(props: MarkdownProps) {
   }
   return (
     <div
+      data-wp-owned=""
       className="wp-markdown"
       // Under reduced motion a reply fades in instead of typing out.
       data-fade={props.writing && reduced ? "" : undefined}
@@ -618,15 +644,19 @@ export default function Markdown(props: MarkdownProps) {
       <Current.Provider value={props}>{body}</Current.Provider>
       {sources.length ? (
         <details
+          data-wp-owned=""
           data-sources=""
           aria-label={props.sourceNames?.list(sources.length)}
         >
-          <summary>{props.sourceNames?.list(sources.length)}</summary>
-          <ol>
+          <summary data-wp-owned="">
+            {props.sourceNames?.list(sources.length)}
+          </summary>
+          <ol data-wp-owned="">
             {sources.map((source) => (
-              <li key={source.id}>
+              <li data-wp-owned="" key={source.id}>
                 {safe(source) ? (
                   <a
+                    data-wp-owned=""
                     href={source.url}
                     rel="noreferrer noopener"
                     target="_blank"

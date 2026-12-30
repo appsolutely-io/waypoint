@@ -218,13 +218,22 @@ export function ComposerAttachments({
   // rides an announcement and an announcement never hides the wait.
   return (
     <>
-      <p id={statusId} role="status" className="wp-composer-status">
-        {status && <span key={revision}>{status}</span>}
+      <p
+        id={statusId}
+        role="status"
+        className="wp-composer-status"
+        data-wp-owned=""
+      >
+        {status && (
+          <span key={revision} data-wp-owned="">
+            {status}
+          </span>
+        )}
       </p>
       {/* Why the composer cannot act sits beside the news, outside the live
           region, and the buttons name it. Both reasons are said when both
           hold: the limit that stops the pick and the text the send needs. */}
-      <p id={reasonId} className="wp-composer-status">
+      <p id={reasonId} className="wp-composer-status" data-wp-owned="">
         {needsText
           ? `${reason ? reason + " " : ""}${t("composer.needsText")}`
           : reason}
@@ -240,8 +249,9 @@ export function ComposerAttachments({
           event.target.value = "";
           void pick(chosen);
         }}
+        data-wp-owned=""
       />
-      <div ref={picker}>
+      <div ref={picker} data-wp-owned="">
         <B
           disabled={disabled || pickDisabled}
           aria-describedby={describedBy}
@@ -257,11 +267,14 @@ export function ComposerAttachments({
           recordList(event);
         }}
         className="wp-attachments wp-composer-files"
+        data-wp-owned=""
       >
         {files.map((file) => (
-          <li key={keyOf(file)}>
-            <span className="wp-attachment-name">{file.name}</span>
-            <span>{fileSize(file.data.byteLength)}</span>
+          <li key={keyOf(file)} data-wp-owned="">
+            <span className="wp-attachment-name" data-wp-owned="">
+              {file.name}
+            </span>
+            <span data-wp-owned="">{fileSize(file.data.byteLength)}</span>
             <B
               disabled={disabled}
               aria-label={t("composer.removeNamed", { name: file.name })}

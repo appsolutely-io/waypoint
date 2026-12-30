@@ -167,13 +167,13 @@ it.each([
 it("shows a positive overrun when its percentage rounds to zero", () => {
   const result = runSize({
     names: ["testing"],
-    limit: 102800,
-    output: [measurement("testing", 102801, 102800)],
+    limit: 102850,
+    output: [measurement("testing", 102851, 102850)],
     childStatus: 1,
   });
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout).toContain(
-    "testing | 102801 | 102800 | 1 | <0.01% | OVER",
+    "testing | 102851 | 102850 | 1 | <0.01% | OVER",
   );
 });
 

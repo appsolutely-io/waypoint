@@ -7,6 +7,7 @@ import {
   DatePicker,
   Drawer,
   theme as antdTheme,
+  version as antdVersion,
 } from "antd";
 import dayjs from "dayjs";
 import {
@@ -21,6 +22,8 @@ import {
 } from "react";
 import type {
   ButtonProps,
+  InputProps,
+  CheckboxProps,
   DrawerProps,
   PrimitiveComponents,
   PartProps,
@@ -28,6 +31,12 @@ import type {
 } from "../react/ui";
 import type { ResolvedTheme, Theme } from "../tokens/index";
 import { production } from "../react/production";
+import { useDrawerCloseLabel } from "../react/provider-context";
+
+const controlClass = "wp-ui-owned";
+const buttonClass = "wp-button-owned";
+const drawerClass = "wp-drawer-owned";
+
 function pixels(value: string, fallback: number): number {
   const parsed = parseFloat(value);
   return Number.isFinite(parsed)
@@ -381,6 +390,8 @@ function Textarea({
   );
   return (
     <Input.TextArea
+      className={controlClass}
+      data-wp-owned=""
       disabled={disabled}
       value={value}
       onChange={(e) => onChange?.(e.target.value)}
@@ -389,6 +400,14 @@ function Textarea({
       onKeyDown={onKeyDown}
       ref={control}
     />
+  );
+}
+// antd wraps plain text; other children must keep their separate flex items.
+function buttonChildren(children: ReactNode): ReactNode {
+  return typeof children === "string" && children !== "" ? (
+    <span data-wp-owned="">{children}</span>
+  ) : (
+    children
   );
 }
 // antd gives a button a fixed height for its size; the chat lets a long
@@ -405,14 +424,53 @@ function SkinButton({
   const { token } = antdTheme.useToken();
   return (
     <Button
+      className={buttonClass}
       disabled={disabled}
       onClick={onPress}
       aria-label={label}
       style={{ "--wp-btn": token.controlHeight } as CSSProperties}
       {...attributes}
+      data-wp-owned=""
     >
-      {children}
+      {buttonChildren(children)}
     </Button>
+  );
+}
+// antd 5.25 introduced the semantic popup slot and deprecated popupClassName.
+const datePopupProps =
+  Number(antdVersion.split(".")[1]) >= 25
+    ? { classNames: { popup: { root: controlClass } } }
+    : { popupClassName: controlClass };
+
+function SkinDatePicker({
+  value,
+  onChange,
+  label,
+  disabled,
+  invalid,
+  describedBy,
+  required,
+}: InputProps): ReactNode {
+  return (
+    <label data-wp-owned="" className={controlClass}>
+      {label}
+      <DatePicker
+        className="wp-picker-owned"
+        {...datePopupProps}
+        showTime
+        disabled={disabled}
+        value={value ? dayjs(value) : null}
+        onChange={(date) => onChange(date?.toISOString() ?? "")}
+        aria-label={label}
+        aria-describedby={describedBy}
+        aria-required={required || undefined}
+        status={invalid ? "error" : undefined}
+        // The picker marks typed text that does not parse as invalid itself
+        // and lets a passed aria-invalid replace that, so pass only true.
+        {...(invalid ? { "aria-invalid": true } : {})}
+        data-wp-owned=""
+      />
+    </label>
   );
 }
 export const antdPrimitives: PrimitiveComponents = {
@@ -428,9 +486,10 @@ export const antdPrimitives: PrimitiveComponents = {
     describedBy,
     required,
   }) => (
-    <label>
+    <label data-wp-owned="" className={controlClass}>
       {label}
       <Input
+        data-wp-owned=""
         type={type}
         disabled={disabled}
         value={value}
@@ -456,40 +515,24 @@ export const antdPrimitives: PrimitiveComponents = {
       />
     </label>
   ),
-  datePicker: ({
-    value,
+  datePicker: SkinDatePicker,
+  drawer: (props) => (props.open ? <AntdDrawer {...props} /> : null),
+  checkbox: ({
+    checked,
     onChange,
     label,
     disabled,
     invalid,
     describedBy,
-    required,
-  }) => (
-    <label>
-      {label}
-      <DatePicker
-        showTime
-        disabled={disabled}
-        value={value ? dayjs(value) : null}
-        onChange={(date) => onChange(date?.toISOString() ?? "")}
-        aria-label={label}
-        aria-describedby={describedBy}
-        aria-required={required || undefined}
-        status={invalid ? "error" : undefined}
-        // The picker marks typed text that does not parse as invalid itself
-        // and lets a passed aria-invalid replace that, so pass only true.
-        {...(invalid ? { "aria-invalid": true } : {})}
-      />
-    </label>
-  ),
-  drawer: (props) => (props.open ? <AntdDrawer {...props} /> : null),
-  checkbox: ({ checked, onChange, label, disabled, invalid, describedBy }) => (
+  }: CheckboxProps) => (
     <Checkbox
+      className={`${controlClass} wp-checkbox-owned`}
+      data-wp-owned=""
       checked={checked}
       disabled={disabled}
       aria-invalid={invalid}
       aria-describedby={describedBy}
-      onChange={(e) => onChange(e.target.checked)}
+      onChange={(event) => onChange(event.target.checked)}
     >
       {label}
     </Checkbox>
@@ -508,10 +551,15 @@ function AntdDrawer({
   focusInto,
   restoreFocus,
 }: DrawerProps) {
+  const closeName = useDrawerCloseLabel(closeLabel);
   return (
     <Drawer
+      data-wp-owned=""
+      rootClassName={drawerClass}
+      className="wp-dialog-owned"
       open
-      title={label}
+      // A falsey title would hide the header and its close control.
+      title={<>{label}</>}
       // The press that opened the drawer never closes it: a double-click's
       // second click lands on the mask, as a click continuing a sequence
       // (detail 2 or more). A click of its own on the mask still closes it.
@@ -534,16 +582,20 @@ function AntdDrawer({
       getContainer={false}
       // antd's default 378px would push a narrow chat sideways.
       width="min(378px, 100%)"
-      // antd 5.0.0 names its own close button "Close" whatever the chat's
-      // locale, and only later versions take a name for it; so the adapter
-      // draws its own named close button in the header's extra slot.
-      closable={!closeLabel}
+      // Older antd drawers cannot name their close button in the chat's locale.
+      closable={false}
       extra={
-        closeLabel ? (
-          <Button type="text" aria-label={closeLabel} onClick={onClose}>
-            <span aria-hidden="true">×</span>
-          </Button>
-        ) : undefined
+        <Button
+          className={buttonClass}
+          data-wp-owned=""
+          type="text"
+          aria-label={closeName}
+          onClick={onClose}
+        >
+          <span data-wp-owned="" aria-hidden="true">
+            ×
+          </span>
+        </Button>
       }
     >
       <ConfigProvider
@@ -582,7 +634,7 @@ function ReportElement({
     if (!dialog.hasAttribute("tabindex")) dialog.tabIndex = -1;
     // The drawer's own root holds the mask: it stays reachable to clicks.
     // Its focus sentinels stay out of the Tab order, as the page does.
-    const root = dialog.closest(".ant-drawer");
+    const root = dialog.closest(`.${drawerClass}`);
     root?.setAttribute("data-wp-modal-root", "");
     root
       ?.querySelectorAll(":scope > [data-sentinel]")
@@ -591,7 +643,7 @@ function ReportElement({
     return () => back.current?.(dialog);
     // Once per opening: the drawer unmounts when it closes.
   }, []);
-  return <span ref={ref} hidden />;
+  return <span data-wp-owned="" ref={ref} hidden />;
 }
 const useThemeTokens: ThemeTokensHook = useHostTokens;
 export const antdSkin = {
@@ -607,13 +659,15 @@ export const antdSkin = {
       "aria-disabled": guarded,
     }: PartProps) => (
       <Button
+        className={buttonClass}
+        data-wp-owned=""
         aria-label={label}
         onClick={guarded ? undefined : onPress}
         disabled={disabled}
         aria-disabled={guarded}
         aria-describedby={describedBy}
       >
-        {label}
+        {buttonChildren(label)}
       </Button>
     ),
   },

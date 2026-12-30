@@ -461,7 +461,7 @@ const css = readFileSync("src/react/styles.css", "utf8");
 const tintShare = (dark: boolean) =>
   Number(
     new RegExp(
-      `\\.waypoint${dark ? '\\[data-color-scheme="dark"\\]' : ""} \\{\\s*--wp-user-tint: (\\d+)%`,
+      `\\.waypoint${dark ? '\\[data-color-scheme="dark"\\]' : ""}:where\\(\\[data-wp-owned\\]\\) \\{\\s*--wp-user-tint: (\\d+)%`,
     ).exec(css)![1],
   ) / 100;
 const userSurfaceShown = (dark: boolean) => {

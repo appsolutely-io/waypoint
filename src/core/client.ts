@@ -3550,7 +3550,10 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (continued) return failBoundStream(current, connection);
         connection.abort();
         current.awaitingLoad = true;
-        if (state.status !== "unsubscribed") update({ status: "unsubscribed" });
+        // The closed connection no longer counts; a stream already shown as
+        // unavailable stays so until a read succeeds.
+        if (state.status !== "unsubscribed" && state.status !== "unavailable")
+          update({ status: "unsubscribed" });
       }
       return onEarlyThrow?.(error);
     }

@@ -591,6 +591,16 @@ export function createOnDemand(context: OnDemandContext) {
           report({ code: "invalid-plan", id: record.id });
           return;
         }
+        // Completion clears the confirmation while Resume may still be in flight.
+        const shown = context.state().plan;
+        if (
+          shown?.id === record.id &&
+          (shown.state === "completed" || shown.state === "undone") &&
+          record.recovery?.executionId &&
+          shown.recovery?.executionId === record.recovery.executionId &&
+          shown.recovery.revision >= record.recovery.revision
+        )
+          return;
         const digest = context.confirmedDigest(plan.id);
         if (!digest || record.plan.digest !== digest) {
           client.setPlan({ ...record, state: "awaiting-confirmation" });

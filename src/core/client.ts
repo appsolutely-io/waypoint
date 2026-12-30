@@ -4148,7 +4148,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
                   accepted.state === "undone") &&
                 shown?.state === "running" &&
                 shown.id === accepted.id &&
-                shown.plan.digest === accepted.plan.digest &&
                 shown.recovery?.executionId === executionId &&
                 !stoppedPlans.has(gateKey(id)) &&
                 ![...pendingPlanReads.values()].includes(true)

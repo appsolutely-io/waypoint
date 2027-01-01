@@ -17,6 +17,7 @@ interface Subscription {
 function harness(
   options: {
     bound?: boolean;
+    paged?: boolean;
     syncStatus?: TransportEvent;
     // Subscriptions (by 0-based index) that fail inside subscribe.
     failInside?: (index: number) => boolean;
@@ -109,6 +110,38 @@ function harness(
       };
     },
   };
+  if (options.paged) {
+    transport.readPage = async (id, { cursor, context }) => {
+      const conversation = await transport.read(id, context);
+      const ids = cursor ? ["first", "last"] : ["last"];
+      return {
+        conversation: {
+          ...conversation,
+          messages: ids.map((key) => ({
+            id: key,
+            role: "user",
+            content: key,
+            blocks: [],
+            createdAt: 1,
+          })),
+        },
+        outline: ["first", "last"].map((key) => ({
+          id: key,
+          role: "user",
+          text: key,
+          revision: "1",
+        })),
+        snapshotId: "snapshot",
+        olderCursor: cursor ? null : "older",
+        heldClientMessageIds: [],
+      };
+    };
+    const negotiate = transport.negotiate;
+    transport.negotiate = async (...args) => ({
+      ...(await negotiate(...args)),
+      capabilities: ["reply-stop"],
+    });
+  }
   const client = createWaypointClient({
     ...base,
     platform: {
@@ -408,6 +441,690 @@ it.each(["without a load", "with a late load"])(
   },
 );
 
+it.each(["renew", "throw", "open then throw", "join"])(
+  "keeps exhausted Retry ordering on %s",
+  async (mode) => {
+    const h = harness({ paged: true });
+    const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+    const hold = deferred<void>();
+    try {
+      await h.start();
+      h.control.read = "network";
+      await exhaust(h);
+      const negotiate = vi
+        .spyOn(h.transport, "negotiate")
+        .mockRejectedValueOnce(new Error("unavailable"))
+        .mockImplementationOnce(async () => {
+          await hold.promise;
+          throw new Error("renewal unavailable");
+        });
+      h.control.read = "expired";
+      expect(await h.client.loadOlder()).toBe(false);
+      await flush();
+      expect(h.client.getSnapshot().problem?.id).toBe("agreement");
+      expect(h.client.getSnapshot().streamUnavailable).toBe(true);
+      h.control.read = "ok";
+      const fault = new Error("no subscription");
+      const install = h.transport.subscribe;
+      const subscribe = vi
+        .spyOn(h.transport, "subscribe")
+        .mockImplementation((id, listener, context) => {
+          if (mode === "throw") throw fault;
+          if (mode === "open then throw" || mode === "join")
+            listener({ type: "status", status: "open" });
+          if (mode === "open then throw") throw fault;
+          return install(id, listener, context);
+        });
+      if (mode === "join") {
+        h.control.sendExpired = true;
+        await h.client.setDraft("test");
+        await h.client.send();
+        await flush();
+        expect(negotiate).toHaveBeenCalledTimes(2);
+      }
+      const callbackThrow = mode === "open then throw";
+      if (callbackThrow) expect(() => h.client.refresh()).toThrow(fault);
+      else {
+        const retry = h.client.refresh();
+        await flush();
+        expect(h.client.getSnapshot().streamUnavailable).toBe(false);
+        hold.resolve();
+        expect((await retry).kind).toBe("unavailable");
+      }
+      await flush();
+      const opened = callbackThrow || mode === "join";
+      expect(subscribe).toHaveBeenCalledOnce();
+      expect(negotiate).toHaveBeenCalledTimes(callbackThrow ? 1 : 2);
+      expect(h.reads).toHaveLength(opened ? 8 : 7);
+      expect(h.subscriptions.filter((s) => !s.closed)).toHaveLength(
+        mode === "join" ? 1 : 0,
+      );
+      expect(h.manual.pending()).toBe(opened ? 2 : 1);
+      expect(h.client.getSnapshot()).toMatchObject({
+        status: opened ? "open" : "unavailable",
+        problem: { id: "agreement" },
+        streamUnavailable: !opened,
+      });
+      await h.manual.advance(60_000);
+      expect(h.manual.pending()).toBe(0);
+      expect(h.reads).toHaveLength(opened ? 8 : 7);
+    } finally {
+      hold.resolve();
+      h.client.dispose();
+      diagnostic.mockRestore();
+    }
+  },
+);
+
+const signedOut = {
+  status: "unavailable",
+  streamUnavailable: true,
+  problem: { code: "sign-in", id: "stream" },
+};
+
+describe("stream recovery after sign-in", () => {
+  async function stopped(paged = false) {
+    const h = harness({ paged });
+    onTestFinished(() => h.client.dispose());
+    await h.start();
+    h.control.read = "sign-in";
+    h.status("reconnecting");
+    await h.manual.advance(DELAYS[0]!);
+    return h;
+  }
+
+  it("keeps the sign-in wait across a failed read and reconnects only after a successful probe", async () => {
+    const h = await stopped();
+    const { client, control, manual, reads, subscriptions } = h;
+    const snapshot = () => client.getSnapshot();
+    const before = snapshot().announcement;
+    const gate = deferred<void>();
+    control.holdRead = gate.promise;
+    const retry = client.refresh();
+    await manual.advance(60_000);
+    expect(reads).toHaveLength(3);
+    expect(manual.pending()).toBe(0);
+    expect.soft(snapshot()).toMatchObject(signedOut);
+    gate.resolve();
+    await expect(retry).resolves.toMatchObject({ kind: "unavailable" });
+    expect(snapshot().problem?.id).toBe("conversation-read");
+    expect(snapshot().announcement).toBe(before + 1);
+    expect.soft(snapshot().streamUnavailable).toBe(true);
+    expect(manual.pending()).toBe(0);
+    control.read = "ok";
+    await client.refresh();
+    await manual.advance(249);
+    expect(reads).toHaveLength(4);
+    expect(subscriptions).toHaveLength(1);
+    await manual.advance(1);
+    expect(reads).toHaveLength(5);
+    expect(subscriptions).toHaveLength(2);
+    expect(h.last().agreement).toBe(subscriptions[0]!.agreement);
+    expect(snapshot()).toMatchObject({
+      streamUnavailable: false,
+      problem: null,
+    });
+  });
+
+  it.each(["snapshot", "pending"])(
+    "a %s Refresh wakes one probe and a second sign-in stop arms another wait",
+    async (order) => {
+      const h = harness();
+      onTestFinished(() => h.client.dispose());
+      await h.start();
+      const { client, manual, control } = h;
+      const gate = deferred<void>();
+      const events: string[] = [];
+      let read: ReturnType<typeof client.refresh> | undefined;
+      const press = () => {
+        if (read) return;
+        control.read = "ok";
+        control.holdRead = gate.promise;
+        read = client.refresh();
+      };
+      client.on((event) => {
+        if (event.type !== "problem") return;
+        events.push(event.problemId);
+        if (order === "pending" && event.problemId === "conversation-read")
+          press();
+      });
+      client.subscribe(() => {
+        const view = client.getSnapshot();
+        if (
+          order === "snapshot" &&
+          view.problem?.id === "stream" &&
+          view.streamUnavailable
+        )
+          press();
+      });
+      control.read = "sign-in";
+      h.status("reconnecting");
+      await manual.advance(250);
+      const warning = client.getSnapshot().problem;
+      expect(events).toEqual(["conversation-read", "stream"]);
+      expect(client.getSnapshot()).toMatchObject(signedOut);
+      gate.resolve();
+      await expect(read).resolves.toMatchObject({ kind: "loaded" });
+      expect(client.getSnapshot()).toMatchObject({
+        status: "reconnecting",
+        streamUnavailable: false,
+      });
+      control.read = "sign-in";
+      await manual.advance(60_000);
+      expect(events).toEqual([
+        "conversation-read",
+        "stream",
+        "conversation-read",
+        "stream",
+      ]);
+      expect(client.getSnapshot()).toMatchObject({
+        ...signedOut,
+        announcement: 4,
+      });
+      expect(client.getSnapshot().problem).not.toBe(warning);
+      expect(h.reads).toHaveLength(4);
+      expect(h.subscriptions).toHaveLength(1);
+      expect(manual.pending()).toBe(0);
+    },
+  );
+
+  it.each(["older page", "replacement", "offline"])(
+    "keeps the warning through the delay and clears only its own object on probe success (%s)",
+    async (mode) => {
+      const h = await stopped(true);
+      const { client, manual, control } = h;
+      const initial = client.getSnapshot();
+      if (mode === "replacement") client.report({ ...initial.problem! });
+      const visible = client.getSnapshot();
+      if (mode === "offline") h.setOnline(false);
+      control.read = "ok";
+      expect(await client.loadOlder()).toBe(true);
+      expect(client.getSnapshot().problem).toBe(visible.problem);
+      const gate = deferred<void>();
+      control.holdRead = gate.promise;
+      if (mode === "offline") {
+        await manual.advance(8250);
+        expect(h.reads).toHaveLength(3);
+        expect(client.getSnapshot().announcement).toBe(visible.announcement);
+        h.setOnline(true);
+        await flush();
+      } else await manual.advance(250);
+      expect(h.reads).toHaveLength(4);
+      expect(client.getSnapshot()).toMatchObject({
+        status: "reconnecting",
+        streamUnavailable: false,
+      });
+      expect(client.getSnapshot().problem).toBe(visible.problem);
+      let atSubscribe: typeof visible.problem = visible.problem;
+      const install = h.transport.subscribe;
+      h.transport.subscribe = (...args) => {
+        atSubscribe = client.getSnapshot().problem;
+        return install(...args);
+      };
+      gate.resolve();
+      await flush();
+      expect(h.subscriptions).toHaveLength(2);
+      expect(atSubscribe).toBe(mode === "replacement" ? visible.problem : null);
+      expect(client.getSnapshot().announcement).toBe(visible.announcement);
+    },
+  );
+
+  async function pageAfterLastProbe() {
+    const h = harness({ paged: true });
+    onTestFinished(() => h.client.dispose());
+    await h.start();
+    h.last().listener({
+      type: "frame",
+      frame: {
+        protocol: "1.0",
+        type: "message.start",
+        sequence: 1,
+        role: "assistant",
+        messageId: "assistant",
+        versionIndex: 1,
+      },
+    });
+    await flush();
+    h.control.read = "network";
+    h.status("reconnecting");
+    await h.manual.advance(7749);
+    h.control.read = "sign-in";
+    await h.manual.advance(1);
+    expect(h.client.canStopReply()).toBe(true);
+    h.control.read = "ok";
+    expect(await h.client.loadOlder()).toBe(true);
+    return h;
+  }
+
+  it("resets the sign-in budget on paging and keeps Stop until the last failed probe", async () => {
+    const h = await pageAfterLastProbe();
+    h.control.read = "network";
+    await h.manual.advance(7749);
+    expect(h.reads).toHaveLength(11);
+    expect(h.client.canStopReply()).toBe(true);
+    await h.manual.advance(1);
+    expect(h.client.canStopReply()).toBe(false);
+    expect(h.client.getSnapshot()).toMatchObject({
+      streamUnavailable: true,
+      problem: { id: "stream", code: "unavailable" },
+    });
+    expect(h.manual.pending()).toBe(0);
+  });
+
+  it("can stop a frame-only reply while the first probe after paging waits", async () => {
+    const h = await pageAfterLastProbe();
+    const gate = deferred<void>();
+    h.control.holdRead = gate.promise;
+    await h.manual.advance(249);
+    expect(h.reads).toHaveLength(7);
+    expect(h.client.canStopReply()).toBe(true);
+    await h.manual.advance(1);
+    expect(h.reads).toHaveLength(8);
+    expect(h.client.canStopReply()).toBe(true);
+    const response = deferred<{ id: string }>();
+    const send = vi
+      .spyOn(h.transport, "send")
+      .mockReturnValue(response.promise);
+    const stop = h.client.stopReply();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    expect(send.mock.calls[0]?.[0]).toMatchObject({
+      kind: "stop",
+      messageId: "assistant",
+    });
+    gate.resolve();
+    await flush();
+    expect(h.subscriptions).toHaveLength(2);
+    expect(h.last().agreement).toBe(h.subscriptions[0]!.agreement);
+    response.resolve({ id: "stopped" });
+    await stop;
+  });
+
+  it("keeps the sign-in wait through online and a superseded refresh", async () => {
+    const h = await stopped();
+    const held = deferred<void>();
+    h.control.holdRead = held.promise;
+    const earlier = h.client.refresh();
+    await flush();
+    await h.client.refresh();
+    h.setOnline(true);
+    held.resolve();
+    await earlier;
+    await h.manual.advance(60_000);
+    expect(h.reads).toHaveLength(4);
+    expect(h.subscriptions).toHaveLength(1);
+    expect(h.manual.pending()).toBe(0);
+    expect(h.client.getSnapshot().streamUnavailable).toBe(true);
+  });
+
+  it.each(["dispose", "switch", "renew"])(
+    "retires the sign-in owner on %s in a listener",
+    async (change) => {
+      const h = harness();
+      onTestFinished(() => h.client.dispose());
+      await h.start();
+      const { client, manual, control } = h;
+      const events: string[] = [];
+      client.on((event) => {
+        if (event.type === "problem") events.push(event.problemId);
+      });
+      let changed = false;
+      client.subscribe(() => {
+        const view = client.getSnapshot();
+        if (changed || view.problem?.id !== "stream" || !view.streamUnavailable)
+          return;
+        changed = true;
+        if (change === "dispose") client.dispose();
+        else if (change === "switch") {
+          control.read = "ok";
+          void client.switchConversation("other");
+        } else {
+          // This read can replace the binding only after the current notification.
+          vi.spyOn(h.transport, "read").mockRejectedValueOnce(
+            new ConversationReadError("conversation-a", 409, {
+              protocol: "1.0",
+              code: "agreement-expired",
+              id: "agreement",
+            }),
+          );
+          control.read = "ok";
+          void client.refresh();
+        }
+      });
+      control.read = "sign-in";
+      h.status("reconnecting");
+      await manual.advance(250);
+      control.read = "ok";
+      await manual.advance(60_000);
+      expect(changed).toBe(true);
+      expect(events).toEqual(
+        change === "renew"
+          ? ["conversation-read", "stream"]
+          : ["conversation-read"],
+      );
+      expect(h.subscriptions).toHaveLength(change === "dispose" ? 1 : 2);
+      expect(manual.pending()).toBe(0);
+    },
+  );
+
+  it.each(["dispose", "switch"])(
+    "adds no status event after %s at the sign-in wake",
+    async (change) => {
+      const h = await stopped();
+      const events: string[] = [];
+      h.client.on((event) => {
+        if (event.type === "transport.status")
+          events.push(event.conversationId);
+      });
+      h.client.subscribe(() => {
+        if (h.client.getSnapshot().status !== "reconnecting") return;
+        if (change === "dispose") h.client.dispose();
+        else void h.client.switchConversation("other");
+      });
+      h.control.read = "ok";
+      await h.client.refresh();
+      await h.manual.advance(60_000);
+      expect(h.readIds.filter((id) => id === "conversation-a")).toHaveLength(3);
+      expect(events).toEqual([]);
+      expect(h.manual.pending()).toBe(0);
+    },
+  );
+
+  it.each(["switch", "renew"])(
+    "discards the sign-in wait on %s even when a load publishes",
+    async (change) => {
+      const h = await stopped();
+      const { client, control } = h;
+      if (change === "switch") {
+        control.read = "ok";
+        let leave: Promise<unknown> | undefined;
+        client.subscribe(() => {
+          if (
+            client.getSnapshot().conversation?.id === "conversation-a" &&
+            !leave
+          ) {
+            leave = Promise.resolve();
+            leave = client.switchConversation("other");
+          }
+        });
+        await client.refresh();
+        await leave;
+        await client.switchConversation("conversation-a");
+      } else {
+        control.read = "expired";
+        const install = h.transport.subscribe;
+        h.transport.subscribe = (...args) => {
+          control.read = "ok";
+          return install(...args);
+        };
+        await client.refresh();
+      }
+      await h.manual.advance(60_000);
+      expect(client.getSnapshot().streamUnavailable).toBe(false);
+      expect(h.subscriptions).toHaveLength(change === "switch" ? 3 : 2);
+      expect(h.subscriptions.filter((s) => !s.closed)).toEqual([h.last()]);
+      expect(h.manual.pending()).toBe(0);
+    },
+  );
+
+  it("keeps version refusal unmarked after a sign-in wake", async () => {
+    const h = await stopped();
+    h.control.read = "ok";
+    await h.client.refresh();
+    h.control.read = "version";
+    await h.manual.advance(60_000);
+    expect(h.reads).toHaveLength(4);
+    expect(h.client.getSnapshot()).toMatchObject({
+      streamUnavailable: false,
+      problem: { id: "stream", code: "update-required" },
+    });
+    expect(h.manual.pending()).toBe(0);
+  });
+
+  it.each(["older page", "Retry"])(
+    "recovers one of two sign-in failures via %s",
+    async (path) => {
+      const h = await stopped(true);
+      const negotiate = vi
+        .spyOn(h.transport, "negotiate")
+        .mockRejectedValueOnce({ code: "sign-in" });
+      h.control.sendExpired = true;
+      await h.client.setDraft("test");
+      await h.client.send();
+      await flush();
+      const warning = h.client.getSnapshot().problem;
+      expect(warning).toEqual({ id: "agreement", code: "sign-in" });
+      h.control.read = "ok";
+      if (path === "older page") {
+        await h.client.loadOlder();
+        await h.manual.advance(250);
+        expect(negotiate).toHaveBeenCalledOnce();
+        expect(h.last().agreement).toBe(h.subscriptions[0]!.agreement);
+      } else {
+        await h.client.refresh();
+        expect(negotiate).toHaveBeenCalledTimes(2);
+        expect(h.last().agreement).not.toBe(h.subscriptions[0]!.agreement);
+      }
+      expect(h.subscriptions).toHaveLength(2);
+      h.status("open");
+      await h.manual.advance(60_000);
+      expect(h.client.getSnapshot().problem).toBe(
+        path === "Retry" ? null : warning,
+      );
+      expect(h.client.getSnapshot().streamUnavailable).toBe(false);
+      expect(h.subscriptions.filter((s) => !s.closed)).toHaveLength(1);
+    },
+  );
+
+  it.each(["temporary", "version"] as const)(
+    "settles a stalled agreement when the last probe returns %s",
+    async (outcome) => {
+      const h = harness();
+      onTestFinished(() => h.client.dispose());
+      await h.start();
+      const held = deferred<void>();
+      h.control.holdRead = held.promise;
+      h.status("reconnecting");
+      await h.manual.advance(250);
+      vi.spyOn(h.transport, "negotiate").mockRejectedValueOnce(
+        new Error("no renewal"),
+      );
+      h.control.sendExpired = true;
+      await h.client.setDraft("test");
+      await h.client.send();
+      await flush();
+      expect(h.client.getSnapshot().problem?.id).toBe("agreement");
+      expect(h.client.getSnapshot().streamUnavailable).toBe(false);
+      h.control.read = outcome === "temporary" ? "network" : outcome;
+      held.resolve();
+      await flush();
+      expect(h.client.getSnapshot().streamUnavailable).toBe(false);
+      if (outcome === "temporary") expect(h.manual.pending()).toBe(1);
+      if (outcome === "version")
+        expect(h.client.getSnapshot().problem?.id).toBe("stream");
+    },
+  );
+
+  async function heldReplacement() {
+    const h = harness({
+      duringSubscribe(_id, _entry, index) {
+        if (index === 1) throw new Error("cannot subscribe");
+      },
+    });
+    onTestFinished(() => h.client.dispose());
+    await h.start();
+    const first = deferred<void>();
+    const read = h.transport.read;
+    h.control.read = "expired";
+    vi.spyOn(h.transport, "read")
+      .mockImplementationOnce(read)
+      .mockImplementationOnce(async (id, ctx) => {
+        h.control.read = "ok";
+        h.control.holdRead = first.promise;
+        return read(id, ctx);
+      });
+    const original = h.client.refresh();
+    await flush();
+    h.control.sendExpired = true;
+    await h.client.setDraft("test");
+    await h.client.send();
+    await flush();
+    return { h, first, original };
+  }
+
+  it("keeps the mark through a pending ordinary load after the replacement throws and stalls", async () => {
+    const { h, first, original } = await heldReplacement();
+    const reconnects: boolean[] = [];
+    h.client.subscribe(() => {
+      const view = h.client.getSnapshot();
+      if (view.status === "reconnecting")
+        reconnects.push(view.streamUnavailable);
+    });
+    expect(h.reads).toHaveLength(3);
+    expect.soft(h.client.getSnapshot().streamUnavailable).toBe(true);
+    first.resolve();
+    await original;
+    await flush();
+    expect(reconnects[0]).toBe(false);
+    expect(reconnects).not.toContain(true);
+    expect(h.manual.pending()).toBe(1);
+    await h.manual.advance(250);
+    expect(h.reads).toHaveLength(4);
+    expect(h.last().closed).toBe(false);
+    expect(h.client.getSnapshot().streamUnavailable).toBe(false);
+    expect(h.manual.pending()).toBe(0);
+  });
+
+  it("keeps a held replacement read unmarked when Retry consumes the stall", async () => {
+    const { h, first, original } = await heldReplacement();
+    const retry = h.client.refresh();
+    h.control.read = "network";
+    first.resolve();
+    expect((await original).kind).toBe("unavailable");
+    expect((await retry).kind).toBe("unavailable");
+    expect(h.manual.pending()).toBe(0);
+    expect(h.client.getSnapshot().streamUnavailable).toBe(false);
+    h.control.read = "ok";
+    await h.client.refresh();
+    expect(h.manual.pending()).toBe(1);
+    await h.manual.advance(250);
+    expect(h.last().closed).toBe(false);
+    expect(h.manual.pending()).toBe(0);
+  });
+
+  it("keeps an agreement warning while the first subscription never returned", async () => {
+    const h = throwingStream({
+      read(id, _at, attempt) {
+        if (attempt === 1)
+          throw new ConversationReadError(id, 409, {
+            code: "agreement-expired",
+            id: "agreement",
+          });
+      },
+      async renew() {
+        throw new Error("no renewal");
+      },
+    });
+    try {
+      await h.client.ready;
+      await h.time.advance(60_000);
+      expect(h.snapshot()).toMatchObject({
+        streamUnavailable: false,
+        status: "unsubscribed",
+        problem: { id: "agreement" },
+      });
+      expect(h.reads).toEqual([0]);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it("marks a sign-in stop even when the startup subscription threw", async () => {
+    const h = throwingStream({
+      read(id, _at, n) {
+        if (n === 2) throw new ConversationReadError(id, 401);
+      },
+    });
+    try {
+      await h.client.ready;
+      await h.time.advance(250);
+      expect(h.snapshot()).toMatchObject(signedOut);
+      await h.client.refresh();
+      await h.time.advance(250);
+      expect(h.listeners).toHaveLength(2);
+      expect(h.snapshot().problem).toBeNull();
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it("keeps the early-throw delay and an unrelated host sign-in warning", async () => {
+    const h = throwingStream({
+      read(id, _at, n) {
+        if (n === 1) throw new ConversationReadError(id, 503);
+      },
+    });
+    try {
+      await h.client.ready;
+      h.client.report({ id: "stream", code: "sign-in" });
+      const warning = h.snapshot().problem;
+      await h.client.refresh();
+      await h.time.advance(250);
+      expect(h.listeners).toHaveLength(2);
+      expect(h.snapshot().problem).toBe(warning);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it("wakes once from the startup retry after sign-in", async () => {
+    const h = harness({ failInside: (index) => index === 0 });
+    onTestFinished(() => h.client.dispose());
+    h.control.read = "network";
+    await h.start();
+    h.control.read = "sign-in";
+    await h.manual.advance(250);
+    const warning = h.client.getSnapshot().problem;
+    h.control.read = "ok";
+    await h.manual.advance(750);
+    expect(h.client.getSnapshot().conversation).toBeTruthy();
+    expect(h.client.getSnapshot().problem).toBe(warning);
+    expect(h.client.getSnapshot().streamUnavailable).toBe(false);
+    await h.manual.advance(249);
+    expect(h.reads).toHaveLength(3);
+    await h.manual.advance(1);
+    expect(h.subscriptions).toHaveLength(2);
+    expect(h.last().agreement).toBe(h.subscriptions[0]!.agreement);
+    expect(h.client.getSnapshot().problem).toBeNull();
+    await h.manual.advance(60_000);
+    expect(h.reads).toHaveLength(4);
+  });
+
+  it("exhausts immediate subscription losses after a sign-in wake", async () => {
+    const h = harness({ paged: true, failInside: (index) => index > 0 });
+    onTestFinished(() => h.client.dispose());
+    await h.start();
+    h.control.read = "sign-in";
+    h.status("reconnecting");
+    await h.manual.advance(250);
+    h.control.read = "ok";
+    await h.client.refresh();
+    for (const [index, delay] of DELAYS.entries()) {
+      await h.manual.advance(delay - 1);
+      expect(h.subscriptions).toHaveLength(index + 1);
+      await h.manual.advance(1);
+      expect(h.subscriptions).toHaveLength(index + 2);
+    }
+    expect(h.client.getSnapshot()).toMatchObject({
+      streamUnavailable: true,
+      problem: { id: "stream", code: "unavailable" },
+    });
+    expect(await h.client.loadOlder()).toBe(true);
+    await h.manual.advance(60_000);
+    expect(h.reads).toHaveLength(9);
+    expect(h.subscriptions.every((s) => s.closed)).toBe(true);
+  });
+});
+
 describe("stream recovery while agreement renewal is stalled", () => {
   async function start() {
     // The client takes a throw here for a failed subscription, so only record.
@@ -644,9 +1361,9 @@ describe("stream recovery while agreement renewal is stalled", () => {
     await h.manual.advance(600_000);
     expect(h.renewalTimes.map((at) => at - h.lostAt)).toEqual([100, 250]);
     expect(h.snapshot()).toMatchObject({
-      status: "reconnecting",
+      status: "unavailable",
       problem: { id: "agreement", code: "unavailable" },
-      streamUnavailable: false,
+      streamUnavailable: true,
     });
     expect(h.live()).toHaveLength(0);
     expect(h.manual.pending()).toBe(0);
@@ -951,7 +1668,8 @@ describe("a renewal whose subscription throws", () => {
       await h.client.refresh();
       await h.time.advance(60_000);
       expect(h.snapshot()).toMatchObject({
-        status: "unsubscribed",
+        status: "unavailable",
+        streamUnavailable: true,
         problem: { code: "unavailable", id: "agreement" },
       });
       expect(h.renew).toHaveBeenCalledOnce();
@@ -1424,6 +2142,7 @@ it.each([false, true])(
     const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
     const listeners: Subscription["listener"][] = [];
     let negotiations = 0;
+    let reads = 0;
     const client = createWaypointClient({
       ...base,
       platform: { ...base.platform, clock: time.clock },
@@ -1434,6 +2153,7 @@ it.each([false, true])(
           return { protocol: "1.0", capabilities: [], agreementId: "a" };
         },
         async readPage(id, { cursor }) {
+          reads++;
           if (cursor !== undefined)
             throw new ConversationReadError(id, 409, {
               code: "agreement-expired",
@@ -1506,6 +2226,10 @@ it.each([false, true])(
       expect(time.pending(), "Retry adds no stream probe timer").toBe(
         pendingBeforeRetry,
       );
+      expect(client.getSnapshot().streamUnavailable).toBe(true);
+      const settled = [negotiations, listeners.length, reads];
+      await time.advance(60_000);
+      expect([negotiations, listeners.length, reads]).toEqual(settled);
     } finally {
       client.dispose();
       diagnostic.mockRestore();

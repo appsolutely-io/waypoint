@@ -441,6 +441,51 @@ it.each(["without a load", "with a late load"])(
   },
 );
 
+it("keeps the open handle when an exhausted Retry joins a renewal started by Send", async () => {
+  const h = harness();
+  const hold = deferred<void>();
+  try {
+    await h.start();
+    h.control.read = "network";
+    await exhaust(h);
+    h.control.read = "ok";
+    const negotiate = vi
+      .spyOn(h.transport, "negotiate")
+      .mockRejectedValueOnce(new Error("stalled"))
+      .mockImplementationOnce(async () => {
+        await hold.promise;
+        throw new Error("renewal unavailable");
+      });
+    for (const text of ["test", "again"]) {
+      h.control.sendExpired = true;
+      await h.client.setDraft(text);
+      await h.client.send();
+      await flush();
+    }
+    expect(negotiate).toHaveBeenCalledTimes(2);
+    const retry = h.client.refresh();
+    h.status("open");
+    await flush();
+    expect(h.reads).toHaveLength(7);
+    hold.resolve();
+    expect((await retry).kind).toBe("unavailable");
+    await h.manual.advance(60_000);
+    expect(h.client.getSnapshot()).toMatchObject({
+      status: "open",
+      problem: { id: "agreement" },
+      streamUnavailable: false,
+    });
+    expect(h.manual.pending()).toBe(0);
+    expect(h.reads).toHaveLength(7);
+    expect(h.subscriptions).toHaveLength(2);
+    expect(h.subscriptions.filter((s) => !s.closed)).toHaveLength(1);
+    expect(negotiate).toHaveBeenCalledTimes(2);
+  } finally {
+    hold.resolve();
+    h.client.dispose();
+  }
+});
+
 it.each(["renew", "throw", "open then throw", "join"])(
   "keeps exhausted Retry ordering on %s",
   async (mode) => {

@@ -530,14 +530,74 @@ it.each(["snapshot", "problem"])(
   },
 );
 
-it.each(["async", "sync"])(
-  "keeps the two reentrant Retry reads in order on %s negotiation failure",
-  async (mode) => {
+it.each([true, false])(
+  "allows the startup read timer only when a listener consumes the stall (%s)",
+  async (press) => {
     const h = renewalHost();
     try {
+      h.read.mockRejectedValueOnce(
+        new ConversationReadError(conversation.id, 409, expiredError),
+      );
+      h.fail();
+      const retries: ReturnType<typeof h.client.refresh>[] = [];
+      h.client.subscribe(() => {
+        if (
+          press &&
+          !retries.length &&
+          h.snapshot().problem?.id === "agreement"
+        )
+          retries.push(h.client.refresh());
+      });
+      await h.client.ready;
+      await h.time.advance(0);
+      if (press) expect((await retries[0]!).kind).toBe("unavailable");
+      expect(h.time.pending()).toBe(press ? 1 : 0);
+      expect(h.read).toHaveBeenCalledOnce();
+      expect(h.log.closes).toBe(1);
+      expect(h.snapshot().streamUnavailable).toBe(!press);
+      await h.time.advance(999);
+      expect(h.read).toHaveBeenCalledOnce();
+      await h.time.advance(1);
+      expect(h.snapshot().conversation).toEqual(press ? conversation : null);
+      expect(h.read).toHaveBeenCalledTimes(press ? 2 : 1);
+      expect(h.negotiate).toHaveBeenCalledTimes(2);
+      expect(h.subscribe).toHaveBeenCalledOnce();
+      expect(h.time.pending()).toBe(0);
+      expect(h.snapshot().streamUnavailable).toBe(!press);
+    } finally {
+      h.client.dispose();
+    }
+  },
+);
+
+it.each([
+  ["async", true],
+  ["sync", true],
+  ["async", false],
+  ["sync", false],
+] as const)(
+  "keeps the two reentrant Retry reads in order on %s negotiation failure with a message %s",
+  async (mode, withMessage) => {
+    const h = renewalHost();
+    const loaded = {
+      ...conversation,
+      messages: withMessage
+        ? [
+            {
+              id: "last",
+              role: "user" as const,
+              content: "Example",
+              blocks: [],
+              createdAt: h.time.clock.now() + 1,
+            },
+          ]
+        : [],
+    };
+    try {
+      h.read.mockResolvedValue(loaded);
       await h.client.ready;
       h.subscribe.mock.calls[0]![1]({ type: "status", status: "open" });
-      await flush();
+      await h.time.advance(0);
       const fault = new Error("renewal unavailable");
       const fail = () => {
         if (mode === "sync") throw fault;
@@ -547,7 +607,9 @@ it.each(["async", "sync"])(
         .mockImplementationOnce(fail)
         .mockImplementationOnce(fail)
         .mockImplementationOnce(fail);
-      h.expire("agreement-1");
+      h.read.mockRejectedValue(
+        new ConversationReadError(conversation.id, 409, expiredError),
+      );
       const pressed = new Set<string>();
       const presses: ReturnType<typeof h.client.refresh>[] = [];
       const press = (key: string) => {
@@ -563,7 +625,7 @@ it.each(["async", "sync"])(
           press("problem");
       });
       await h.client.refresh();
-      await flush();
+      await h.time.advance(0);
       expect(presses).toHaveLength(2);
       expect(
         (await Promise.all(presses.values())).map((result) => result.kind),
@@ -571,13 +633,19 @@ it.each(["async", "sync"])(
       expect(h.read).toHaveBeenCalledTimes(mode === "sync" ? 3 : 4);
       expect(h.negotiate).toHaveBeenCalledTimes(mode === "sync" ? 4 : 2);
       expect(h.log.closes).toBe(1);
+      expect(h.subscribe).toHaveBeenCalledOnce();
+      expect(h.time.pending()).toBe(withMessage ? 1 : 0);
       expect(h.snapshot().streamUnavailable).toBe(mode === "sync");
-      if (mode === "async") h.read.mockResolvedValueOnce(conversation);
+      h.read.mockResolvedValue(loaded);
       expect((await h.client.refresh()).kind).toBe("loaded");
       expect(h.read).toHaveBeenCalledTimes(mode === "sync" ? 4 : 5);
       expect(h.negotiate).toHaveBeenCalledTimes(mode === "sync" ? 5 : 2);
       expect(h.subscribe).toHaveBeenCalledTimes(mode === "sync" ? 2 : 1);
+      await h.time.advance(0);
+      expect(h.time.pending()).toBe(withMessage ? 1 : 0);
       expect(h.snapshot().streamUnavailable).toBe(false);
+      await h.time.advance(15_001);
+      expect(h.time.pending()).toBe(0);
     } finally {
       h.client.dispose();
     }

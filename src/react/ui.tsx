@@ -1753,6 +1753,8 @@ export interface WaypointChatProps extends Partial<
    * composer when mounted. Changing layout alone preserves parts and their
    * initial order. A width breakpoint can still replace the rail and plan.
    * Change the chat key to reset the order and local state.
+   * Use the same layout on the server and the first client render, or React
+   * can rebuild the chat during hydration and lose typed text.
    */
   layout?: "panel" | "page" | "floating" | "sheet" | "column";
   /**

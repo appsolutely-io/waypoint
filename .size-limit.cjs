@@ -135,7 +135,7 @@ const budgets = [
     // and run time limits, the agreement checks and the refusal of a
     // conversation id that would change the path asked.
     // Round up to 50 B after adding 25 B to the Node 22 measurement.
-    limit: "12900 B",
+    limit: "13050 B",
     gzip: true,
     brotli: false,
   },

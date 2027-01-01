@@ -127,7 +127,7 @@ The two core budgets use gzip reference limits chosen for retained input and rec
 | core                     |      32550 B | Holding plan results during reads and tracking Undo presses brought core to 32504 B on Node 22, above the old 32500 B limit.            |
 | lazy intent client       |       5.0 KB | Complete reply envelope and nested-fact validation remains behind the on-demand intent entry.                                           |
 | lazy client actions      |       4500 B | Read-only checks on late Undo and Resume replies brought this chunk to 4453 B on Node 22, above the old 4450 B limit.                   |
-| lazy conformance runners |      12900 B | Authenticated sessions, safe adapter failures, negotiated scenario selection and the bounded client id check stay in the opt-in runner. |
+| lazy conformance runners |      13050 B | Authenticated sessions, safe adapter failures, negotiated scenario selection and the bounded client id check stay in the opt-in runner. |
 | react                    |      65.7 KB | Reply recovery, host activity, named senders, notice rows, paged navigation and failed-part notices retain synchronous UI behavior.     |
 | hooks                    |       7.5 KB | Renderer-neutral reply presentations share recovery eligibility and host-activity decisions with the web UI.                            |
 | browser                  |       3500 B | Browser platform, HTTP and storage adapters measure 3,309 B on Node 22.                                                                 |

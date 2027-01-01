@@ -1748,7 +1748,13 @@ export interface WaypointChatProps extends Partial<
   instanceKey?: string;
   slots?: Slots;
   features?: readonly Capability[];
-  layout?: "panel" | "page" | "floating" | "sheet";
+  /**
+   * Column fills a host with a definite height and puts feedback before the
+   * composer when mounted. Changing layout alone preserves parts and their
+   * initial order. A width breakpoint can still replace the rail and plan.
+   * Change the chat key to reset the order and local state.
+   */
+  layout?: "panel" | "page" | "floating" | "sheet" | "column";
   /**
    * Exact combinations of Mod, Ctrl, Alt, Shift or Meta and a
    * KeyboardEvent.key value, joined by "+". Mod means Command on Apple
@@ -2280,6 +2286,7 @@ function ChatBody({
   // reach are not rendered again.
   const slots = useStable(givenSlots);
   const instanceId = useId();
+  const [firstColumn] = useState(() => layout === "column");
   const [loadingStatus] = useState(createLoadingStatus);
   const provider = context();
   const { client, format: t, tokens, period } = provider;
@@ -3928,6 +3935,92 @@ function ChatBody({
     : announced && state.replyBusy
       ? hostBusyId
       : undefined;
+  const feedback = (
+    <>
+      <Part
+        name="stepUpPrompt"
+        slots={slots}
+        data={
+          plan?.plan.kind === "immediate" && plan.plan.stage === "final"
+            ? { stepUpCount: plan.plan.stepUpCount }
+            : undefined
+        }
+      />
+      <Part name="quotaStrip" slots={slots}>
+        {quota}
+      </Part>
+      <LoadingStatus />
+      <div
+        ref={liveRegion}
+        className="wp-sr"
+        role="status"
+        aria-relevant="additions text"
+        data-announcements=""
+        data-wp-owned=""
+      >
+        {announcement}
+      </div>
+      <div
+        ref={conversationAlert}
+        id={alertId}
+        role="alert"
+        tabIndex={-1}
+        data-announcement={state.announcement}
+        data-wp-owned=""
+      >
+        {state.conversationUnavailable && (
+          <span data-wp-owned="">
+            {t("chat.conversationUnavailable")}
+            <B
+              onPress={reload.press}
+              aria-busy={reload.busy || undefined}
+              aria-disabled={reload.busy || undefined}
+            >
+              {t("chat.reload")}
+            </B>
+          </span>
+        )}
+        {conversationProblem && problem ? (
+          <span
+            key={state.announcement}
+            onFocus={(event) => {
+              if (!composedContains(event.currentTarget, event.target)) return;
+              problemFocus.current = {
+                element: event.target,
+                owner: chatFocus.value.owner(),
+                announcement: state.announcement,
+              };
+            }}
+            data-wp-owned=""
+          >
+            {problem.text}
+            {problem.action ??
+              (!provider.problemText &&
+              !(
+                state.conversationUnavailable &&
+                isPlanNotice(conversationProblem)
+              ) ? (
+                <ProblemAction
+                  problem={conversationProblem}
+                  refresh={retrying}
+                />
+              ) : null)}
+          </span>
+        ) : null}
+      </div>
+      {state.storageConcurrencyUnsupported ? (
+        <p role="status" data-wp-owned="">
+          {t("chat.problem.storageConcurrency")}
+        </p>
+      ) : null}
+      {conversationProblem ? (
+        <ProblemDetails
+          key={state.announcement}
+          problem={conversationProblem}
+        />
+      ) : null}
+    </>
+  );
   const chatView = (
     <ChatFocusContext.Provider value={chatFocus.value}>
       <section
@@ -4764,6 +4857,7 @@ function ChatBody({
                 ))}
               </section>
             ) : null}
+            {firstColumn ? feedback : null}
             <Part
               name="composer"
               slots={slots}
@@ -4964,89 +5058,7 @@ function ChatBody({
                 </span>
               ))}
             </Part>
-            <Part
-              name="stepUpPrompt"
-              slots={slots}
-              data={
-                plan?.plan.kind === "immediate" && plan.plan.stage === "final"
-                  ? { stepUpCount: plan.plan.stepUpCount }
-                  : undefined
-              }
-            />
-            <Part name="quotaStrip" slots={slots}>
-              {quota}
-            </Part>
-            <LoadingStatus />
-            <div
-              ref={liveRegion}
-              className="wp-sr"
-              role="status"
-              aria-relevant="additions text"
-              data-announcements=""
-              data-wp-owned=""
-            >
-              {announcement}
-            </div>
-            <div
-              ref={conversationAlert}
-              id={alertId}
-              role="alert"
-              tabIndex={-1}
-              data-announcement={state.announcement}
-              data-wp-owned=""
-            >
-              {state.conversationUnavailable && (
-                <span data-wp-owned="">
-                  {t("chat.conversationUnavailable")}
-                  <B
-                    onPress={reload.press}
-                    aria-busy={reload.busy || undefined}
-                    aria-disabled={reload.busy || undefined}
-                  >
-                    {t("chat.reload")}
-                  </B>
-                </span>
-              )}
-              {conversationProblem && problem ? (
-                <span
-                  key={state.announcement}
-                  onFocus={(event) => {
-                    if (!composedContains(event.currentTarget, event.target))
-                      return;
-                    problemFocus.current = {
-                      element: event.target,
-                      owner: chatFocus.value.owner(),
-                      announcement: state.announcement,
-                    };
-                  }}
-                  data-wp-owned=""
-                >
-                  {problem.text}
-                  {problem.action ??
-                    (!provider.problemText &&
-                    !(
-                      state.conversationUnavailable &&
-                      isPlanNotice(conversationProblem)
-                    ) ? (
-                      <ProblemAction
-                        problem={conversationProblem}
-                        refresh={retrying}
-                      />
-                    ) : null)}
-                </span>
-              ) : null}
-            </div>
-            {state.storageConcurrencyUnsupported ? (
-              <p role="status" data-wp-owned="">
-                {t("chat.problem.storageConcurrency")}
-              </p>
-            ) : null}
-            {conversationProblem ? (
-              <ProblemDetails
-                key={state.announcement}
-                problem={conversationProblem}
-              />
-            ) : null}
+            {firstColumn ? null : feedback}
           </main>
           {narrow ? null : planPanel}
           {extraPanels ? <Part name="extraPanels" slots={slots} /> : null}

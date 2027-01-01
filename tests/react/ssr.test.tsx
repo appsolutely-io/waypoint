@@ -142,3 +142,23 @@ it("records a lazy request synchronously during server rendering", () => {
   renderToString(<RequestDuringRender />);
   expect(requested).toHaveBeenCalledTimes(1);
 });
+
+it("column renders feedback first without a DOM", async () => {
+  const h = awaitedHost();
+  try {
+    await h.ready();
+    h.client.report({ code: "refused", id: "send-42" });
+    const html = withoutBrowser(() =>
+      renderToString(<WaypointChat client={h.client} layout="column" />),
+    );
+    expect(html).toContain('data-layout="column"');
+    const main = html.slice(html.indexOf("<main"), html.indexOf("</main>"));
+    expect(main).toMatch(
+      /data-part="transcript".*data-part="stepUpPrompt".*data-part="quotaStrip".*data-announcement.*role="alert".*<details.*data-part="composer".*data-part="actionBar"/s,
+    );
+    expect(main.match(/role="alert"/g)).toHaveLength(1);
+    expect(main.match(/data-announcements=""/g)).toHaveLength(1);
+  } finally {
+    h.client.dispose();
+  }
+});

@@ -673,7 +673,7 @@ describe("stream recovery after sign-in", () => {
     },
   );
 
-  it.each(["older page", "replacement", "offline"])(
+  it.each(["older page", "replacement"])(
     "keeps the warning through the delay and clears only its own object on probe success (%s)",
     async (mode) => {
       const h = await stopped(true);
@@ -681,19 +681,12 @@ describe("stream recovery after sign-in", () => {
       const initial = client.getSnapshot();
       if (mode === "replacement") client.report({ ...initial.problem! });
       const visible = client.getSnapshot();
-      if (mode === "offline") h.setOnline(false);
       control.read = "ok";
       expect(await client.loadOlder()).toBe(true);
       expect(client.getSnapshot().problem).toBe(visible.problem);
       const gate = deferred<void>();
       control.holdRead = gate.promise;
-      if (mode === "offline") {
-        await manual.advance(8250);
-        expect(h.reads).toHaveLength(3);
-        expect(client.getSnapshot().announcement).toBe(visible.announcement);
-        h.setOnline(true);
-        await flush();
-      } else await manual.advance(250);
+      await manual.advance(250);
       expect(h.reads).toHaveLength(4);
       expect(client.getSnapshot()).toMatchObject({
         status: "reconnecting",
@@ -709,10 +702,86 @@ describe("stream recovery after sign-in", () => {
       gate.resolve();
       await flush();
       expect(h.subscriptions).toHaveLength(2);
-      expect(atSubscribe).toBe(mode === "replacement" ? visible.problem : null);
+      expect(atSubscribe).toBe(visible.problem);
+      expect(client.getSnapshot().problem).toBe(
+        mode === "replacement" ? visible.problem : null,
+      );
       expect(client.getSnapshot().announcement).toBe(visible.announcement);
     },
   );
+
+  it.each(["before", "after"])(
+    "waits offline %s a pending success publishes at the sign-in stop",
+    async (timing) => {
+      const h = harness();
+      onTestFinished(() => h.client.dispose());
+      await h.start();
+      const { client, manual, control } = h;
+      const held = deferred<void>();
+      let pending: ReturnType<typeof client.refresh> | undefined;
+      client.on((event) => {
+        if (event.type !== "problem" || event.problemId !== "conversation-read")
+          return;
+        control.read = "ok";
+        control.holdRead = held.promise;
+        pending = client.refresh();
+      });
+      control.read = "sign-in";
+      h.status("reconnecting");
+      await manual.advance(250);
+      const stop = client.getSnapshot();
+      expect(stop).toMatchObject(signedOut);
+      expect(h.reads).toHaveLength(3);
+      if (timing === "before") h.setOnline(false);
+      held.resolve();
+      await expect(pending).resolves.toMatchObject({ kind: "loaded" });
+      if (timing === "after") h.setOnline(false);
+      const waiting = () => {
+        expect(client.getSnapshot()).toMatchObject({
+          status: "reconnecting",
+          streamUnavailable: false,
+          announcement: stop.announcement,
+        });
+        expect(client.getSnapshot().problem).toBe(stop.problem);
+        expect(h.subscriptions).toHaveLength(1);
+      };
+      waiting();
+      await manual.advance(8250);
+      expect(h.reads).toHaveLength(3);
+      waiting();
+      const probe = deferred<void>();
+      control.holdRead = probe.promise;
+      h.setOnline(true);
+      await flush();
+      expect(h.reads).toHaveLength(4);
+      waiting();
+      probe.resolve();
+      await manual.advance(60_000);
+      expect(h.reads).toHaveLength(4);
+      expect(h.subscriptions).toHaveLength(2);
+      expect(client.getSnapshot().problem).toBeNull();
+      expect(client.getSnapshot().announcement).toBe(stop.announcement);
+      expect(manual.pending()).toBe(0);
+    },
+  );
+
+  it("reopens before a warning-clear listener switches conversations", async () => {
+    const h = await stopped();
+    h.control.read = "ok";
+    await h.client.refresh();
+    let change: ReturnType<typeof h.client.switchConversation> | undefined;
+    let installsAtClear = 0;
+    h.client.subscribe(() => {
+      if (installsAtClear || h.client.getSnapshot().problem) return;
+      installsAtClear = h.subscriptions.length;
+      change = h.client.switchConversation("other");
+    });
+    await h.manual.advance(250);
+    expect(installsAtClear).toBe(2);
+    await expect(change).resolves.toMatchObject({ conversationId: "other" });
+    expect(h.subscriptions.filter((s) => !s.closed)).toEqual([h.last()]);
+    expect(h.manual.pending()).toBe(0);
+  });
 
   async function pageAfterLastProbe() {
     const h = harness({ paged: true });
@@ -767,11 +836,14 @@ describe("stream recovery after sign-in", () => {
     expect(h.reads).toHaveLength(8);
     expect(h.client.canStopReply()).toBe(true);
     const response = deferred<{ id: string }>();
-    const send = vi
-      .spyOn(h.transport, "send")
-      .mockReturnValue(response.promise);
+    const entered = deferred<void>();
+    const send = vi.spyOn(h.transport, "send").mockImplementation(() => {
+      entered.resolve();
+      return response.promise;
+    });
     const stop = h.client.stopReply();
-    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    await entered.promise;
+    expect(send).toHaveBeenCalledOnce();
     expect(send.mock.calls[0]?.[0]).toMatchObject({
       kind: "stop",
       messageId: "assistant",
@@ -787,13 +859,27 @@ describe("stream recovery after sign-in", () => {
   it("keeps the sign-in wait through online and a superseded refresh", async () => {
     const h = await stopped();
     const held = deferred<void>();
-    h.control.holdRead = held.promise;
+    const read = h.transport.read;
+    h.control.read = "ok";
+    const transport = vi
+      .spyOn(h.transport, "read")
+      .mockImplementationOnce(async (id, context) => {
+        const success = await read(id, context);
+        await held.promise;
+        return success;
+      });
     const earlier = h.client.refresh();
     await flush();
-    await h.client.refresh();
+    h.control.read = "sign-in";
+    await expect(h.client.refresh()).resolves.toMatchObject({
+      kind: "unavailable",
+    });
     h.setOnline(true);
     held.resolve();
-    await earlier;
+    await expect(transport.mock.results[0]!.value).resolves.toMatchObject({
+      id: "conversation-a",
+    });
+    await expect(earlier).resolves.toMatchObject({ kind: "unavailable" });
     await h.manual.advance(60_000);
     expect(h.reads).toHaveLength(4);
     expect(h.subscriptions).toHaveLength(1);
@@ -842,26 +928,30 @@ describe("stream recovery after sign-in", () => {
       await manual.advance(60_000);
       expect(changed).toBe(true);
       expect(events).toEqual(
-        change === "renew"
-          ? ["conversation-read", "stream"]
-          : ["conversation-read"],
+        change === "dispose"
+          ? ["conversation-read"]
+          : ["conversation-read", "stream"],
       );
-      expect(h.subscriptions).toHaveLength(change === "dispose" ? 1 : 2);
+      expect(h.subscriptions.filter((s) => !s.closed)).toEqual(
+        change === "dispose" ? [] : [h.last()],
+      );
+      if (change !== "dispose")
+        expect(client.getSnapshot()).toMatchObject({
+          conversationId: change === "switch" ? "other" : "conversation-a",
+          streamUnavailable: false,
+        });
       expect(manual.pending()).toBe(0);
     },
   );
 
   it.each(["dispose", "switch"])(
-    "adds no status event after %s at the sign-in wake",
+    "retires the old probe after %s at the sign-in wake",
     async (change) => {
       const h = await stopped();
-      const events: string[] = [];
-      h.client.on((event) => {
-        if (event.type === "transport.status")
-          events.push(event.conversationId);
-      });
+      let changed = false;
       h.client.subscribe(() => {
-        if (h.client.getSnapshot().status !== "reconnecting") return;
+        if (changed || h.client.getSnapshot().status !== "reconnecting") return;
+        changed = true;
         if (change === "dispose") h.client.dispose();
         else void h.client.switchConversation("other");
       });
@@ -869,7 +959,15 @@ describe("stream recovery after sign-in", () => {
       await h.client.refresh();
       await h.manual.advance(60_000);
       expect(h.readIds.filter((id) => id === "conversation-a")).toHaveLength(3);
-      expect(events).toEqual([]);
+      expect(changed).toBe(true);
+      expect(h.subscriptions.filter((s) => !s.closed)).toEqual(
+        change === "dispose" ? [] : [h.last()],
+      );
+      if (change === "switch")
+        expect(h.client.getSnapshot()).toMatchObject({
+          conversationId: "other",
+          streamUnavailable: false,
+        });
       expect(h.manual.pending()).toBe(0);
     },
   );
@@ -988,6 +1086,71 @@ describe("stream recovery after sign-in", () => {
         expect(h.client.getSnapshot().problem?.id).toBe("stream");
     },
   );
+
+  it("forgets a past installation when the destination cannot subscribe or renew", async () => {
+    const fault = new Error("cannot subscribe");
+    const h = throwingStream({
+      subscribe(attempt) {
+        if (attempt === 2) throw fault;
+      },
+      read(id, _at, attempt) {
+        if (attempt === 2)
+          throw new ConversationReadError(id, 409, {
+            id: "agreement",
+            code: "agreement-expired",
+          });
+      },
+      async renew() {
+        throw new Error("cannot renew");
+      },
+    });
+    try {
+      await h.client.ready;
+      await expect(h.client.switchConversation("other")).rejects.toBe(fault);
+      await h.time.advance(60_000);
+      expect(h.snapshot()).toMatchObject({
+        conversationId: "other",
+        problem: { id: "agreement" },
+        streamUnavailable: false,
+      });
+      expect(h.reads).toHaveLength(2);
+      expect(h.time.pending()).toBe(0);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it("keeps a replacement sign-in wait when its first read settles", async () => {
+    const h = harness({
+      duringSubscribe(_id, sub, index) {
+        if (index === 1)
+          sub.listener({ type: "status", status: "reconnecting" });
+      },
+    });
+    onTestFinished(() => h.client.dispose());
+    await h.start();
+    const first = deferred<void>();
+    const read = h.transport.read;
+    h.control.read = "expired";
+    vi.spyOn(h.transport, "read")
+      .mockImplementationOnce(read)
+      .mockImplementationOnce((id, context) => {
+        h.control.holdRead = first.promise;
+        return read(id, context);
+      });
+    const original = h.client.refresh();
+    await flush();
+    expect(h.reads).toHaveLength(3);
+    h.control.read = "sign-in";
+    await h.manual.advance(250);
+    expect(h.reads).toHaveLength(4);
+    h.control.read = "ok";
+    first.resolve();
+    await original;
+    await flush();
+    expect(h.client.getSnapshot()).toMatchObject(signedOut);
+    expect(h.manual.pending()).toBe(0);
+  });
 
   async function heldReplacement() {
     const h = harness({

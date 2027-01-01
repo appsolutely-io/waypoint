@@ -481,6 +481,30 @@ it.each(["before", "after"])(
   },
 );
 
+it("publishes no extra snapshot when renewal finishes with a usable stream", async () => {
+  const h = renewalHost();
+  try {
+    await h.client.ready;
+    const published = vi.fn();
+    h.client.subscribe(() => {
+      if (h.snapshot().conversation?.title === "Renewed") published();
+    });
+    h.read
+      .mockRejectedValueOnce(
+        new ConversationReadError(conversation.id, 409, expiredError),
+      )
+      .mockResolvedValueOnce({ ...conversation, title: "Renewed" });
+    await h.client.refresh();
+    await h.time.advance(0);
+    expect(h.log.subscribes).toEqual(["agreement-1", "agreement-2"]);
+    expect(h.snapshot().streamUnavailable).toBe(false);
+    // Settlement must not republish an already clear mark after the load.
+    expect(published).toHaveBeenCalledTimes(3);
+  } finally {
+    h.client.dispose();
+  }
+});
+
 it.each(["snapshot", "problem"])(
   "keeps the destination clean on switching away and back in the %s listener",
   async (order) => {
@@ -523,7 +547,7 @@ it.each(["snapshot", "problem"])(
       });
       expect(h.log.closes).toBe(2);
       expect(h.subscribe).toHaveBeenCalledTimes(3);
-      expect(events).toHaveLength(order === "snapshot" ? 0 : 1);
+      expect(events).toEqual(["agreement"]);
     } finally {
       h.client.dispose();
     }

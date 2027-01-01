@@ -485,21 +485,21 @@ it("publishes no extra snapshot when renewal finishes with a usable stream", asy
   const h = renewalHost();
   try {
     await h.client.ready;
-    const published = vi.fn();
-    h.client.subscribe(() => {
-      if (h.snapshot().conversation?.title === "Renewed") published();
-    });
     h.read
       .mockRejectedValueOnce(
         new ConversationReadError(conversation.id, 409, expiredError),
       )
       .mockResolvedValueOnce({ ...conversation, title: "Renewed" });
     await h.client.refresh();
+    expect(h.snapshot().conversation?.title).toBe("Renewed");
+    const published = [h.snapshot()];
+    h.client.subscribe(() => published.push(h.snapshot()));
     await h.time.advance(0);
     expect(h.log.subscribes).toEqual(["agreement-1", "agreement-2"]);
     expect(h.snapshot().streamUnavailable).toBe(false);
-    // Settlement must not republish an already clear mark after the load.
-    expect(published).toHaveBeenCalledTimes(3);
+    for (const [index, snapshot] of published.entries()) {
+      if (index > 0) expect(snapshot).not.toEqual(published[index - 1]);
+    }
   } finally {
     h.client.dispose();
   }

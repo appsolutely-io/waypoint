@@ -3807,8 +3807,6 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       const problem: Problem = { code, id: "stream" };
       if (code === "sign-in") {
         binding.awaitingLoad = problem;
-        // A listener can publish a load before this episode's cleanup.
-        binding.episode = undefined;
       }
       publishProblem(problem, undefined, gaveUp || code === "sign-in");
     };
@@ -3854,6 +3852,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
           return reopened;
         }
         if (result.kind === "missing" || cause !== "unavailable") {
+          // A listener can publish a load before this episode's cleanup.
           binding.episode = undefined;
           if (result.kind !== "missing") return stop(cause, false);
           return;

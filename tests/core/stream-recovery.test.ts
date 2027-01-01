@@ -1415,10 +1415,7 @@ describe("stream recovery while agreement renewal is stalled", () => {
     };
   }
 
-  async function loseThenStall() {
-    const h = await start();
-    const lostAt = h.lose();
-    await h.manual.advance(100);
+  async function stallBySend(h: Awaited<ReturnType<typeof start>>) {
     h.control.sendExpired = true;
     await h.send();
     expect(h.snapshot().problem).toEqual({
@@ -1426,6 +1423,13 @@ describe("stream recovery while agreement renewal is stalled", () => {
       code: "unavailable",
     });
     expect(h.renew).toHaveBeenCalledOnce();
+  }
+
+  async function loseThenStall() {
+    const h = await start();
+    const lostAt = h.lose();
+    await h.manual.advance(100);
+    await stallBySend(h);
     return { ...h, lostAt };
   }
 
@@ -1500,6 +1504,91 @@ describe("stream recovery while agreement renewal is stalled", () => {
     problem: { id: "stream", code: "unavailable" },
     streamUnavailable: true,
   };
+
+  it("keeps the destination recovering when the previous probe settles", async () => {
+    const h = await start();
+    const held = deferred<void>();
+    h.lose();
+    h.control.holdRead = held.promise;
+    await h.manual.advance(250);
+    expect(h.control.holdRead).toBeUndefined();
+    await h.client.switchConversation("conversation-b");
+    h.lose();
+    await stallBySend(h);
+    expect(h.snapshot().streamUnavailable).toBe(false);
+    held.resolve();
+    await flush();
+    expect(h.snapshot().streamUnavailable).toBe(false);
+    await h.manual.advance(250);
+    expect(h.readIds.at(-1)).toBe("conversation-b");
+    expect(h.live()).toHaveLength(1);
+  });
+
+  it("keeps recovery unmarked while the probe's renewal is pending", async () => {
+    const h = harness();
+    onTestFinished(() => h.client.dispose());
+    await h.start();
+    const held = deferred<void>();
+    h.control.holdNegotiation = held.promise;
+    h.control.read = "expired";
+    h.status("reconnecting");
+    await h.manual.advance(250);
+    await flush();
+    expect(h.control.holdNegotiation).toBeUndefined();
+    expect(h.client.getSnapshot().streamUnavailable).toBe(false);
+    held.reject(new Error("renewal unavailable"));
+    await flush();
+    expect(h.client.getSnapshot()).toMatchObject({
+      problem: { id: "agreement" },
+      streamUnavailable: true,
+    });
+  });
+
+  it("leaves a failed startup subscription unmarked when its probe cannot renew", async () => {
+    const h = harness();
+    onTestFinished(() => h.client.dispose());
+    vi.spyOn(h.transport, "subscribe").mockImplementationOnce(() => {
+      throw new Error("cannot subscribe");
+    });
+    await h.start();
+    vi.spyOn(h.transport, "negotiate").mockRejectedValueOnce(
+      new Error("renewal unavailable"),
+    );
+    h.control.read = "expired";
+    await h.manual.advance(250);
+    await flush();
+    expect(h.client.getSnapshot().problem?.id).toBe("agreement");
+    expect(h.client.getSnapshot().streamUnavailable).toBe(false);
+  });
+
+  it("publishes exhaustion only once beside a stalled renewal", async () => {
+    const h = await loseThenStall();
+    h.control.read = "network";
+    const stopped = vi.fn();
+    h.client.subscribe(() => {
+      if (h.snapshot().streamUnavailable) stopped();
+    });
+    await h.manual.advance(60_000);
+    expect(h.snapshot()).toMatchObject(exhausted);
+    expect(stopped).toHaveBeenCalledOnce();
+  });
+
+  it("reopens one subscription on coming online after exhaustion beside a stall", async () => {
+    const h = await loseThenStall();
+    h.control.read = "network";
+    await h.manual.advance(60_000);
+    expect(h.snapshot()).toMatchObject(exhausted);
+    h.control.read = "ok";
+    h.setOnline(false);
+    h.setOnline(true);
+    await h.manual.advance(250);
+    expect(h.snapshot().streamUnavailable).toBe(false);
+    await h.recover("conversation-a");
+    await h.manual.advance(60_000);
+    expect(h.live()).toHaveLength(1);
+    expect(h.renew).toHaveBeenCalledOnce();
+    expect(h.manual.pending()).toBe(0);
+  });
 
   it("shows stream loss after exhaustion, keeps it through Send and recovers on one Refresh", async () => {
     const h = await loseThenStall();

@@ -18,6 +18,7 @@ import { WaypointChat } from "../../src/react/index";
 import { config, createManualClock, deferred, flush } from "../support/client";
 
 const notice = "Live updates have stopped. Retry to reconnect.";
+const refused = "The site refused this request.";
 const signIn = "Sign in again to continue.";
 const retry = () => screen.getByRole("button", { name: "Retry" });
 const message = () => screen.getByRole("textbox", { name: "Message" });
@@ -118,6 +119,43 @@ it.each(["stream", "agreement"] as const)(
   },
 );
 
+it("returns to Message after a second Retry without leaving the notice", async () => {
+  const { client, lose, negotiate } = await chat("agreement");
+  await lose();
+  render(<WaypointChat client={client} />);
+  const user = userEvent.setup();
+  const button = retry();
+  button.focus();
+  negotiate.mockRejectedValueOnce({ code: "sign-in" });
+  await user.keyboard("{Enter}");
+  await act(flush);
+  expect(negotiate).toHaveBeenCalledTimes(3);
+  expect(within(alert()).getByText(signIn)).toBeDefined();
+  expect(document.activeElement).toBe(button);
+  await user.keyboard("{Enter}");
+  await act(flush);
+  expect(screen.queryByText(notice)).toBeNull();
+  expect(document.activeElement).toBe(message());
+  await user.keyboard("Hello");
+  expect(screen.getByDisplayValue("Hello")).toBe(message());
+});
+
+it("returns to Message after a refusal arrives while Retry has focus", async () => {
+  const { client, lose, time } = await chat();
+  await lose();
+  render(<WaypointChat client={client} />);
+  const button = retry();
+  button.focus();
+  act(() => client.report({ code: "refused", id: "host" }));
+  const refusal = within(alert()).getByText(refused);
+  expect(document.activeElement).toBe(button);
+  await userEvent.setup().keyboard("{Enter}");
+  await act(() => time.advance(250));
+  expect(screen.queryByText(notice)).toBeNull();
+  expect(refusal.isConnected).toBe(true);
+  expect(document.activeElement).toBe(message());
+});
+
 it.each(["stream", "agreement", "exhaustion"] as const)(
   "returns to Message when an older refusal stays after %s recovery",
   async (stop) => {
@@ -125,7 +163,7 @@ it.each(["stream", "agreement", "exhaustion"] as const)(
     await lose();
     client.report({ code: "refused", id: "host" });
     render(<WaypointChat client={client} />);
-    const refusal = within(alert()).getByText("The site refused this request.");
+    const refusal = within(alert()).getByText(refused);
     expect(screen.getByText(notice)).toBeDefined();
     retry().focus();
     await userEvent.setup().keyboard("{Enter}");

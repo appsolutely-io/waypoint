@@ -3699,15 +3699,20 @@ function ChatBody({
   };
   useLayoutEffect(() => {
     const was = problemFocus.current;
-    const alert = conversationAlert.current;
-    if (!was || was.element.isConnected) return;
+    if (!was) return;
+    if (was.element.isConnected) {
+      // The same Retry can outlast several problems beside it.
+      if (was.notice) was.announcement = state.announcement;
+      return;
+    }
     problemFocus.current = null;
     // A host action can hide itself without changing the problem.
     const same = was.announcement === state.announcement;
     if (conversationProblem && same && !was.notice) return;
-    const target =
-      conversationProblem && !same ? alert : chatFocus.value.composer();
-    if (target === alert && !focusable(alert)) return;
+    const changed = conversationProblem && !same;
+    const alert = conversationAlert.current;
+    if (changed && !focusable(alert)) return;
+    const target = changed ? alert : chatFocus.value.composer();
     focusFor(chatFocus.value, target, {
       owner: was.owner,
       removed: was.element,

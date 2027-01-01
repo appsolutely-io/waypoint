@@ -3,7 +3,8 @@ import { expect, test } from "@playwright/test";
 declare const window: {
   fixture: {
     held(): { send: boolean };
-    loseStream(): void;
+    failedRenewals(): number;
+    expireAgreement(): void;
     signedIn(): void;
     releaseSend(problem: unknown): void;
   };
@@ -50,7 +51,7 @@ test("live updates Retry in an empty chat keeps sign-in separate and returns foc
       exact: true,
     });
     await composer.focus();
-    await page.evaluate(() => window.fixture.loseStream());
+    await page.evaluate(() => window.fixture.expireAgreement());
     const alert = page.locator('main [role="alert"]');
     await expect(alert).toContainText("Sign in again to continue.");
     await expect(composer).toBeFocused();
@@ -61,8 +62,14 @@ test("live updates Retry in an empty chat keeps sign-in separate and returns foc
     await expect(alert).not.toContainText("Live updates");
     const button = page.getByRole("button", { name: "Retry", exact: true });
     await expect(button).toBeInViewport({ ratio: 1 });
-    await page.evaluate(() => window.fixture.signedIn());
     await button.press("Enter");
+    await expect
+      .poll(() => page.evaluate(() => window.fixture.failedRenewals()))
+      .toBe(2);
+    await expect(button).toBeFocused();
+    await expect(alert).toContainText("Sign in again to continue.");
+    await page.evaluate(() => window.fixture.signedIn());
+    await page.keyboard.press("Enter");
     await expect(notice).toHaveCount(0);
     await expect(composer).toBeFocused();
     await expect(alert).toBeEmpty();

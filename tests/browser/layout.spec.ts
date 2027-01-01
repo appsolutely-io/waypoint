@@ -883,8 +883,109 @@ test.describe("column", () => {
     ).toEqual([0, 640]);
   });
 
+  test("Tab from open problem details reveals the whole editor", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 240 });
+    await start(page, "code=1&suggestions=12", 320, 240);
+    await report(page);
+    const summary = page.locator(details + " summary");
+    await summary.click();
+    await page.locator(code).focus();
+    await page.keyboard.press("Tab");
+    await expect(summary).toBeFocused();
+    await page.keyboard.press("Tab");
+    const editor = page.locator(field);
+    await expect(editor).toBeFocused();
+    await hit(editor);
+    const main = (await page.locator("main").boundingBox())!;
+    const box = (await editor.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(main.y);
+    expect(box.y + box.height).toBeLessThanOrEqual(main.y + main.height);
+  });
+
+  test("extra panels use the full row without reserving a plan track", async ({
+    page,
+  }) => {
+    const shell = page.locator(".wp-shell");
+    const main = page.locator("main");
+    const extra = page.locator('[data-part="extraPanels"]');
+    for (const withRail of [false, true]) {
+      await start(page, withRail ? "extra=1" : "norail=1&extra=1", 900, 600);
+      const bounds = (await shell.boundingBox())!;
+      const box = (await main.boundingBox())!;
+      const left = withRail
+        ? await page.locator(rail).evaluate((el) => {
+            const gap = getComputedStyle(el.parentElement!).columnGap;
+            return el.getBoundingClientRect().right + parseFloat(gap);
+          })
+        : bounds.x;
+      expect(box.x).toBeCloseTo(left, 0);
+      expect(box.x + box.width).toBeCloseTo(bounds.x + bounds.width, 0);
+      await page.evaluate(() =>
+        window.dispatchEvent(new CustomEvent("layout", { detail: "panel" })),
+      );
+      await expect(page.locator(chat)).toHaveAttribute("data-layout", "panel");
+      const panel = (await extra.boundingBox())!;
+      const body = (await main.boundingBox())!;
+      expect(panel.y).toBe(body.y);
+      expect(panel.x).toBeGreaterThan(body.x + body.width);
+      expect(panel.x + panel.width).toBeCloseTo(bounds.x + bounds.width, 0);
+    }
+  });
+
+  test("scrolling panels keep their keyboard outline inside the shell", async ({
+    page,
+  }) => {
+    for (const [width, height] of [
+      [320, 240],
+      [900, 600],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await start(page, "code=1&plan=1&extra=1", width, height);
+      const shell = page.locator(".wp-shell");
+      const extra = page.locator('[data-part="extraPanels"]');
+      await page.locator(code).focus();
+      expect(await room(shell)).toBeLessThanOrEqual(1);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollHeight),
+      ).toBe(height);
+      expect(await room(extra)).toBeGreaterThan(0);
+      await page.keyboard.press("Tab");
+      // Allow keyboard focus even where overflow does not add a Tab stop.
+      await extra.evaluate((el) => {
+        el.tabIndex = 0;
+        el.focus();
+      });
+      await expect(extra).toBeFocused();
+      expect(
+        await extra.evaluate((el) => {
+          const style = getComputedStyle(el);
+          const width = parseFloat(style.outlineWidth);
+          const edge = width + parseFloat(style.outlineOffset);
+          const box = el.getBoundingClientRect();
+          const clip = el.parentElement!.getBoundingClientRect();
+          return (
+            width > 0 &&
+            box.left - edge >= clip.left - 1 &&
+            box.right + edge <= clip.right + 1 &&
+            box.top - edge >= clip.top - 1 &&
+            box.bottom + edge <= clip.bottom + 1
+          );
+        }),
+      ).toBe(true);
+    }
+  });
+
   test("side panels never take the chat row", async ({ page }) => {
     await start(page, "many=1&plan=1&extra=1", 900, 600);
+    const host = page.locator("#container");
+    await host.evaluate((el) => {
+      el.style.height = "auto";
+    });
+    expect(await height(host)).toBeLessThan(600);
+    expect(await room(page.locator(rail))).toBeGreaterThan(0);
+    await frame(page, 900, 600);
     const aside = page.locator("aside[data-plan]");
     await aside.evaluate((el) => {
       const filler = document.createElement("div");

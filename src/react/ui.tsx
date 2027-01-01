@@ -3852,6 +3852,8 @@ function ChatBody({
         ) : null}
       </PlanRegion>
     ) : null;
+  const hasAside =
+    layout === "column" ? !narrow && !!planPanel : !!planPanel || extraPanels;
   // Narrow, the plan follows the messages. When the reply that presents it
   // is the last message (it holds the plan's block, and nothing was sent
   // after it), that reply's actions follow the plan, so the reply reads as
@@ -4101,9 +4103,7 @@ function ChatBody({
         </div>
         <div
           className="wp-shell"
-          data-has-aside={
-            (enabled("plans") && plan) || extraPanels ? "" : undefined
-          }
+          data-has-aside={hasAside ? "" : undefined}
           data-has-rail={hasRail ? "" : undefined}
           data-wp-owned=""
         >

@@ -198,6 +198,33 @@ it("keeps a standalone localized Retry after Send clears the renewal problem", a
   );
 });
 
+it("focuses the alert when withdrawal moves a failed send out of its row", async () => {
+  const { client, lose, send } = await chat("agreement");
+  await lose();
+  await client.setDraft("Hello");
+  render(<WaypointChat client={client} />);
+  const conversationAlert = alert();
+  expect(within(conversationAlert).getByText(signIn)).toBeDefined();
+  const button = retry();
+  button.focus();
+  send.mockRejectedValueOnce({ code: "retryable" });
+  await act(async () => {
+    await client.send();
+    await flush();
+  });
+  const row = document.querySelector<HTMLElement>("[data-pending-id]")!;
+  expect(within(row).getByRole("button", { name: "Retry" })).toBeDefined();
+  expect(conversationAlert.textContent).toBe("");
+  expect(document.activeElement).toBe(button);
+  await act(() => client.withdraw(client.getSnapshot().pending[0]!.id));
+  expect(row.isConnected).toBe(false);
+  expect(screen.queryByText(notice)).toBeNull();
+  expect(
+    within(conversationAlert).getByRole("button", { name: "Retry" }),
+  ).toBeDefined();
+  expect(document.activeElement).toBe(conversationAlert);
+});
+
 it("keeps message Retry independent of the reconnect action", async () => {
   const { client, lose, send } = await chat("agreement");
   await lose();

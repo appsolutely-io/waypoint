@@ -3702,7 +3702,8 @@ function ChatBody({
     if (!was) return;
     if (was.element.isConnected) {
       // The same Retry can outlast several problems beside it.
-      if (was.notice) was.announcement = state.announcement;
+      if (was.notice && conversationProblem)
+        was.announcement = state.announcement;
       return;
     }
     problemFocus.current = null;

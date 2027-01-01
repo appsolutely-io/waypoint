@@ -1544,22 +1544,30 @@ describe("stream recovery while agreement renewal is stalled", () => {
     });
   });
 
-  it("leaves a failed startup subscription unmarked when its probe cannot renew", async () => {
-    const h = harness();
-    onTestFinished(() => h.client.dispose());
-    vi.spyOn(h.transport, "subscribe").mockImplementationOnce(() => {
-      throw new Error("cannot subscribe");
-    });
-    await h.start();
-    vi.spyOn(h.transport, "negotiate").mockRejectedValueOnce(
-      new Error("renewal unavailable"),
-    );
-    h.control.read = "expired";
-    await h.manual.advance(250);
-    await flush();
-    expect(h.client.getSnapshot().problem?.id).toBe("agreement");
-    expect(h.client.getSnapshot().streamUnavailable).toBe(false);
-  });
+  it.each(["throw", "synchronous loss"])(
+    "leaves a failed startup subscription unmarked after %s when its probe cannot renew",
+    async (failure) => {
+      const h = harness({
+        failInside: (index) => failure === "synchronous loss" && index === 0,
+      });
+      onTestFinished(() => h.client.dispose());
+      if (failure === "throw")
+        vi.spyOn(h.transport, "subscribe").mockImplementationOnce(() => {
+          throw new Error("cannot subscribe");
+        });
+      await h.start();
+      vi.spyOn(h.transport, "negotiate").mockRejectedValueOnce(
+        new Error("renewal unavailable"),
+      );
+      h.control.read = "expired";
+      await h.manual.advance(250);
+      await flush();
+      expect(h.client.getSnapshot().problem?.id).toBe("agreement");
+      expect(h.client.getSnapshot().streamUnavailable).toBe(false);
+      if (failure === "synchronous loss") expect(h.last().closed).toBe(true);
+      expect(h.manual.pending()).toBe(0);
+    },
+  );
 
   it("publishes exhaustion only once beside a stalled renewal", async () => {
     const h = await loseThenStall();
@@ -1579,9 +1587,14 @@ describe("stream recovery while agreement renewal is stalled", () => {
     await h.manual.advance(60_000);
     expect(h.snapshot()).toMatchObject(exhausted);
     h.control.read = "ok";
+    const before = h.readIds.length;
     h.setOnline(false);
     h.setOnline(true);
-    await h.manual.advance(250);
+    await h.manual.advance(249);
+    expect(h.readIds).toHaveLength(before);
+    expect(h.live()).toHaveLength(0);
+    await h.manual.advance(1);
+    expect(h.readIds).toHaveLength(before + 1);
     expect(h.snapshot().streamUnavailable).toBe(false);
     await h.recover("conversation-a");
     await h.manual.advance(60_000);

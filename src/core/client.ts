@@ -3860,7 +3860,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       }
     })().finally(() => {
       const current = binding.episode === episode && !signal.aborted;
-      if (binding.episode === episode) binding.episode = undefined;
+      if (current) binding.episode = undefined;
       episode.end();
       if (
         current &&

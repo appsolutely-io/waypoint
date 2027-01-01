@@ -1569,6 +1569,39 @@ describe("stream recovery while agreement renewal is stalled", () => {
     },
   );
 
+  it("keeps the next probe when a replacement subscription fails synchronously and Send cannot renew", async () => {
+    const h = harness({ failInside: (index) => index === 1 });
+    onTestFinished(() => h.client.dispose());
+    await h.start();
+    h.status("open");
+    await flush();
+    h.status("reconnecting");
+    const reads = h.reads.length;
+    await h.manual.advance(250);
+    expect(h.reads).toHaveLength(reads + 1);
+    expect(h.subscriptions).toHaveLength(2);
+    expect(h.last().closed).toBe(true);
+
+    h.control.sendExpired = true;
+    vi.spyOn(h.transport, "negotiate").mockRejectedValueOnce(
+      new Error("renewal unavailable"),
+    );
+    await h.client.setDraft("Hello");
+    await h.client.send();
+    await flush();
+    expect(h.client.getSnapshot()).toMatchObject({
+      problem: { id: "agreement" },
+      status: "reconnecting",
+      streamUnavailable: false,
+    });
+    expect(h.manual.pending()).toBe(1);
+    await h.manual.advance(499);
+    expect(h.subscriptions).toHaveLength(2);
+    await h.manual.advance(1);
+    expect(h.subscriptions).toHaveLength(3);
+    expect(h.last().closed).toBe(false);
+  });
+
   it("publishes exhaustion only once beside a stalled renewal", async () => {
     const h = await loseThenStall();
     h.control.read = "network";

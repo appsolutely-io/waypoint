@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createPortal } from "react-dom";
 import { expect, it, onTestFinished, vi } from "vitest";
 import {
   ConversationReadError,
@@ -85,10 +86,10 @@ it.each(["stream", "agreement"] as const)(
     expect(document.activeElement).toBe(message());
     expect(within(alert()).getByText(signIn)).toBeDefined();
     const text = screen.getByText(notice);
-    expect(
-      text.closest('[role="alert"], [role="status"], [aria-live]'),
-    ).toBeNull();
     const button = retry();
+    const live = '[role="alert"], [role="status"], [role="log"], [aria-live]';
+    expect(text.closest(live)).toBeNull();
+    expect(button.closest(live)).toBeNull();
     expect(text.contains(button)).toBe(true);
     const held = deferred<void>();
     read.mockImplementationOnce(async (id) => {
@@ -351,6 +352,50 @@ it("moves focus to the alert when reconnect Retry fails with a new problem", asy
   await act(flush);
   expect(within(alert()).getByRole("button", { name: "Retry" })).toBeDefined();
   expect(document.activeElement).toBe(alert());
+});
+
+it("does not try to focus Message from a previous visit in an inert chat", async () => {
+  const { client, lose } = await chat();
+  await lose();
+  render(<WaypointChat client={client} />);
+  const button = retry();
+  button.focus();
+  expect(document.activeElement).toBe(button);
+  screen.getByRole("main").setAttribute("inert", "");
+  const focus = vi.spyOn(HTMLTextAreaElement.prototype, "focus");
+  onTestFinished(() => {
+    focus.mockRestore();
+  });
+  await act(async () => {
+    await client.switchConversation("conversation-b");
+  });
+  expect(button.isConnected).toBe(false);
+  expect(client.getSnapshot().conversationId).toBe("conversation-b");
+  expect(focus).not.toHaveBeenCalled();
+});
+
+it("leaves focus outside the chat when a host portal action disappears", async () => {
+  const { client } = await chat();
+  client.report({ code: "refused", id: "first" });
+  render(
+    <WaypointChat
+      client={client}
+      problemText={(problem) => ({
+        text: problem.id,
+        action:
+          problem.id === "first"
+            ? createPortal(<button>Host action</button>, document.body)
+            : null,
+      })}
+    />,
+  );
+  const action = screen.getByRole("button", { name: "Host action" });
+  action.focus();
+  expect(document.activeElement).toBe(action);
+  act(() => client.report({ code: "refused", id: "second" }));
+  expect(action.isConnected).toBe(false);
+  expect(within(alert()).getByText("second")).toBeDefined();
+  expect(document.activeElement).toBe(document.body);
 });
 
 it.each(["move", "switch"])(

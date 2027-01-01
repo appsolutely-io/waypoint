@@ -37,6 +37,7 @@ import {
   type ComponentType,
   type CSSProperties,
   type Ref,
+  type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import type {
@@ -630,6 +631,7 @@ export interface WaypointProviderProps {
    * control, return `text` and `action` together. While the
    * confirmation card says that the confirmation changed, it draws no
    * action, not even one returned here.
+   * With `problemText`, the host controls the reconnect action only while a conversation Problem is visible and the connection notice follows its own display rules when no conversation Problem is visible.
    */
   problemText?: (
     problem: Problem,
@@ -3673,23 +3675,39 @@ function ChatBody({
     messageProblem || (shownProblem && editProblem === shownProblem)
       ? undefined
       : shownProblem;
+  const showReconnect =
+    state.streamUnavailable &&
+    !state.conversationUnavailable &&
+    !(
+      conversationProblem &&
+      (provider.problemText || problemAction(conversationProblem))
+    );
   const problemFocus = useRef<{
+    notice: boolean;
     element: Element;
     owner: string;
     announcement: number;
   } | null>(null);
+  const recordProblemFocus = (notice: boolean) => (event: ReactFocusEvent) => {
+    if (!composedContains(event.currentTarget, event.target)) return;
+    problemFocus.current = {
+      notice,
+      element: event.target,
+      owner: chatFocus.value.owner(),
+      announcement: state.announcement,
+    };
+  };
   useLayoutEffect(() => {
     const was = problemFocus.current;
     const alert = conversationAlert.current;
     if (!was || was.element.isConnected) return;
     problemFocus.current = null;
     // A host action can hide itself without changing the problem.
-    if (
-      conversationProblem &&
-      (was.announcement === state.announcement || !focusable(alert))
-    )
-      return;
-    const target = conversationProblem ? alert : chatFocus.value.composer();
+    const same = was.announcement === state.announcement;
+    if (conversationProblem && same && !was.notice) return;
+    const target =
+      conversationProblem && !same ? alert : chatFocus.value.composer();
+    if (target === alert && !focusable(alert)) return;
     focusFor(chatFocus.value, target, {
       owner: was.owner,
       removed: was.element,
@@ -5010,15 +5028,7 @@ function ChatBody({
               {conversationProblem && problem ? (
                 <span
                   key={state.announcement}
-                  onFocus={(event) => {
-                    if (!composedContains(event.currentTarget, event.target))
-                      return;
-                    problemFocus.current = {
-                      element: event.target,
-                      owner: chatFocus.value.owner(),
-                      announcement: state.announcement,
-                    };
-                  }}
+                  onFocus={recordProblemFocus(false)}
                   data-wp-owned=""
                 >
                   {problem.text}
@@ -5036,6 +5046,20 @@ function ChatBody({
                 </span>
               ) : null}
             </div>
+            {showReconnect ? (
+              <p onFocus={recordProblemFocus(true)} data-wp-owned="">
+                {t("chat.liveUpdatesStopped")}{" "}
+                <ActionButton
+                  action={{
+                    id: "status",
+                    labelKey: "chat.retry",
+                    available: !retrying.busy,
+                    busy: retrying.busy,
+                  }}
+                  onPress={retrying.press}
+                />
+              </p>
+            ) : null}
             {state.storageConcurrencyUnsupported ? (
               <p role="status" data-wp-owned="">
                 {t("chat.problem.storageConcurrency")}

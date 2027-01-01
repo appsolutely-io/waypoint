@@ -3,6 +3,8 @@ import { expect, test } from "@playwright/test";
 declare const window: {
   fixture: {
     held(): { send: boolean };
+    loseStream(): void;
+    signedIn(): void;
     releaseSend(problem: unknown): void;
   };
 };
@@ -35,4 +37,34 @@ test("each refused send immediately shows its specific problem sentence", async 
   await expect(row).toContainText(RETRYABLE);
   await expect(row).not.toContainText(GENERAL);
   expect(errors).toEqual([]);
+});
+
+test("live updates Retry in an empty chat keeps sign-in separate and returns focus to Message", async ({
+  page,
+}) => {
+  for (const width of [1400, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/tests/browser/transcript.html?rows=0&bound=1");
+    const composer = page.getByRole("textbox", {
+      name: "Message",
+      exact: true,
+    });
+    await composer.focus();
+    await page.evaluate(() => window.fixture.loseStream());
+    const alert = page.locator('main [role="alert"]');
+    await expect(alert).toContainText("Sign in again to continue.");
+    await expect(composer).toBeFocused();
+    const notice = page.getByText(
+      "Live updates have stopped. Retry to reconnect.",
+    );
+    await expect(notice).toBeVisible();
+    await expect(alert).not.toContainText("Live updates");
+    const button = page.getByRole("button", { name: "Retry", exact: true });
+    await expect(button).toBeInViewport({ ratio: 1 });
+    await page.evaluate(() => window.fixture.signedIn());
+    await button.press("Enter");
+    await expect(notice).toHaveCount(0);
+    await expect(composer).toBeFocused();
+    await expect(alert).toBeEmpty();
+  }
 });

@@ -98,6 +98,7 @@ const client = createWaypointClient({
     negotiate: async () => ({
       protocol: "1.0",
       capabilities: sending ? ["client-message-ids"] : [],
+      ...(params.has("bound") && { agreementId: "bound" }),
     }),
     read: async () => {
       if (readFailure) {
@@ -288,6 +289,16 @@ Object.assign(window, {
     releaseRead() {
       releaseRead?.();
       releaseRead = undefined;
+    },
+    loseStream() {
+      readFailure = new ConversationReadError(
+        client.getSnapshot().conversationId,
+        401,
+      );
+      listener({ type: "status", status: "reconnecting" });
+    },
+    signedIn() {
+      readFailure = undefined;
     },
     failRetry(status: number) {
       readFailure = new ConversationReadError(

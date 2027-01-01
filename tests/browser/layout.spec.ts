@@ -1,7 +1,7 @@
 // Reflow (Table B) and target sizes (Table S) in a real browser. Each
 // checker is also run against a page made wrong on purpose, which it must
 // reject.
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page, type Locator } from "@playwright/test";
 import { tabAround } from "./tab-around";
 import { boxesOf, gapBelow } from "../boxes";
 
@@ -682,3 +682,581 @@ for (const skin of ["neutral", "antd"])
         expect(metrics.top).toBeGreaterThanOrEqual(-1);
         expect(metrics.bottom).toBeGreaterThanOrEqual(-1);
       });
+
+test.describe("column", () => {
+  const chat = "#container > .waypoint";
+  const history = ".wp-transcript";
+  const field = "main textarea:visible";
+  const code = 'input[aria-label="Code"]';
+  const rail = '.wp-shell > [data-part="rail"]';
+  const toggle = "[data-rail-toggle]";
+  const alert = 'main > [role="alert"]';
+  const details = "main > details";
+  const room = (box: Locator) =>
+    box.evaluate((el) => el.scrollHeight - el.clientHeight);
+  const top = (box: Locator) => box.evaluate((el) => el.scrollTop);
+  const height = (box: Locator) => box.evaluate((el) => el.clientHeight);
+  const end = (box: Locator) =>
+    box.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+  const frame = async (page: Page, width: number, height: number) => {
+    await page.locator("#container").evaluate(
+      (host, [w, h]) => {
+        host.style.width = `${w}px`;
+        host.style.height = `${h}px`;
+      },
+      [width, height] as const,
+    );
+  };
+  const start = async (
+    page: Page,
+    query: string,
+    width: number,
+    height: number,
+    layout = "column",
+  ) => {
+    await page.goto(`/tests/browser/layout.html?layout=${layout}&${query}`, {
+      waitUntil: "domcontentloaded",
+    });
+    await frame(page, width, height);
+    await expect(
+      page
+        .locator(
+          query.includes("versions")
+            ? "[data-version-walk]"
+            : ".wp-markdown pre",
+        )
+        .first(),
+    ).toBeVisible();
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
+    if (!query.includes("norail"))
+      await expect(page.locator(toggle)).toHaveCount(
+        width < 640 || layout === "floating" ? 1 : 0,
+      );
+  };
+  const report = async (page: Page) => {
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("problem"));
+    });
+    await expect(page.locator(details)).toContainText("send-42");
+  };
+  const hit = async (target: Locator) => {
+    await expect
+      .poll(() =>
+        target.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return el.contains(
+            el.ownerDocument.elementFromPoint(
+              r.x + r.width / 2,
+              r.y + r.height / 2,
+            ),
+          );
+        }),
+      )
+      .toBe(true);
+  };
+  const fits = async (page: Page) => {
+    await expect.poll(() => room(page.locator("main"))).toBeLessThanOrEqual(1);
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+      )
+      .toBeLessThanOrEqual(0);
+    await hit(page.locator(field));
+  };
+
+  for (const skin of ["neutral", "antd"]) {
+    test(`history yields to a reported problem in ${skin}`, async ({
+      page,
+    }) => {
+      await start(page, `norail=1&skin=${skin}&code=1`, 760, 640);
+      const transcript = page.locator(history);
+      const before = await height(transcript);
+      await fits(page);
+      await expect.poll(() => end(transcript)).toBeLessThanOrEqual(1);
+      await page.locator(field).focus();
+      await report(page);
+      await expect.poll(() => height(transcript)).toBeLessThan(before);
+      const closed = await height(transcript);
+      await expect(page.locator(field)).toBeFocused();
+      await expect.poll(() => end(transcript)).toBeLessThanOrEqual(1);
+      await page.locator(details + " summary").click();
+      await expect.poll(() => height(transcript)).toBeLessThan(closed);
+      await fits(page);
+      await expect.poll(() => end(transcript)).toBeLessThanOrEqual(1);
+      await transcript.focus();
+      await page.keyboard.press("Home");
+      await expect.poll(() => top(transcript)).toBeLessThan(2);
+      await expect(page.locator("[data-back-to-latest] button")).toBeVisible();
+      await page.locator(details + " summary").click();
+      await expect(page.locator(details)).toHaveJSProperty("open", false);
+      expect(await top(transcript)).toBeLessThan(2);
+      await page.locator("[data-back-to-latest] button").click();
+      await expect.poll(() => end(transcript)).toBeLessThanOrEqual(1);
+      await expect
+        .poll(() => height(transcript))
+        .toBeGreaterThanOrEqual(closed - 1);
+      expect(await page.evaluate(() => scrollY)).toBe(0);
+    });
+
+    test(`short columns reach both ends with Tab in ${skin}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 320, height: 240 });
+      await start(page, `skin=${skin}&code=1&suggestions=12`, 320, 240);
+      const main = page.locator("main");
+      await expect.poll(() => room(main)).toBeGreaterThan(0);
+      expect(await height(page.locator(history))).toBe(72);
+      await report(page);
+      await page.locator(code).focus();
+      await page.keyboard.press("Tab");
+      await expect(page.locator(details + " summary")).toBeFocused();
+      await page.keyboard.press("Tab");
+      const box = page.locator(field);
+      await expect(box).toBeFocused();
+      await hit(box);
+      expect(
+        await box.evaluate((el) => {
+          const rect = el.getBoundingClientRect(),
+            clip = el.closest("main")!.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          const ring =
+            parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+          return (
+            ring > 0 &&
+            rect.left - ring >= clip.left - 1 &&
+            rect.right + ring <= clip.right + 1 &&
+            rect.top - ring >= clip.top - 1 &&
+            rect.bottom + ring <= clip.bottom + 1
+          );
+        }),
+      ).toBe(true);
+      await box.fill(
+        Array.from({ length: 10 }, (_, i) => `Line ${i}`).join("\n"),
+      );
+      await expect(box).toBeFocused();
+      await page
+        .getByRole("button", { name: "Suggestion 11", exact: true })
+        .click();
+      await expect(box).toHaveValue(/Suggestion 11/);
+      await page.getByRole("button", { name: "Conversations" }).click();
+      const drawer = page.getByRole("dialog");
+      await expect(
+        drawer.getByRole("button", { name: "Layout" }),
+      ).toBeVisible();
+      await drawer.getByRole("button", { name: "Close" }).click();
+      await expect(drawer).toHaveCount(0);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollHeight),
+      ).toBe(240);
+      expect(await page.evaluate(() => scrollY)).toBe(0);
+    });
+  }
+
+  test("hidden version labels stay in long history", async ({ page }) => {
+    await page.setViewportSize({ width: 380, height: 640 });
+    await start(page, "norail=1&versions=1", 380, 640);
+    const transcript = page.locator(history);
+    await expect(
+      page.locator("[data-version-walk] .wp-sr-only").last(),
+    ).toBeAttached();
+    expect(await room(transcript)).toBeGreaterThan(640);
+    await expect.poll(() => end(transcript)).toBeLessThanOrEqual(1);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollHeight),
+    ).toBe(640);
+    await fits(page);
+    await page.locator(field).hover();
+    await page.mouse.wheel(0, 500);
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+    await transcript.focus();
+    await page.keyboard.press("Home");
+    await expect.poll(() => top(transcript)).toBeLessThan(2);
+    await report(page);
+    expect(await top(transcript)).toBeLessThan(2);
+    expect(
+      await page.evaluate(() => [
+        scrollY,
+        document.documentElement.scrollHeight,
+      ]),
+    ).toEqual([0, 640]);
+  });
+
+  test("side panels never take the chat row", async ({ page }) => {
+    await start(page, "many=1&plan=1&extra=1", 900, 600);
+    const aside = page.locator("aside[data-plan]");
+    await aside.evaluate((el) => {
+      const filler = document.createElement("div");
+      filler.style.height = "2200px";
+      el.prepend(filler);
+    });
+    const extra = page.locator('[data-part="extraPanels"]');
+    for (const width of [900, 666, 650, 640]) {
+      await frame(page, width, 600);
+      await expect(page.locator(toggle)).toHaveCount(0);
+      await expect(page.locator(rail)).toBeVisible();
+      await expect(aside).toBeVisible();
+      expect((await page.locator(chat).boundingBox())!.width).toBe(width);
+      await fits(page);
+      for (const side of [page.locator(rail), aside, extra]) {
+        expect(await room(side)).toBeGreaterThan(0);
+        await side.evaluate((el) => {
+          el.scrollTop = el.scrollHeight;
+        });
+        expect(await top(side)).toBeGreaterThan(0);
+        expect(await top(page.locator("main"))).toBe(0);
+      }
+      const mainBox = (await page.locator("main").boundingBox())!;
+      const railBox = (await page.locator(rail).boundingBox())!;
+      const planBox = (await aside.boundingBox())!;
+      expect(railBox.x + railBox.width).toBeLessThanOrEqual(mainBox.x);
+      expect(railBox.y).toBe(mainBox.y);
+      expect(planBox.x).toBeGreaterThanOrEqual(mainBox.x + mainBox.width);
+      expect(planBox.y).toBe(mainBox.y);
+      expect(await height(extra)).toBeLessThanOrEqual(64);
+      await hit(page.getByRole("button", { name: "Extra", exact: true }));
+    }
+    await frame(page, 512, 600);
+    await expect(page.locator("main > [data-plan]")).toHaveCount(1);
+    await page.getByRole("button", { name: "Conversations" }).click();
+    const drawer = page.getByRole("dialog");
+    await drawer
+      .getByRole("button", { name: "Conversation 59" })
+      .scrollIntoViewIfNeeded();
+    await hit(drawer.getByRole("button", { name: "Conversation 59" }));
+    await drawer.getByRole("button", { name: "Close" }).click();
+    await expect(drawer).toHaveCount(0);
+    await frame(page, 320, 240);
+    expect(await room(page.locator("main"))).toBeGreaterThan(0);
+    await page.locator(field).scrollIntoViewIfNeeded();
+    await hit(page.locator(field));
+    await page.getByRole("button", { name: "Extra", exact: true }).click();
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+  });
+
+  test("host sizing contract with definite and intrinsic heights", async ({
+    page,
+  }) => {
+    await start(page, "norail=1&code=1", 768, 720);
+    const root = page.locator(chat),
+      transcript = page.locator(history);
+    await fits(page);
+    const normal = await height(transcript);
+    for (const h of [720, 1000]) {
+      await frame(page, 768, h);
+      expect((await root.boundingBox())!.height).toBe(h);
+      expect(await height(transcript)).toBeCloseTo(normal + h - 720, 0);
+    }
+    const host = page.locator("#container");
+    await host.evaluate((el) => {
+      el.style.cssText =
+        "height:480px;width:380px;box-sizing:border-box;padding:10px";
+    });
+    expect((await root.boundingBox())!.height).toBe(460);
+    await host.evaluate((el) => {
+      el.style.cssText = "width:380px";
+    });
+    expect(await height(transcript)).toBe(72);
+    await host.evaluate((el) => {
+      el.style.maxHeight = "380px";
+    });
+    expect((await root.boundingBox())!.height).toBeLessThan(380);
+    expect(await height(transcript)).toBe(72);
+    await host.evaluate((el) => {
+      el.parentElement!.style.cssText =
+        "min-height:700px; display:flex; flex-direction:column";
+      el.style.cssText = "flex:1;min-height:0";
+    });
+    expect(await height(host)).toBe(700);
+    expect((await root.boundingBox())!.height).toBeLessThan(700);
+    for (const display of ["flex", "grid"]) {
+      await host.evaluate((el, display) => {
+        el.parentElement!.style.cssText = `display:${display};height:400px;flex-direction:column;grid-template-rows:80px minmax(0,1fr)`;
+        const header = document.createElement("div");
+        header.style.flex = "none";
+        header.style.height = "80px";
+        el.parentElement!.replaceChildren(header, el);
+      }, display);
+      expect((await root.boundingBox())!.height).toBe(320);
+      await host.evaluate((el) => {
+        el.parentElement!.style.height = "200px";
+        el.parentElement!.style.gridTemplateRows = "80px 1fr";
+        el.style.minHeight = "auto";
+      });
+      expect((await root.boundingBox())!.height).toBeGreaterThan(120);
+      await host.evaluate((el) => {
+        el.style.minHeight = "0";
+        el.parentElement!.style.gridTemplateRows = "80px minmax(0,1fr)";
+      });
+      expect((await root.boundingBox())!.height).toBe(120);
+      expect(await room(page.locator("main"))).toBeGreaterThan(0);
+    }
+  });
+
+  test("host additions and a large editor scroll inside main", async ({
+    page,
+  }) => {
+    await start(page, "norail=1&wrap=1", 740, 360);
+    expect(await room(page.locator("main"))).toBeGreaterThan(300);
+    await frame(page, 320, 480);
+    expect(await height(page.locator(history))).toBe(512);
+    await page.locator(field).evaluate((el) => {
+      el.style.height = "300px";
+    });
+    await page.locator(field).scrollIntoViewIfNeeded();
+    await hit(page.locator(field));
+    await page
+      .getByRole("button", { name: "Send", exact: true })
+      .scrollIntoViewIfNeeded();
+    expect(await top(page.locator("main"))).toBeGreaterThan(0);
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+  });
+
+  test("large type, RTL and a shadow host keep the composer reachable", async ({
+    page,
+  }) => {
+    await start(page, "norail=1&dir=rtl&text=200&suggestions=12", 480, 600);
+    expect(await height(page.locator(history))).toBe(144);
+    await page.locator(field).scrollIntoViewIfNeeded();
+    await hit(page.locator(field));
+    await page.getByRole("button", { name: "Suggestion 11" }).click();
+    await start(page, "norail=1&dir=rtl", 360, 560);
+    await expect(page.locator(chat)).toHaveAttribute("dir", "rtl");
+    await fits(page);
+    await page.evaluate(() => {
+      const shadow = document.body
+        .appendChild(document.createElement("div"))
+        .attachShadow({ mode: "open" });
+      for (const style of document.querySelectorAll("style"))
+        shadow.append(style.cloneNode(true));
+      shadow.append(document.getElementById("root")!);
+    });
+    const transcript = page.locator(history);
+    await transcript.evaluate((el) => {
+      el.scrollTop = 64;
+    });
+    await expect.poll(() => top(transcript)).toBe(64);
+    expect(await top(page.locator("main"))).toBe(0);
+    expect((await page.locator(chat).boundingBox())!.height).toBe(560);
+  });
+
+  test("oversized feedback stays reachable in a padded host on a long page", async ({
+    page,
+  }) => {
+    await start(page, "norail=1&code=1", 380, 480);
+    await page.locator("#container").evaluate((host) => {
+      host.style.padding = "10px";
+      host.style.boxSizing = "border-box";
+      const below = document.createElement("div");
+      below.style.height = "1400px";
+      host.after(below);
+    });
+    const draft = page.locator(field);
+    await draft.focus();
+    await report(page);
+    await expect(draft).toBeFocused();
+    await page.locator(details + " summary").click();
+    await page
+      .locator(alert)
+      .evaluate((el) =>
+        el.prepend("Very long error with a retry. ".repeat(120)),
+      );
+    const main = page.locator("main");
+    expect(await room(main)).toBeGreaterThan(500);
+    await page.locator(details + " summary").scrollIntoViewIfNeeded();
+    await hit(page.locator(details + " summary"));
+    await page
+      .locator("main")
+      .getByRole("button", { name: "Send", exact: true })
+      .scrollIntoViewIfNeeded();
+    await hit(
+      page.locator("main").getByRole("button", { name: "Send", exact: true }),
+    );
+    await page.locator(code).focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(draft).toBeFocused();
+    await hit(draft);
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+  });
+
+  test("a tall top bar and a custom editor spend the remaining history space", async ({
+    page,
+  }) => {
+    await start(page, "norail=1&tall=1", 480, 600);
+    expect(await height(page.locator('[data-part="topBar"]'))).toBe(110);
+    await fits(page);
+    await page.locator("#container").evaluate((el) => {
+      el.style.cssText = "max-height:380px; width:480px";
+    });
+    expect(await height(page.locator(chat))).toBeGreaterThan(380);
+    await start(page, "norail=1", 480, 600);
+    await page.locator(field).evaluate((el) => {
+      el.style.height = "300px";
+    });
+    await fits(page);
+    expect(await height(page.locator(history))).toBeGreaterThan(72);
+    await frame(page, 320, 240);
+    expect(await room(page.locator("main"))).toBeGreaterThan(300);
+    await page.locator(field).scrollIntoViewIfNeeded();
+    await page
+      .locator("main")
+      .getByRole("button", { name: "Send", exact: true })
+      .scrollIntoViewIfNeeded();
+    await hit(
+      page.locator("main").getByRole("button", { name: "Send", exact: true }),
+    );
+  });
+
+  test("a half viewport and CSS zoom allow internal scrolling", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 640, height: 450 });
+    await start(page, "norail=1", 640, 450);
+    await fits(page);
+    await page.locator("#container").evaluate((el) => {
+      el.style.zoom = "2";
+    });
+    await frame(page, 320, 225);
+    expect(await room(page.locator("main"))).toBeGreaterThan(0);
+    await page.locator(field).scrollIntoViewIfNeeded();
+    await hit(page.locator(field));
+    expect(
+      await page.evaluate(() => document.documentElement.scrollHeight),
+    ).toBe(450);
+  });
+
+  test("a nested panel retains its own cap and host children retain their sizing", async ({
+    page,
+  }) => {
+    await start(page, "norail=1&nested=1", 760, 640);
+    const panel = page.locator('[data-layout="panel"]');
+    await expect(panel).toHaveCount(1);
+    expect(
+      await panel
+        .locator(history)
+        .evaluate((el) => getComputedStyle(el).maxBlockSize),
+    ).toBe("512px");
+    expect(
+      await panel
+        .locator("main")
+        .evaluate((el) => getComputedStyle(el).display),
+    ).toBe("block");
+    expect(
+      await page
+        .locator("#host-slot")
+        .evaluate((el) => [
+          getComputedStyle(el).display,
+          getComputedStyle(el).position,
+        ]),
+    ).toEqual(["grid", "static"]);
+    expect(
+      await room(page.locator(".wp-shell > main").first()),
+    ).toBeGreaterThan(0);
+  });
+
+  for (const other of ["panel", "page", "floating", "sheet"]) {
+    for (const [first, next] of [
+      [other, "column"],
+      ["column", other],
+    ] as const) {
+      test(`switches survive responsive placement from ${first} to ${next}`, async ({
+        page,
+      }) => {
+        await start(page, "code=1&plan=1&many=1", 900, 760, first);
+        await report(page);
+        await page.locator(details + " summary").click();
+        const input = page.locator(code),
+          draft = page.locator(field);
+        await input.fill("12");
+        await draft.fill("draft");
+        for (const target of [input, draft]) {
+          await target.focus();
+          await target.evaluate((el) =>
+            (el as HTMLInputElement).setSelectionRange(0, 1),
+          );
+          const nodes = await page
+            .locator(
+              `${code}, main textarea:not([aria-hidden]), ${alert}, ${details}`,
+            )
+            .elementHandles();
+          expect(nodes).toHaveLength(4);
+          for (const [layout, width] of [
+            [next, 900],
+            [next, 512],
+            [first, 512],
+            [first, 900],
+          ] as const) {
+            await page.evaluate(
+              ({ layout, width }) => {
+                document.getElementById("container")!.style.width =
+                  `${width}px`;
+                window.dispatchEvent(
+                  new CustomEvent("layout", { detail: layout }),
+                );
+              },
+              { layout, width },
+            );
+            await expect(page.locator(chat)).toHaveAttribute(
+              "data-layout",
+              layout,
+            );
+            const narrow = await page
+              .locator(chat)
+              .evaluate(
+                (el) =>
+                  el.getBoundingClientRect().width <
+                  40 * parseFloat(getComputedStyle(el).fontSize),
+              );
+            await expect(
+              page.locator(narrow ? "main > [data-plan]" : "aside[data-plan]"),
+            ).toHaveCount(1);
+            await expect(page.locator(toggle)).toHaveCount(narrow ? 1 : 0);
+            await expect(target).toBeFocused();
+            await expect(input).toHaveValue("12");
+            await expect(draft).toHaveValue("draft");
+            await expect(page.locator(details)).toHaveJSProperty("open", true);
+            expect(
+              await target.evaluate((el) => [
+                (el as HTMLInputElement).selectionStart,
+                (el as HTMLInputElement).selectionEnd,
+              ]),
+            ).toEqual([0, 1]);
+            expect(
+              await page.evaluate(
+                (nodes) => nodes.every((el) => el.isConnected),
+                nodes,
+              ),
+            ).toBe(true);
+            const promptFirst = await page.locator("main").evaluate((el) => {
+              const parts = Array.from(el.children, (c) =>
+                c.getAttribute("data-part"),
+              );
+              return parts.indexOf("stepUpPrompt") < parts.indexOf("composer");
+            });
+            expect(promptFirst).toBe(first === "column");
+            const box = await page.locator(chat).evaluate((el) => ({
+              position: getComputedStyle(el).position,
+              height: el.getBoundingClientRect().height,
+              bottom: el.getBoundingClientRect().bottom,
+              viewport: innerHeight,
+            }));
+            if (layout === "column") expect(box.height).toBe(760);
+            if (layout === "panel")
+              expect(await height(page.locator(history))).toBe(512);
+            if (layout === "page")
+              expect(box.height).toBeGreaterThanOrEqual(box.viewport);
+            if (layout === "floating" || layout === "sheet") {
+              expect(box.position).toBe("fixed");
+              expect(box.height).toBeLessThanOrEqual(
+                layout === "sheet" ? box.viewport * 0.8 + 1 : box.viewport,
+              );
+              expect(box.bottom).toBeLessThanOrEqual(box.viewport);
+            }
+          }
+        }
+      });
+    }
+  }
+});

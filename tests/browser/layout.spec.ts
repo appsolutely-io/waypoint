@@ -934,6 +934,32 @@ test.describe("column", () => {
     }
   });
 
+  const checkScrollFocus = async (page: Page, panel: Locator) => {
+    await page.keyboard.press("Tab");
+    // Allow keyboard focus even where overflow does not add a Tab stop.
+    await panel.evaluate((el) => {
+      el.tabIndex = 0;
+      el.focus();
+    });
+    await expect(panel).toBeFocused();
+    expect(
+      await panel.evaluate((el) => {
+        const style = getComputedStyle(el);
+        const width = parseFloat(style.outlineWidth);
+        const edge = width + parseFloat(style.outlineOffset);
+        const box = el.getBoundingClientRect();
+        const clip = el.parentElement!.getBoundingClientRect();
+        return (
+          width > 0 &&
+          box.left - edge >= clip.left &&
+          box.right + edge <= clip.right &&
+          box.top - edge >= clip.top &&
+          box.bottom + edge <= clip.bottom
+        );
+      }),
+    ).toBe(true);
+  };
+
   test("scrolling panels keep their keyboard outline inside the shell", async ({
     page,
   }) => {
@@ -951,30 +977,21 @@ test.describe("column", () => {
         await page.evaluate(() => document.documentElement.scrollHeight),
       ).toBe(height);
       expect(await room(extra)).toBeGreaterThan(0);
-      await page.keyboard.press("Tab");
-      // Allow keyboard focus even where overflow does not add a Tab stop.
-      await extra.evaluate((el) => {
-        el.tabIndex = 0;
-        el.focus();
-      });
-      await expect(extra).toBeFocused();
-      expect(
-        await extra.evaluate((el) => {
-          const style = getComputedStyle(el);
-          const width = parseFloat(style.outlineWidth);
-          const edge = width + parseFloat(style.outlineOffset);
-          const box = el.getBoundingClientRect();
-          const clip = el.parentElement!.getBoundingClientRect();
-          return (
-            width > 0 &&
-            box.left - edge >= clip.left - 1 &&
-            box.right + edge <= clip.right + 1 &&
-            box.top - edge >= clip.top - 1 &&
-            box.bottom + edge <= clip.bottom + 1
-          );
-        }),
-      ).toBe(true);
+      await checkScrollFocus(page, extra);
     }
+  });
+
+  test("the scrolling shell keeps its keyboard outline inside the chat", async ({
+    page,
+  }) => {
+    await start(page, "extra=1", 320, 12);
+    // A compact host leaves little space around the scrollport.
+    await page
+      .locator(chat)
+      .evaluate((el) => el.style.setProperty("--wp-space", "2px"));
+    const shell = page.locator(".wp-shell");
+    expect(await room(shell)).toBeGreaterThan(0);
+    await checkScrollFocus(page, shell);
   });
 
   test("side panels never take the chat row", async ({ page }) => {
@@ -993,7 +1010,13 @@ test.describe("column", () => {
       el.prepend(filler);
     });
     const extra = page.locator('[data-part="extraPanels"]');
-    for (const width of [900, 666, 650, 640]) {
+    const shell = page.locator(".wp-shell");
+    const fullRow = async (panel: Locator) => {
+      const [bounds, box] = await boxesOf(page, [shell, panel]);
+      expect(box.x).toBeCloseTo(bounds.x, 0);
+      expect(box.x + box.width).toBeCloseTo(bounds.x + bounds.width, 0);
+    };
+    for (const width of [900, 667, 666, 650, 640]) {
       await frame(page, width, 600);
       await expect(page.locator(toggle)).toHaveCount(0);
       await expect(page.locator(rail)).toBeVisible();
@@ -1008,9 +1031,14 @@ test.describe("column", () => {
         expect(await top(side)).toBeGreaterThan(0);
         expect(await top(page.locator("main"))).toBe(0);
       }
-      const mainBox = (await page.locator("main").boundingBox())!;
-      const railBox = (await page.locator(rail).boundingBox())!;
-      const planBox = (await aside.boundingBox())!;
+      await fullRow(extra);
+      const [mainBox, railBox, planBox] = await boxesOf(page, [
+        page.locator("main"),
+        page.locator(rail),
+        aside,
+      ]);
+      expect(mainBox.width).toBeGreaterThan(railBox.width);
+      expect(mainBox.width).toBeGreaterThan(planBox.width);
       expect(railBox.x + railBox.width).toBeLessThanOrEqual(mainBox.x);
       expect(railBox.y).toBe(mainBox.y);
       expect(planBox.x).toBeGreaterThanOrEqual(mainBox.x + mainBox.width);
@@ -1018,8 +1046,11 @@ test.describe("column", () => {
       expect(await height(extra)).toBeLessThanOrEqual(64);
       await hit(page.getByRole("button", { name: "Extra", exact: true }));
     }
-    await frame(page, 512, 600);
+    await frame(page, 639, 600);
     await expect(page.locator("main > [data-plan]")).toHaveCount(1);
+    await fullRow(page.locator("main"));
+    await fullRow(extra);
+    await frame(page, 512, 600);
     await page.getByRole("button", { name: "Conversations" }).click();
     const drawer = page.getByRole("dialog");
     await drawer
@@ -1034,6 +1065,19 @@ test.describe("column", () => {
     await hit(page.locator(field));
     await page.getByRole("button", { name: "Extra", exact: true }).click();
     expect(await page.evaluate(() => scrollY)).toBe(0);
+
+    for (const [query, side] of [
+      ["extra=1", page.locator(rail)],
+      ["norail=1&plan=1&extra=1", aside],
+    ] as const) {
+      await start(page, query, 650, 600);
+      await fullRow(extra);
+      const [mainBox, sideBox] = await boxesOf(page, [
+        page.locator("main"),
+        side,
+      ]);
+      expect(mainBox.width).toBeGreaterThan(sideBox.width);
+    }
   });
 
   test("host sizing contract with definite and intrinsic heights", async ({

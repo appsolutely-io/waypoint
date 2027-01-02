@@ -735,7 +735,17 @@
   overflow: auto;
   outline-offset: -2px;
   grid-template-rows: minmax(0, 1fr);
-  grid-auto-columns: minmax(0, 1fr);
+}
+/* The chat measures its border box, while the container query sees only the content box. */
+.waypoint[data-layout="column"] > .wp-shell[data-has-rail] {
+  grid-template-columns: minmax(8rem, 1fr) minmax(0, 3fr);
+}
+.waypoint[data-layout="column"] > .wp-shell[data-has-rail][data-has-aside] {
+  grid-template-columns: minmax(8rem, 1fr) minmax(0, 3fr) minmax(0, 1fr);
+}
+.waypoint[data-layout="column"]
+  > .wp-shell:not([data-has-rail])[data-has-aside] {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
 }
 .waypoint[data-layout="column"]
   > .wp-shell

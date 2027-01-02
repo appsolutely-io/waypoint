@@ -2713,6 +2713,25 @@ const exhaust = async (h: ReturnType<typeof harness>): Promise<void> => {
   await flush();
 };
 
+it("does not subscribe after setup is retired", async () => {
+  const h = harness();
+  onTestFinished(() => h.client.dispose());
+  await h.start();
+  h.control.read = "network";
+  await exhaust(h);
+  expect(h.client.getSnapshot().streamUnavailable).toBe(true);
+  h.control.read = "ok";
+
+  const dispose = vi.fn(() => h.client.dispose());
+  h.client.subscribe(() => {
+    if (!h.client.getSnapshot().streamUnavailable) dispose();
+  });
+  await h.client.refresh();
+
+  expect(dispose).toHaveBeenCalledOnce();
+  expect(h.subscriptions).toHaveLength(1);
+});
+
 it.each([false, true])(
   "reads the switched conversation only while active (disposed: %s)",
   async (dispose) => {

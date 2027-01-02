@@ -68,7 +68,12 @@ export function useRefresh(run: () => Promise<unknown>) {
     if (running.has(client) || isReplaced(period)) return;
     running.add(client);
     settle((count) => count + 1);
-    void run().then(done, done);
+    try {
+      void run().then(done, done);
+    } catch (error) {
+      done();
+      throw error;
+    }
   };
   return { busy: running.has(client), press };
 }

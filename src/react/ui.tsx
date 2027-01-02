@@ -1750,7 +1750,16 @@ export interface WaypointChatProps extends Partial<
   instanceKey?: string;
   slots?: Slots;
   features?: readonly Capability[];
-  layout?: "panel" | "page" | "floating" | "sheet";
+  /**
+   * Column fills a host with a definite height and puts feedback before the
+   * composer when mounted. Changing `layout` alone keeps the parts mounted
+   * and preserves their order in the DOM. A browser may add a Tab stop for
+   * an area that scrolls. A width breakpoint can still replace the rail and plan.
+   * Change the chat key to reset the order and local state.
+   * Use the same layout on the server and the first client render, or React
+   * can rebuild the chat during hydration and lose typed text.
+   */
+  layout?: "panel" | "page" | "floating" | "sheet" | "column";
   /**
    * Exact combinations of Mod, Ctrl, Alt, Shift or Meta and a
    * KeyboardEvent.key value, joined by "+". Mod means Command on Apple
@@ -2282,6 +2291,7 @@ function ChatBody({
   // reach are not rendered again.
   const slots = useStable(givenSlots);
   const instanceId = useId();
+  const [firstColumn] = useState(() => layout === "column");
   const [loadingStatus] = useState(createLoadingStatus);
   const provider = context();
   const { client, format: t, tokens, period } = provider;
@@ -3192,6 +3202,7 @@ function ChatBody({
     !!conversationSource ||
     !!slots?.rail ||
     !!provider.parts?.rail;
+  const column = layout === "column";
   const [narrow, setNarrow] = useState(false);
   const [railOpen, setRailOpen] = useState(false);
   const railId = useDomId("rail");
@@ -3232,7 +3243,10 @@ function ChatBody({
     const element = root.current;
     if (!element || typeof ResizeObserver !== "function") return;
     const read = () => {
-      const width = element.getBoundingClientRect().width;
+      // Host scaling changes the painted width but not the space for column tracks.
+      const width = column
+        ? element.offsetWidth
+        : element.getBoundingClientRect().width;
       const rem = parseFloat(getComputedStyle(element).fontSize) || 16;
       // Not laid out yet (0): not narrow.
       setNarrow(width > 0 && width < 40 * rem);
@@ -3241,7 +3255,7 @@ function ChatBody({
     observer.observe(element);
     read();
     return () => observer.disconnect();
-  }, []);
+  }, [column]);
   const wasNarrow = useRef(narrow);
   useLayoutEffect(() => {
     if (wasNarrow.current && !narrow && railOpen) {
@@ -3869,6 +3883,8 @@ function ChatBody({
         ) : null}
       </PlanRegion>
     ) : null;
+  const hasAside = column ? !narrow && !!planPanel : !!planPanel || extraPanels;
+  const hasRailTrack = hasRail && (!column || !narrow);
   // Narrow, the plan follows the messages. When the reply that presents it
   // is the last message (it holds the plan's block, and nothing was sent
   // after it), that reply's actions follow the plan, so the reply reads as
@@ -3952,6 +3968,99 @@ function ChatBody({
     : announced && state.replyBusy
       ? hostBusyId
       : undefined;
+  const feedback = (
+    <>
+      <Part
+        name="stepUpPrompt"
+        slots={slots}
+        data={
+          plan?.plan.kind === "immediate" && plan.plan.stage === "final"
+            ? { stepUpCount: plan.plan.stepUpCount }
+            : undefined
+        }
+      />
+      <Part name="quotaStrip" slots={slots}>
+        {quota}
+      </Part>
+      <LoadingStatus />
+      <div
+        ref={liveRegion}
+        className="wp-sr"
+        role="status"
+        aria-relevant="additions text"
+        data-announcements=""
+        data-wp-owned=""
+      >
+        {announcement}
+      </div>
+      <div
+        ref={conversationAlert}
+        id={alertId}
+        role="alert"
+        tabIndex={-1}
+        data-announcement={state.announcement}
+        data-wp-owned=""
+      >
+        {state.conversationUnavailable && (
+          <span data-wp-owned="">
+            {t("chat.conversationUnavailable")}
+            <B
+              onPress={reload.press}
+              aria-busy={reload.busy || undefined}
+              aria-disabled={reload.busy || undefined}
+            >
+              {t("chat.reload")}
+            </B>
+          </span>
+        )}
+        {conversationProblem && problem ? (
+          <span
+            key={state.announcement}
+            onFocus={recordProblemFocus(false)}
+            data-wp-owned=""
+          >
+            {problem.text}
+            {problem.action ??
+              (!provider.problemText &&
+              !(
+                state.conversationUnavailable &&
+                isPlanNotice(conversationProblem)
+              ) ? (
+                <ProblemAction
+                  problem={conversationProblem}
+                  refresh={retrying}
+                />
+              ) : null)}
+          </span>
+        ) : null}
+      </div>
+      {showReconnect ? (
+        <p onFocus={recordProblemFocus(true)} data-wp-owned="">
+          {t("chat.liveUpdatesStopped")}{" "}
+          <ActionButton
+            action={{
+              id: "status",
+              labelKey: "chat.retry",
+              available: !retrying.busy,
+              busy: retrying.busy,
+            }}
+            onPress={retrying.press}
+          />
+        </p>
+      ) : null}
+      {state.storageConcurrencyUnsupported ? (
+        <p role="status" data-wp-owned="">
+          {t("chat.problem.storageConcurrency")}
+        </p>
+      ) : null}
+      {conversationProblem ? (
+        <ProblemDetails
+          key={state.announcement}
+          problem={conversationProblem}
+        />
+      ) : null}
+    </>
+  );
   const chatView = (
     <ChatFocusContext.Provider value={chatFocus.value}>
       <section
@@ -4032,10 +4141,8 @@ function ChatBody({
         </div>
         <div
           className="wp-shell"
-          data-has-aside={
-            (enabled("plans") && plan) || extraPanels ? "" : undefined
-          }
-          data-has-rail={hasRail ? "" : undefined}
+          data-has-aside={hasAside ? "" : undefined}
+          data-has-rail={hasRailTrack ? "" : undefined}
           data-wp-owned=""
         >
           {narrow ? null : (
@@ -4788,6 +4895,7 @@ function ChatBody({
                 ))}
               </section>
             ) : null}
+            {firstColumn ? feedback : null}
             <Part
               name="composer"
               slots={slots}
@@ -4988,95 +5096,7 @@ function ChatBody({
                 </span>
               ))}
             </Part>
-            <Part
-              name="stepUpPrompt"
-              slots={slots}
-              data={
-                plan?.plan.kind === "immediate" && plan.plan.stage === "final"
-                  ? { stepUpCount: plan.plan.stepUpCount }
-                  : undefined
-              }
-            />
-            <Part name="quotaStrip" slots={slots}>
-              {quota}
-            </Part>
-            <LoadingStatus />
-            <div
-              ref={liveRegion}
-              className="wp-sr"
-              role="status"
-              aria-relevant="additions text"
-              data-announcements=""
-              data-wp-owned=""
-            >
-              {announcement}
-            </div>
-            <div
-              ref={conversationAlert}
-              id={alertId}
-              role="alert"
-              tabIndex={-1}
-              data-announcement={state.announcement}
-              data-wp-owned=""
-            >
-              {state.conversationUnavailable && (
-                <span data-wp-owned="">
-                  {t("chat.conversationUnavailable")}
-                  <B
-                    onPress={reload.press}
-                    aria-busy={reload.busy || undefined}
-                    aria-disabled={reload.busy || undefined}
-                  >
-                    {t("chat.reload")}
-                  </B>
-                </span>
-              )}
-              {conversationProblem && problem ? (
-                <span
-                  key={state.announcement}
-                  onFocus={recordProblemFocus(false)}
-                  data-wp-owned=""
-                >
-                  {problem.text}
-                  {problem.action ??
-                    (!provider.problemText &&
-                    !(
-                      state.conversationUnavailable &&
-                      isPlanNotice(conversationProblem)
-                    ) ? (
-                      <ProblemAction
-                        problem={conversationProblem}
-                        refresh={retrying}
-                      />
-                    ) : null)}
-                </span>
-              ) : null}
-            </div>
-            {showReconnect ? (
-              <p onFocus={recordProblemFocus(true)} data-wp-owned="">
-                {t("chat.liveUpdatesStopped")}{" "}
-                <ActionButton
-                  action={{
-                    id: "status",
-                    labelKey: "chat.retry",
-                    available: !retrying.busy,
-                    busy: retrying.busy,
-                  }}
-                  onPress={retrying.press}
-                />
-              </p>
-            ) : null}
-            {state.storageConcurrencyUnsupported ? (
-              <p role="status" data-wp-owned="">
-                {t("chat.problem.storageConcurrency")}
-              </p>
-            ) : null}
-            {conversationProblem ? (
-              <ProblemDetails
-                key={state.announcement}
-                problem={conversationProblem}
-              />
-            ) : null}
+            {firstColumn ? null : feedback}
           </main>
           {narrow ? null : planPanel}
           {extraPanels ? <Part name="extraPanels" slots={slots} /> : null}

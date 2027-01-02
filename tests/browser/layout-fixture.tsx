@@ -10,16 +10,24 @@
 // button outside the chat, at the host's size) and prose (paragraphs,
 // a soft break, indented code, a wide image, a wide table and a task
 // list), quote (a block quote holding a table), theme (a host `theme`
-// with its own muted colour) and norail (no conversation list).
+// with its own muted colour), norail (no list), versions (long history),
+// code (verification input), suggestions (button count), extra (host panel),
+// tall (header), wrap (history wrapper) and nested (a panel in a slot).
 import { createRoot } from "react-dom/client";
 import { Button, ConfigProvider, theme } from "antd";
 import {
+  ConversationReadError,
   createWaypointClient,
   type Conversation,
   type PlanRecord,
+  type TransportEvent,
 } from "../../src/index";
 import samples from "../protocol/samples.json";
-import { WaypointChat } from "../../src/react/index";
+import {
+  WaypointChat,
+  type Slots,
+  type WaypointChatProps,
+} from "../../src/react/index";
 import { createTestPlatform } from "../../src/testing/transport";
 import { antdSkin } from "../../src/skin-antd/index";
 import "../../src/react/styles.css";
@@ -153,33 +161,89 @@ if (params.get("form"))
       } as never,
     ],
   });
+if (params.has("versions")) {
+  conversation.messages = Array.from({ length: 60 }, (_, i) => ({
+    id: `history-${i}`,
+    role: i % 2 ? "assistant" : "user",
+    content: `Message ${i}. ${"Some ordinary words of a reply. ".repeat(5)}`,
+    createdAt: i + 1,
+    status: "completed",
+    blocks: [],
+    ...(i % 2 ? { versionIndex: 1, versionCount: 2 } : {}),
+  }));
+}
+let readFailure: ConversationReadError | undefined;
+let status: (event: TransportEvent) => void;
 const client = createWaypointClient({
+  versions: params.has("versions")
+    ? {
+        edit: async () => {},
+        regenerate: async () => {},
+        select: async () => {},
+      }
+    : undefined,
   accountId: "layout-account",
   conversationId: "layout",
   platform: createTestPlatform(),
   transport: {
     negotiate: async () => ({
       protocol: "1.0",
+      ...(params.has("disconnect") && { agreementId: "bound" }),
       capabilities: [
         "widgets",
+        ...(params.has("versions") ? ["message-versions"] : []),
         ...(params.get("plan") ? ["plans"] : []),
         ...(params.has("senders") ? ["notice-messages"] : []),
       ],
     }),
-    read: async () => structuredClone(conversation),
-    subscribe: () => () => {},
+    read: async () => {
+      if (readFailure) throw readFailure;
+      return structuredClone(conversation);
+    },
+    subscribe: (_id: string, listener: (event: TransportEvent) => void) => {
+      status = listener;
+      return () => {};
+    },
     send: async () => {
       throw new Error("Not used");
     },
   } as never,
 });
 await client.ready;
+if (params.has("disconnect")) {
+  readFailure = new ConversationReadError(
+    client.getSnapshot().conversationId,
+    401,
+  );
+  status!({ type: "status", status: "reconnecting" });
+}
 // A plan in the aside, for the shell's third column.
 if (params.get("plan"))
   client.setPlan(structuredClone(samples.PlanRecord) as PlanRecord);
 if (params.get("text"))
   document.documentElement.style.fontSize = `${params.get("text")}%`;
-const chat = (
+const root = createRoot(document.getElementById("root")!);
+const slots: Slots = {};
+if (params.has("code")) slots.stepUpPrompt = () => <input aria-label="Code" />;
+if (params.has("extra"))
+  slots.extraPanels = () => (
+    <div style={{ height: 350 }}>
+      <button style={{ marginTop: 300 }}>Extra</button>
+    </div>
+  );
+if (params.has("wrap"))
+  slots.transcript = ({ children }) => <div>{children}</div>;
+if (params.has("tall"))
+  slots.topBar = ({ children }) => (
+    <div style={{ height: 110 }}>{children}</div>
+  );
+if (params.has("nested"))
+  slots.stepUpPrompt = () => (
+    <div id="host-slot" style={{ display: "grid" }}>
+      <WaypointChat client={client} instanceKey="inner" />
+    </div>
+  );
+const chat = (layout: WaypointChatProps["layout"]) => (
   <div
     id="container"
     style={{
@@ -188,7 +252,12 @@ const chat = (
   >
     <WaypointChat
       client={client}
-      layout={(params.get("layout") ?? "panel") as never}
+      layout={layout}
+      slots={slots}
+      suggestions={Array.from(
+        { length: Number(params.get("suggestions")) },
+        (_, i) => `Suggestion ${i}`,
+      )}
       markdownImages={{ origin: location.origin }}
       dir={params.get("dir") === "rtl" ? "rtl" : "ltr"}
       // Without a scheme parameter the chat follows the system's.
@@ -235,24 +304,34 @@ const chat = (
     />
   </div>
 );
-createRoot(document.getElementById("root")!).render(
-  params.get("antdSize") || params.get("compact") ? (
-    <ConfigProvider
-      componentSize={(params.get("antdSize") ?? "middle") as never}
-      theme={{
-        algorithm: params.get("compact")
-          ? theme.compactAlgorithm
-          : theme.defaultAlgorithm,
-      }}
-    >
-      {chat}
-      {/* An antd button outside the chat, at the host's size: the height
+function show(layout: WaypointChatProps["layout"]) {
+  const content = chat(layout);
+  root.render(
+    params.get("antdSize") || params.get("compact") ? (
+      <ConfigProvider
+        componentSize={(params.get("antdSize") ?? "middle") as never}
+        theme={{
+          algorithm: params.get("compact")
+            ? theme.compactAlgorithm
+            : theme.defaultAlgorithm,
+        }}
+      >
+        {content}
+        {/* An antd button outside the chat, at the host's size: the height
           the skin's buttons keep. */}
-      {params.get("reference") ? (
-        <Button data-reference="">Reference</Button>
-      ) : null}
-    </ConfigProvider>
-  ) : (
-    chat
-  ),
+        {params.get("reference") ? (
+          <Button data-reference="">Reference</Button>
+        ) : null}
+      </ConfigProvider>
+    ) : (
+      content
+    ),
+  );
+}
+window.addEventListener("layout", (event) =>
+  show((event as CustomEvent).detail),
 );
+window.addEventListener("problem", () =>
+  client.report({ code: "refused", id: "send-42" }),
+);
+show((params.get("layout") ?? "panel") as WaypointChatProps["layout"]);

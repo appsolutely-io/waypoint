@@ -162,7 +162,7 @@ const budgets = [
     // The reconnect action loads with the chat. Lowest
     // peers measure the same: the entry's only peer import is react, which
     // this budget ignores.
-    limit: "65800 B",
+    limit: "65900 B",
     gzip: true,
     brotli: false,
     ignore: [

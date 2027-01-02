@@ -3293,8 +3293,7 @@ export interface WaypointChatProps extends Partial<Omit<WaypointProviderProps, "
     // (undocumented)
     features?: readonly Capability[];
     instanceKey?: string;
-    // (undocumented)
-    layout?: "panel" | "page" | "floating" | "sheet";
+    layout?: "panel" | "page" | "floating" | "sheet" | "column";
     // (undocumented)
     onStop?: () => void;
     // (undocumented)

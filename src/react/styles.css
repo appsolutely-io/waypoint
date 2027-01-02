@@ -799,13 +799,103 @@
     order: 2;
   }
 }
+/* Absolutely positioned labels must scroll with their own column. */
+.waypoint[data-layout="column"]:where([data-wp-owned]) {
+  display: flex;
+  flex-direction: column;
+  inline-size: 100%;
+  block-size: 100%;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+.waypoint[data-layout="column"] > .wp-shell:where([data-wp-owned]) {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow: auto;
+  outline-offset: -2px;
+  grid-template-rows: minmax(0, 1fr);
+}
+/* The chat measures its border box, while the container query sees only the content box. */
+.waypoint[data-layout="column"]
+  > .wp-shell[data-has-rail]:where([data-wp-owned]) {
+  grid-template-columns: minmax(8rem, 1fr) minmax(0, 3fr);
+}
+.waypoint[data-layout="column"]
+  > .wp-shell[data-has-rail][data-has-aside]:where([data-wp-owned]) {
+  grid-template-columns: minmax(8rem, 1fr) minmax(0, 3fr) minmax(9rem, 1fr);
+}
+.waypoint[data-layout="column"]
+  > .wp-shell:not([data-has-rail])[data-has-aside]:where([data-wp-owned]) {
+  grid-template-columns: minmax(0, 3fr) minmax(9rem, 1fr);
+}
+.waypoint[data-layout="column"]
+  > .wp-shell
+  > :is([data-part="rail"], aside[data-plan]):where([data-wp-owned]) {
+  contain: size;
+}
+.waypoint[data-layout="column"] > .wp-shell > *:where([data-wp-owned]) {
+  position: relative;
+  grid-row: 1;
+  order: 0;
+  min-inline-size: 0;
+  overflow: auto;
+  outline-offset: -2px;
+  padding: 4px;
+  scroll-padding-block: min(3.5rem, 25%);
+}
+.waypoint[data-layout="column"]
+  > .wp-shell
+  > [data-part="extraPanels"]:where([data-wp-owned]) {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  max-block-size: 4rem;
+}
+.waypoint[data-layout="column"] > .wp-shell > main:where([data-wp-owned]),
+.waypoint[data-layout="column"]
+  > .wp-shell
+  > main
+  > [data-part="transcript"]:where([data-wp-owned]),
+.waypoint[data-layout="column"]
+  > .wp-shell
+  > main
+  > [data-part="transcript"]
+  > div:where([data-wp-owned]) {
+  display: flex;
+  flex-direction: column;
+}
+/* Keep the outline and the return button in flow as history grows. */
+.waypoint[data-layout="column"]
+  > .wp-shell
+  > main
+  > [data-part="transcript"]:where([data-wp-owned]),
+.waypoint[data-layout="column"]
+  > .wp-shell
+  > main
+  > [data-part="transcript"]
+  > div:where([data-wp-owned]),
+.waypoint[data-layout="column"]
+  > .wp-shell
+  > main
+  > [data-part="transcript"]
+  > div
+  > .wp-transcript:where([data-wp-owned]) {
+  flex: 1 0 auto;
+}
+.waypoint[data-layout="column"]
+  > .wp-shell
+  > main
+  > [data-part="transcript"]
+  > div
+  > .wp-transcript:where([data-wp-owned]) {
+  position: relative;
+  block-size: 4.5rem;
+  max-block-size: none;
+}
 .waypoint[data-layout="panel"]:where([data-wp-owned]) {
   position: relative;
   inline-size: 100%;
 }
-/* The page layout fills the page: the transcript takes the height left,
-   and the composer sits at the bottom. Other layouts keep the transcript's
-   cap, since their host decides their height. */
+/* The page layout fills the viewport and centres a lone chat. */
 .waypoint[data-layout="page"]:where([data-wp-owned]) {
   display: flex;
   flex-direction: column;

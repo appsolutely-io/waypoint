@@ -89,6 +89,7 @@ it.each(["22.0.0", "22.12.0"])(
 );
 
 it.each([
+  ["react", "65900 B"],
   ["antd skin", "3950 B"],
   ["testing", "109200 B"],
   ["lazy value formatting", "450 B"],

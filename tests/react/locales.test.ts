@@ -42,6 +42,16 @@ it("the draft switch notice is in every catalogue", () => {
       "已切换对话，之前的输入留在原对话里。",
     );
 });
+it("the reconnect notice is in every catalogue", () => {
+  for (const catalogue of [english, en])
+    expect(catalogue["chat.liveUpdatesStopped"]).toBe(
+      "Live updates have stopped. Retry to reconnect.",
+    );
+  for (const catalogue of [simplifiedChinese, zhHans])
+    expect(catalogue["chat.liveUpdatesStopped"]).toBe(
+      "实时更新已停止。请重试以重新连接。",
+    );
+});
 it("the Sent mark on a sent message is in every catalogue", () => {
   for (const catalogue of [english, en])
     expect(catalogue["chat.pendingSent"]).toBe("Sent");

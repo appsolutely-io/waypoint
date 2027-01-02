@@ -73,6 +73,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
     "此对话暂时无法使用。请重新加载后继续；重新加载不会停止服务器正在处理的回复。",
   "chat.reload": "重新加载对话",
   "chat.retry": "重试",
+  "chat.liveUpdatesStopped": "实时更新已停止。请重试以重新连接。",
   "chat.problem.refresh": "刷新",
   "chat.resend": "重新发送",
   "chat.withdraw": "撤回",

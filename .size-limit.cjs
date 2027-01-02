@@ -36,8 +36,8 @@ const budgets = [
     // at a time. The protected plan gate compares a same-revision record by content, and an answered retry of a lost
     // confirmation clears its own in-doubt problem.
     // A Stop the host definitely refused settles against its own press, and its freeze ends at the read that catches up.
-    // Holding plan results during reads and tracking Undo presses took core to 32,504 B on Node 22, above the old 32,500 B limit.
-    limit: "32550 B",
+    // Agreement renewal and sign-in waits keep their recovery state in the client.
+    limit: "32700 B",
     gzip: true,
     brotli: false,
     ignore: [
@@ -134,7 +134,7 @@ const budgets = [
     // stream's user starts, stay in the opt-in runner, as do the request
     // and run time limits, the agreement checks and the refusal of a
     // conversation id that would change the path asked.
-    // Round up to 50 B after adding 25 B to the Node 22 measurement.
+    // The runners also include the client that resumes a stopped subscription.
     limit: "13050 B",
     gzip: true,
     brotli: false,
@@ -159,10 +159,10 @@ const budgets = [
     // Reply recovery, host activity, named senders, notice rows, paged navigation and, under client-message-ids, the
     // awaited-reply feed with its placeholder retain synchronous UI behavior.
     // The words for a part that could not be loaded must load with the chat.
-    // The reference limit leaves room for further synchronous UI. Lowest
+    // The reconnect action loads with the chat. Lowest
     // peers measure the same: the entry's only peer import is react, which
     // this budget ignores.
-    limit: "65.7 KB",
+    limit: "65900 B",
     gzip: true,
     brotli: false,
     ignore: [

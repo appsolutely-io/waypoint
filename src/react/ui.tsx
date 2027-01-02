@@ -2586,6 +2586,7 @@ function ChatBody({
       const guard = {
         origin,
         owner,
+        preventScroll: false,
         stillCurrent: () =>
           !isReplaced(period) && chatFocus.value.owner() === owner,
       };
@@ -2595,7 +2596,6 @@ function ChatBody({
           ? moveFocus(field.current, {
               ...guard,
               root: chat,
-              preventScroll: true,
               authorize: () =>
                 origin.valid &&
                 origin.owner === owner &&

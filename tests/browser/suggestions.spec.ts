@@ -2,6 +2,64 @@ import { expect, test } from "@playwright/test";
 
 const path = "/tests/browser/suggestions.html";
 for (const skin of ["neutral", "antd"]) {
+  for (const layout of ["panel", "floating"]) {
+    for (const [width, height] of [
+      [320, 240],
+      [900, 600],
+    ] as const) {
+      test(`late suggestion brings the composer into view without moving a visible field: ${skin}, ${layout}, ${width}`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height });
+        await page.goto(`${path}?skin=${skin}&layout=${layout}&many`, {
+          waitUntil: "domcontentloaded",
+        });
+        const field = page.getByRole("textbox", {
+          name: "Message",
+          exact: true,
+        });
+        const last = page.getByRole("button", {
+          name: "Suggestion 23",
+          exact: true,
+        });
+        await expect(last).toBeVisible();
+        const transcript = page.locator(".wp-transcript");
+        await expect(transcript.locator(".wp-markdown p").last()).toHaveText(
+          "Reply 19",
+        );
+        await page.evaluate(() => document.fonts.ready);
+        await transcript.evaluate((el) => {
+          el.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 }));
+          el.scrollTop = (el.scrollHeight - el.clientHeight) / 2;
+        });
+        await expect(
+          page.getByRole("button", { name: "Back to latest" }),
+        ).toBeVisible();
+        await last.focus();
+        await expect(last).toBeFocused();
+        const position = () =>
+          page.evaluate(() => ({
+            window: [scrollX, scrollY],
+            root: document.querySelector(".waypoint")!.scrollTop,
+            transcript: document.querySelector(".wp-transcript")!.scrollTop,
+            field: document
+              .querySelector("main textarea")!
+              .getBoundingClientRect().top,
+          }));
+        const before = await position();
+        expect(before.transcript).toBeGreaterThan(0);
+        if (width === 320) await expect(field).not.toBeInViewport();
+        else await expect(field).toBeInViewport({ ratio: 1 });
+        await page.keyboard.press("Enter");
+        await expect(field).toHaveValue("Suggestion 23");
+        await expect(field).toBeFocused();
+        await expect(field).toBeInViewport({ ratio: 1 });
+        const after = await position();
+        expect(after.transcript).toBe(before.transcript);
+        if (width === 900) expect(after).toEqual(before);
+      });
+    }
+  }
   for (const action of [
     "Enter",
     "held Enter",

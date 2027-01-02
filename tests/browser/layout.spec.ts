@@ -1046,6 +1046,33 @@ test.describe("column", () => {
     }
   });
 
+  for (const withRail of [true, false]) {
+    test(`the plan keeps its minimum width ${withRail ? "with" : "without"} a list`, async ({
+      page,
+    }) => {
+      await start(page, withRail ? "plan=1" : "plan=1&norail=1", 640, 600);
+      const plan = page.locator("aside[data-plan]");
+      await expect(plan).toBeVisible();
+      const rem = await page.evaluate(() =>
+        parseFloat(getComputedStyle(document.documentElement).fontSize),
+      );
+      for (const width of [640, 650, 666]) {
+        await frame(page, width, 600);
+        const [mainBox, planBox] = await boxesOf(page, [
+          page.locator("main"),
+          plan,
+        ]);
+        expect(planBox.width).toBeGreaterThanOrEqual(9 * rem);
+        expect(mainBox.width).toBeGreaterThan(planBox.width);
+        if (withRail) {
+          const list = (await page.locator(rail).boundingBox())!;
+          expect(mainBox.width).toBeGreaterThan(list.width);
+        }
+        await tracksFit(page);
+      }
+    });
+  }
+
   test("side panels never take the chat row", async ({ page }) => {
     await start(page, "many=1&plan=1&extra=1", 900, 600);
     const host = page.locator("#container");

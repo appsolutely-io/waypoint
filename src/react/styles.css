@@ -822,11 +822,11 @@
 }
 .waypoint[data-layout="column"]
   > .wp-shell[data-has-rail][data-has-aside]:where([data-wp-owned]) {
-  grid-template-columns: minmax(8rem, 1fr) minmax(0, 3fr) minmax(0, 1fr);
+  grid-template-columns: minmax(8rem, 1fr) minmax(0, 3fr) minmax(9rem, 1fr);
 }
 .waypoint[data-layout="column"]
   > .wp-shell:not([data-has-rail])[data-has-aside]:where([data-wp-owned]) {
-  grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 3fr) minmax(9rem, 1fr);
 }
 .waypoint[data-layout="column"]
   > .wp-shell

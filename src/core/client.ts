@@ -3626,6 +3626,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // starts a new one, retiring the previous binding's episode and state.
     const current = continued ?? newStream();
     if (continued) gap(continued);
+    if (current.scope.signal.aborted) return;
     // The connection's scope is a child of the stream binding: closing,
     // rebinding, navigating or disposing aborts it and unsubscribes.
     const connection = createScope("connection", current.scope.signal);

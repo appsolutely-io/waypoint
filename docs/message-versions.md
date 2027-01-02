@@ -49,8 +49,20 @@ A host that takes ratings of replies passes a `FeedbackPort` as `feedback`. The 
 const client = createWaypointClient({
   ...config,
   feedback: {
-    send: ({ conversationId, messageId, clientReplyId, rating }) =>
-      api.rateReply(conversationId, messageId, rating, clientReplyId),
+    send: ({
+      conversationId,
+      messageId,
+      clientReplyId,
+      rating,
+      versionIndex,
+    }) =>
+      api.rateReply(
+        conversationId,
+        messageId,
+        rating,
+        clientReplyId,
+        versionIndex,
+      ),
   },
 });
 ```

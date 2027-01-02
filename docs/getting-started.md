@@ -2,7 +2,7 @@
 
 You will run an echo server and a React page, then replace the echo with your own reply.
 The package needs Node.js 22 or newer and React/React DOM 19; this Vite 7 recipe needs Node.js 22.12 or newer, npm and a browser.
-This guide needs a version newer than `0.2.0-next.4`, because that release has no `/browser` entry.
+The `/browser` entry first ships in `0.2.0-next.5`, so this guide needs a version newer than `0.2.0-next.4`.
 
 ## Install
 

@@ -148,6 +148,8 @@ Under either profile the scripted host tells a replay from a changed reply by th
 
 ## Conversation reads
 
+With the built-in HTTP transport, a successful conversation read returns HTTP 200 with a conversation JSON body. Successful negotiation and conversation creation return 2xx with JSON bodies. A 401 during negotiation signals sign-in.
+
 Distinct messages in one conversation MUST have distinct ids; a replay keeps the original id. `Message.createdAt` is required by the schema and is an integer at least zero. The conformance runner checks these timestamps and remembers successful message receipt identities per conversation; card and Stop receipts are not message identities.
 
 `TransportPort.read(conversationId, context?)` MUST remain a complete conversation read. Hosts MAY add `readPage(conversationId, input)` without changing legacy adapters. The injected adapter chooses its routes/authentication and MUST forward the portable cancellation signal and optional agreement context. Latest requests have neither selector; predecessor requests carry `cursor` and its `snapshotId`; targeted refreshes carry `aroundMessageId` under the requested snapshot. Selectors are mutually exclusive.

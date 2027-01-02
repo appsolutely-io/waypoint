@@ -120,6 +120,37 @@ it.each(["stream", "agreement"] as const)(
   },
 );
 
+it("releases Retry after a synchronous refresh error", async () => {
+  const { client, lose, read, subscribe } = await chat("exhaustion");
+  await lose();
+  client.report({ code: "retryable", id: "host" });
+  render(<WaypointChat client={client} />);
+
+  const error = new Error("subscription setup failed");
+  const reported = vi.fn((event: ErrorEvent) => {
+    if (event.error === error) event.preventDefault();
+  });
+  window.addEventListener("error", reported);
+  onTestFinished(() => window.removeEventListener("error", reported));
+  subscribe.mockImplementationOnce((_id, listener) => {
+    listener({ type: "status", status: "connecting" });
+    throw error;
+  });
+  const before = read.mock.calls.length;
+  fireEvent.click(retry());
+  expect(reported).toHaveBeenCalledOnce();
+  expect(reported.mock.calls[0]![0].error).toBe(error);
+  expect(read).toHaveBeenCalledTimes(before);
+  expect(retry().getAttribute("aria-busy")).toBeNull();
+  expect(retry().getAttribute("aria-disabled")).toBeNull();
+
+  await act(async () => {
+    fireEvent.click(retry());
+    await flush();
+  });
+  expect(read).toHaveBeenCalledTimes(before + 1);
+});
+
 it("returns to Message after a second Retry without leaving the notice", async () => {
   const { client, lose, negotiate } = await chat("agreement");
   await lose();

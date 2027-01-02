@@ -16,9 +16,11 @@
 import { createRoot } from "react-dom/client";
 import { Button, ConfigProvider, theme } from "antd";
 import {
+  ConversationReadError,
   createWaypointClient,
   type Conversation,
   type PlanRecord,
+  type TransportEvent,
 } from "../../src/index";
 import samples from "../protocol/samples.json";
 import {
@@ -170,6 +172,8 @@ if (params.has("versions")) {
     ...(i % 2 ? { versionIndex: 1, versionCount: 2 } : {}),
   }));
 }
+let readFailure: ConversationReadError | undefined;
+let status: (event: TransportEvent) => void;
 const client = createWaypointClient({
   versions: params.has("versions")
     ? {
@@ -184,6 +188,7 @@ const client = createWaypointClient({
   transport: {
     negotiate: async () => ({
       protocol: "1.0",
+      ...(params.has("disconnect") && { agreementId: "bound" }),
       capabilities: [
         "widgets",
         ...(params.has("versions") ? ["message-versions"] : []),
@@ -191,14 +196,27 @@ const client = createWaypointClient({
         ...(params.has("senders") ? ["notice-messages"] : []),
       ],
     }),
-    read: async () => structuredClone(conversation),
-    subscribe: () => () => {},
+    read: async () => {
+      if (readFailure) throw readFailure;
+      return structuredClone(conversation);
+    },
+    subscribe: (_id: string, listener: (event: TransportEvent) => void) => {
+      status = listener;
+      return () => {};
+    },
     send: async () => {
       throw new Error("Not used");
     },
   } as never,
 });
 await client.ready;
+if (params.has("disconnect")) {
+  readFailure = new ConversationReadError(
+    client.getSnapshot().conversationId,
+    401,
+  );
+  status!({ type: "status", status: "reconnecting" });
+}
 // A plan in the aside, for the shell's third column.
 if (params.get("plan"))
   client.setPlan(structuredClone(samples.PlanRecord) as PlanRecord);

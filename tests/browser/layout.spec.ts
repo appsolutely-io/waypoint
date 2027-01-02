@@ -883,6 +883,83 @@ test.describe("column", () => {
     ).toEqual([0, 640]);
   });
 
+  const reconnect = async (page: Page, height: number) => {
+    await page.setViewportSize({ width: 320, height });
+    await start(page, "disconnect=1", 320, height);
+    const notice = page
+      .locator("main > p")
+      .filter({ hasText: "Live updates have stopped" });
+    const retry = notice.getByRole("button", { name: "Retry" });
+    await expect(retry).toBeVisible();
+    return { notice, retry, editor: page.locator(field) };
+  };
+
+  test("the reconnect notice fits above the composer without crowding history", async ({
+    page,
+  }) => {
+    const { notice, retry } = await reconnect(page, 480);
+    await fits(page);
+    await expect(notice).toBeInViewport({ ratio: 1 });
+    await hit(retry);
+    const [box, composer] = await boxesOf(page, [
+      notice,
+      page.locator('[data-part="composer"]'),
+    ]);
+    expect(box.y + box.height).toBeLessThanOrEqual(composer.y);
+    const rem = await page.evaluate(() =>
+      parseFloat(getComputedStyle(document.documentElement).fontSize),
+    );
+    expect(await height(page.locator(history))).toBeGreaterThanOrEqual(
+      4.5 * rem,
+    );
+  });
+
+  test("Tab reaches reconnect Retry and the editor beside open problem details", async ({
+    page,
+    browserName,
+  }) => {
+    const { retry, editor } = await reconnect(page, 240);
+    await report(page);
+    const summary = page.locator(details + " summary");
+    await summary.click();
+    await expect(page.locator(details)).toHaveAttribute("open", "");
+    await expect(page.locator(alert)).toContainText(
+      "The site refused this request.",
+    );
+    await page.locator(alert).focus();
+    // WebKit on macOS uses Option+Tab to include buttons in keyboard navigation.
+    const tab =
+      browserName === "webkit" && process.platform === "darwin"
+        ? "Alt+Tab"
+        : "Tab";
+    for (const target of [retry, summary, editor]) {
+      await page.keyboard.press(tab);
+      await expect(target).toBeFocused();
+      await expect(target).toBeInViewport({ ratio: 1 });
+      await hit(target);
+    }
+  });
+
+  test("reconnect Retry keeps focus and the draft across layout switches", async ({
+    page,
+  }) => {
+    const { retry, editor } = await reconnect(page, 480);
+    await editor.fill("keep this draft");
+    await retry.focus();
+    const button = await retry.elementHandle();
+    for (const layout of ["panel", "column"]) {
+      await page.evaluate((detail) => {
+        window.dispatchEvent(new CustomEvent("layout", { detail }));
+      }, layout);
+      await expect(page.locator(chat)).toHaveAttribute("data-layout", layout);
+      await expect(editor).toHaveValue("keep this draft");
+      await expect(retry).toBeFocused();
+      expect(await button.evaluate((el) => el === document.activeElement)).toBe(
+        true,
+      );
+    }
+  });
+
   test("Tab from open problem details reveals the whole editor", async ({
     page,
   }) => {

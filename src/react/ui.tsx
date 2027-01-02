@@ -1750,8 +1750,9 @@ export interface WaypointChatProps extends Partial<
   features?: readonly Capability[];
   /**
    * Column fills a host with a definite height and puts feedback before the
-   * composer when mounted. Changing layout alone preserves parts and their
-   * initial order. A width breakpoint can still replace the rail and plan.
+   * composer when mounted. Changing `layout` alone keeps the parts mounted
+   * and preserves their order in the DOM. A browser may add a Tab stop for
+   * an area that scrolls. A width breakpoint can still replace the rail and plan.
    * Change the chat key to reset the order and local state.
    * Use the same layout on the server and the first client render, or React
    * can rebuild the chat during hydration and lose typed text.

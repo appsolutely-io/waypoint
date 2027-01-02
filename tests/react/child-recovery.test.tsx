@@ -368,9 +368,17 @@ for (const status of [
   "unavailable",
   "connecting",
   "reconnecting",
+  "renewal failed",
 ] as const)
   it(`generates in a loaded child with stream status ${status}`, async () => {
     const cfg = formConfig();
+    if (status === "renewal failed") {
+      const negotiate = cfg.transport.negotiate;
+      cfg.transport.negotiate = async (...args) => ({
+        ...(await negotiate(...args)),
+        agreementId: "bound",
+      });
+    }
     let listener!: (event: TransportEvent) => void;
     cfg.transport.subscribe = (_id, fn) => {
       listener = fn;
@@ -402,8 +410,31 @@ for (const status of [
     fireEvent.click(screen.getByRole("button", { name: "Generate draft" }));
     await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
     await act(async () => {
-      listener({ type: "status", status });
-      await client.refresh();
+      if (status === "renewal failed") {
+        listener({ type: "status", status: "open" });
+        await client.refresh();
+        vi.spyOn(cfg.transport, "negotiate").mockRejectedValueOnce({
+          code: "sign-in",
+        });
+        vi.spyOn(cfg.transport, "read").mockRejectedValueOnce(
+          new ConversationReadError("child", 409, {
+            protocol: "1.1",
+            code: "agreement-expired",
+            id: "agreement",
+          }),
+        );
+        await client.refresh();
+        await waitFor(() =>
+          expect(client.getSnapshot()).toMatchObject({
+            status: "unavailable",
+            streamUnavailable: true,
+            problem: { id: "agreement" },
+          }),
+        );
+      } else {
+        listener({ type: "status", status });
+        await client.refresh();
+      }
       session.cancel();
     });
     cancel.mockClear();

@@ -124,11 +124,11 @@ The two core budgets use gzip reference limits chosen for retained input and rec
 | Entry                    | Limit (gzip) | Reason                                                                                                                                  |
 | ------------------------ | -----------: | --------------------------------------------------------------------------------------------------------------------------------------- |
 | core with lazy recovery  |      42.8 KB | Reachable reply recovery and frame reconciliation remain covered by the deduplicated aggregate guard.                                   |
-| core                     |      32550 B | Holding plan results during reads and tracking Undo presses brought core to 32504 B on Node 22, above the old 32500 B limit.            |
+| core                     |      32700 B | Holding plan results during reads, tracking Undo presses and recording sign-in waits keep recovery decisions in the initial client.     |
 | lazy intent client       |       5.0 KB | Complete reply envelope and nested-fact validation remains behind the on-demand intent entry.                                           |
 | lazy client actions      |       4500 B | Read-only checks on late Undo and Resume replies brought this chunk to 4453 B on Node 22, above the old 4450 B limit.                   |
-| lazy conformance runners |      12900 B | Authenticated sessions, safe adapter failures, negotiated scenario selection and the bounded client id check stay in the opt-in runner. |
-| react                    |      65.7 KB | Reply recovery, host activity, named senders, notice rows, paged navigation and failed-part notices retain synchronous UI behavior.     |
+| lazy conformance runners |      13050 B | Authenticated sessions, safe adapter failures, negotiated scenario selection and the bounded client id check stay in the opt-in runner. |
+| react                    |      65800 B | The reconnect notice and keyboard focus recovery load with the chat, alongside reply recovery, host activity and failed-part notices.   |
 | hooks                    |       7.5 KB | Renderer-neutral reply presentations share recovery eligibility and host-activity decisions with the web UI.                            |
 | browser                  |       3500 B | Browser platform, HTTP and storage adapters measure 3,309 B on Node 22.                                                                 |
 | messages en              |       6.5 KB | English reply recovery, host activity and named-sender/notice text is available to renderer-neutral hosts.                              |

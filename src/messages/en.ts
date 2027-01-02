@@ -81,6 +81,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
     "This conversation is unavailable. Reload to continue; this does not stop a server turn.",
   "chat.reload": "Reload conversation",
   "chat.retry": "Retry",
+  "chat.liveUpdatesStopped": "Live updates have stopped. Retry to reconnect.",
   "chat.problem.refresh": "Refresh",
   "chat.resend": "Resend",
   "chat.withdraw": "Withdraw",

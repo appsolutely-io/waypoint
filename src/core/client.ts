@@ -503,7 +503,7 @@ export interface ClientSnapshot {
    * allows. Absent when the host gave the client no upload port.
    */
   attachmentPolicy?: { accept?: readonly string[]; maxBytes?: number };
-  /** The stream gave up after its bounded reopen attempts; `refresh()` retries. */
+  /** Live updates stopped after exhaustion, sign-in or failed renewal. `refresh()` retries. */
   streamUnavailable: boolean;
   /**
    * The latest confirmation attempt whose send failed. The host may still
@@ -1336,7 +1336,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       overdueAt: state.conversation?.replyOverdueAt ?? undefined,
       unavailable: failureStatus === "unavailable",
       failed: failureStatus === "failed",
-      streamLost: state.streamUnavailable,
+      streamLost: stream?.gaveUp === true,
       activityAt: streaming ? replyProgress?.at : undefined,
       askedAt:
         latest?.role === "user" && !askedReply?.users.has(latest.id)
@@ -1458,8 +1458,16 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       }
     }
   };
-  const publishProblem = (problem: Problem, confirmationToken?: string) => {
+  const publishProblem = (
+    problem: Problem,
+    confirmationToken?: string,
+    stop?: boolean,
+  ) => {
     update({
+      ...(stop !== undefined && {
+        status: "unavailable",
+        streamUnavailable: stop,
+      }),
       problem,
       announcement: state.announcement + 1,
       ...(confirmationToken !== undefined && {
@@ -3729,6 +3737,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       return onEarlyThrow?.(error);
     }
     if (connection.signal.aborted) unsubscribe();
+    else subscribed = connection.signal;
   };
   // Each stream binding owns its failure count, give-up state and at most
   // one recovery episode; transitions are listed in the phase notes' table.
@@ -3738,7 +3747,8 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     scope: Scope;
     failures: number;
     gaveUp: boolean;
-    awaitingLoad: boolean;
+    // An early throw waits for any load. A sign-in stop also owns its warning.
+    awaitingLoad: boolean | Problem;
     episode?: Scope;
     online?: () => void;
     // The renegotiation that created this binding, if any, and its first
@@ -3747,6 +3757,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     settling?: Promise<unknown>;
   }
   let stream: StreamBinding | undefined;
+  // Renewal closes the handle before negotiating. Its signal distinguishes
+  // a lost subscription from a visit that never installed one.
+  let subscribed: ScopeSignal | undefined;
   const newStream = (): StreamBinding => {
     // Renewing during recovery must not buy another series of probes.
     const failures =
@@ -3779,7 +3792,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         resolve();
       });
     });
-  const streamFailed = (binding: StreamBinding) => {
+  const stranded = (binding: StreamBinding) =>
+    subscribed?.aborted && !binding.episode;
+  const streamFailed = (binding: StreamBinding, warning?: Problem) => {
     if (binding !== stream || binding.scope.signal.aborted || binding.gaveUp)
       return;
     if (binding.episode && !binding.episode.signal.aborted) return;
@@ -3789,8 +3804,11 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     const stop = (code: StartupFailure | "unavailable", gaveUp: boolean) => {
       binding.gaveUp = gaveUp;
       if (gaveUp) dropMarks(binding);
-      update({ status: "unavailable", streamUnavailable: gaveUp });
-      report({ code, id: "stream" });
+      const problem: Problem = { code, id: "stream" };
+      if (code === "sign-in") {
+        binding.awaitingLoad = problem;
+      }
+      publishProblem(problem, undefined, gaveUp || code === "sign-in");
     };
     return (async () => {
       for (;;) {
@@ -3829,23 +3847,41 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         if (result.kind === "loaded") {
           // Ownership passes to the reopened connection before it can fail.
           binding.episode = undefined;
-          return connect(binding);
+          const reopened = connect(binding);
+          if (warning && state.problem === warning) update({ problem: null });
+          return reopened;
         }
-        if (result.kind === "missing") return;
-        if (cause !== "unavailable") return stop(cause, false);
+        if (result.kind === "missing" || cause !== "unavailable") {
+          // A listener can publish a load before this episode's cleanup.
+          binding.episode = undefined;
+          if (result.kind !== "missing") return stop(cause, false);
+          return;
+        }
       }
     })().finally(() => {
-      if (binding.episode === episode) binding.episode = undefined;
+      const current = binding.episode === episode && !signal.aborted;
+      if (current) binding.episode = undefined;
       episode.end();
+      if (
+        current &&
+        bindingStall &&
+        stranded(binding) &&
+        !state.streamUnavailable
+      )
+        update({ status: "unavailable", streamUnavailable: true });
     });
   };
-  const failBoundStream = (binding: StreamBinding, connection?: Scope) => {
+  const failBoundStream = (
+    binding: StreamBinding,
+    connection?: Scope,
+    warning?: Problem,
+  ) => {
     gap(binding);
     // Close before the adapter can retry the old URL.
     connection?.abort();
-    update({ status: "reconnecting" });
+    update({ status: "reconnecting", streamUnavailable: false });
     emit({ type: "transport.status", conversationId: state.conversationId });
-    return streamFailed(binding);
+    return streamFailed(binding, warning);
   };
   const afterPublishedLoad = (binding: StreamBinding | undefined): void => {
     if (
@@ -3854,8 +3890,13 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
       binding.scope.signal.aborted
     )
       return;
+    const wait = binding.awaitingLoad;
     binding.awaitingLoad = false;
-    automaticRead(failBoundStream(binding), binding.scope.signal);
+    if (wait !== true) binding.failures = 0;
+    automaticRead(
+      failBoundStream(binding, undefined, wait === true ? undefined : wait),
+      binding.scope.signal,
+    );
   };
   const streamOnline = () => {
     const binding = stream;
@@ -6136,6 +6177,7 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
         };
       releaseOutbox(previous);
     }
+    subscribed = undefined;
     update({
       conversationId: id,
       conversation: null,
@@ -6247,7 +6289,9 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
   const stallBinding = (code: StartupFailure) => {
     const problem: Problem = { code, id: "agreement" };
     bindingStall = problem;
-    report(problem);
+    if (stream && !stream.scope.signal.aborted && stranded(stream))
+      publishProblem(problem, undefined, true);
+    else report(problem);
   };
   const rebind = async (): Promise<ConversationReadResult | undefined> => {
     const episode = createScope("binding", clientScope.signal);
@@ -6352,7 +6396,17 @@ export function createWaypointClient(config: ClientConfig): WaypointClient {
     // The transport may call back into the client while it is asked to
     // negotiate, which can start another renewal before this one is stored.
     const attempt = rebind().finally(() => {
-      if (rebinding === attempt) rebinding = undefined;
+      if (rebinding === attempt) {
+        rebinding = undefined;
+        // Retry can consume the stall while joining this very attempt.
+        if (
+          state.streamUnavailable &&
+          !bindingStall &&
+          !stream?.gaveUp &&
+          typeof stream?.awaitingLoad !== "object"
+        )
+          update({ streamUnavailable: false });
+      }
       scheduleRetry();
     });
     rebinding = attempt;

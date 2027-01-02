@@ -90,15 +90,23 @@ const conversation = (): Conversation => ({
 });
 let readFailure: ConversationReadError | undefined;
 let failedReads = 0;
+let failedRenewals = 0;
 const client = createWaypointClient({
   accountId: "transcript-account",
   conversationId: "transcript",
   platform: createTestPlatform(),
   transport: {
-    negotiate: async () => ({
-      protocol: "1.0",
-      capabilities: sending ? ["client-message-ids"] : [],
-    }),
+    negotiate: async () => {
+      if (readFailure?.problem?.code === "agreement-expired") {
+        failedRenewals++;
+        throw { code: "sign-in" };
+      }
+      return {
+        protocol: "1.0",
+        capabilities: sending ? ["client-message-ids"] : [],
+        ...(params.has("bound") && { agreementId: "bound" }),
+      };
+    },
     read: async () => {
       if (readFailure) {
         failedReads++;
@@ -289,6 +297,17 @@ Object.assign(window, {
       releaseRead?.();
       releaseRead = undefined;
     },
+    expireAgreement() {
+      readFailure = new ConversationReadError(
+        client.getSnapshot().conversationId,
+        409,
+        { protocol: "1.0", code: "agreement-expired", id: "agreement" },
+      );
+      listener({ type: "status", status: "reconnecting" });
+    },
+    signedIn() {
+      readFailure = undefined;
+    },
     failRetry(status: number) {
       readFailure = new ConversationReadError(
         client.getSnapshot().conversationId,
@@ -297,6 +316,7 @@ Object.assign(window, {
       client.report({ code: "unavailable", id: "conversation-read" });
     },
     failedReads: () => failedReads,
+    failedRenewals: () => failedRenewals,
     held: () => ({ send: !!releaseSend, read: !!releaseRead }),
     frame(value: Record<string, unknown>) {
       listener({

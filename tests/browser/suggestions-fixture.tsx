@@ -7,6 +7,7 @@ import { createTestPlatform } from "../../src/testing/transport";
 import "../../src/react/styles.css";
 
 const params = new URLSearchParams(location.search);
+const many = params.has("many");
 let sends = 0;
 let accept!: () => void;
 const checking = new Promise<void>((resolve) => {
@@ -19,7 +20,19 @@ const client = createWaypointClient({
   ...(params.has("slow") ? { beforeSend: () => checking } : {}),
   transport: {
     negotiate: async () => ({ protocol: "1.0", capabilities: [] }),
-    read: async (id) => ({ protocol: "1.0", id, title: "Chat", messages: [] }),
+    read: async (id) => ({
+      protocol: "1.0",
+      id,
+      title: "Chat",
+      messages: Array.from({ length: many ? 20 : 0 }, (_, i) => ({
+        id: `message-${i}`,
+        role: "assistant" as const,
+        content: `Reply ${i}`,
+        status: "completed" as const,
+        createdAt: i,
+        blocks: [],
+      })),
+    }),
     send: async (input) => {
       sends++;
       return { id: input.clientReplyId };
@@ -51,7 +64,12 @@ createRoot(mount).render(
     <input aria-label="Outside" />
     <WaypointChat
       client={client}
-      suggestions={["Suggested"]}
+      layout={params.get("layout") === "floating" ? "floating" : "panel"}
+      suggestions={
+        many
+          ? Array.from({ length: 24 }, (_, i) => `Suggestion ${i}`)
+          : ["Suggested"]
+      }
       {...(params.get("keys")
         ? { shortcuts: { send: params.get("keys")! } }
         : {})}

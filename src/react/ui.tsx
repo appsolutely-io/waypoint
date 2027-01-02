@@ -3200,6 +3200,7 @@ function ChatBody({
     !!conversationSource ||
     !!slots?.rail ||
     !!provider.parts?.rail;
+  const column = layout === "column";
   const [narrow, setNarrow] = useState(false);
   const [railOpen, setRailOpen] = useState(false);
   const railId = useDomId("rail");
@@ -3240,7 +3241,10 @@ function ChatBody({
     const element = root.current;
     if (!element || typeof ResizeObserver !== "function") return;
     const read = () => {
-      const width = element.getBoundingClientRect().width;
+      // Host scaling changes the painted width but not the space for column tracks.
+      const width = column
+        ? element.offsetWidth
+        : element.getBoundingClientRect().width;
       const rem = parseFloat(getComputedStyle(element).fontSize) || 16;
       // Not laid out yet (0): not narrow.
       setNarrow(width > 0 && width < 40 * rem);
@@ -3249,7 +3253,7 @@ function ChatBody({
     observer.observe(element);
     read();
     return () => observer.disconnect();
-  }, []);
+  }, [column]);
   const wasNarrow = useRef(narrow);
   useLayoutEffect(() => {
     if (wasNarrow.current && !narrow && railOpen) {
@@ -3855,7 +3859,6 @@ function ChatBody({
         ) : null}
       </PlanRegion>
     ) : null;
-  const column = layout === "column";
   const hasAside = column ? !narrow && !!planPanel : !!planPanel || extraPanels;
   const hasRailTrack = hasRail && (!column || !narrow);
   // Narrow, the plan follows the messages. When the reply that presents it

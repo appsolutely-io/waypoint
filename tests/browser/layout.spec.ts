@@ -994,6 +994,58 @@ test.describe("column", () => {
     await checkScrollFocus(page, shell);
   });
 
+  const tracksFit = async (page: Page) => {
+    const tracks = page.locator(".wp-shell, .wp-shell > *");
+    expect(
+      await tracks.evaluateAll((elements) =>
+        elements
+          .filter((el) => el.scrollWidth > el.clientWidth + 1)
+          .map((el) => el.tagName),
+      ),
+    ).toEqual([]);
+  };
+
+  for (const style of ["transform: scale(1.25)", "zoom: 1.25"]) {
+    test(`side panels follow the host width under ${style}`, async ({
+      page,
+    }) => {
+      await start(page, "plan=1", 700, 600);
+      await page.locator("#container").evaluate((host, rule) => {
+        host.style.cssText += `;${rule}`;
+      }, style);
+      await frame(page, 540, 600);
+      await expect(page.locator(toggle)).toBeVisible();
+      await expect(page.locator("main > [data-plan]")).toBeVisible();
+      await expect(page.locator(rail)).toHaveCount(0);
+      await tracksFit(page);
+      await frame(page, 700, 600);
+      await expect(page.locator(rail)).toBeVisible();
+      await expect(page.locator("aside[data-plan]")).toBeVisible();
+      await tracksFit(page);
+    });
+  }
+
+  test("a scaled host keeps the panel breakpoint on return", async ({
+    page,
+  }) => {
+    await start(page, "plan=1", 539, 600, "panel");
+    await page.locator("#container").evaluate((host) => {
+      host.style.transform = "scale(1.25)";
+    });
+    await frame(page, 540, 600);
+    for (const layout of ["panel", "column", "panel"]) {
+      await page.evaluate((detail) => {
+        window.dispatchEvent(new CustomEvent("layout", { detail }));
+      }, layout);
+      await expect(page.locator(chat)).toHaveAttribute("data-layout", layout);
+      const narrow = layout === "column";
+      await expect(page.locator(toggle)).toHaveCount(narrow ? 1 : 0);
+      await expect(page.locator("aside[data-plan]")).toHaveCount(
+        narrow ? 0 : 1,
+      );
+    }
+  });
+
   test("side panels never take the chat row", async ({ page }) => {
     await start(page, "many=1&plan=1&extra=1", 900, 600);
     const host = page.locator("#container");
@@ -1016,12 +1068,13 @@ test.describe("column", () => {
       expect(box.x).toBeCloseTo(bounds.x, 0);
       expect(box.x + box.width).toBeCloseTo(bounds.x + bounds.width, 0);
     };
-    for (const width of [900, 667, 666, 650, 640]) {
+    for (const width of [900, 667, 666, 650, 640, 639.5]) {
       await frame(page, width, 600);
       await expect(page.locator(toggle)).toHaveCount(0);
       await expect(page.locator(rail)).toBeVisible();
       await expect(aside).toBeVisible();
       expect((await page.locator(chat).boundingBox())!.width).toBe(width);
+      await tracksFit(page);
       await fits(page);
       for (const side of [page.locator(rail), aside, extra]) {
         expect(await room(side)).toBeGreaterThan(0);

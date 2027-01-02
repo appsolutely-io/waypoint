@@ -191,6 +191,7 @@ export interface FocusForOptions {
   // Whose move this is (`ChatFocus.owner()` or `ownerOf()`).
   owner: string;
   stillCurrent?: () => boolean;
+  preventScroll?: boolean;
   // The focused element whose removal hands focus on (G3).
   removed?: Element | null;
   // Where to go instead when `target` cannot take focus (it is missing,
@@ -221,7 +222,7 @@ export function focusFor(
       removed,
       owner: options.owner,
       stillCurrent: options.stillCurrent,
-      preventScroll: true,
+      preventScroll: options.preventScroll ?? true,
       missed,
     });
   let missed = !target?.isConnected;
